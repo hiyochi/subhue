@@ -44,3 +44,10 @@ uv run pytest -q
 ```
 
 测试覆盖 IR 不变量、补丁/回滚、读音对账、排版与体检、ASS 渐变与回导、异步任务、配置脱敏，以及基于真实 FFmpeg + libass 的导出/抽帧遥测/试烧/封装回归。
+
+## License
+
+Licensed under either of the following, at your option (SPDX: `MIT OR Apache-2.0`):
+
+- [Apache License, Version 2.0](./LICENSE-APACHE)
+- [MIT License](./LICENSE-MIT)
