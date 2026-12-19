@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 from typing import Any
+
+_SRC_ROOT = Path(__file__).resolve().parents[2]
+if str(_SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SRC_ROOT))
 
 
 def _fail(code: str, message: str) -> None:
@@ -100,10 +105,78 @@ def _task_asr_funasr(payload: dict[str, Any]) -> dict[str, Any]:
 def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         import torch
-        import torchaudio  # noqa: F401
+        import torchaudio
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"torchaudio unavailable: {exc}")
-    _fail("DEPENDENCY_MISSING", "CTC aligner backend not installed")
+    from subcli.align.ctc_decode import spans_from_frame_labels
+
+    try:
+        bundle = torchaudio.pipelines.MMS_FA
+        model = bundle.get_model(with_star=False)
+        model.eval()
+        tokenizer = bundle.get_tokenizer()
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        model.to(device)
+    except Exception as exc:
+        _fail("DEPENDENCY_MISSING", f"MMS_FA forced aligner unavailable: {exc}")
+    results: list[dict[str, Any]] = []
+    for item in payload.get("items", []):
+        seg_id = item.get("segment_id")
+        text = str(item.get("text", ""))
+        audio_path = item.get("audio_path") or payload.get("audio_path")
+        if not text or not audio_path:
+            results.append({"segment_id": seg_id, "words": []})
+            continue
+        try:
+            waveform, sr = torchaudio.load(audio_path)
+            if waveform.dim() > 1:
+                waveform = waveform.mean(0, keepdim=True)
+            if sr != bundle.sample_rate:
+                waveform = torchaudio.functional.resample(waveform, sr, bundle.sample_rate)
+            offset_ms = int(item.get("offset_ms", 0))
+            window_ms = int(item.get("window_ms") or 30_000)
+            total_samples = waveform.shape[-1]
+            start_sample = max(0, min(total_samples, int(offset_ms / 1000 * bundle.sample_rate)))
+            end_sample = min(total_samples, start_sample + int(window_ms / 1000 * bundle.sample_rate))
+            clip = waveform[:, start_sample:end_sample]
+            if clip.shape[-1] < 400:
+                results.append({"segment_id": seg_id, "words": []})
+                continue
+            with torch.inference_mode():
+                emission, _ = model(clip.to(device))
+            log_probs = torch.log_softmax(emission, dim=-1)
+            token_ids = list(tokenizer(text))
+            if not token_ids:
+                results.append({"segment_id": seg_id, "words": []})
+                continue
+            targets = torch.tensor([token_ids], dtype=torch.int32, device=log_probs.device)
+            if log_probs.shape[-1] <= max(token_ids):
+                results.append({"segment_id": seg_id, "words": []})
+                continue
+            aligned, _scores = torchaudio.functional.forced_align(
+                log_probs, targets, blank=0
+            )
+            labels = [int(v) for v in aligned[0].tolist()]
+            spans = spans_from_frame_labels(labels, token_ids, blank=0)
+            frame_count = max(log_probs.shape[1], 1)
+            clip_duration_ms = clip.shape[-1] / bundle.sample_rate * 1000.0
+            frame_ms = clip_duration_ms / frame_count
+            words: list[dict[str, Any]] = []
+            for k, span in enumerate(spans):
+                if span is None or span[1] <= span[0]:
+                    continue
+                char = text[k] if k < len(text) else ""
+                if not char:
+                    continue
+                start_ms = int(round(offset_ms + span[0] * frame_ms))
+                end_ms = int(round(offset_ms + span[1] * frame_ms))
+                words.append(
+                    {"text": char, "start_ms": start_ms, "end_ms": max(start_ms, end_ms)}
+                )
+            results.append({"segment_id": seg_id, "words": words})
+        except Exception as exc:
+            results.append({"segment_id": seg_id, "words": [], "error": str(exc)})
+    return {"results": results, "aligner": "ctc", "model": "mms-fa"}
 
 
 def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
