@@ -1,0 +1,60 @@
+[policies]
+allow_cloud_upload = true
+auto_install_policy = "ask"
+confirm_cloud_over_minutes = 10
+confirm_local_over_minutes = 30
+confirm_burn_over_minutes = 5
+max_retries_per_chunk = 3
+max_cloud_tokens_per_run = 2000000
+
+[defaults]
+profile = "auto"
+aligner = "auto"
+fonts_dir = "./fonts"
+audio_only_canvas = "1920x1080"
+
+[binaries]
+ffmpeg_path = ""
+ffprobe_path = ""
+
+[models]
+hf_endpoint = "https://hf-mirror.com"
+cache_dir = "~/.cache/subcli/models"
+env_root = "~/.local/share/subcli/envs"
+
+[profiles.live_concert]
+provider = "gemini"
+modality = "video"
+fps = 1
+vocal_sep = true
+vocal_sep_stage = "pre_align"
+align_mode = "anchor"
+aligner = "qwen3"
+
+[profiles.live_concert_local]
+provider = "qwen3-asr"
+modality = "audio"
+vocal_sep = true
+vocal_sep_stage = "pre_transcribe"
+align_mode = "direct"
+aligner = "qwen3"
+
+[profiles.podcast]
+provider = "qwen3-asr"
+modality = "audio"
+vocal_sep = false
+align_mode = "direct"
+aligner = "qwen3"
+
+[profiles.fast_draft]
+provider = "faster-whisper"
+model = "small"
+vocal_sep = false
+aligner = "dtw"
+
+[burn]
+default_quality = "high"
+default_hwaccel = "auto"
+default_container = "mp4"
+hdr_reference_white_nits = 203
+prefer_soft_mux_hint = true

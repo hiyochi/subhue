@@ -1,0 +1,31 @@
+{
+  "version": "1.0.0",
+  "display_mode": "bilingual",
+  "render_mode": "char",
+  "clip_steps": 20,
+  "font": "Noto Sans CJK SC",
+  "safe_zones": {"top": 80, "bottom": 160, "left": 64, "right": 64},
+  "orig_style": {
+    "alignment": 2,
+    "margin_v": 200,
+    "margin_h": 70,
+    "font_size": 70,
+    "outline_mode": "outline",
+    "outline_color": "#101010",
+    "outline_width": 3.0,
+    "shadow": 1.0,
+    "max_lines": 2,
+    "top_margin_v": 90
+  },
+  "translation_style": {
+    "color_mode": "mirror",
+    "fallback_color": "#FFFFFF",
+    "font_size": 48,
+    "outline_color": "#101010",
+    "outline_width": 2.0,
+    "margin_v": 100,
+    "gap": 14
+  },
+  "collision_avoidance": true,
+  "glow_fx": true
+}

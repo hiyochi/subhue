@@ -1,0 +1,295 @@
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from .config import expand_path
+from .runner import ENV_GROUPS, MODEL_REGISTRY, env_dir, env_python, model_cache_dir
+from ..schema.response import EXIT_DEPENDENCY, SubcliError, log
+
+FFMPEG_DOWNLOADS = {
+    "win32": {
+        "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+        "binary": "ffmpeg.exe",
+        "probe": "ffprobe.exe",
+    },
+    "darwin": {
+        "url": "https://evermeet.cx/ffmpeg/getrelease/zip",
+        "binary": "ffmpeg",
+        "probe": "ffprobe",
+    },
+    "linux": {
+        "url": "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz",
+        "binary": "ffmpeg",
+        "probe": "ffprobe",
+    },
+}
+
+
+def detect_gpu() -> dict[str, Any]:
+    info: dict[str, Any] = {"kind": "cpu", "cuda_version": None, "name": None, "mps": False}
+    if platform.system() == "Darwin" and platform.machine() in {"arm64", "aarch64"}:
+        info.update({"kind": "mps", "mps": True})
+        return info
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return info
+    try:
+        proc = subprocess.run(
+            [smi, "--query-gpu=name,driver_version", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            info["name"] = proc.stdout.strip().splitlines()[0].split(",")[0].strip()
+        proc2 = subprocess.run(
+            [smi],
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+        import re
+
+        m = re.search(r"CUDA\s+(?:UMD\s+)?Version:\s*([0-9]+\.[0-9]+)", proc2.stdout)
+        if m:
+            info.update({"kind": "cuda", "cuda_version": m.group(1)})
+        elif info["name"]:
+            info.update({"kind": "cuda", "cuda_version": "12.4"})
+    except Exception:
+        pass
+    return info
+
+
+def torch_index_for(cuda: str, detected: dict[str, Any]) -> str | None:
+    if cuda == "cpu" or (cuda == "auto" and detected["kind"] != "cuda"):
+        return "https://download.pytorch.org/whl/cpu"
+    version = cuda if cuda not in {"auto", "cu"} else (detected.get("cuda_version") or "12.4")
+    major_minor = ".".join(str(version).split(".")[:2])
+    compact = major_minor.replace(".", "")
+    if int(major_minor.split(".")[0]) >= 13:
+        tag = "cu130"
+    elif major_minor >= "12.6":
+        tag = "cu126"
+    elif major_minor >= "12.4":
+        tag = "cu124"
+    else:
+        tag = "cu121"
+    return f"https://download.pytorch.org/whl/{tag}"
+
+
+def env_status(cfg: dict[str, Any]) -> dict[str, Any]:
+    entries = {}
+    for name, group in ENV_GROUPS.items():
+        python = env_python(cfg, name)
+        root = env_dir(cfg, name)
+        entries[name] = {
+            "installed": python.is_file(),
+            "path": str(root),
+            "python": str(python) if python.is_file() else None,
+            "packages": group["packages"],
+            "size_mb": group["size_mb"],
+        }
+    bins = managed_bin_dir(cfg)
+    return {
+        "env_root": str(expand_path(cfg["models"]["env_root"])),
+        "gpu": detect_gpu(),
+        "groups": entries,
+        "managed_ffmpeg": {
+            "dir": str(bins),
+            "ffmpeg": (bins / _bin_name("ffmpeg")).is_file(),
+            "ffprobe": (bins / _bin_name("ffprobe")).is_file(),
+        },
+    }
+
+
+def managed_bin_dir(cfg: dict[str, Any]) -> Path:
+    return expand_path(cfg["models"]["env_root"]).parent / "bin"
+
+
+def _bin_name(name: str) -> str:
+    return f"{name}.exe" if os.name == "nt" else name
+
+
+def _run(cmd: list[str], *, cwd: Path | None = None) -> None:
+    log("$ " + " ".join(cmd))
+    proc = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise SubcliError(
+            "ENV_INSTALL_FAILED",
+            f"command failed: {' '.join(cmd)}",
+            exit_code=EXIT_DEPENDENCY,
+            details={"stderr": proc.stderr[-2000:]},
+        )
+
+
+def install_env(cfg: dict[str, Any], extra: str, cuda: str = "auto") -> dict[str, Any]:
+    if extra not in ENV_GROUPS:
+        raise SubcliError(
+            "UNKNOWN_ENV",
+            f"unknown environment group: {extra}",
+            details={"available": list(ENV_GROUPS)},
+        )
+    group = ENV_GROUPS[extra]
+    root = env_dir(cfg, extra)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    python = env_python(cfg, extra)
+    detected = detect_gpu()
+    if not python.is_file():
+        if shutil.which("uv"):
+            _run(["uv", "venv", str(root), "--python", sys.executable])
+        else:
+            _run([sys.executable, "-m", "venv", str(root)])
+    uv = shutil.which("uv")
+    index_url = torch_index_for(cuda, detected) if group.get("extra_index") == "torch" else None
+    for pkg in group["packages"]:
+        if uv:
+            cmd = ["uv", "pip", "install", "--python", str(python)]
+            if index_url and (pkg == "torch" or pkg.startswith("torch")):
+                cmd += ["--index-url", index_url]
+            cmd.append(pkg)
+            _run(cmd)
+        else:
+            cmd = [str(python), "-m", "pip", "install"]
+            if index_url and (pkg == "torch" or pkg.startswith("torch")):
+                cmd += ["--index-url", index_url]
+            cmd.append(pkg)
+            _run(cmd)
+    return {
+        "installed": True,
+        "group": extra,
+        "path": str(root),
+        "gpu": detected,
+        "torch_index": index_url,
+        "packages": group["packages"],
+    }
+
+
+def remove_env(cfg: dict[str, Any], extra: str) -> dict[str, Any]:
+    root = env_dir(cfg, extra)
+    if root.is_dir():
+        shutil.rmtree(root)
+        return {"removed": True, "path": str(root)}
+    return {"removed": False, "path": str(root)}
+
+
+def install_portable_ffmpeg(cfg: dict[str, Any]) -> dict[str, Any]:
+    key = "win32" if os.name == "nt" else ("darwin" if sys.platform == "darwin" else "linux")
+    spec = FFMPEG_DOWNLOADS[key]
+    bins = managed_bin_dir(cfg)
+    bins.mkdir(parents=True, exist_ok=True)
+    url = spec["url"]
+    tmp_dir = bins / ".download"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    archive = tmp_dir / ("ffmpeg" + (".zip" if url.endswith(".zip") else ".tar.xz"))
+    log(f"downloading ffmpeg from {url}")
+    with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
+        resp.raise_for_status()
+        with archive.open("wb") as fh:
+            for chunk in resp.iter_bytes(1024 * 512):
+                fh.write(chunk)
+    extracted: list[Path] = []
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as zf:
+            for member in zf.namelist():
+                name = Path(member).name
+                if name in {spec["binary"], spec["probe"]}:
+                    target = bins / name
+                    with zf.open(member) as src, target.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    extracted.append(target)
+    else:
+        import tarfile
+
+        with tarfile.open(archive) as tf:
+            for member in tf.getmembers():
+                name = Path(member.name).name
+                if member.isfile() and name in {spec["binary"], spec["probe"]}:
+                    target = bins / name
+                    with tf.extractfile(member) as src, target.open("wb") as dst:  # type: ignore[union-attr]
+                        shutil.copyfileobj(src, dst)
+                    target.chmod(0o755)
+                    extracted.append(target)
+    archive.unlink(missing_ok=True)
+    if len(extracted) < 2:
+        raise SubcliError(
+            "FFMPEG_INSTALL_FAILED",
+            "archive did not contain ffmpeg and ffprobe",
+            exit_code=EXIT_DEPENDENCY,
+        )
+    return {"installed": True, "binaries": [str(p) for p in extracted], "dir": str(bins)}
+
+
+def models_status(cfg: dict[str, Any]) -> dict[str, Any]:
+    cache = model_cache_dir(cfg)
+    out = {}
+    for name, spec in MODEL_REGISTRY.items():
+        repo_dir = cache / ("models--" + spec["repo_id"].replace("/", "--"))
+        out[name] = {
+            "repo_id": spec["repo_id"],
+            "env": spec["env"],
+            "kind": spec["kind"],
+            "cached": repo_dir.is_dir() and any(repo_dir.iterdir()),
+            "path": str(repo_dir),
+        }
+    return {"cache_dir": str(cache), "hf_endpoint": cfg["models"].get("hf_endpoint"), "models": out}
+
+
+def pull_model(cfg: dict[str, Any], name: str) -> dict[str, Any]:
+    spec = MODEL_REGISTRY.get(name)
+    if not spec:
+        raise SubcliError(
+            "UNKNOWN_MODEL",
+            f"unknown model: {name}",
+            details={"available": list(MODEL_REGISTRY)},
+        )
+    python = env_python(cfg, spec["env"])
+    if not python.is_file():
+        from .runner import run_worker
+
+        raise SubcliError(
+            "DEPENDENCY_MISSING",
+            f"model {name} requires environment {spec['env']}",
+            exit_code=EXIT_DEPENDENCY,
+            hint=f"subcli env install {spec['env']} --cuda auto",
+        )
+    script = (
+        "import sys, json; from huggingface_hub import snapshot_download; "
+        "p = snapshot_download(repo_id=sys.argv[1], cache_dir=sys.argv[2]); "
+        "print(json.dumps({'path': p}))"
+    )
+    cache = model_cache_dir(cfg)
+    cache.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["HF_ENDPOINT"] = cfg["models"].get("hf_endpoint", "https://hf-mirror.com")
+    env["HF_HOME"] = str(cache)
+    proc = subprocess.run(
+        [str(python), "-c", script, spec["repo_id"], str(cache)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    if proc.returncode != 0:
+        raise SubcliError(
+            "MODEL_PULL_FAILED",
+            f"failed to pull {name}",
+            exit_code=EXIT_DEPENDENCY,
+            details={"stderr": proc.stderr[-1500:]},
+        )
+    path = None
+    for line in reversed(proc.stdout.splitlines()):
+        try:
+            path = json.loads(line).get("path")
+            break
+        except Exception:
+            continue
+    return {"model": name, "repo_id": spec["repo_id"], "path": path, "cached": True}

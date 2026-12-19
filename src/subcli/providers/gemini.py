@@ -1,0 +1,743 @@
+from __future__ import annotations
+
+import json
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import httpx
+from rapidfuzz import fuzz
+
+from ..core.cache import get_cached, put_cached
+from ..core.config import get_secret
+from ..core.sanitize import redact_text
+from ..core.workspace import read_json, write_json_atomic
+from ..media.chunker import (
+    chunk_ranges,
+    detect_speech_intervals,
+    extract_compressed_audio,
+    make_proxy_video,
+)
+from ..media.ffmpeg import extract_audio
+from ..schema.response import (
+    EXIT_BUDGET,
+    EXIT_NETWORK,
+    EXIT_POLICY,
+    SubcliError,
+    log,
+)
+from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
+
+API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+TIME_RE = re.compile(r"(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?")
+
+
+def parse_timestamp_ms(value: Any) -> int:
+    if isinstance(value, (int, float)):
+        return int(round(float(value)))
+    if not isinstance(value, str):
+        return 0
+    m = TIME_RE.search(value)
+    if not m:
+        try:
+            return int(round(float(value) * 1000))
+        except ValueError:
+            return 0
+    ms = int(m.group(1)) * 60_000 + int(m.group(2)) * 1000
+    if m.group(3):
+        ms += int(m.group(3).ljust(3, "0"))
+    return ms
+
+
+def load_palette(project_dir: Path) -> list[dict[str, Any]]:
+    path = project_dir / "palette.json"
+    if not path.is_file():
+        return []
+    data = read_json(path)
+    if isinstance(data, dict):
+        entries = data.get("speakers") or data.get("entries") or []
+    else:
+        entries = data
+    out = []
+    for entry in entries:
+        if isinstance(entry, dict):
+            out.append(entry)
+    return out
+
+
+COPYRIGHT_MARKERS = {"RECITATION", "SAFETY", "PROHIBITED_CONTENT"}
+
+
+def build_system_prompt(palette: list[dict[str, Any]], known_speakers: dict[str, Any]) -> str:
+    roles = []
+    for sid, sp in known_speakers.items():
+        roles.append(
+            f"- {sid}: name={sp.get('name')}, visual_cue={sp.get('visual_cue')}, color={sp.get('style', {}).get('color')}"
+        )
+    for entry in palette:
+        roles.append(
+            f"- palette: name={entry.get('name')}, visual_cue={entry.get('visual_cue') or entry.get('visual')}, color={entry.get('color')}"
+        )
+    role_block = "\n".join(roles) if roles else "(no known roles yet)"
+    return (
+        "You are a precise audiovisual transcription engine. Transcribe all speech and singing "
+        "verbatim with speaker attribution. Keep MC, interjections, ad-libs and lyrics. "
+        "Use relative timestamps in the format MM:SS.mmm within the supplied clip starting at 00:00.000. "
+        "Reuse known speaker ids exactly when visual appearance matches. For new speakers, use local ids "
+        "like c{chunk}_spk_0 and provide a visual_cue description. Never translate or reorder text.\n"
+        f"Known roles:\n{role_block}"
+    )
+
+
+def build_response_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "language": {"type": "string"},
+            "speakers": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "visual_cue": {"type": "string"},
+                    },
+                    "required": ["id"],
+                },
+            },
+            "segments": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "start": {"type": "string"},
+                        "end": {"type": "string"},
+                        "text": {"type": "string"},
+                        "kind": {"type": "string"},
+                        "speaker_ids": {"type": "array", "items": {"type": "string"}},
+                        "track": {"type": "integer"},
+                    },
+                    "required": ["start", "end", "text"],
+                },
+            },
+        },
+        "required": ["segments"],
+    }
+
+
+def build_request_body(
+    file_uri: str,
+    mime_type: str,
+    system_prompt: str,
+    chunk_index: int,
+    *,
+    model: str = "gemini-2.5-pro",
+) -> dict[str, Any]:
+    return {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"file_data": {"mime_type": mime_type, "file_uri": file_uri}},
+                    {
+                        "text": (
+                            f"Chunk index {chunk_index}. Transcribe the entire clip strictly following "
+                            "the JSON schema. Use local speaker ids for any newly seen speaker."
+                        )
+                    },
+                ],
+            }
+        ],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": build_response_schema(),
+            "temperature": 0.1,
+        },
+    }
+
+
+def extract_response_payload(response: dict[str, Any]) -> dict[str, Any]:
+    candidates = response.get("candidates") or []
+    if not candidates:
+        prompt_feedback = response.get("promptFeedback", {})
+        reason = prompt_feedback.get("blockReason")
+        if reason:
+            raise GeminiPolicyBlock(reason, prompt_feedback)
+        raise SubcliError("GEMINI_EMPTY_RESPONSE", "Gemini returned no candidates", exit_code=EXIT_NETWORK)
+    cand = candidates[0]
+    finish = cand.get("finishReason", "STOP")
+    if finish in COPYRIGHT_MARKERS:
+        raise GeminiPolicyBlock(finish, cand.get("safetyRatings", {}))
+    parts = (cand.get("content") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts)
+    if not text:
+        raise GeminiPolicyBlock(finish, cand.get("safetyRatings", {}))
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise SubcliError(
+            "GEMINI_BAD_JSON",
+            f"Gemini returned non-JSON content: {exc}",
+            exit_code=EXIT_NETWORK,
+        ) from exc
+
+
+class GeminiPolicyBlock(Exception):
+    def __init__(self, reason: str, details: Any = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.details = details
+
+
+class GeminiProvider(Provider):
+    name = "gemini"
+    capabilities = {
+        "has_word_timestamps": False,
+        "has_diarization": True,
+        "has_confidence": False,
+    }
+
+    def __init__(self, api_key: str | None = None, client: httpx.Client | None = None) -> None:
+        self._api_key = api_key
+        self._client = client
+
+    def _key(self, ctx: ProviderContext) -> str:
+        key = self._api_key or get_secret("GEMINI_API_KEY", ctx.project_dir)
+        if not key:
+            raise SubcliError(
+                "API_KEY_MISSING",
+                "GEMINI_API_KEY is not set",
+                exit_code=10,
+                hint="export GEMINI_API_KEY=... or add it to project .env",
+                options=[
+                    {"id": "local", "label": "use offline profile live_concert_local", "command": ["--profile", "live_concert_local"]}
+                ],
+            )
+        return key
+
+    def _client_or_new(self) -> tuple[httpx.Client, bool]:
+        if self._client is not None:
+            return self._client, False
+        return httpx.Client(timeout=httpx.Timeout(300.0, connect=30.0)), True
+
+    def _register_remote(self, ctx: ProviderContext, file_uri: str, name: str) -> None:
+        path = ctx.workspace_dir / "remote_files.json"
+        entries = read_json(path) if path.is_file() else []
+        entries.append({"name": name, "uri": file_uri, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+        write_json_atomic(path, entries)
+
+    def upload_file(self, client: httpx.Client, key: str, path: Path, mime_type: str, ctx: ProviderContext) -> dict[str, Any]:
+        size = path.stat().st_size
+        headers = {
+            "X-Goog-Upload-Protocol": "resumable",
+            "X-Goog-Upload-Command": "start",
+            "X-Goog-Upload-Header-Content-Length": str(size),
+            "X-Goog-Upload-Header-Content-Type": mime_type,
+            "Content-Type": "application/json",
+        }
+        start = client.post(
+            f"{API_BASE.replace('/v1beta', '')}/upload/v1beta/files?key={key}",
+            headers=headers,
+            json={"file": {"display_name": path.name}},
+            timeout=120.0,
+        )
+        Start = start.headers.get("x-goog-upload-url") or start.headers.get("X-Goog-Upload-URL")
+        if start.status_code >= 400 or not Start:
+            raise SubcliError(
+                "GEMINI_UPLOAD_FAILED",
+                f"upload start failed ({start.status_code})",
+                exit_code=EXIT_NETWORK,
+                details={"body": redact_text(start.text[:400])},
+            )
+        with path.open("rb") as fh:
+            data = fh.read()
+        finish = client.post(
+            Start,
+            headers={
+                "X-Goog-Upload-Offset": "0",
+                "X-Goog-Upload-Command": "upload, finalize",
+                "Content-Type": mime_type,
+            },
+            content=data,
+            timeout=300.0,
+        )
+        if finish.status_code >= 400:
+            raise SubcliError(
+                "GEMINI_UPLOAD_FAILED",
+                f"upload failed ({finish.status_code})",
+                exit_code=EXIT_NETWORK,
+                details={"body": redact_text(finish.text[:400])},
+            )
+        info = (finish.json() or {}).get("file") or {}
+        name = info.get("name")
+        uri = info.get("uri")
+        state = info.get("state", "ACTIVE")
+        deadline = time.monotonic() + 180
+        while state != "ACTIVE" and name and time.monotonic() < deadline:
+            time.sleep(1.0)
+            poll = client.get(f"{API_BASE}/{name}?key={key}")
+            info = poll.json()
+            state = info.get("state", "ACTIVE")
+        if not uri:
+            raise SubcliError("GEMINI_UPLOAD_FAILED", "upload returned no file uri", exit_code=EXIT_NETWORK)
+        self._register_remote(ctx, uri, path.name)
+        return {"uri": uri, "name": name, "mime_type": info.get("mimeType", mime_type)}
+
+    def delete_file(self, client: httpx.Client, key: str, name: str | None) -> None:
+        if not name:
+            return
+        try:
+            client.delete(f"{API_BASE}/{name}?key={key}", timeout=30.0)
+        except Exception:
+            pass
+
+    def _prepare_chunks(self, ctx: ProviderContext) -> list[dict[str, Any]]:
+        media = ctx.media
+        fallback_wav = ctx.workspace_dir / "chunks" / "analysis_16k.wav"
+        fallback_wav.parent.mkdir(parents=True, exist_ok=True)
+        if not fallback_wav.is_file():
+            extract_audio(
+                ctx.media_path,
+                fallback_wav,
+                ctx.cfg,
+                sample_rate=16000,
+                mono=True,
+                audio_stream_index=media.get("audio_stream_index") or 0,
+                offset_ms=media.get("audio_start_offset_ms") or 0,
+                dynaudnorm=True,
+            )
+        speech = detect_speech_intervals(fallback_wav)
+        ranges = chunk_ranges(int(media.get("duration_ms") or 0), speech)
+        use_video = ctx.profile.get("modality", "audio") == "video" and media.get("has_video")
+        chunks: list[dict[str, Any]] = []
+        fps = ctx.profile.get("fps", 1)
+        for rng in ranges:
+            idx = rng["index"]
+            start, end = rng["start_ms"], rng["end_ms"]
+            if use_video:
+                proxy = ctx.workspace_dir / "chunks" / f"proxy_chunk_{idx:03d}.mp4"
+                clip_src = ctx.workspace_dir / "chunks" / f"clip_{idx:03d}.mp4"
+                if not clip_src.is_file():
+                    from ..media.ffmpeg import run_binary
+
+                    run_binary(
+                        ctx.cfg,
+                        "ffmpeg",
+                        [
+                            "-y", "-v", "error",
+                            "-ss", f"{start / 1000:.3f}",
+                            "-t", f"{(end - start) / 1000:.3f}",
+                            "-i", str(ctx.media_path),
+                            "-vf", f"scale=-2:480:force_original_aspect_ratio=decrease,fps={fps}",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "64k", "-ac", "1",
+                            str(clip_src),
+                        ],
+                        timeout=3600,
+                    )
+                chunks.append(
+                    {
+                        **rng,
+                        "path": str(clip_src),
+                        "mime_type": "video/mp4",
+                        "overlap_ms": ranges[idx + 1]["start_ms"] - end if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end else 0,
+                    }
+                )
+            else:
+                audio = ctx.workspace_dir / "chunks" / f"audio_chunk_{idx:03d}.m4a"
+                if not audio.is_file():
+                    from ..media.ffmpeg import run_binary
+
+                    run_binary(
+                        ctx.cfg,
+                        "ffmpeg",
+                        [
+                            "-y", "-v", "error",
+                            "-ss", f"{start / 1000:.3f}",
+                            "-t", f"{(end - start) / 1000:.3f}",
+                            "-i", str(ctx.media_path),
+                            "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "64k",
+                            str(audio),
+                        ],
+                    )
+                chunks.append(
+                    {
+                        **rng,
+                        "path": str(audio),
+                        "mime_type": "audio/mp4",
+                        "overlap_ms": ranges[idx + 1]["start_ms"] - end if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end else 0,
+                    }
+                )
+        return chunks
+
+    def _call_chunk(
+        self,
+        client: httpx.Client,
+        key: str,
+        ctx: ProviderContext,
+        chunk: dict[str, Any],
+        system_prompt: str,
+        model: str,
+        budget: dict[str, int],
+    ) -> dict[str, Any]:
+        idx = chunk["index"]
+        cache_key = f"gemini_chunk:{ctx.media.get('fingerprint')}:{idx}:{model}"
+        if ctx.resume:
+            cached = get_cached(ctx.workspace_dir, cache_key)
+            if cached is not None:
+                return cached
+        upload = self.upload_file(client, key, Path(chunk["path"]), chunk["mime_type"], ctx)
+        body = build_request_body(
+            upload["uri"], chunk["mime_type"], system_prompt, idx, model=model
+        )
+        max_retries = int(ctx.cfg["policies"].get("max_retries_per_chunk", 3))
+        last_error: Exception | None = None
+        try:
+            for attempt in range(max_retries + 1):
+                try:
+                    resp = client.post(
+                        f"{API_BASE}/models/{model}:generateContent?key={key}",
+                        json=body,
+                        timeout=600.0,
+                    )
+                    if resp.status_code in {429, 500, 502, 503, 504}:
+                        raise SubcliError(
+                            "GEMINI_RETRYABLE",
+                            f"HTTP {resp.status_code}",
+                            exit_code=EXIT_NETWORK,
+                        )
+                    if resp.status_code >= 400:
+                        raise SubcliError(
+                            "GEMINI_ERROR",
+                            f"HTTP {resp.status_code}: {redact_text(resp.text[:300])}",
+                            exit_code=EXIT_NETWORK,
+                        )
+                    data = resp.json()
+                    usage = data.get("usageMetadata", {})
+                    tokens = int(usage.get("totalTokenCount", 0) or 0)
+                    budget["tokens"] += tokens
+                    budget["chunks_done"] += 1
+                    if budget["tokens"] > budget["limit"]:
+                        raise SubcliError(
+                            "CLOUD_BUDGET_EXCEEDED",
+                            f"cloud token budget exceeded: {budget['tokens']} > {budget['limit']}",
+                            exit_code=EXIT_BUDGET,
+                            details={"tokens_used": budget["tokens"], "limit": budget["limit"]},
+                        )
+                    payload = extract_response_payload(data)
+                    result = {
+                        "chunk_index": idx,
+                        "start_ms": chunk["start_ms"],
+                        "end_ms": chunk["end_ms"],
+                        "overlap_ms": chunk.get("overlap_ms", 0),
+                        "payload": payload,
+                        "tokens": tokens,
+                    }
+                    put_cached(ctx.workspace_dir, cache_key, result)
+                    return result
+                except GeminiPolicyBlock:
+                    raise
+                except SubcliError as exc:
+                    last_error = exc
+                    if exc.exit_code in {EXIT_BUDGET, EXIT_POLICY}:
+                        raise
+                    if attempt >= max_retries:
+                        raise
+                    time.sleep(min(2 ** attempt, 8))
+        finally:
+            self.delete_file(client, key, upload.get("name"))
+        if last_error:
+            raise last_error
+        raise SubcliError("GEMINI_ERROR", "chunk failed without error detail", exit_code=EXIT_NETWORK)
+
+    def _stitch(
+        self,
+        ctx: ProviderContext,
+        results: list[dict[str, Any]],
+        known_speakers: dict[str, Any],
+    ) -> tuple[list[ProviderSegment], dict[str, Any], dict[str, Any], str | None, list[dict[str, Any]]]:
+        results.sort(key=lambda r: r["chunk_index"])
+        speakers: dict[str, Any] = dict(known_speakers)
+        segments: list[ProviderSegment] = []
+        local_speakers: list[dict[str, Any]] = []
+        primary_language: str | None = ctx.media.get("language")
+        for res in results:
+            idx = res["chunk_index"]
+            start_offset = res["start_ms"]
+            end_limit = res["end_ms"]
+            payload = res["payload"]
+            if payload.get("language") and not primary_language:
+                primary_language = payload["language"]
+            chunk_speaker_map: dict[str, str] = {}
+            for sp in payload.get("speakers") or []:
+                raw_id = str(sp.get("id", ""))
+                if not raw_id:
+                    continue
+                if raw_id in speakers:
+                    chunk_speaker_map[raw_id] = raw_id
+                    continue
+                local_id = raw_id if raw_id.startswith(f"c{idx}_") else f"c{idx}_{raw_id}"
+                chunk_speaker_map[raw_id] = local_id
+                if local_id not in speakers:
+                    speakers[local_id] = {
+                        "name": sp.get("name") or f"Speaker (chunk {idx})",
+                        "visual_cue": sp.get("visual_cue"),
+                        "style": {"color": "#CCCCCC"},
+                        "local": True,
+                        "chunk_index": idx,
+                    }
+                    local_speakers.append(
+                        {"id": local_id, "name": sp.get("name"), "visual_cue": sp.get("visual_cue"), "chunk_index": idx}
+                    )
+            chunk_segments: list[ProviderSegment] = []
+            for item in payload.get("segments") or []:
+                start = parse_timestamp_ms(item.get("start")) + start_offset
+                end = parse_timestamp_ms(item.get("end")) + start_offset
+                text = str(item.get("text", "")).strip()
+                if not text:
+                    continue
+                if end <= start:
+                    end = start + 500
+                spk_ids: list[str] = []
+                for raw in item.get("speaker_ids") or []:
+                    mapped = chunk_speaker_map.get(str(raw))
+                    if mapped is None:
+                        mapped = str(raw)
+                        if mapped not in speakers:
+                            speakers[mapped] = {
+                                "name": f"Speaker (chunk {idx})",
+                                "visual_cue": None,
+                                "style": {"color": "#CCCCCC"},
+                                "local": True,
+                                "chunk_index": idx,
+                            }
+                            local_speakers.append({"id": mapped, "chunk_index": idx})
+                    if mapped not in spk_ids:
+                        spk_ids.append(mapped)
+                chunk_segments.append(
+                    ProviderSegment(
+                        start_ms=max(0, start),
+                        end_ms=max(start + 1, end),
+                        text=text,
+                        language=primary_language,
+                        kind=item.get("kind") if item.get("kind") in {"speech", "singing", "sound_event", "music"} else "speech",
+                        speaker_ids=spk_ids,
+                        track=int(item.get("track") or 0),
+                    )
+                )
+            chunk_segments = self._split_boundary(chunk_segments, res)
+            for seg in chunk_segments:
+                if seg.start_ms >= end_limit and idx < len(results):
+                    continue
+                segments.append(seg)
+        segments.sort(key=lambda s: (s.start_ms, s.end_ms))
+        merged = self._dedupe_overlap(segments)
+        return merged, speakers, {"local_speakers": local_speakers}, primary_language, results
+
+    def _split_boundary(self, segments: list[ProviderSegment], res: dict[str, Any]) -> list[ProviderSegment]:
+        chunk_end = res["end_ms"]
+        next_start = res["start_ms"] + (chunk_end - res["start_ms"])
+        midpoint = (res["start_ms"] + chunk_end) // 2
+        next_chunk_start = chunk_end - int(res.get("overlap_ms", 0))
+        if not res.get("overlap_ms"):
+            return [s for s in segments if s.start_ms < chunk_end]
+        next_mid = next_chunk_start + int(res["overlap_ms"]) // 2
+        out: list[ProviderSegment] = []
+        for seg in segments:
+            if seg.start_ms < next_chunk_start:
+                out.append(seg)
+            elif seg.start_ms < next_mid and seg.end_ms > next_chunk_start:
+                out.append(seg)
+        return out
+
+    def _dedupe_overlap(self, segments: list[ProviderSegment]) -> list[ProviderSegment]:
+        out: list[ProviderSegment] = []
+        for seg in segments:
+            duplicate = False
+            for prev in out[-3:]:
+                overlap = min(prev.end_ms, seg.end_ms) - max(prev.start_ms, seg.start_ms)
+                shorter = min(prev.end_ms - prev.start_ms, seg.end_ms - seg.start_ms)
+                if shorter > 0 and overlap / shorter > 0.5:
+                    sim = fuzz.ratio(prev.text, seg.text) / 100.0
+                    if sim >= 0.75:
+                        if seg.end_ms - seg.start_ms > prev.end_ms - prev.start_ms:
+                            out[out.index(prev)] = seg
+                        duplicate = True
+                        break
+            if not duplicate:
+                out.append(seg)
+        return out
+
+    def transcribe(self, ctx: ProviderContext) -> ProviderOutput:
+        key = self._key(ctx)
+        if not ctx.cfg["policies"].get("allow_cloud_upload", True):
+            raise SubcliError(
+                "CLOUD_UPLOAD_DISABLED",
+                "allow_cloud_upload is false in config; use live_concert_local or enable upload",
+                exit_code=EXIT_POLICY,
+            )
+        model = ctx.profile.get("model") or "gemini-2.5-pro"
+        palette = load_palette(ctx.project_dir)
+        known: dict[str, Any] = {}
+        system_prompt = build_system_prompt(palette, known)
+        chunks = self._prepare_chunks(ctx)
+        budget = {
+            "tokens": 0,
+            "limit": int(ctx.cfg["policies"].get("max_cloud_tokens_per_run", 2_000_000)),
+            "chunks_done": 0,
+        }
+        client, own_client = self._client_or_new()
+        results: list[dict[str, Any]] = []
+        failures: list[dict[str, Any]] = []
+        try:
+            first = chunks[0]
+            try:
+                results.append(self._call_chunk(client, key, ctx, first, system_prompt, model, budget))
+            except GeminiPolicyBlock as block:
+                failures.append({"chunk_index": first["index"], "reason": block.reason})
+            rest = chunks[1:]
+            if rest and not failures:
+                workers = min(3, len(rest))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futures = [
+                        pool.submit(self._call_chunk, client, key, ctx, chunk, system_prompt, model, budget)
+                        for chunk in rest
+                    ]
+                    for fut in futures:
+                        try:
+                            results.append(fut.result())
+                        except GeminiPolicyBlock as block:
+                            failures.append({"chunk_index": len(results) + len(failures), "reason": block.reason})
+            elif rest and failures:
+                pass
+        finally:
+            if own_client:
+                client.close()
+        if failures:
+            from ..core.workspace import write_json_atomic
+
+            state = {
+                "chunks": [
+                    {"index": c["index"], "start_ms": c["start_ms"], "end_ms": c["end_ms"], "path": c["path"]}
+                    for c in chunks
+                ],
+                "completed_chunks": [r["chunk_index"] for r in results],
+                "blocked_chunks": failures,
+                "model": model,
+            }
+            write_json_atomic(ctx.workspace_dir / "chunks" / "gemini_state.json", state)
+            raise SubcliError(
+                "CHUNK_BLOCKED_BY_POLICY",
+                f"chunks blocked by provider policy: {failures}",
+                exit_code=EXIT_POLICY,
+                hint="re-run transcribe with --fill-blocked-chunks to fill blocked chunks locally",
+                details={"failures": failures, "completed_chunks": [r["chunk_index"] for r in results]},
+            )
+        segments, speakers, report_extra, lang, _ = self._stitch(ctx, results, known)
+        report = {
+            "chunks": len(chunks),
+            "tokens_used": budget["tokens"],
+            "deduped_segments": len(segments),
+            **report_extra,
+        }
+        return ProviderOutput(
+            provider="gemini",
+            model=model,
+            modality=ctx.profile.get("modality", "video"),
+            primary_language=lang,
+            segments=segments,
+            speakers=speakers,
+            capabilities=self.capabilities,
+            report=report,
+        )
+
+
+def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
+    state_path = ctx.workspace_dir / "chunks" / "gemini_state.json"
+    if not state_path.is_file():
+        raise SubcliError(
+            "NO_BLOCKED_STATE",
+            "no gemini_state.json found; run transcribe first to capture blocked chunks",
+        )
+    state = read_json(state_path)
+    model = state.get("model", "gemini-2.5-pro")
+    provider = GeminiProvider()
+    chunk_paths = {int(c["index"]): c for c in state.get("chunks", [])}
+    fingerprint = ctx.media.get("fingerprint")
+    results: list[dict[str, Any]] = []
+    for idx in state.get("completed_chunks", []):
+        cached = get_cached(ctx.workspace_dir, f"gemini_chunk:{fingerprint}:{idx}:{model}")
+        if cached is not None:
+            results.append(cached)
+    segments: list[ProviderSegment] = []
+    speakers: dict[str, Any] = {}
+    lang: str | None = None
+    local_filled: list[int] = []
+    if results:
+        segments, speakers, _, lang, _ = provider._stitch(ctx, results, {})
+    from ..core.runner import run_worker
+
+    for blocked in state.get("blocked_chunks", []):
+        idx = int(blocked.get("chunk_index", blocked.get("index")))
+        chunk = chunk_paths.get(idx)
+        if not chunk:
+            continue
+        audio_path = chunk["path"]
+        proc = run_worker(
+            "local-asr",
+            "transcribe_faster_whisper",
+            {
+                "audio_path": audio_path,
+                "language": ctx.extra.get("language"),
+                "model": "small",
+            },
+            ctx.cfg,
+            timeout=3600,
+        )
+        offset = int(chunk["start_ms"])
+        end_limit = int(chunk["end_ms"])
+        for seg in proc.get("segments", []):
+            text = str(seg.get("text", "")).strip()
+            if not text:
+                continue
+            start = int(seg.get("start_ms", 0)) + offset
+            end = int(seg.get("end_ms", start)) + offset
+            if start >= end_limit and int(chunk["index"]) < max(chunk_paths):
+                continue
+            words = [
+                {
+                    "text": w.get("text", ""),
+                    "start_ms": int(w.get("start_ms", 0)) + offset,
+                    "end_ms": int(w.get("end_ms", 0)) + offset,
+                    "confidence": w.get("confidence"),
+                }
+                for w in seg.get("words") or []
+            ]
+            segments.append(
+                ProviderSegment(
+                    start_ms=start,
+                    end_ms=max(start + 1, end),
+                    text=text,
+                    language=proc.get("language") or lang,
+                    words=words,
+                )
+            )
+        local_filled.append(idx)
+        if not lang:
+            lang = proc.get("language")
+    segments.sort(key=lambda s: (s.start_ms, s.end_ms))
+    segments = provider._dedupe_overlap(segments)
+    return ProviderOutput(
+        provider="gemini",
+        model=model,
+        modality=ctx.profile.get("modality", "video"),
+        primary_language=lang,
+        segments=segments,
+        speakers=speakers,
+        capabilities=provider.capabilities,
+        report={"local_filled_chunks": local_filled, "blocks_filled": len(local_filled)},
+    )

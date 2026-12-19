@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from .config import expand_path
+from .sanitize import redact_text
+from ..schema.response import (
+    EXIT_DEPENDENCY,
+    EXIT_NETWORK,
+    EXIT_POLICY,
+    SubcliError,
+    dependency_missing,
+)
+
+WORKER_SCRIPT = Path(__file__).with_name("worker.py")
+
+ENV_GROUPS: dict[str, dict[str, Any]] = {
+    "align-qwen": {
+        "packages": ["qwen-asr", "torch", "onnxruntime"],
+        "size_mb": "2500",
+        "extra_index": "torch",
+        "degrade": "linear interpolation with coarse timestamps",
+    },
+    "align-ctc": {
+        "packages": ["torchaudio", "torch"],
+        "size_mb": "1800",
+        "extra_index": "torch",
+        "degrade": "linear interpolation with coarse timestamps",
+    },
+    "local-asr": {
+        "packages": ["faster-whisper", "funasr"],
+        "size_mb": "1500",
+        "extra_index": None,
+        "degrade": "cloud provider requiring an API key",
+    },
+    "vocal-sep": {
+        "packages": ["demucs", "audio-separator"],
+        "size_mb": "2200",
+        "extra_index": "torch",
+        "degrade": "skip vocal separation and align the mixed track",
+    },
+}
+
+MODEL_REGISTRY: dict[str, dict[str, str]] = {
+    "qwen3-aligner": {
+        "repo_id": "Qwen/Qwen3-ForcedAligner-0.6B",
+        "env": "align-qwen",
+        "kind": "aligner",
+    },
+    "qwen3-asr": {"repo_id": "Qwen/Qwen3-ASR-0.6B", "env": "align-qwen", "kind": "asr"},
+    "faster-whisper-small": {
+        "repo_id": "Systran/faster-whisper-small",
+        "env": "local-asr",
+        "kind": "asr",
+    },
+    "faster-whisper-large-v3": {
+        "repo_id": "Systran/faster-whisper-large-v3",
+        "env": "local-asr",
+        "kind": "asr",
+    },
+    "silero-vad": {
+        "repo_id": "onnx-community/silero-vad",
+        "env": "align-qwen",
+        "kind": "vad",
+    },
+}
+
+
+def env_root(cfg: dict[str, Any]) -> Path:
+    return expand_path(cfg["models"]["env_root"])
+
+
+def env_dir(cfg: dict[str, Any], extra: str) -> Path:
+    return env_root(cfg) / extra
+
+
+def env_python(cfg: dict[str, Any], extra: str) -> Path:
+    root = env_dir(cfg, extra)
+    if os.name == "nt":
+        return root / "Scripts" / "python.exe"
+    return root / "bin" / "python"
+
+
+def model_cache_dir(cfg: dict[str, Any]) -> Path:
+    return expand_path(cfg["models"]["cache_dir"])
+
+
+def run_worker(
+    extra: str,
+    task: str,
+    payload: dict[str, Any],
+    cfg: dict[str, Any],
+    *,
+    timeout: float = 3600.0,
+) -> dict[str, Any]:
+    python = env_python(cfg, extra)
+    if not python.is_file():
+        group = ENV_GROUPS.get(extra, {})
+        raise dependency_missing(
+            extra,
+            size_mb=group.get("size_mb", "unknown"),
+            install_cmd=["subcli", "env", "install", extra, "--cuda", "auto", "--async"],
+            degrade=group.get("degrade", "unavailable"),
+        )
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["HF_ENDPOINT"] = cfg["models"].get("hf_endpoint", "https://hf-mirror.com")
+    env["HF_HOME"] = str(model_cache_dir(cfg))
+    env["SUBCLI_MODEL_CACHE"] = str(model_cache_dir(cfg))
+    request = {"task": task, "payload": payload}
+    try:
+        proc = subprocess.run(
+            [str(python), str(WORKER_SCRIPT), extra],
+            input=json.dumps(request, ensure_ascii=False).encode("utf-8"),
+            capture_output=True,
+            env=env,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SubcliError(
+            "WORKER_TIMEOUT",
+            f"worker {extra}/{task} timed out after {timeout}s",
+            exit_code=EXIT_DEPENDENCY,
+        ) from exc
+    stderr_tail = redact_text(proc.stderr.decode("utf-8", errors="replace")[-2000:])
+    lines = [ln for ln in proc.stdout.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+    result: dict[str, Any] | None = None
+    for line in reversed(lines):
+        try:
+            result = json.loads(line)
+            break
+        except Exception:
+            continue
+    if result is None:
+        raise SubcliError(
+            "WORKER_FAILED",
+            f"worker {extra}/{task} produced no JSON output (exit {proc.returncode})",
+            exit_code=EXIT_DEPENDENCY,
+            details={"stderr": stderr_tail},
+        )
+    if result.get("error"):
+        code = result["error"].get("code", "WORKER_FAILED")
+        exit_code = {
+            "DEPENDENCY_MISSING": EXIT_DEPENDENCY,
+            "POLICY_BLOCKED": EXIT_POLICY,
+            "NETWORK_ERROR": EXIT_NETWORK,
+        }.get(code, EXIT_DEPENDENCY)
+        raise SubcliError(
+            code,
+            result["error"].get("message", "worker failed"),
+            exit_code=exit_code,
+            details={"stderr": stderr_tail},
+        )
+    return result

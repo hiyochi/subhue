@@ -1,0 +1,503 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import typer
+
+from ..core.config import load_config
+from ..core.workspace import STAGE_ORDER, Workspace, read_json
+from ..export.fonts import check_fonts, font_search_dirs
+from ..postprocess.linter import lint_ir
+from ..schema.ir import TranscriptIR, migrate_ir
+from ..schema.patch import PatchRequest, apply_patch
+from ..schema.response import EXIT_USAGE, SubcliError
+from .common import (
+    guarded,
+    load_glossary,
+    load_latest,
+    project_dir,
+    require_fresh,
+    stale_summary,
+    workspace_required,
+)
+
+
+def _find_seg_stage(ws: Workspace, *, with_ref: bool = False, compact: bool = False) -> str:
+    if with_ref:
+        for stage in ("02_proposed", "03_resolved"):
+            if ws.has_stage(stage):
+                return stage
+    if compact:
+        for stage in ("06_translated", "05_timed", "03_resolved", "02_proposed", "01_raw"):
+            if ws.has_stage(stage):
+                return stage
+    ws.refresh_stale()
+    stages = ws.manifest.get("stages", {})
+    for candidate in reversed(STAGE_ORDER):
+        if ws.has_stage(candidate) and not stages.get(candidate, {}).get("stale"):
+            return candidate
+    stage = ws.latest_stage()
+    if not stage:
+        raise SubcliError("STAGE_MISSING", "no transcript snapshots found; run transcribe first")
+    return stage
+
+
+def _seg_payload(seg, *, include_words: bool = False) -> dict[str, Any]:
+    data = seg.model_dump(mode="json", exclude={"words"} if not include_words else None)
+    if include_words:
+        data["words"] = [w.model_dump(mode="json") for w in seg.words]
+    return data
+
+
+def _parse_window(window: str | None, total: int) -> tuple[int, int]:
+    if not window:
+        return 0, total
+    if ":" not in window:
+        raise SubcliError("BAD_WINDOW", f"window must be START:END, got {window!r}")
+    a, _, b = window.partition(":")
+    try:
+        start = int(a) if a else 0
+        end = int(b) if b else total
+    except ValueError as exc:
+        raise SubcliError("BAD_WINDOW", f"invalid window: {window!r}") from exc
+    start = max(0, start)
+    end = min(total, end)
+    if end < start:
+        raise SubcliError("BAD_WINDOW", f"window end before start: {window!r}")
+    return start, end
+
+
+def _impl_view(
+    video: str | None,
+    work_dir: str | None,
+    with_ref: bool = False,
+    compact: bool = False,
+    window: str | None = None,
+    context: int = 5,
+    lang: str = "zh-CN",
+    with_words: bool = False,
+) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    stage = _find_seg_stage(ws, with_ref=with_ref, compact=compact)
+    ir = ws.load_stage(stage)
+    if with_ref:
+        proposals = []
+        for prop in ir.reconcile_proposals:
+            segs = [s for s in ir.segments if s.id in prop.source_segment_ids]
+            proposals.append(
+                {
+                    "proposal_id": prop.proposal_id,
+                    "mapping_type": prop.mapping_type,
+                    "match_score": prop.match_score,
+                    "flags": prop.flags,
+                    "source_segments": [
+                        {
+                            "id": s.id,
+                            "start_ms": s.start_ms,
+                            "end_ms": s.end_ms,
+                            "text": s.text,
+                            "kind": s.kind,
+                            "speaker_ids": s.speaker_ids,
+                            "color_spans": [c.model_dump() for c in s.color_spans],
+                        }
+                        for s in segs
+                    ],
+                    "proposed_lines": [p.model_dump(mode="json") for p in prop.proposed_lines],
+                }
+            )
+        return {
+            "ok": True,
+            "stage": stage,
+            "revision": ir.revision,
+            "proposals": proposals,
+            "summary": ws.manifest.get("reconcile_summary"),
+            "speakers": {k: v.model_dump(mode="json") for k, v in ir.speakers.items()},
+            "next": "apply `subcli patch --mode reconcile_resolve`",
+        }
+    total = len(ir.segments)
+    start, end = _parse_window(window, total)
+    if compact:
+        context_segs = ir.segments[max(0, start - context) : start]
+        window_segs = ir.segments[start:end]
+        lookahead_segs = ir.segments[end : min(total, end + 3)]
+        return {
+            "ok": True,
+            "stage": stage,
+            "revision": ir.revision,
+            "total_segments": total,
+            "window": {"start": start, "end": end},
+            "glossary": load_glossary(ws.project_dir),
+            "context": [
+                {"id": s.id, "text": s.text, "translations": s.translations}
+                for s in context_segs
+            ],
+            "segments": [
+                {
+                    "id": s.id,
+                    "start_ms": s.start_ms,
+                    "end_ms": s.end_ms,
+                    "text": s.text,
+                    "kind": s.kind,
+                    "speaker_ids": s.speaker_ids,
+                    "track": s.track,
+                    "color_spans": [c.model_dump() for c in s.color_spans],
+                    "translations": s.translations,
+                    "translation_color_spans": {
+                        k: [c.model_dump() for c in v]
+                        for k, v in s.translation_color_spans.items()
+                    },
+                }
+                for s in window_segs
+            ],
+            "lookahead": [{"id": s.id, "text": s.text} for s in lookahead_segs],
+            "target_language": lang,
+            "next": "apply `subcli patch --mode translate_only` with base_revision = revision",
+        }
+    start, end = _parse_window(window, total)
+    return {
+        "ok": True,
+        "stage": stage,
+        "revision": ir.revision,
+        "total_segments": total,
+        "media": ir.media.model_dump(mode="json"),
+        "source": ir.source.model_dump(mode="json"),
+        "speakers": {k: v.model_dump(mode="json") for k, v in ir.speakers.items()},
+        "segments": [_seg_payload(s, include_words=with_words) for s in ir.segments[start:end]],
+    }
+
+
+def _impl_inspect(
+    video: str | None,
+    work_dir: str | None,
+    codes: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    stage, ir = load_latest(ws)
+    result = lint_ir(ir)
+    wanted = {c.strip() for c in codes.split(",") if c.strip()} if codes else None
+    issues = [i for i in result["issues"] if wanted is None or i["code"] in wanted]
+    by_seg: dict[str, list[dict[str, Any]]] = {}
+    for issue in issues:
+        if issue["seg_id"]:
+            by_seg.setdefault(issue["seg_id"], []).append(issue)
+    segs = {s.id: s for s in ir.segments}
+    items = []
+    for seg_id, seg_issues in list(by_seg.items())[:limit]:
+        seg = segs.get(seg_id)
+        items.append(
+            {
+                "seg_id": seg_id,
+                "segment": _seg_payload(seg) if seg else None,
+                "issues": seg_issues,
+            }
+        )
+    return {
+        "ok": True,
+        "stage": stage,
+        "counts": result["counts"],
+        "total_issues": len(issues),
+        "items": items,
+    }
+
+
+def _impl_patch(
+    video: str | None,
+    work_dir: str | None,
+    file: str,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    path = Path(file).expanduser()
+    if not path.is_file():
+        raise SubcliError("PATCH_FILE_NOT_FOUND", f"patch file not found: {path}")
+    try:
+        raw = read_json(path)
+        request = PatchRequest.model_validate(raw)
+    except Exception as exc:
+        raise SubcliError("PATCH_INVALID", f"invalid patch: {exc}") from exc
+    mode = request.mode
+    if mode == "reconcile_resolve":
+        for candidate in ("03_resolved", "02_proposed", "01_raw"):
+            if ws.has_stage(candidate):
+                base_stage = candidate
+                break
+        else:
+            raise SubcliError("STAGE_MISSING", "no stage available for reconcile_resolve")
+        target_stage = "03_resolved"
+    else:
+        if mode == "translate_only":
+            for candidate in ("06_translated", "05_timed"):
+                if ws.has_stage(candidate):
+                    base_stage = candidate
+                    break
+            else:
+                raise SubcliError(
+                    "STRUCTURE_NOT_FROZEN",
+                    "translate_only requires refine-timing to complete first (05_timed)",
+                    hint="run `subcli refine-timing`",
+                )
+            target_stage = "06_translated"
+        else:
+            for candidate in ("06_translated", "05_timed", "03_resolved", "02_proposed", "01_raw"):
+                if ws.has_stage(candidate):
+                    base_stage = candidate
+                    break
+            else:
+                raise SubcliError("STAGE_MISSING", "no stage available for proofread")
+            if base_stage in {"06_translated", "05_timed"}:
+                target_stage = "06_translated"
+            else:
+                target_stage = "03_resolved"
+    if base_stage != "01_raw":
+        require_fresh(ws, base_stage)
+    ir = ws.load_stage(base_stage)
+    frozen = bool(ws.manifest.get("frozen"))
+    new_ir, summary = apply_patch(ir, request, structure_frozen=frozen)
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "workspace": str(ws.run_dir),
+            "base_stage": base_stage,
+            "target_stage": target_stage,
+            "revision": new_ir.revision,
+            **summary,
+        }
+    rev = len(ws.list_patch_revs()) + 1
+    with ws.lock():
+        ws.load_manifest()
+        ws.record_patch(rev, raw if isinstance(raw, dict) else request.model_dump(), ir, new_ir, target_stage=target_stage)
+        ws.write_stage(target_stage, new_ir)
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "base_stage": base_stage,
+        "target_stage": target_stage,
+        "patch_rev": rev,
+        **summary,
+        "stale": stale_summary(ws),
+    }
+
+
+def _impl_rollback(video: str | None, work_dir: str | None, to_rev: int) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    logs = ws.list_patch_revs()
+    if not logs:
+        raise SubcliError("NO_PATCHES", "no patch history to rollback")
+    target_stage = None
+    next_log = ws.patches_dir() / f"rev_{to_rev + 1:04d}.json"
+    if next_log.is_file():
+        target_stage = read_json(next_log).get("target_stage")
+    if target_stage is None:
+        last_log = ws.patches_dir() / f"rev_{to_rev:04d}.json"
+        if last_log.is_file():
+            target_stage = read_json(last_log).get("target_stage")
+    if target_stage is None:
+        target_stage = _find_seg_stage(ws)
+        latest_ir = ws.load_stage(target_stage)
+        if latest_ir.revision == to_rev:
+            return {"ok": True, "revision": to_rev, "stage": target_stage, "message": "already at requested revision"}
+    with ws.lock():
+        ws.load_manifest()
+        ir = ws.rollback(target_stage, to_rev)
+        ws.write_stage(target_stage, ir)
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "stage": target_stage,
+        "revision": ir.revision,
+        "segments": len(ir.segments),
+        "stale": stale_summary(ws),
+    }
+
+
+def _state_at_rev(ws: Workspace, rev: int) -> TranscriptIR:
+    candidate = ws.patches_dir() / f"rev_{rev + 1:04d}.before.json"
+    if candidate.is_file():
+        return migrate_ir(read_json(candidate))
+    for stage in reversed(STAGE_ORDER):
+        if ws.has_stage(stage):
+            ir = ws.load_stage(stage)
+            if ir.revision == rev:
+                return ir
+    raise SubcliError("REVISION_NOT_FOUND", f"no snapshot state for rev {rev}")
+
+
+def _diff_irs(a: TranscriptIR, b: TranscriptIR) -> dict[str, Any]:
+    a_map = {s.id: s for s in a.segments}
+    b_map = {s.id: s for s in b.segments}
+    added = [sid for sid in b_map if sid not in a_map]
+    removed = [sid for sid in a_map if sid not in b_map]
+    changed = []
+    for sid in a_map:
+        if sid not in b_map:
+            continue
+        sa, sb = a_map[sid], b_map[sid]
+        fields = []
+        if sa.text != sb.text:
+            fields.append("text")
+        if sa.start_ms != sb.start_ms or sa.end_ms != sb.end_ms:
+            fields.append("timing")
+        if sa.translations != sb.translations:
+            fields.append("translations")
+        if [c.model_dump() for c in sa.color_spans] != [c.model_dump() for c in sb.color_spans]:
+            fields.append("color_spans")
+        if sa.speaker_ids != sb.speaker_ids:
+            fields.append("speaker_ids")
+        if sa.kind != sb.kind:
+            fields.append("kind")
+        if fields:
+            changed.append({"seg_id": sid, "fields": fields})
+    return {
+        "revision_a": a.revision,
+        "revision_b": b.revision,
+        "segments_a": len(a.segments),
+        "segments_b": len(b.segments),
+        "added": added,
+        "removed": removed,
+        "changed": changed,
+        "proposals_a": len(a.reconcile_proposals),
+        "proposals_b": len(b.reconcile_proposals),
+        "speakers_changed": [k for k in set(a.speakers) | set(b.speakers) if a.speakers.get(k) != b.speakers.get(k)],
+    }
+
+
+def _impl_diff(
+    video: str | None,
+    work_dir: str | None,
+    rev_a: int | None = None,
+    rev_b: int | None = None,
+    stage: str | None = None,
+) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    if rev_a is not None and rev_b is not None:
+        a = _state_at_rev(ws, rev_a)
+        b = _state_at_rev(ws, rev_b)
+        return {"ok": True, **(_diff_irs(a, b))}
+    if stage:
+        if stage not in STAGE_ORDER or not ws.has_stage(stage):
+            raise SubcliError("STAGE_MISSING", f"stage not found: {stage}")
+        idx = STAGE_ORDER.index(stage)
+        prev = None
+        for candidate in reversed(STAGE_ORDER[:idx]):
+            if ws.has_stage(candidate):
+                prev = candidate
+                break
+        if prev is None:
+            raise SubcliError("STAGE_MISSING", f"no upstream stage before {stage}")
+        return {"ok": True, "from_stage": prev, "to_stage": stage, **(_diff_irs(ws.load_stage(prev), ws.load_stage(stage)))}
+    present = [s for s in STAGE_ORDER if ws.has_stage(s)]
+    if len(present) < 2:
+        raise SubcliError("NOTHING_TO_DIFF", "need at least two snapshots or --rev-a/--rev-b")
+    prev, cur = present[-2], present[-1]
+    return {"ok": True, "from_stage": prev, "to_stage": cur, **(_diff_irs(ws.load_stage(prev), ws.load_stage(cur)))}
+
+
+def _impl_lint(
+    video: str | None,
+    work_dir: str | None,
+    strict: bool = False,
+    font: str | None = None,
+) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    stage, ir = load_latest(ws)
+    ws.refresh_stale()
+    cfg = load_config(project_dir())
+    font_name = font or "Noto Sans CJK SC"
+    dirs = font_search_dirs(cfg, ws.project_dir)
+    all_text = "".join(
+        [s.text for s in ir.segments]
+        + [t for s in ir.segments for t in s.translations.values()]
+    )
+    try:
+        font_check = check_fonts([font_name], all_text, dirs)
+    except Exception:
+        font_check = None
+    result = lint_ir(
+        ir,
+        manifest_stages=ws.manifest.get("stages"),
+        font_check=font_check,
+    )
+    out = {
+        "ok": result["ok"],
+        "stage": stage,
+        "revision": ir.revision,
+        "counts": result["counts"],
+        "issues": result["issues"],
+        "stale": stale_summary(ws),
+        "font_check": font_check,
+    }
+    if strict and not result["ok"]:
+        raise SubcliError("LINT_FAILED", "lint found blocking errors", details=out)
+    return out
+
+
+def view_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    with_ref: bool = typer.Option(False, "--with-ref"),
+    compact: bool = typer.Option(False, "--compact"),
+    window: str | None = typer.Option(None, "--window"),
+    context: int = typer.Option(5, "--context"),
+    lang: str = typer.Option("zh-CN", "--lang"),
+    with_words: bool = typer.Option(False, "--with-words"),
+) -> None:
+    return guarded(_impl_view)(
+        video, work_dir, with_ref, compact, window, context, lang, with_words
+    )
+
+
+def inspect_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    codes: str | None = typer.Option(None, "--codes"),
+    limit: int = typer.Option(50, "--limit"),
+) -> None:
+    return guarded(_impl_inspect)(video, work_dir, codes, limit)
+
+
+def patch_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    file: str = typer.Option(..., "--file"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+) -> None:
+    return guarded(_impl_patch)(video, work_dir, file, dry_run)
+
+
+def rollback_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    to_rev: int = typer.Option(..., "--to-rev"),
+) -> None:
+    return guarded(_impl_rollback)(video, work_dir, to_rev)
+
+
+def diff_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    rev_a: int | None = typer.Option(None, "--rev-a"),
+    rev_b: int | None = typer.Option(None, "--rev-b"),
+    stage: str | None = typer.Option(None, "--stage"),
+) -> None:
+    return guarded(_impl_diff)(video, work_dir, rev_a, rev_b, stage)
+
+
+def lint_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    strict: bool = typer.Option(False, "--strict"),
+    font: str | None = typer.Option(None, "--font"),
+) -> None:
+    return guarded(_impl_lint)(video, work_dir, strict, font)
+
+
+def register(app: typer.Typer) -> None:
+    app.command("view")(view_cmd)
+    app.command("inspect")(inspect_cmd)
+    app.command("patch")(patch_cmd)
+    app.command("rollback")(rollback_cmd)
+    app.command("diff")(diff_cmd)
+    app.command("lint")(lint_cmd)

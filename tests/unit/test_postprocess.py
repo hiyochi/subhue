@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+from subcli.postprocess.layout import compute_breaks, format_layout, layout_text
+from subcli.postprocess.linter import lint_ir
+from subcli.postprocess.shift import shift_timeline
+from subcli.postprocess.timing import refine_timing
+from subcli.schema.ir import split_graphemes
+
+from conftest import make_ir, make_media, make_segment
+
+
+def test_layout_breaks_kinsoku_and_no_orphan():
+    text = "你好世界，这是一句很长的歌词需要安全折行测试。"
+    breaks = compute_breaks(text, 8)
+    assert breaks
+    graphemes = split_graphemes(text)
+    for brk in breaks:
+        assert graphemes[brk] not in "，。！？、"
+    line_lengths = []
+    prev = 0
+    for brk in breaks + [len(graphemes)]:
+        line_lengths.append(brk - prev)
+        prev = brk
+    assert line_lengths[-1] >= 2
+    assert "".join(graphemes) == text
+
+
+def test_layout_avoids_splitting_english_words():
+    text = "this is a wonderfully long english sentence that should wrap cleanly"
+    breaks = compute_breaks(text, 12)
+    graphemes = split_graphemes(text)
+    assert breaks
+    for brk in breaks:
+        assert not (graphemes[brk - 1].isalnum() and graphemes[brk].isalnum())
+        assert graphemes[brk] != " "
+
+
+def test_format_layout_is_non_destructive_and_timing_polish():
+    segs = [
+        make_segment("seg_0001", 1000, 1500, "短", translations={"zh-CN": "短"}, layout={"orig_breaks": [9], "tr_breaks": {}}),
+        make_segment("seg_0002", 1600, 3000, "下一句"),
+        make_segment("seg_0003", 4000, 4200, "太短了需要补足到六百毫秒"),
+    ]
+    ir = make_ir(segments=segs)
+    original_texts = [s.text for s in ir.segments]
+    original_trs = [dict(s.translations) for s in ir.segments]
+    report = format_layout(ir, aspect_profile="landscape")
+    assert [s.text for s in ir.segments] == original_texts
+    assert [s.translations for s in ir.segments] == original_trs
+    # short gap 100ms absorbed (seg1 end extended to seg2 start)
+    assert ir.segments[0].end_ms == 1600
+    assert ir.segments[0].layout.orig_breaks == []
+    # min duration 600ms padded for seg3
+    assert ir.segments[2].end_ms - ir.segments[2].start_ms >= 600
+    assert report["breaks"] >= 1 or report["absorbed_gaps"] == 1
+
+
+def test_layout_aspect_thresholds():
+    long_text = "这是一个足够长的句子用来测试不同画幅的折行阈值差异"
+    land = layout_text(long_text, "landscape")
+    port = layout_text(long_text, "portrait")
+    assert len(port) >= len(land)
+
+
+def test_refine_timing_splits_speech_but_locks_singing():
+    words = [
+        {"text": "第一句", "start_ms": 0, "end_ms": 1000},
+        {"text": "第二句", "start_ms": 1500, "end_ms": 2500},
+    ]
+    segs = [
+        make_segment("seg_0001", 0, 2500, "第一句第二句", kind="speech", words=words),
+        make_segment("seg_0002", 3000, 5500, "歌詞ここ", kind="singing", words=[
+            {"text": "歌詞", "start_ms": 3000, "end_ms": 4000},
+            {"text": "ここ", "start_ms": 4300, "end_ms": 5500},
+        ]),
+    ]
+    ir = make_ir(segments=segs)
+    report = refine_timing(ir, lock_singing=True, pause_ms=300)
+    speech_segs = [s for s in ir.segments if s.kind == "speech"]
+    singing_segs = [s for s in ir.segments if s.kind == "singing"]
+    assert len(speech_segs) == 2
+    assert len(singing_segs) == 1
+    assert singing_segs[0].text == "歌詞ここ"
+    assert report["split_segments"] == 1
+    assert speech_segs[0].end_ms == 1000
+    assert speech_segs[1].start_ms == 1500
+
+
+def test_refine_timing_overlap_and_vad_closure():
+    segs = [
+        make_segment("seg_0001", 1000, 3200, "a", track=0),
+        make_segment("seg_0002", 3000, 5000, "b", track=0),
+        make_segment("seg_0003", 3100, 4000, "c", track=1),
+    ]
+    ir = make_ir(segments=segs)
+    report = refine_timing(
+        ir,
+        speech_intervals=[(850, 3100), (2900, 5200)],
+        lock_singing=True,
+    )
+    a, b, c = ir.segments
+    assert a.end_ms <= b.start_ms
+    assert report["trimmed_overlaps"] >= 1
+    assert report["cross_track_overlap"] is True
+    assert c.end_ms == 4000
+    assert "overlapping_tracks" in c.ext
+
+
+def test_shift_timeline_and_section():
+    ir = make_ir(
+        segments=[
+            make_segment("seg_0001", 1000, 3000, "a", chapter_id="ch_01", words=[{"text": "a", "start_ms": 1000, "end_ms": 3000}]),
+            make_segment("seg_0002", 31_000, 33_000, "b", chapter_id="ch_02"),
+        ]
+    )
+    report = shift_timeline(ir, 2000)
+    assert ir.segments[0].start_ms == 3000
+    assert ir.segments[0].words[0].start_ms == 3000
+    assert ir.segments[1].start_ms == 33_000
+    assert ir.chapters[0].start_ms == 2000
+    report2 = shift_timeline(ir, -1000, section="ch_02")
+    assert ir.segments[1].start_ms == 32_000
+    assert ir.segments[0].start_ms == 3000
+
+
+def test_lint_detects_issues():
+    segs = [
+        make_segment("seg_0001", 0, 300, "请不吝点赞订阅", translations={}),
+        make_segment("seg_0002", 1000, 3000, "normal text here", translations={"zh-CN": "正常"}, ext={"color_spans_dirty": True}),
+        make_segment("seg_0003", 2500, 4000, "overlap", translations={}),
+        make_segment("seg_0004", 5000, 7000, "一个非常非常快语速的超级长句子超过语速上限测试", ext={"alignment_status": "stale"}),
+    ]
+    ir = make_ir(segments=segs)
+    result = lint_ir(ir, manifest_stages={"07_formatted": {"stale": True}})
+    codes = {i["code"] for i in result["issues"]}
+    assert "HALLUCINATION" in codes
+    assert "FLICKER" in codes
+    assert "SAME_TRACK_OVERLAP" in codes
+    assert "MISSING_TRANSLATION" in codes
+    assert "COLOR_SPANS_DIRTY" in codes
+    assert "ALIGNMENT_STALE" in codes
+    assert "HIGH_CPS" in codes
+    assert "STALE_STAGE" in codes
+    assert result["ok"] is False

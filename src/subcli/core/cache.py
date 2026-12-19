@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from typing import Any
+
+from .workspace import read_json, write_json_atomic
+
+
+def hash_file(path: str | Path) -> str:
+    hasher = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            hasher.update(block)
+    return hasher.hexdigest()
+
+
+def stem_vocals_path(workspace_dir: Path) -> Path:
+    stems = workspace_dir / "stems"
+    stems.mkdir(parents=True, exist_ok=True)
+    return stems / "vocals_stereo.wav"
+
+
+def cache_dir(workspace_dir: Path) -> Path:
+    path = workspace_dir / "chunks"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def load_cache_index(workspace_dir: Path) -> dict[str, Any]:
+    path = cache_dir(workspace_dir) / "index.json"
+    return read_json(path) if path.is_file() else {}
+
+
+def save_cache_index(workspace_dir: Path, data: dict[str, Any]) -> None:
+    write_json_atomic(cache_dir(workspace_dir) / "index.json", data)
+
+
+def get_cached(workspace_dir: Path, key: str) -> dict[str, Any] | None:
+    index = load_cache_index(workspace_dir)
+    entry = index.get(key)
+    if not entry:
+        return None
+    path = cache_dir(workspace_dir) / entry["file"]
+    if not path.is_file():
+        return None
+    return read_json(path)
+
+
+def put_cached(workspace_dir: Path, key: str, data: dict[str, Any]) -> None:
+    cdir = cache_dir(workspace_dir)
+    index = load_cache_index(workspace_dir)
+    filename = f"{hashlib.sha256(key.encode()).hexdigest()[:16]}.json"
+    write_json_atomic(cdir / filename, data)
+    index[key] = {"file": filename}
+    save_cache_index(workspace_dir, index)

@@ -1,0 +1,330 @@
+from __future__ import annotations
+
+import difflib
+import re
+from pathlib import Path
+from typing import Any
+
+import pysubs2
+from rapidfuzz import fuzz
+
+from ..schema.ir import ColorSpan, Segment, TranscriptIR, grapheme_len, split_graphemes
+
+EFFECT_RE = re.compile(r"^(?P<seg>[A-Za-z0-9_]+)#(?P<kind>orig|tr:[^#]+|fx)$")
+ASS_TAG_RE = re.compile(r"\{[^}]*\}")
+
+
+def clean_ass_text(text: str) -> str:
+    cleaned = ASS_TAG_RE.sub("", text)
+    cleaned = cleaned.replace("\\N", "").replace("\\n", "").replace("\\h", " ")
+    cleaned = cleaned.replace("\r", "").replace("\n", "")
+    return cleaned
+
+
+def parse_subtitle_file(path: str | Path) -> list[dict[str, Any]]:
+    subs = pysubs2.load(str(path))
+    events: list[dict[str, Any]] = []
+    for ev in subs:
+        if ev.is_comment:
+            continue
+        effect = (ev.effect or "").strip()
+        kind = "unmarked"
+        seg_id = None
+        if effect:
+            m = EFFECT_RE.match(effect)
+            if m:
+                seg_id = m.group("seg")
+                kind = m.group("kind")
+            elif effect.startswith("fx"):
+                kind = "fx"
+        raw = ev.text or ""
+        event: dict[str, Any] = {
+            "seg_id": seg_id,
+            "kind": kind,
+            "start_ms": int(ev.start),
+            "end_ms": int(ev.end),
+            "raw_text": raw,
+        }
+        if kind.startswith("tr:"):
+            event["text"] = ASS_TAG_RE.sub("", raw).replace("\\N", "").replace("\\n", "")
+        elif kind == "unmarked":
+            normalized = raw.replace("\\N", "\n").replace("\\n", "\n")
+            lines = [clean_ass_text(part).strip() for part in normalized.split("\n")]
+            lines = [line for line in lines if line]
+            event["lines"] = lines
+            event["text"] = " ".join(lines) if lines else ""
+        else:
+            event["text"] = clean_ass_text(raw)
+        events.append(event)
+    return events
+
+
+def _match_plain_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    lang = next((lang for seg in ir.segments for lang in seg.translations), "zh-CN")
+    used: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for ev in sorted(events, key=lambda e: e["start_ms"]):
+        lines = ev.get("lines") or [ev.get("text", "")]
+        orig_text = lines[0] if lines else ""
+        rest = lines[1:]
+        best_seg = None
+        best_score = -1.0
+        for seg in ir.segments:
+            if seg.id in used:
+                continue
+            overlap = min(seg.end_ms, ev["end_ms"]) - max(seg.start_ms, ev["start_ms"])
+            union = max(seg.end_ms, ev["end_ms"]) - min(seg.start_ms, ev["start_ms"])
+            iou = overlap / union if union > 0 else 0.0
+            sim = fuzz.ratio(seg.text, orig_text) / 100.0
+            score = iou + 0.6 * sim
+            if score > best_score:
+                best_score = score
+                best_seg = seg
+        if best_seg is not None and best_score >= 0.35:
+            used.add(best_seg.id)
+            out.append(
+                {
+                    "seg_id": best_seg.id,
+                    "kind": "orig",
+                    "start_ms": ev["start_ms"],
+                    "end_ms": ev["end_ms"],
+                    "text": orig_text,
+                    "raw_text": ev.get("raw_text", orig_text),
+                }
+            )
+            if rest:
+                out.append(
+                    {
+                        "seg_id": best_seg.id,
+                        "kind": f"tr:{lang}",
+                        "start_ms": ev["start_ms"],
+                        "end_ms": ev["end_ms"],
+                        "text": " ".join(rest),
+                        "raw_text": " ".join(rest),
+                    }
+                )
+        else:
+            out.append(
+                {
+                    "seg_id": None,
+                    "kind": "unmarked",
+                    "start_ms": ev["start_ms"],
+                    "end_ms": ev["end_ms"],
+                    "text": ev.get("text", orig_text),
+                    "raw_text": ev.get("raw_text", orig_text),
+                }
+            )
+    return out
+
+
+def _new_id(existing: set[str]) -> str:
+    nums = [int(m.group(1)) for s in existing if (m := re.match(r"seg_(\d+)$", s))]
+    num = max(nums + [0]) + 1
+    while f"seg_{num:04d}" in existing:
+        num += 1
+    new_id = f"seg_{num:04d}"
+    existing.add(new_id)
+    return new_id
+
+
+def _migrate_color_spans(
+    old_text: str, new_text: str, spans: list[ColorSpan]
+) -> tuple[list[ColorSpan], bool]:
+    old_g = split_graphemes(old_text)
+    new_g = split_graphemes(new_text)
+    if not spans:
+        return [], False
+    matcher = difflib.SequenceMatcher(None, old_g, new_g, autojunk=False)
+    mapping: dict[int, int] = {}
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                mapping[i1 + k] = j1 + k
+    migrated: list[ColorSpan] = []
+    dirty = False
+    for span in spans:
+        idxs = list(range(span.start_grapheme, min(span.end_grapheme, len(old_g))))
+        mapped = [mapping[i] for i in idxs if i in mapping]
+        if len(mapped) != len(idxs) or not mapped:
+            dirty = True
+        if not mapped:
+            continue
+        start = min(mapped)
+        end = max(mapped) + 1
+        if migrated and migrated[-1].end_grapheme == start and migrated[-1].colors == span.colors:
+            migrated[-1] = ColorSpan(
+                start_grapheme=migrated[-1].start_grapheme, end_grapheme=end, colors=list(span.colors)
+            )
+        else:
+            migrated.append(ColorSpan(start_grapheme=start, end_grapheme=end, colors=list(span.colors)))
+    for span in migrated:
+        if span.end_grapheme > len(new_g):
+            dirty = True
+            span = ColorSpan(start_grapheme=span.start_grapheme, end_grapheme=len(new_g), colors=span.colors)
+    if dirty:
+        migrated = [
+            ColorSpan(
+                start_grapheme=max(0, s.start_grapheme),
+                end_grapheme=min(len(new_g), s.end_grapheme),
+                colors=s.colors,
+            )
+            for s in migrated
+            if min(len(new_g), s.end_grapheme) > max(0, s.start_grapheme)
+        ]
+    return migrated, dirty
+
+
+def _remap_words(seg: Segment, new_start: int, new_end: int) -> None:
+    old_start, old_end = seg.start_ms, seg.end_ms
+    old_span = old_end - old_start
+    new_span = new_end - new_start
+    if old_span <= 0 or new_span <= 0:
+        return
+    for word in seg.words:
+        word.start_ms = new_start + round((word.start_ms - old_start) * new_span / old_span)
+        word.end_ms = new_start + round((word.end_ms - old_start) * new_span / old_span)
+
+
+def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[TranscriptIR, dict[str, Any]]:
+    if events and all(ev.get("kind") == "unmarked" for ev in events):
+        events = _match_plain_events(ir, events)
+    new_ir = ir.model_copy(deep=True)
+    existing_ids = {s.id for s in new_ir.segments}
+    by_id = {s.id: s for s in new_ir.segments}
+    orig_events: dict[str, list[dict[str, Any]]] = {}
+    tr_events: dict[tuple[str, str], dict[str, Any]] = {}
+    unmarked: list[dict[str, Any]] = []
+    for ev in events:
+        kind = ev["kind"]
+        if kind == "fx":
+            continue
+        if kind == "orig" and ev.get("seg_id"):
+            orig_events.setdefault(ev["seg_id"], []).append(ev)
+        elif kind.startswith("tr:") and ev.get("seg_id"):
+            tr_events[(ev["seg_id"], kind.split(":", 1)[1])] = ev
+        else:
+            unmarked.append(ev)
+
+    report: dict[str, Any] = {
+        "updated": [],
+        "time_only": [],
+        "text_changed": [],
+        "color_spans_dirty": [],
+        "split_created": [],
+        "new_segments": [],
+        "deleted_segments": [],
+        "translations_updated": [],
+    }
+
+    seen_ids: set[str] = set()
+    for seg_id, evs in orig_events.items():
+        seen_ids.add(seg_id)
+        seg = by_id.get(seg_id)
+        if seg is None:
+            seg = Segment(
+                id=seg_id,
+                start_ms=evs[0]["start_ms"],
+                end_ms=evs[0]["end_ms"],
+                text=evs[0]["text"],
+                text_source="manual",
+                ext={"imported": True},
+            )
+            new_ir.segments.append(seg)
+            report["new_segments"].append(seg_id)
+            by_id[seg_id] = seg
+        evs_sorted = sorted(evs, key=lambda e: e["start_ms"])
+        first = evs_sorted[0]
+        extra_events = evs_sorted[1:] if len(evs_sorted) > 1 else []
+        if _apply_orig_event(seg, first, report):
+            report["updated"].append(seg_id)
+        insert_pos = new_ir.segments.index(seg)
+        for extra in extra_events:
+            new_id = _new_id(existing_ids)
+            new_seg = Segment(
+                id=new_id,
+                chapter_id=seg.chapter_id,
+                start_ms=extra["start_ms"],
+                end_ms=max(extra["start_ms"], extra["end_ms"]),
+                text=extra["text"],
+                language=seg.language,
+                kind=seg.kind,
+                text_source="manual",
+                speaker_ids=list(seg.speaker_ids),
+                track=seg.track,
+                words=[],
+                translations={},
+                translation_color_spans={},
+                ext={"imported": True, "split_from": seg_id, "alignment_status": "stale"},
+            )
+            insert_pos += 1
+            new_ir.segments.insert(insert_pos, new_seg)
+            by_id[new_id] = new_seg
+            report["split_created"].append({"from": seg_id, "new_id": new_id})
+            seen_ids.add(new_id)
+
+    for original in ir.segments:
+        if original.id not in orig_events:
+            new_ir.segments = [s for s in new_ir.segments if s.id != original.id]
+            report["deleted_segments"].append(original.id)
+
+    for (seg_id, lang), ev in tr_events.items():
+        seg = by_id.get(seg_id)
+        if seg is None:
+            continue
+        seg.translations[lang] = ev["text"]
+        report["translations_updated"].append(f"{seg_id}:{lang}")
+        if ev["start_ms"] != seg.start_ms or ev["end_ms"] != seg.end_ms:
+            pass
+
+    for ev in sorted(unmarked, key=lambda e: e["start_ms"]):
+        new_id = _new_id(existing_ids)
+        seg = Segment(
+            id=new_id,
+            start_ms=ev["start_ms"],
+            end_ms=max(ev["start_ms"], ev["end_ms"]),
+            text=ev["text"],
+            text_source="manual",
+            ext={"imported": True, "alignment_status": "stale"},
+        )
+        new_ir.segments.append(seg)
+        report["new_segments"].append(new_id)
+
+    new_ir.segments.sort(key=lambda s: (s.start_ms, s.track, s.id))
+    new_ir.revision = ir.revision + 1
+    report["stale"] = bool(
+        report["deleted_segments"] or report["split_created"] or report["new_segments"]
+    )
+    return new_ir, report
+
+
+def _apply_orig_event(seg: Segment, ev: dict[str, Any], report: dict[str, Any]) -> bool:
+    changed = False
+    new_start = int(ev["start_ms"])
+    new_end = max(new_start, int(ev["end_ms"]))
+    time_changed = new_start != seg.start_ms or new_end != seg.end_ms
+    if time_changed:
+        _remap_words(seg, new_start, new_end)
+        seg.start_ms = new_start
+        seg.end_ms = new_end
+    new_text = ev["text"]
+    text_changed = new_text != seg.text
+    if text_changed:
+        old_text = seg.text
+        seg.text = new_text
+        if seg.color_spans:
+            migrated, dirty = _migrate_color_spans(old_text, new_text, seg.color_spans)
+            seg.color_spans = migrated
+            if dirty:
+                seg.ext["color_spans_dirty"] = True
+                seg.ext["alignment_status"] = "stale"
+                report["color_spans_dirty"].append(seg.id)
+        seg.layout.orig_breaks = []
+        seg.ext["alignment_status"] = seg.ext.get("alignment_status") or "stale"
+        report["text_changed"].append(seg.id)
+        changed = True
+    elif time_changed:
+        report["time_only"].append(seg.id)
+        changed = True
+    if time_changed or text_changed:
+        seg.ext["imported"] = True
+    return changed

@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from ..schema.ir import TranscriptIR, grapheme_len
+
+HALLUCINATION_PATTERNS = [
+    r"请不吝点赞",
+    r"字幕由.{0,10}(制作|提供|翻译)",
+    r"谢谢观看",
+    r"感谢观看",
+    r"Thanks for watching",
+    r"Subtitles? by",
+    r"Amara\.org",
+    r"下集更精彩",
+]
+
+MIN_DURATION_MS = 600
+FLICKER_MS = 400
+
+
+def _issue(severity: str, code: str, message: str, seg_id: str | None = None, **extra: Any) -> dict[str, Any]:
+    out = {"severity": severity, "code": code, "message": message, "seg_id": seg_id}
+    out.update(extra)
+    return out
+
+
+def lint_ir(
+    ir: TranscriptIR,
+    *,
+    manifest_stages: dict[str, Any] | None = None,
+    font_check: dict[str, Any] | None = None,
+    max_cps_speech: float = 10.0,
+    max_cps_singing: float = 16.0,
+) -> dict[str, Any]:
+    issues: list[dict[str, Any]] = []
+    seen_translations = any(seg.translations for seg in ir.segments)
+    translation_langs = {lang for seg in ir.segments for lang in seg.translations}
+    by_track: dict[int, list] = {}
+    for seg in ir.segments:
+        by_track.setdefault(seg.track, []).append(seg)
+        if not seg.text.strip():
+            issues.append(_issue("error", "EMPTY_TEXT", "segment has empty text", seg.id))
+            continue
+        for pattern in HALLUCINATION_PATTERNS:
+            if re.search(pattern, seg.text, re.IGNORECASE):
+                issues.append(
+                    _issue("warning", "HALLUCINATION", f"possible ASR hallucination: {seg.text[:40]}", seg.id)
+                )
+                break
+        duration = seg.end_ms - seg.start_ms
+        if duration < FLICKER_MS:
+            issues.append(
+                _issue("warning", "FLICKER", f"segment too short ({duration}ms)", seg.id, duration_ms=duration)
+            )
+        elif duration < MIN_DURATION_MS:
+            issues.append(
+                _issue("info", "SHORT_SEGMENT", f"segment shorter than {MIN_DURATION_MS}ms ({duration}ms)", seg.id)
+            )
+        chars = grapheme_len(seg.text)
+        if duration > 0:
+            cps = chars / (duration / 1000)
+            limit = max_cps_singing if seg.kind == "singing" else max_cps_speech
+            if cps > limit:
+                issues.append(
+                    _issue(
+                        "warning",
+                        "HIGH_CPS",
+                        f"CPS {cps:.1f} exceeds limit {limit}",
+                        seg.id,
+                        cps=round(cps, 2),
+                    )
+                )
+        if len(seg.text) >= 8 and re.search(r"(.{2,6})\1{2,}", seg.text):
+            issues.append(_issue("warning", "REPEAT_LOOP", "possible repeated-loop text", seg.id))
+        if seg.ext.get("color_spans_dirty"):
+            issues.append(
+                _issue("warning", "COLOR_SPANS_DIRTY", "color spans need re-alignment after text edit", seg.id)
+            )
+        if seg.ext.get("alignment_status") == "stale":
+            issues.append(
+                _issue("warning", "ALIGNMENT_STALE", "alignment marked stale", seg.id)
+            )
+        if seg.ext.get("alignment_status") is None and seg.text.strip() and not seg.words:
+            issues.append(
+                _issue("info", "NO_ALIGNMENT", "segment has no word alignment", seg.id)
+            )
+        orig_len = grapheme_len(seg.text)
+        for span in seg.color_spans:
+            if span.end_grapheme > orig_len:
+                issues.append(
+                    _issue("error", "COLOR_SPAN_OUT_OF_RANGE", "color span exceeds text length", seg.id)
+                )
+        if seen_translations:
+            for lang in translation_langs:
+                tr = seg.translations.get(lang)
+                if not tr or not tr.strip():
+                    issues.append(
+                        _issue("warning", "MISSING_TRANSLATION", f"missing translation [{lang}]", seg.id)
+                    )
+                else:
+                    for span in seg.translation_color_spans.get(lang, []):
+                        if span.end_grapheme > grapheme_len(tr):
+                            issues.append(
+                                _issue(
+                                    "error",
+                                    "TRANSLATION_COLOR_SPAN_OUT_OF_RANGE",
+                                    f"translation color span exceeds text length [{lang}]",
+                                    seg.id,
+                                )
+                            )
+        if seg.ext.get("overlapping_tracks"):
+            issues.append(
+                _issue("info", "OVERLAPPING_TRACKS", "segment overlaps another track", seg.id)
+            )
+    repeat_runs = 0
+    prev_text = None
+    for seg in sorted(ir.segments, key=lambda s: s.start_ms):
+        if seg.text == prev_text and seg.text.strip():
+            repeat_runs += 1
+        else:
+            repeat_runs = 0
+            prev_text = seg.text
+        if repeat_runs >= 2:
+            issues.append(_issue("warning", "REPEAT_LOOP", "three or more identical consecutive segments", seg.id))
+    for track, segs in by_track.items():
+        segs.sort(key=lambda s: (s.start_ms, s.end_ms))
+        for prev, cur in zip(segs, segs[1:]):
+            if prev.end_ms > cur.start_ms:
+                issues.append(
+                    _issue(
+                        "error",
+                        "SAME_TRACK_OVERLAP",
+                        f"{prev.id} overlaps {cur.id} on track {track}",
+                        cur.id,
+                        overlap_ms=prev.end_ms - cur.start_ms,
+                    )
+                )
+    if manifest_stages:
+        for stage, info in manifest_stages.items():
+            if info.get("stale"):
+                issues.append(
+                    _issue("warning", "STALE_STAGE", f"stage {stage} is stale relative to upstream", None, stage=stage)
+                )
+    if font_check:
+        for missing in font_check.get("missing_fonts") or []:
+            issues.append(_issue("warning", "MISSING_FONT", f"font not found: {missing}", None))
+        if font_check.get("missing_glyphs"):
+            issues.append(
+                _issue(
+                    "warning",
+                    "FONT_FALLBACK",
+                    f"font lacks {len(font_check['missing_glyphs'])} required glyphs",
+                    None,
+                    glyphs=font_check["missing_glyphs"][:20],
+                )
+            )
+    counts = {"error": 0, "warning": 0, "info": 0}
+    for item in issues:
+        counts[item["severity"]] = counts.get(item["severity"], 0) + 1
+    return {"ok": counts["error"] == 0, "counts": counts, "issues": issues}

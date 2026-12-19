@@ -1,0 +1,43 @@
+# Providers, Profiles and Cloud Safety
+
+## Profiles (merged from CLI > project config.toml > user config > defaults)
+
+| Profile | Provider | Modality | Vocal sep | Align | Use when |
+| --- | --- | --- | --- | --- | --- |
+| `live_concert` | gemini | video 1 FPS | pre_align | anchor | Cloud multimodal available, need visual cues/speakers |
+| `live_concert_local` | qwen3-asr | audio | pre_transcribe | direct | Offline, no multimodal key, or `allow_cloud_upload=false` |
+| `podcast` | qwen3-asr | audio | off | direct | Pure speech talk |
+| `fast_draft` | faster-whisper small | audio | off | dtw | Quick rough draft |
+
+`--profile auto` routes to `live_concert_local` automatically when `allow_cloud_upload=false` or
+`GEMINI_API_KEY` is missing. Never enable cloud upload without the user's transcription-gate approval.
+
+## Provider adapters
+
+- `gemini`: uploads compressed/proxy chunks via File API, registers URIs in
+  `remote_files.json`, stitches chunks at overlap midpoints with IoU + fuzzy-text dedupe,
+  supports known-role anchoring via `palette.json`. New speakers found in a chunk get local ids
+  `cN_spk_M` and `visual_cue`; merge them in a single `proofread` patch with `merge_speakers`.
+- `qwen3-asr` / `faster-whisper` / `funasr`: isolated envs (`align-qwen`, `local-asr`).
+- `deepgram` / `assemblyai`: cloud ASR via `DEEPGRAM_API_KEY` / `ASSEMBLYAI_API_KEY`; respect
+  `allow_cloud_upload` and budget caps (`max_retries_per_chunk`, `max_cloud_tokens_per_run`).
+
+## Policy block recovery (exit 25 CHUNK_BLOCKED_BY_POLICY)
+
+Completed chunks stay cached and the chunk plan is saved in `chunks/gemini_state.json`.
+Run `subcli transcribe --for <video> --fill-blocked-chunks` to transcribe only blocked chunks with
+the local engine and stitch them into the same `01_raw.json`. Do not retry the blocked chunk on
+the cloud provider.
+
+## Async jobs
+
+`--async` returns a `job_id`. Poll `subcli status --job ID` (PID liveness check flips dead jobs to
+`crashed`), block with `subcli wait --job ID --timeout N`, and kill with `subcli cancel ID`
+(terminates process tree and removes `.part` files). Use `--resume` for transcribe cache reuse.
+
+## Missing dependencies
+
+Exit 10 payload lists install command and degrade options. Available env groups:
+`align-qwen`, `align-ctc`, `local-asr`, `vocal-sep`, plus `ffmpeg` (portable static build).
+Models are explicit: `subcli models status` / `subcli models pull NAME --async`. Never pip install
+into the core environment.
