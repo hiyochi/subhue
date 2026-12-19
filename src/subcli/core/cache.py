@@ -4,6 +4,8 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from filelock import FileLock
+
 from .workspace import read_json, write_json_atomic
 
 
@@ -49,8 +51,10 @@ def get_cached(workspace_dir: Path, key: str) -> dict[str, Any] | None:
 
 def put_cached(workspace_dir: Path, key: str, data: dict[str, Any]) -> None:
     cdir = cache_dir(workspace_dir)
-    index = load_cache_index(workspace_dir)
     filename = f"{hashlib.sha256(key.encode()).hexdigest()[:16]}.json"
     write_json_atomic(cdir / filename, data)
-    index[key] = {"file": filename}
-    save_cache_index(workspace_dir, index)
+    lock = FileLock(str(cdir / ".index.lock"), timeout=15)
+    with lock:
+        index = load_cache_index(workspace_dir)
+        index[key] = {"file": filename}
+        save_cache_index(workspace_dir, index)

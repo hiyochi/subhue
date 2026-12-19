@@ -277,6 +277,8 @@ def _impl_transcribe(
         ws.write_stage("01_raw", ir)
         ws.manifest["transcribe_report"] = output.report
         ws.save_manifest()
+        if fill_blocked_chunks:
+            (ws.run_dir / "chunks" / "gemini_state.json").unlink(missing_ok=True)
     return {
         "ok": True,
         "workspace": str(ws.run_dir),

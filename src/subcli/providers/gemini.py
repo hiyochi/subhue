@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -14,12 +15,7 @@ from ..core.cache import get_cached, put_cached
 from ..core.config import get_secret
 from ..core.sanitize import redact_text
 from ..core.workspace import read_json, write_json_atomic
-from ..media.chunker import (
-    chunk_ranges,
-    detect_speech_intervals,
-    extract_compressed_audio,
-    make_proxy_video,
-)
+from ..media.chunker import chunk_ranges, detect_speech_intervals
 from ..media.ffmpeg import extract_audio
 from ..schema.response import (
     EXIT_BUDGET,
@@ -68,6 +64,18 @@ def load_palette(project_dir: Path) -> list[dict[str, Any]]:
 
 
 COPYRIGHT_MARKERS = {"RECITATION", "SAFETY", "PROHIBITED_CONTENT"}
+
+
+def known_speakers_from_palette(palette: list[dict[str, Any]]) -> dict[str, Any]:
+    known: dict[str, Any] = {}
+    for idx, entry in enumerate(palette):
+        raw_id = str(entry.get("id") or entry.get("speaker_id") or f"spk_{idx}")
+        known[raw_id] = {
+            "name": entry.get("name") or raw_id,
+            "visual_cue": entry.get("visual_cue") or entry.get("visual"),
+            "style": {"color": entry.get("color") or "#CCCCCC"},
+        }
+    return known
 
 
 def build_system_prompt(palette: list[dict[str, Any]], known_speakers: dict[str, Any]) -> str:
@@ -382,7 +390,7 @@ class GeminiProvider(Provider):
         chunk: dict[str, Any],
         system_prompt: str,
         model: str,
-        budget: dict[str, int],
+        budget: dict[str, Any],
     ) -> dict[str, Any]:
         idx = chunk["index"]
         cache_key = f"gemini_chunk:{ctx.media.get('fingerprint')}:{idx}:{model}"
@@ -390,6 +398,16 @@ class GeminiProvider(Provider):
             cached = get_cached(ctx.workspace_dir, cache_key)
             if cached is not None:
                 return cached
+        lock = budget.get("lock")
+        if lock is not None:
+            with lock:
+                if budget["tokens"] > budget["limit"]:
+                    raise SubcliError(
+                        "CLOUD_BUDGET_EXCEEDED",
+                        f"cloud token budget exceeded: {budget['tokens']} > {budget['limit']}",
+                        exit_code=EXIT_BUDGET,
+                        details={"tokens_used": budget["tokens"], "limit": budget["limit"]},
+                    )
         upload = self.upload_file(client, key, Path(chunk["path"]), chunk["mime_type"], ctx)
         body = build_request_body(
             upload["uri"], chunk["mime_type"], system_prompt, idx, model=model
@@ -419,14 +437,21 @@ class GeminiProvider(Provider):
                     data = resp.json()
                     usage = data.get("usageMetadata", {})
                     tokens = int(usage.get("totalTokenCount", 0) or 0)
-                    budget["tokens"] += tokens
-                    budget["chunks_done"] += 1
-                    if budget["tokens"] > budget["limit"]:
+                    if lock is not None:
+                        with lock:
+                            budget["tokens"] += tokens
+                            budget["chunks_done"] += 1
+                            used = budget["tokens"]
+                    else:
+                        budget["tokens"] += tokens
+                        budget["chunks_done"] += 1
+                        used = budget["tokens"]
+                    if used > budget["limit"]:
                         raise SubcliError(
                             "CLOUD_BUDGET_EXCEEDED",
-                            f"cloud token budget exceeded: {budget['tokens']} > {budget['limit']}",
+                            f"cloud token budget exceeded: {used} > {budget['limit']}",
                             exit_code=EXIT_BUDGET,
-                            details={"tokens_used": budget["tokens"], "limit": budget["limit"]},
+                            details={"tokens_used": used, "limit": budget["limit"]},
                         )
                     payload = extract_response_payload(data)
                     result = {
@@ -462,7 +487,7 @@ class GeminiProvider(Provider):
     ) -> tuple[list[ProviderSegment], dict[str, Any], dict[str, Any], str | None, list[dict[str, Any]]]:
         results.sort(key=lambda r: r["chunk_index"])
         speakers: dict[str, Any] = dict(known_speakers)
-        segments: list[ProviderSegment] = []
+        per_chunk_segments: list[list[ProviderSegment]] = []
         local_speakers: list[dict[str, Any]] = []
         primary_language: str | None = ctx.media.get("language")
         for res in results:
@@ -504,9 +529,15 @@ class GeminiProvider(Provider):
                     end = start + 500
                 spk_ids: list[str] = []
                 for raw in item.get("speaker_ids") or []:
-                    mapped = chunk_speaker_map.get(str(raw))
+                    raw_id = str(raw)
+                    mapped = chunk_speaker_map.get(raw_id)
                     if mapped is None:
-                        mapped = str(raw)
+                        if raw_id in speakers:
+                            mapped = raw_id
+                        elif raw_id.startswith(f"c{idx}_"):
+                            mapped = raw_id
+                        else:
+                            mapped = f"c{idx}_{raw_id}"
                         if mapped not in speakers:
                             speakers[mapped] = {
                                 "name": f"Speaker (chunk {idx})",
@@ -529,30 +560,23 @@ class GeminiProvider(Provider):
                         track=int(item.get("track") or 0),
                     )
                 )
-            chunk_segments = self._split_boundary(chunk_segments, res)
-            for seg in chunk_segments:
-                if seg.start_ms >= end_limit and idx < len(results):
-                    continue
-                segments.append(seg)
+            chunk_segments = [seg for seg in chunk_segments if seg.start_ms < end_limit]
+            per_chunk_segments.append(chunk_segments)
+        segments: list[ProviderSegment] = []
+        for i, res in enumerate(results):
+            segs = per_chunk_segments[i]
+            next_res = results[i + 1] if i + 1 < len(results) else None
+            prev_res = results[i - 1] if i > 0 else None
+            if prev_res is not None and res["start_ms"] < prev_res["end_ms"]:
+                mid = (res["start_ms"] + prev_res["end_ms"]) // 2
+                segs = [s for s in segs if s.start_ms >= mid]
+            if next_res is not None and next_res["start_ms"] < res["end_ms"]:
+                mid = (next_res["start_ms"] + res["end_ms"]) // 2
+                segs = [s for s in segs if s.start_ms < mid]
+            segments.extend(segs)
         segments.sort(key=lambda s: (s.start_ms, s.end_ms))
         merged = self._dedupe_overlap(segments)
         return merged, speakers, {"local_speakers": local_speakers}, primary_language, results
-
-    def _split_boundary(self, segments: list[ProviderSegment], res: dict[str, Any]) -> list[ProviderSegment]:
-        chunk_end = res["end_ms"]
-        next_start = res["start_ms"] + (chunk_end - res["start_ms"])
-        midpoint = (res["start_ms"] + chunk_end) // 2
-        next_chunk_start = chunk_end - int(res.get("overlap_ms", 0))
-        if not res.get("overlap_ms"):
-            return [s for s in segments if s.start_ms < chunk_end]
-        next_mid = next_chunk_start + int(res["overlap_ms"]) // 2
-        out: list[ProviderSegment] = []
-        for seg in segments:
-            if seg.start_ms < next_chunk_start:
-                out.append(seg)
-            elif seg.start_ms < next_mid and seg.end_ms > next_chunk_start:
-                out.append(seg)
-        return out
 
     def _dedupe_overlap(self, segments: list[ProviderSegment]) -> list[ProviderSegment]:
         out: list[ProviderSegment] = []
@@ -582,44 +606,53 @@ class GeminiProvider(Provider):
             )
         model = ctx.profile.get("model") or "gemini-2.5-pro"
         palette = load_palette(ctx.project_dir)
-        known: dict[str, Any] = {}
+        known = known_speakers_from_palette(palette)
         system_prompt = build_system_prompt(palette, known)
         chunks = self._prepare_chunks(ctx)
-        budget = {
+        budget: dict[str, Any] = {
             "tokens": 0,
             "limit": int(ctx.cfg["policies"].get("max_cloud_tokens_per_run", 2_000_000)),
             "chunks_done": 0,
+            "lock": threading.Lock(),
         }
         client, own_client = self._client_or_new()
         results: list[dict[str, Any]] = []
         failures: list[dict[str, Any]] = []
-        try:
-            first = chunks[0]
+        errors: list[SubcliError] = []
+
+        def run_chunk(chunk: dict[str, Any]) -> tuple[str, Any]:
             try:
-                results.append(self._call_chunk(client, key, ctx, first, system_prompt, model, budget))
+                return ("ok", self._call_chunk(client, key, ctx, chunk, system_prompt, model, budget))
             except GeminiPolicyBlock as block:
-                failures.append({"chunk_index": first["index"], "reason": block.reason})
-            rest = chunks[1:]
-            if rest and not failures:
-                workers = min(3, len(rest))
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    futures = [
-                        pool.submit(self._call_chunk, client, key, ctx, chunk, system_prompt, model, budget)
-                        for chunk in rest
-                    ]
-                    for fut in futures:
-                        try:
-                            results.append(fut.result())
-                        except GeminiPolicyBlock as block:
-                            failures.append({"chunk_index": len(results) + len(failures), "reason": block.reason})
-            elif rest and failures:
-                pass
+                return ("blocked", {"chunk_index": chunk["index"], "reason": block.reason})
+            except SubcliError as exc:
+                return ("error", exc)
+
+        try:
+            if chunks:
+                workers = max(1, min(3, len(chunks)))
+                pool = ThreadPoolExecutor(max_workers=workers)
+                try:
+                    futures = {pool.submit(run_chunk, chunk): chunk for chunk in chunks}
+                    for fut in as_completed(futures):
+                        status, value = fut.result()
+                        if status == "ok":
+                            results.append(value)
+                        elif status == "blocked":
+                            failures.append(value)
+                        else:
+                            errors.append(value)
+                finally:
+                    pool.shutdown(wait=True, cancel_futures=True)
         finally:
             if own_client:
                 client.close()
+        if errors:
+            budget_errors = [e for e in errors if e.exit_code == EXIT_BUDGET]
+            raise (budget_errors or errors)[0]
+        failures.sort(key=lambda f: f["chunk_index"])
+        results.sort(key=lambda r: r["chunk_index"])
         if failures:
-            from ..core.workspace import write_json_atomic
-
             state = {
                 "chunks": [
                     {"index": c["index"], "start_ms": c["start_ms"], "end_ms": c["end_ms"], "path": c["path"]}
