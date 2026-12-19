@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 
 import typer
@@ -103,6 +104,8 @@ def _impl_install_skill(dest: str | None = None) -> dict:
         here.parents[3] / "skill",
         here.parents[2] / "skill",
         here.parent / "skill",
+        Path(sys.prefix) / "share" / "subcli" / "skill",
+        Path(sys.executable).resolve().parent.parent / "share" / "subcli" / "skill",
     ]
     source = next((p for p in candidates if p.is_dir()), None)
     if source is None:

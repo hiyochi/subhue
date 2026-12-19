@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -19,20 +20,78 @@ from ..schema.response import EXIT_DEPENDENCY, SubcliError, log
 FFMPEG_DOWNLOADS = {
     "win32": {
         "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+        "sha256_url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256",
         "binary": "ffmpeg.exe",
         "probe": "ffprobe.exe",
     },
     "darwin": {
         "url": "https://evermeet.cx/ffmpeg/getrelease/zip",
+        "sha256_url": None,
         "binary": "ffmpeg",
         "probe": "ffprobe",
     },
     "linux": {
         "url": "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz",
+        "sha256_url": "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz.sha256",
         "binary": "ffmpeg",
         "probe": "ffprobe",
     },
 }
+
+_SHA256_RE = re.compile(r"\b([0-9a-fA-F]{64})\b")
+
+
+def sha256_file(path: str | Path) -> str:
+    import hashlib
+
+    hasher = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            hasher.update(block)
+    return hasher.hexdigest()
+
+
+def parse_checksum_text(text: str) -> str | None:
+    match = _SHA256_RE.search(text or "")
+    return match.group(1).lower() if match else None
+
+
+def verify_sha256_file(path: str | Path, expected: str) -> str:
+    actual = sha256_file(path)
+    if actual.lower() != expected.strip().lower():
+        raise SubcliError(
+            "FFMPEG_CHECKSUM_MISMATCH",
+            "downloaded archive SHA-256 does not match expected checksum",
+            exit_code=EXIT_DEPENDENCY,
+            details={"expected": expected.strip().lower(), "actual": actual},
+        )
+    return actual
+
+
+def _expected_ffmpeg_sha256(
+    cfg: dict[str, Any],
+    spec: dict[str, Any],
+    *,
+    explicit: str | None = None,
+    fetch_remote: bool = True,
+) -> str | None:
+    if explicit:
+        parsed = parse_checksum_text(explicit) or explicit.strip().lower()
+        return parsed
+    configured = cfg.get("binaries", {}).get("ffmpeg_sha256") or os.environ.get("SUBCLI_FFMPEG_SHA256")
+    if configured:
+        return parse_checksum_text(str(configured)) or str(configured).strip().lower()
+    sha_url = spec.get("sha256_url") if fetch_remote else None
+    if sha_url:
+        try:
+            resp = httpx.get(sha_url, follow_redirects=True, timeout=30.0)
+            if resp.status_code < 400:
+                parsed = parse_checksum_text(resp.text)
+                if parsed:
+                    return parsed
+        except Exception:
+            pass
+    return None
 
 
 def detect_gpu() -> dict[str, Any]:
@@ -182,21 +241,50 @@ def remove_env(cfg: dict[str, Any], extra: str) -> dict[str, Any]:
     return {"removed": False, "path": str(root)}
 
 
-def install_portable_ffmpeg(cfg: dict[str, Any]) -> dict[str, Any]:
+def install_portable_ffmpeg(
+    cfg: dict[str, Any],
+    *,
+    archive_path: str | Path | None = None,
+    expected_sha256: str | None = None,
+) -> dict[str, Any]:
     key = "win32" if os.name == "nt" else ("darwin" if sys.platform == "darwin" else "linux")
     spec = FFMPEG_DOWNLOADS[key]
     bins = managed_bin_dir(cfg)
     bins.mkdir(parents=True, exist_ok=True)
     url = spec["url"]
-    tmp_dir = bins / ".download"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    archive = tmp_dir / ("ffmpeg" + (".zip" if url.endswith(".zip") else ".tar.xz"))
-    log(f"downloading ffmpeg from {url}")
-    with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
-        resp.raise_for_status()
-        with archive.open("wb") as fh:
-            for chunk in resp.iter_bytes(1024 * 512):
-                fh.write(chunk)
+    downloaded = archive_path is None
+    if downloaded:
+        tmp_dir = bins / ".download"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        archive = tmp_dir / ("ffmpeg" + (".zip" if url.endswith(".zip") else ".tar.xz"))
+        log(f"downloading ffmpeg from {url}")
+        with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
+            resp.raise_for_status()
+            with archive.open("wb") as fh:
+                for chunk in resp.iter_bytes(1024 * 512):
+                    fh.write(chunk)
+    else:
+        archive = Path(archive_path).expanduser()
+        if not archive.is_file():
+            raise SubcliError(
+                "FFMPEG_ARCHIVE_NOT_FOUND",
+                f"archive not found: {archive}",
+                exit_code=EXIT_DEPENDENCY,
+            )
+    expected = _expected_ffmpeg_sha256(
+        cfg, spec, explicit=expected_sha256, fetch_remote=downloaded
+    )
+    if not expected:
+        sidecar = archive.with_name(archive.name + ".sha256")
+        if sidecar.is_file():
+            expected = parse_checksum_text(sidecar.read_text(encoding="utf-8", errors="replace"))
+    checksum_verified = False
+    if expected:
+        actual_sha = verify_sha256_file(archive, expected)
+        checksum_verified = True
+    else:
+        actual_sha = sha256_file(archive)
+        log(f"warning: no published checksum available; computed sha256={actual_sha}")
     extracted: list[Path] = []
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as zf:
@@ -219,14 +307,21 @@ def install_portable_ffmpeg(cfg: dict[str, Any]) -> dict[str, Any]:
                         shutil.copyfileobj(src, dst)
                     target.chmod(0o755)
                     extracted.append(target)
-    archive.unlink(missing_ok=True)
+    if downloaded:
+        archive.unlink(missing_ok=True)
     if len(extracted) < 2:
         raise SubcliError(
             "FFMPEG_INSTALL_FAILED",
             "archive did not contain ffmpeg and ffprobe",
             exit_code=EXIT_DEPENDENCY,
         )
-    return {"installed": True, "binaries": [str(p) for p in extracted], "dir": str(bins)}
+    return {
+        "installed": True,
+        "binaries": [str(p) for p in extracted],
+        "dir": str(bins),
+        "sha256": actual_sha,
+        "checksum_verified": checksum_verified,
+    }
 
 
 def models_status(cfg: dict[str, Any]) -> dict[str, Any]:

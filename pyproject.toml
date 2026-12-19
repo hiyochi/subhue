@@ -32,5 +32,20 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.data-files]
+"share/subcli/skill" = ["skill/SKILL.md"]
+"share/subcli/skill/references" = [
+    "skill/references/ir-and-patch.md",
+    "skill/references/providers-and-profiles.md",
+    "skill/references/translation-and-reconcile.md",
+    "skill/references/fx-and-burn.md",
+]
+"share/subcli/skill/templates/styles" = [
+    "skill/templates/styles/landscape.json",
+    "skill/templates/styles/portrait.json",
+    "skill/templates/styles/square.json",
+    "skill/templates/styles/live_concert_multi.json",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

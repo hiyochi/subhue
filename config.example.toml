@@ -16,6 +16,8 @@ audio_only_canvas = "1920x1080"
 [binaries]
 ffmpeg_path = ""
 ffprobe_path = ""
+# Optional pinned SHA-256 for the portable FFmpeg archive (auto-fetched when available)
+ffmpeg_sha256 = ""
 
 [models]
 hf_endpoint = "https://hf-mirror.com"
