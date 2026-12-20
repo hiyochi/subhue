@@ -114,3 +114,17 @@ def test_assign_segments_to_chunks_and_repair_collapsed():
     assert segs[2].end_ms == 4000
     assert segs[1].ext["align_note"] == "collapsed_span"
     assert segs[2].ext["align_note"] == "collapsed_span"
+
+    # Zero-gap collapsed segment borrows a modest slice from long immediate neighbors
+    z_segs = [
+        make_segment("seg_0001", 0, 5000, "long previous line", language="en"),
+        make_segment("seg_0002", 5000, 5000, "collapsed", language="en"),
+        make_segment("seg_0003", 5000, 10000, "long next line", language="en"),
+    ]
+    qwen3.repair_collapsed_segments(z_segs, [1], media_duration_ms=10000)
+    assert z_segs[1].end_ms - z_segs[1].start_ms >= 600
+    assert z_segs[0].end_ms == z_segs[1].start_ms
+    assert z_segs[1].end_ms == z_segs[2].start_ms
+    assert z_segs[0].end_ms - z_segs[0].start_ms >= 1500
+    assert z_segs[2].end_ms - z_segs[2].start_ms >= 1500
+    assert z_segs[1].ext["align_note"] == "collapsed_span"

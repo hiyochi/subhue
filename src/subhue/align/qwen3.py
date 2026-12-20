@@ -95,7 +95,30 @@ def repair_collapsed_segments(
                 right_ms = targets[k].start_ms
                 break
         if right_ms - left_ms < len(run) * 200:
-            # No free gap between neighbors; keep original coarse slots rather than overlapping 0ms.
+            # Try borrowing a modest slice from disproportionately long immediate neighbors so cues stay visible.
+            needed = max(600 * len(run), 800) - max(0, right_ms - left_ms)
+            if lo > 0 and (lo - 1) not in collapsed_set:
+                prev_s = targets[lo - 1]
+                prev_dur = prev_s.end_ms - prev_s.start_ms
+                borrow_l = min(needed // 2 + (needed % 2), max(0, prev_dur - 1500), prev_dur // 4)
+                if borrow_l > 0:
+                    prev_s.end_ms -= borrow_l
+                    for w in prev_s.words:
+                        w.end_ms = min(w.end_ms, prev_s.end_ms)
+                        w.start_ms = min(w.start_ms, w.end_ms)
+                    left_ms = prev_s.end_ms
+            remaining = max(0, max(600 * len(run), 800) - max(0, right_ms - left_ms))
+            if remaining > 0 and hi + 1 < len(targets) and (hi + 1) not in collapsed_set:
+                next_s = targets[hi + 1]
+                next_dur = next_s.end_ms - next_s.start_ms
+                borrow_r = min(remaining, max(0, next_dur - 1500), next_dur // 4)
+                if borrow_r > 0:
+                    next_s.start_ms += borrow_r
+                    for w in next_s.words:
+                        w.start_ms = max(w.start_ms, next_s.start_ms)
+                        w.end_ms = max(w.end_ms, w.start_ms)
+                    right_ms = next_s.start_ms
+        if right_ms - left_ms < len(run) * 200:
             for idx in run:
                 seg = targets[idx]
                 seg.words = interpolate_words(seg)
@@ -326,7 +349,7 @@ def align_with_qwen(
                         {
                             "audio_path": str(audio_path),
                             "language": ir.source.primary_language or win_segs[0].language,
-                            "chunk_ms": 12_000,
+                            "chunk_ms": 10_000,
                         },
                         cfg,
                         timeout=1800,
@@ -340,7 +363,7 @@ def align_with_qwen(
                         grouped: dict[int, list[dict[str, Any]]] = {}
                         for seg_item, chunk_idx in zip(payload_items, assign):
                             grouped.setdefault(chunk_idx, []).append(seg_item)
-                        pad_ms = 1500
+                        pad_ms = 800
                         multi_windows_payload = []
                         for chunk_idx in sorted(grouped):
                             ch = asr_chunks[chunk_idx]
@@ -419,7 +442,7 @@ def align_with_qwen(
         seg.words = words
         seg.ext["alignment_status"] = "aligned"
         aligned += 1
-    # Enforce non-overlap across monotonic reference lines first, then repair any squeezed spans.
+    # Split cross-window overlaps at midpoint rather than squeezing cur_s to 0ms, then repair collapsed spans.
     if is_coarse_ref:
         for i in range(1, len(targets)):
             prev_s = targets[i - 1]
@@ -427,7 +450,15 @@ def align_with_qwen(
             if i in collapsed_indices or (i - 1) in collapsed_indices:
                 continue
             if cur_s.start_ms < prev_s.end_ms and cur_s.end_ms > prev_s.start_ms and prev_s.end_ms > prev_s.start_ms:
-                cur_s.start_ms = min(cur_s.end_ms, prev_s.end_ms)
+                mid = (max(prev_s.start_ms, cur_s.start_ms) + min(prev_s.end_ms, cur_s.end_ms)) // 2
+                if mid > prev_s.start_ms and mid < cur_s.end_ms:
+                    prev_s.end_ms = mid
+                    cur_s.start_ms = mid
+                    for w in prev_s.words:
+                        w.end_ms = min(w.end_ms, prev_s.end_ms)
+                        w.start_ms = min(w.start_ms, w.end_ms)
+                else:
+                    cur_s.start_ms = min(cur_s.end_ms, prev_s.end_ms)
                 for w in cur_s.words:
                     w.start_ms = max(w.start_ms, cur_s.start_ms)
                     w.end_ms = max(w.end_ms, w.start_ms)
