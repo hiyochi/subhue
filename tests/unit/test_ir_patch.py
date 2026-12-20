@@ -31,7 +31,17 @@ def test_invariants_reject_bad_ir():
     with pytest.raises(ValidationError):
         make_ir(segments=[make_segment("seg_0001", 0, 1000, "a", speaker_ids=["ghost"])])
     with pytest.raises(ValidationError):
-        make_ir(segments=[make_segment("seg_0001", 0, 1000, "abc", color_spans=[ColorSpan(start_grapheme=0, end_grapheme=9, colors=["#FFFFFF"])])])
+        make_ir(
+            segments=[
+                make_segment(
+                    "seg_0001",
+                    0,
+                    1000,
+                    "abc",
+                    color_spans=[ColorSpan(start_grapheme=0, end_grapheme=9, colors=["#FFFFFF"])],
+                )
+            ]
+        )
     with pytest.raises(ValidationError):
         make_ir(segments=[make_segment("seg_0001", 0, 1000, "a"), make_segment("seg_0001", 1000, 2000, "b")])
     with pytest.raises(ValidationError):
@@ -107,8 +117,19 @@ def test_adopt_1_to_n_splits_with_placeholder_times():
                 "match_score": 0.9,
                 "flags": [],
                 "proposed_lines": [
-                    {"ref_line_id": "ref_001", "text": "キラキラ", "kind": "singing", "color_spans": [{"start_grapheme": 0, "end_grapheme": 4, "colors": ["#FFEE22"]}]},
-                    {"ref_line_id": "ref_002", "text": "きらきら", "kind": "singing", "color_spans": [{"start_grapheme": 0, "end_grapheme": 4, "colors": ["#FFEE55"]}], "translation": "闪闪"},
+                    {
+                        "ref_line_id": "ref_001",
+                        "text": "キラキラ",
+                        "kind": "singing",
+                        "color_spans": [{"start_grapheme": 0, "end_grapheme": 4, "colors": ["#FFEE22"]}],
+                    },
+                    {
+                        "ref_line_id": "ref_002",
+                        "text": "きらきら",
+                        "kind": "singing",
+                        "color_spans": [{"start_grapheme": 0, "end_grapheme": 4, "colors": ["#FFEE55"]}],
+                        "translation": "闪闪",
+                    },
                 ],
             }
         ],
@@ -150,7 +171,12 @@ def test_adopt_n_to_one_merges_segments():
                 "match_score": 0.8,
                 "flags": ["color_speaker_count_mismatch"],
                 "proposed_lines": [
-                    {"ref_line_id": "ref_001", "text": "キラキラ キラキラ", "kind": "singing", "color_spans": [{"start_grapheme": 0, "end_grapheme": 9, "colors": ["#AA33CC", "#FF9922"]}]}
+                    {
+                        "ref_line_id": "ref_001",
+                        "text": "キラキラ キラキラ",
+                        "kind": "singing",
+                        "color_spans": [{"start_grapheme": 0, "end_grapheme": 9, "colors": ["#AA33CC", "#FF9922"]}],
+                    }
                 ],
             }
         ],
@@ -158,7 +184,9 @@ def test_adopt_n_to_one_merges_segments():
     req = PatchRequest(
         base_revision=0,
         mode="reconcile_resolve",
-        operations=[{"op": "reject_proposal", "proposal_id": "missing"}] if False else [{"op": "adopt_proposal", "proposal_id": "prop_001", "fields": ["text", "color_spans"]}],
+        operations=[{"op": "reject_proposal", "proposal_id": "missing"}]
+        if False
+        else [{"op": "adopt_proposal", "proposal_id": "prop_001", "fields": ["text", "color_spans"]}],
     )
     new_ir, _ = apply_patch(ir, req)
     assert len(new_ir.segments) == 1
@@ -181,10 +209,14 @@ def test_reject_proposal_and_missing_proposal():
             }
         ]
     )
-    req = PatchRequest(base_revision=0, mode="reconcile_resolve", operations=[{"op": "reject_proposal", "proposal_id": "prop_001"}])
+    req = PatchRequest(
+        base_revision=0, mode="reconcile_resolve", operations=[{"op": "reject_proposal", "proposal_id": "prop_001"}]
+    )
     new_ir, _ = apply_patch(ir, req)
     assert new_ir.reconcile_proposals == []
-    req2 = PatchRequest(base_revision=1, mode="reconcile_resolve", operations=[{"op": "reject_proposal", "proposal_id": "prop_999"}])
+    req2 = PatchRequest(
+        base_revision=1, mode="reconcile_resolve", operations=[{"op": "reject_proposal", "proposal_id": "prop_999"}]
+    )
     with pytest.raises(SubhueError):
         apply_patch(new_ir, req2)
 
@@ -192,7 +224,14 @@ def test_reject_proposal_and_missing_proposal():
 def test_proofread_speaker_merge_and_frozen_guard():
     ir = make_ir(
         segments=[
-            make_segment("seg_0001", 1000, 3000, "abc", speaker_ids=["spk_0", "c1_spk_0"], words=[{"text": "abc", "start_ms": 1000, "end_ms": 3000, "speaker_id": "c1_spk_0"}]),
+            make_segment(
+                "seg_0001",
+                1000,
+                3000,
+                "abc",
+                speaker_ids=["spk_0", "c1_spk_0"],
+                words=[{"text": "abc", "start_ms": 1000, "end_ms": 3000, "speaker_id": "c1_spk_0"}],
+            ),
             make_segment("seg_0002", 4000, 5000, "def", speaker_ids=["spk_1"]),
         ],
         speakers={
@@ -201,12 +240,18 @@ def test_proofread_speaker_merge_and_frozen_guard():
             "c1_spk_0": {"name": "Guest", "style": {"color": "#CCCCCC"}},
         },
     )
-    req = PatchRequest(base_revision=0, mode="proofread", operations=[{"op": "merge_speakers", "from_speaker_id": "c1_spk_0", "to_speaker_id": "spk_1"}])
+    req = PatchRequest(
+        base_revision=0,
+        mode="proofread",
+        operations=[{"op": "merge_speakers", "from_speaker_id": "c1_spk_0", "to_speaker_id": "spk_1"}],
+    )
     new_ir, _ = apply_patch(ir, req)
     assert "c1_spk_0" not in new_ir.speakers
     assert new_ir.segments[0].speaker_ids == ["spk_0", "spk_1"]
     assert new_ir.segments[0].words[0].speaker_id == "spk_1"
-    merge_req = PatchRequest(base_revision=1, mode="proofread", operations=[{"op": "merge_segments", "seg_ids": ["seg_0001", "seg_0002"]}])
+    merge_req = PatchRequest(
+        base_revision=1, mode="proofread", operations=[{"op": "merge_segments", "seg_ids": ["seg_0001", "seg_0002"]}]
+    )
     with pytest.raises(SubhueError) as exc:
         apply_patch(new_ir, merge_req, structure_frozen=True)
     assert exc.value.error_code == "STRUCTURE_FROZEN"
@@ -218,7 +263,15 @@ def test_proofread_speaker_merge_and_frozen_guard():
 
 def test_set_text_marks_color_dirty_and_split_segment():
     ir = make_ir(
-        segments=[make_segment("seg_0001", 0, 4000, "キラキラ", color_spans=[{"start_grapheme": 0, "end_grapheme": 4, "colors": ["#FFEE22"]}])]
+        segments=[
+            make_segment(
+                "seg_0001",
+                0,
+                4000,
+                "キラキラ",
+                color_spans=[{"start_grapheme": 0, "end_grapheme": 4, "colors": ["#FFEE22"]}],
+            )
+        ]
     )
     req = PatchRequest(
         base_revision=0,
@@ -238,6 +291,44 @@ def test_set_text_marks_color_dirty_and_split_segment():
 
 def test_merge_segments_rejects_single_segment():
     ir = make_ir()
-    req = PatchRequest(base_revision=0, mode="proofread", operations=[{"op": "merge_segments", "seg_ids": ["seg_0001"]}])
+    req = PatchRequest(
+        base_revision=0, mode="proofread", operations=[{"op": "merge_segments", "seg_ids": ["seg_0001"]}]
+    )
     with pytest.raises(SubhueError):
         apply_patch(ir, req)
+
+
+def test_proofread_set_timing_rescales_words_and_validates():
+    ir = make_ir(
+        segments=[
+            make_segment(
+                "seg_0001",
+                1000,
+                2000,
+                "ab",
+                words=[
+                    {"text": "a", "start_ms": 1000, "end_ms": 1500},
+                    {"text": "b", "start_ms": 1500, "end_ms": 2000},
+                ],
+            )
+        ]
+    )
+    req = PatchRequest(
+        base_revision=0,
+        mode="proofread",
+        operations=[{"op": "set_timing", "seg_id": "seg_0001", "start_ms": 1000, "end_ms": 3000}],
+    )
+    new_ir, _ = apply_patch(ir, req)
+    seg = new_ir.segments[0]
+    assert (seg.start_ms, seg.end_ms) == (1000, 3000)
+    assert (seg.words[0].start_ms, seg.words[0].end_ms) == (1000, 2000)
+    assert (seg.words[1].start_ms, seg.words[1].end_ms) == (2000, 3000)
+    assert seg.ext["align_note"] == "manual_timing"
+
+    bad = PatchRequest(
+        base_revision=1,
+        mode="proofread",
+        operations=[{"op": "set_timing", "seg_id": "seg_0001", "start_ms": 4000, "end_ms": 3000}],
+    )
+    with pytest.raises(SubhueError):
+        apply_patch(new_ir, bad)

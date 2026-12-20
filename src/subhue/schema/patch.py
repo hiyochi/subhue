@@ -31,7 +31,7 @@ _RECONCILE_OPS = {
     "rename_speaker",
     "add_speaker",
 }
-_PROOFREAD_OPS = _RECONCILE_OPS | {"merge_speakers", "merge_segments", "split_segment"}
+_PROOFREAD_OPS = _RECONCILE_OPS | {"merge_speakers", "merge_segments", "split_segment", "set_timing"}
 
 
 class PatchOperation(BaseModel):
@@ -57,6 +57,8 @@ class PatchOperation(BaseModel):
     parts: list[dict[str, Any]] | None = None
     kind: str | None = None
     track: int | None = None
+    start_ms: int | None = None
+    end_ms: int | None = None
 
 
 class PatchRequest(BaseModel):
@@ -112,9 +114,7 @@ def _split_times(start: int, end: int, weights: list[int]) -> list[tuple[int, in
 def _adopt_proposal(ir: TranscriptIR, op: PatchOperation, accept_fields: list[str] | None) -> str:
     if not op.proposal_id:
         raise SubhueError("PATCH_INVALID", "adopt_proposal requires proposal_id")
-    proposal = next(
-        (p for p in ir.reconcile_proposals if p.proposal_id == op.proposal_id), None
-    )
+    proposal = next((p for p in ir.reconcile_proposals if p.proposal_id == op.proposal_id), None)
     if proposal is None:
         raise SubhueError("PROPOSAL_NOT_FOUND", f"proposal not found: {op.proposal_id}")
     sources = [_find_segment(ir, sid) for sid in proposal.source_segment_ids]
@@ -143,9 +143,7 @@ def _adopt_proposal(ir: TranscriptIR, op: PatchOperation, accept_fields: list[st
         if len(sources) > 1:
             target.start_ms = min(s.start_ms for s in sources)
             target.end_ms = max(s.end_ms for s in sources)
-            target.words = sorted(
-                (w for s in sources for w in s.words), key=lambda w: w.start_ms
-            )
+            target.words = sorted((w for s in sources for w in s.words), key=lambda w: w.start_ms)
             target.raw_text = " ".join(s.raw_text or s.text for s in sources)
             seen: list[str] = []
             for s in sources:
@@ -336,9 +334,7 @@ def apply_patch(
             if not op.proposal_id:
                 raise SubhueError("PATCH_INVALID", "reject_proposal requires proposal_id")
             before = len(new_ir.reconcile_proposals)
-            new_ir.reconcile_proposals = [
-                p for p in new_ir.reconcile_proposals if p.proposal_id != op.proposal_id
-            ]
+            new_ir.reconcile_proposals = [p for p in new_ir.reconcile_proposals if p.proposal_id != op.proposal_id]
             if len(new_ir.reconcile_proposals) == before:
                 raise SubhueError("PROPOSAL_NOT_FOUND", f"proposal not found: {op.proposal_id}")
             summaries.append(f"rejected proposal {op.proposal_id}")
@@ -408,10 +404,12 @@ def apply_patch(
             if op.visual_cue is not None:
                 new_ir.speakers[sid].visual_cue = op.visual_cue
             if op.color is not None:
-                new_ir.speakers[sid].style = SpeakerStyle(**{
-                    **new_ir.speakers[sid].style.model_dump(),
-                    "color": op.color,
-                })
+                new_ir.speakers[sid].style = SpeakerStyle(
+                    **{
+                        **new_ir.speakers[sid].style.model_dump(),
+                        "color": op.color,
+                    }
+                )
             summaries.append(f"renamed speaker {sid}")
         elif op.op == "add_speaker":
             if not op.speaker_id or not op.name:
@@ -448,6 +446,28 @@ def apply_patch(
             summaries.append(_merge_segments(new_ir, op))
         elif op.op == "split_segment":
             summaries.append(_split_segment(new_ir, op))
+        elif op.op == "set_timing":
+            seg = _find_segment(new_ir, op.seg_id)
+            if op.start_ms is None and op.end_ms is None:
+                raise SubhueError("PATCH_INVALID", "set_timing requires start_ms and/or end_ms")
+            new_start = seg.start_ms if op.start_ms is None else max(0, int(op.start_ms))
+            new_end = seg.end_ms if op.end_ms is None else max(0, int(op.end_ms))
+            if new_end < new_start:
+                raise SubhueError("PATCH_INVALID", f"set_timing end_ms ({new_end}) must be >= start_ms ({new_start})")
+            old_start, old_end = seg.start_ms, seg.end_ms
+            if seg.words:
+                old_span = max(old_end - old_start, 1)
+                new_span = new_end - new_start
+                for w in seg.words:
+                    rs = (w.start_ms - old_start) / old_span
+                    re_ = (w.end_ms - old_start) / old_span
+                    w.start_ms = max(new_start, min(new_end, round(new_start + rs * new_span)))
+                    w.end_ms = max(w.start_ms, min(new_end, round(new_start + re_ * new_span)))
+            seg.start_ms = new_start
+            seg.end_ms = new_end
+            seg.ext["alignment_status"] = "aligned"
+            seg.ext["align_note"] = "manual_timing"
+            summaries.append(f"updated timing on {seg.id}: {old_start}-{old_end} -> {new_start}-{new_end}")
         else:
             raise SubhueError("PATCH_OP_UNKNOWN", f"unknown operation: {op.op}")
     new_ir.revision = ir.revision + 1
