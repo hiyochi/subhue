@@ -87,6 +87,44 @@ def detect_speech_intervals(
     return out
 
 
+def detect_speech_intervals_silero(
+    wav_path: str | Path,
+    cfg: dict[str, Any],
+    *,
+    model_path: str | Path | None = None,
+) -> list[tuple[int, int]] | None:
+    """Attempt Silero VAD via isolated worker; return None if unavailable."""
+    from ..core.runner import model_cache_dir, run_worker
+    from ..schema.response import SubcliError
+
+    resolved_model = Path(model_path) if model_path else None
+    if resolved_model is None:
+        cache = model_cache_dir(cfg)
+        for candidate in cache.rglob("*silero*.onnx"):
+            resolved_model = candidate
+            break
+    if resolved_model is None or not resolved_model.is_file():
+        return None
+    try:
+        res = run_worker(
+            "align-qwen",
+            "silero_vad",
+            {"audio_path": str(wav_path), "model_path": str(resolved_model)},
+            cfg,
+            timeout=600.0,
+        )
+    except SubcliError:
+        return None
+    raw = res.get("intervals") or []
+    intervals: list[tuple[int, int]] = []
+    for item in raw:
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            s, e = int(item[0]), int(item[1])
+            if e > s:
+                intervals.append((s, e))
+    return intervals or None
+
+
 def chunk_ranges(
     duration_ms: int,
     speech_intervals: list[tuple[int, int]],
@@ -95,6 +133,8 @@ def chunk_ranges(
     min_chunk_ms: int = 300_000,
     max_chunk_ms: int = 480_000,
     overlap_ms: int = 7_000,
+    shot_cuts: list[int] | None = None,
+    shot_bonus_ms: int = 30_000,
 ) -> list[dict[str, int]]:
     if duration_ms <= max_chunk_ms:
         return [{"index": 0, "start_ms": 0, "end_ms": duration_ms}]
@@ -106,6 +146,7 @@ def chunk_ranges(
         prev_end = max(prev_end, end)
     if duration_ms > prev_end:
         gaps.append((prev_end, duration_ms))
+    cuts = sorted(shot_cuts) if shot_cuts else []
     chunks: list[dict[str, int]] = []
     cursor = 0
     index = 0
@@ -114,18 +155,24 @@ def chunk_ranges(
         if duration_ms - target_end <= max_chunk_ms - overlap_ms:
             chunks.append({"index": index, "start_ms": cursor, "end_ms": duration_ms})
             break
-        best = None
-        best_dist = None
+        best: int | None = None
+        best_score: int | None = None
         for gap_start, gap_end in gaps:
             mid = (gap_start + gap_end) // 2
-            if mid <= cursor + min_chunk_ms:
+            candidate = mid
+            has_shot = False
+            if cuts:
+                near = [c for c in cuts if gap_start - 500 <= c <= gap_end + 500]
+                if near:
+                    nearest = min(near, key=lambda c: abs(c - mid))
+                    candidate = max(gap_start, min(gap_end, nearest))
+                    has_shot = True
+            if candidate <= cursor + min_chunk_ms or candidate >= cursor + max_chunk_ms:
                 continue
-            if mid >= cursor + max_chunk_ms:
-                continue
-            dist = abs(mid - target_end)
-            if best_dist is None or dist < best_dist:
-                best_dist = dist
-                best = mid
+            score = abs(candidate - target_end) - (shot_bonus_ms if has_shot else 0)
+            if best_score is None or score < best_score:
+                best_score = score
+                best = candidate
         split_at = best if best is not None else target_end
         chunks.append({"index": index, "start_ms": cursor, "end_ms": split_at})
         next_start = max(split_at - overlap_ms, cursor + 1)

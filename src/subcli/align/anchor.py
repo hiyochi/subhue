@@ -117,6 +117,82 @@ def align_with_anchor(
     return {"aligned": aligned, "interpolated": 0, "aligner": "anchor", "anchor_words": len(anchor_words)}
 
 
+def dtw_align_chars(
+    seg: Segment,
+    anchor_words: list[dict[str, Any]],
+    *,
+    margin_ms: int = 800,
+) -> list[Word]:
+    """Align segment characters to local anchor timestamps via weighted DTW."""
+    text, _mapping = normalize_for_ctc(seg.text)
+    anchor_chars: list[str] = []
+    anchor_times: list[tuple[int, int]] = []
+    for word in anchor_words:
+        w_text, _ = normalize_for_ctc(str(word.get("text", "")))
+        if not w_text:
+            continue
+        start = int(word.get("start_ms", 0))
+        end = max(start, int(word.get("end_ms", start)))
+        if end < seg.start_ms - margin_ms or start > seg.end_ms + margin_ms:
+            continue
+        step = (end - start) / max(len(w_text), 1)
+        for idx, ch in enumerate(w_text):
+            c_start = round(start + idx * step)
+            c_end = max(c_start, round(start + (idx + 1) * step))
+            anchor_chars.append(ch)
+            anchor_times.append((c_start, c_end))
+    if not text or not anchor_chars:
+        return interpolate_words(seg)
+    n, m = len(text), len(anchor_chars)
+    inf = float("inf")
+    dp = [[inf] * (m + 1) for _ in range(n + 1)]
+    back = [[(0, 0)] * (m + 1) for _ in range(n + 1)]
+    dp[0][0] = 0.0
+    for i in range(1, n + 1):
+        dp[i][0] = dp[i - 1][0] + 0.8
+        back[i][0] = (i - 1, 0)
+    for j in range(1, m + 1):
+        dp[0][j] = dp[0][j - 1] + 0.8
+        back[0][j] = (0, j - 1)
+    for i in range(1, n + 1):
+        tc = text[i - 1]
+        for j in range(1, m + 1):
+            ac = anchor_chars[j - 1]
+            sub_cost = 0.0 if tc == ac else 1.0
+            candidates = (
+                (dp[i - 1][j - 1] + sub_cost, (i - 1, j - 1)),
+                (dp[i - 1][j] + 0.7, (i - 1, j)),
+                (dp[i][j - 1] + 0.7, (i, j - 1)),
+            )
+            best_cost, prev = min(candidates, key=lambda pair: pair[0])
+            dp[i][j] = best_cost
+            back[i][j] = prev
+    # Backtrack warping path and map each segment char to matched anchor time span
+    spans_by_char: list[list[tuple[int, int]]] = [[] for _ in range(n)]
+    ci, cj = n, m
+    while ci > 0 or cj > 0:
+        pi, pj = back[ci][cj]
+        if pi == ci - 1 and pj == cj - 1:
+            spans_by_char[ci - 1].append(anchor_times[cj - 1])
+        ci, cj = pi, pj
+    out: list[Word] = []
+    cursor = seg.start_ms
+    default_step = max(1, round((seg.end_ms - seg.start_ms) / max(n, 1)))
+    for idx, ch in enumerate(text):
+        matched = spans_by_char[idx]
+        if matched:
+            raw_s = min(s for s, _ in matched)
+            raw_e = max(e for _, e in matched)
+            start = max(cursor, min(seg.end_ms, max(seg.start_ms, raw_s)))
+            end = max(start, min(seg.end_ms, raw_e))
+        else:
+            start = min(cursor, seg.end_ms)
+            end = min(seg.end_ms, start + default_step)
+        cursor = end
+        out.append(Word(text=ch, start_ms=start, end_ms=end, is_punctuation=False))
+    return out
+
+
 def align_with_dtw(
     ir: TranscriptIR,
     cfg: dict[str, Any],
@@ -124,9 +200,24 @@ def align_with_dtw(
     audio_path: str | Path | None,
     section: str | None = None,
 ) -> dict[str, Any]:
-    report = align_with_anchor(ir, cfg, audio_path=audio_path, section=section)
-    for seg in ir.segments:
-        if seg.words:
+    from .qwen3 import group_by_track, mark_overlapping_tracks
+
+    anchor_words = _run_local_asr(ir, cfg, audio_path)
+    targets = [seg for seg in ir.segments if seg.text.strip() and (not section or seg.chapter_id == section)]
+    tracks = group_by_track(targets)
+    aligned = 0
+    for track_segs in tracks.values():
+        for seg in track_segs:
+            seg.words = dtw_align_chars(seg, anchor_words)
+            seg.ext["alignment_status"] = "aligned"
             seg.ext["aligner"] = "dtw"
-    report["aligner"] = "dtw"
-    return report
+            aligned += 1
+    overlapping = mark_overlapping_tracks(ir)
+    return {
+        "aligned": aligned,
+        "interpolated": 0,
+        "aligner": "dtw",
+        "anchor_words": len(anchor_words),
+        "tracks": len(tracks),
+        "overlapping_tracks": overlapping,
+    }

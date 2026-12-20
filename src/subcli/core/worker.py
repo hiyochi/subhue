@@ -208,6 +208,83 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
     return {"raw": raw}
 
 
+def _task_silero_vad(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        import onnxruntime as ort  # ty: ignore[import-not-found]
+    except Exception as exc:
+        _fail("DEPENDENCY_MISSING", f"onnxruntime unavailable: {exc}")
+    import struct
+    import wave
+
+    wav_path = payload.get("audio_path")
+    model_path = payload.get("model_path")
+    if not wav_path or not model_path:
+        _fail("WORKER_BAD_REQUEST", "silero_vad requires audio_path and model_path")
+    with wave.open(str(wav_path), "rb") as wf:
+        rate = wf.getframerate()
+        channels = wf.getnchannels()
+        width = wf.getsampwidth()
+        frames = wf.readframes(wf.getnframes())
+    if width != 2 or rate <= 0:
+        return {"intervals": []}
+    total = len(frames) // 2
+    samples = struct.unpack("<" + "h" * total, frames[: total * 2])
+    if channels > 1:
+        samples = samples[::channels]
+    session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+    input_names = [i.name for i in session.get_inputs()]
+    chunk_size = 512 if rate == 16000 else 256
+    threshold = float(payload.get("threshold", 0.5))
+    min_silence_ms = int(payload.get("min_silence_ms", 300))
+    min_speech_ms = int(payload.get("min_speech_ms", 200))
+    import array
+
+    pcm = array.array("f", (s / 32768.0 for s in samples))
+    state = [0.0] * (2 * 1 * 128)
+    probs: list[float] = []
+    for offset in range(0, len(pcm) - chunk_size + 1, chunk_size):
+        chunk = list(pcm[offset : offset + chunk_size])
+        feeds: dict[str, Any] = {input_names[0]: [chunk]}
+        if "sr" in input_names:
+            feeds["sr"] = rate
+        if "state" in input_names:
+            feeds["state"] = [[state[:128]], [state[128:]]]
+        outs = session.run(None, feeds)
+        prob = float(outs[0].reshape(-1)[0]) if hasattr(outs[0], "reshape") else float(outs[0][0])
+        if len(outs) > 1 and "state" in input_names:
+            flat = outs[1].reshape(-1).tolist() if hasattr(outs[1], "reshape") else list(state)
+            if len(flat) == len(state):
+                state = flat
+        probs.append(prob)
+    frame_ms = chunk_size / rate * 1000.0
+    raw_intervals: list[list[int]] = []
+    in_speech = False
+    start_idx = 0
+    for idx, prob in enumerate(probs):
+        if prob >= threshold and not in_speech:
+            start_idx = idx
+            in_speech = True
+        elif prob < threshold and in_speech:
+            raw_intervals.append([start_idx, idx])
+            in_speech = False
+    if in_speech:
+        raw_intervals.append([start_idx, len(probs)])
+    merged: list[list[int]] = []
+    min_silence_frames = max(1, round(min_silence_ms / frame_ms))
+    for s, e in raw_intervals:
+        if merged and s - merged[-1][1] < min_silence_frames:
+            merged[-1][1] = e
+        else:
+            merged.append([s, e])
+    min_speech_frames = max(1, round(min_speech_ms / frame_ms))
+    intervals = [
+        [round(s * frame_ms), round(e * frame_ms)]
+        for s, e in merged
+        if e - s >= min_speech_frames
+    ]
+    return {"intervals": intervals}
+
+
 TASKS = {
     "transcribe_faster_whisper": _task_transcribe_faster_whisper,
     "align_qwen": _task_align_qwen,
@@ -215,6 +292,7 @@ TASKS = {
     "asr_funasr": _task_asr_funasr,
     "align_ctc": _task_ctc_align,
     "transcribe_qwen_asr": _task_qwen_asr,
+    "silero_vad": _task_silero_vad,
 }
 
 

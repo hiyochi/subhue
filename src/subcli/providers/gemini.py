@@ -330,7 +330,9 @@ class GeminiProvider(Provider):
 
     def _prepare_chunks(self, ctx: ProviderContext) -> list[dict[str, Any]]:
         media = ctx.media
-        fallback_wav = ctx.workspace_dir / "chunks" / "analysis_16k.wav"
+        use_center = bool(ctx.extra.get("center_channel"))
+        wav_name = "analysis_16k_center.wav" if use_center else "analysis_16k.wav"
+        fallback_wav = ctx.workspace_dir / "chunks" / wav_name
         fallback_wav.parent.mkdir(parents=True, exist_ok=True)
         if not fallback_wav.is_file():
             extract_audio(
@@ -341,11 +343,23 @@ class GeminiProvider(Provider):
                 mono=True,
                 audio_stream_index=media.get("audio_stream_index") or 0,
                 offset_ms=media.get("audio_start_offset_ms") or 0,
+                center=use_center,
                 dynaudnorm=True,
             )
         speech = detect_speech_intervals(fallback_wav)
-        ranges = chunk_ranges(int(media.get("duration_ms") or 0), speech)
         use_video = ctx.profile.get("modality", "audio") == "video" and media.get("has_video")
+        shot_cuts: list[int] | None = None
+        if use_video and not media.get("is_vfr") and int(media.get("duration_ms") or 0) > 480_000:
+            from ..media.ffmpeg import detect_shots
+
+            try:
+                shot_cuts = detect_shots(ctx.media_path, ctx.cfg)
+            except SubcliError:
+                shot_cuts = None
+        if shot_cuts:
+            ranges = chunk_ranges(int(media.get("duration_ms") or 0), speech, shot_cuts=shot_cuts)
+        else:
+            ranges = chunk_ranges(int(media.get("duration_ms") or 0), speech)
         chunks: list[dict[str, Any]] = []
         fps = ctx.profile.get("fps", 1)
         for rng in ranges:
