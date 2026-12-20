@@ -4,7 +4,14 @@
   "render_mode": "clip",
   "clip_steps": 24,
   "font": "Noto Sans CJK SC",
-  "safe_zones": {"top": 90, "bottom": 220, "left": 90, "right": 90},
+  "translation_font": null,
+  "translation_language": "zh-CN",
+  "safe_zones": {
+    "top": 90,
+    "bottom": 220,
+    "left": 90,
+    "right": 90
+  },
   "orig_style": {
     "alignment": 2,
     "margin_v": 220,
@@ -26,7 +33,12 @@
     "margin_v": 110,
     "gap": 14
   },
-  "layers": {"fx": 0, "tr": 1, "orig": 2, "harmony": 4},
+  "layers": {
+    "fx": 0,
+    "tr": 1,
+    "orig": 2,
+    "harmony": 4
+  },
   "collision_avoidance": true,
   "glow_fx": true
 }

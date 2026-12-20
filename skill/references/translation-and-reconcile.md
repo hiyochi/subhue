@@ -1,59 +1,60 @@
-# Reference Reconciliation and 1:1 Translation
+# Reference Reconciliation, Translation, Layout & Lint
 
-## Reference lyric format
+## Reference Lyric Syntax
 
-Plain lines are lyrics/script; optional features:
+Plain lines represent spoken/sung lines. Optional markup:
 
-- Color markup: `[color=#FFEE22]text[/color]`, gradient `[color=#FFEE22,#FFEE55]text[/color]`,
-  relay `[color=#FFEE22]A[/color][color=#FFEE55]B[/color]` (colors keep playback order).
-- Translation pairing: `orig || translation`, `orig | translation`, a following `tr: ...` line,
-  or a following line starting with `>` / `>>`. Translations may carry their own `[color=...]`.
-- Optional timing prefix: `[00:42.10]` or `[00:42.10-00:46.00]`.
-- Lines starting with `#` or `//` are comments.
+- **Single color**: `[color=#FFEE22]text[/color]`
+- **Gradient**: `[color=#FFEE22,#FFEE55]text[/color]` (declaration order sets gradient direction)
+- **Relay colors**: `[color=#FFEE22]A[/color][color=#FFEE55]B[/color]`
+- **Paired translation**: `orig || tr`, `orig | tr`, a following `tr: ...` / `译文: ...` line, or a following `>` / `>>` line (translations accept `[color=...]` markup as well).
+- **Timestamp prefix**: `[00:42.10]` or `[00:42.10-00:46.00]`
+- **Comments**: lines starting with `#` or `//`
 
-## reconcile --propose
+## Reconciliation (`reconcile --propose`)
 
-Outputs `02_proposed.json` with proposals only; main segments are untouched. Matching uses
-phonetic normalization (pinyin, kana romaji, English loanword aliases such as ラヴ↔love) with
-iterative masked Smith-Waterman so repeated choruses are matched across up to 3 rounds.
+`subcli reconcile --for <video> --ref lyrics.txt --propose` writes `02_proposed.json` **without mutating segments**. Matching runs iterative masked Smith-Waterman (up to 3 rounds for repeated choruses) over phonetic tokens (pinyin, kana romaji, English loanword aliases such as `ラヴ` ↔ `love`) with a time-monotonicity / span-jump penalty (`MAX_SPAN_MS = 180s`).
 
-`mapping_type`:
+### Mapping Types & Flags
+
 - `1:1` — one segment ↔ one reference line.
-- `N:1` — several short ASR fragments merge into one reference line.
-- `1:N` — one long glued segment splits into multiple reference lines.
+- `1:N` — one glued ASR segment splits into multiple reference lines.
+- `N:1` — fragmented ASR segments merge into one reference line.
 
-Flags to inspect in `view --with-ref`:
-- `low_phonetic_score` (< 0.65): possible live lyric change or mishearing; check the text.
-- `repeated_ref_lines`: reference line appears multiple times; proposals are paired by time order.
-- `color_speaker_count_mismatch`: reference colors expect more singers than assigned speakers;
-  verify staging via `preview-frame` (or hand a frame path to the user if you have no vision).
-- `wide_time_span`: N:1 merge spans too much time; likely wrong repeated-chorus pairing.
-- Summary also lists `unmatched_ref_lines` (ad-libs or cut lyrics).
+Inspect proposals via `subcli view --for <video> --with-ref`:
 
-## Adjudication rules
+| Flag | Meaning | Action |
+| --- | --- | --- |
+| `low_phonetic_score` | Match score < 0.65 | Verify live lyric change vs mishearing |
+| `repeated_ref_lines` | Identical line appears multiple times | Check time order against chorus repetitions |
+| `color_speaker_count_mismatch` | Markup lists more colors than assigned speakers | Inspect staging with `preview-frame --at MM:SS` |
+| `wide_time_span` | `N:1` spans > 180s | Likely mismatched across separate choruses; do not blind-adopt |
+| `unmatched_ref_lines` (summary) | Ref lines never claimed (including conflict drops) | Expected for cut sections or unscripted ad-libs |
 
-1. Phonetics and time both align → `adopt_proposal`.
-2. Live deviation / MC / cut section → `reject_proposal` (keep ASR text, or `set_text`).
-3. Singer changed or fewer singers → adopt text/color but `set_speaker_ids` to match staging.
-4. Incorrect reference translation → adopt text/color, then rewrite `translation` in the same patch
-   (use `fields` to limit what is adopted if needed).
-5. In doubt about staging or who sang a line, export a frame with `preview-frame --at MM:SS` and
-   inspect it; if you cannot see images, give the user the path to confirm before resolving.
+### Adjudication Rules
 
-After `reconcile_resolve`, `align` runs on `03_resolved`. `refine-timing` freezes segment count and
-ids — after that, never merge/split.
+1. Phonetics and timing match → `adopt_proposal`.
+2. Live lyric deviation, MC talk, or cut verse → `reject_proposal` (keep ASR or apply `set_text`).
+3. Changed singer or fewer singers → adopt `text`/`color_spans`, then override via `set_speaker_ids`.
+4. Wrong reference translation → limit `fields` (or adopt and override with `set_translation` in the same patch).
+5. Uncertain staging → `subcli preview-frame --for <video> --at MM:SS`; text-only agents send the PNG path to the user before committing.
 
-## Strict 1:1 translation
+Run `align` on `03_resolved`, then `refine-timing` (which locks `singing` line boundaries unless `--no-lock-singing` and sets `manifest.frozen = true`).
 
-- Call `view --compact --window START:END` (30–50 segments per batch). The response includes
-  revision, previous 5 translated context segments, next 3 original lookahead lines, and glossary.
-- Use lookahead to choose pronouns/tone; **never write translations for lookahead segments**.
-- Write exactly one translation per segment (`translations["zh-CN"]`). Never reorder or merge
-  across segments. For inverted word order use forward-flowing phrasing with anaphora.
-- If a line is split among multiple singers inside one segment, provide
-  `translation_color_spans` matching the translated word order.
-- Always include `"base_revision": <revision from view>` and `"mode": "translate_only"`.
-- On `REVISION_CONFLICT` re-run `view` (do not force). Use `--dry-run` for a preview.
+## Strict 1:1 Translation
+
+Fetch 30–50 segments per batch:
+
+```text
+subcli view --for <video> --compact --window 0:40 --context 5 --lang zh-CN
+```
+
+The response includes current `revision`, up to 5 prior translated context lines, 3 original lookahead lines, and `glossary.json`.
+
+- Use lookahead for pronouns/register only—**never** output translations for lookahead segments.
+- Produce exactly one `translations[lang]` entry per `seg_id`. Do not reorder or merge across segments; handle inverted word order via forward-flowing phrasing and anaphora.
+- When a segment switches singers mid-line, include `translation_color_spans` aligned to the translated word order.
+- Always submit with `"mode": "translate_only"` and `"base_revision": <revision from view>`.
 
 ```json
 {
@@ -73,11 +74,21 @@ ids — after that, never merge/split.
 }
 ```
 
-## Layout and lint
+## Non-Destructive Layout & Lint
 
-`format-layout` is non-destructive: it only writes `layout.orig_breaks` / `layout.tr_breaks`
-(with aspect-aware line limits and CJK kinsoku rules), absorbs flicker gaps <200ms, and pads
-very short segments to 600ms. It never edits `text` or `translations`.
-Then run `lint --strict`: review hallucination patterns, repeat loops, high CPS, flicker,
-same-track overlap, missing translations, `color_spans_dirty`, stale alignment, and fonts.
-`inspect --codes HIGH_CPS,MISSING_TRANSLATION` pulls affected segments quickly.
+`subcli format-layout --for <video> [--aspect landscape|portrait|square]` writes **only** `layout.orig_breaks` / `layout.tr_breaks` (aspect-aware line limits, CJK kinsoku rules, no split Latin words/numbers), absorbs flicker gaps < 200ms, and pads ultra-short cues to 600ms. It never alters `text` or `translations`.
+
+Run `subcli lint --for <video> --strict [--font <name>]` and drill in with `subcli inspect --for <video> --codes CODE1,CODE2 --limit 50`.
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| `EMPTY_TEXT` | error | Blank segment text |
+| `COLOR_SPAN_OUT_OF_RANGE` / `TRANSLATION_COLOR_SPAN_OUT_OF_RANGE` | error | Span exceeds grapheme length |
+| `SAME_TRACK_OVERLAP` | error | Overlapping cues on the same `track` |
+| `HALLUCINATION` / `REPEAT_LOOP` | warning | Likely ASR silence boilerplate or repetition loop |
+| `FLICKER` / `HIGH_CPS` | warning | Very short cue or reading speed over threshold |
+| `MISSING_TRANSLATION` | warning | Missing target translation entry |
+| `COLOR_SPANS_DIRTY` / `ALIGNMENT_STALE` | warning | Needs re-coloring or re-alignment (common after `import-sub`) |
+| `STALE_STAGE` | warning | Downstream snapshot older than upstream |
+| `MISSING_FONT` / `FONT_FALLBACK` | warning | Configured font or glyphs missing |
+| `SHORT_SEGMENT` / `NO_ALIGNMENT` / `OVERLAPPING_TRACKS` | info | Advisory cues for timing or multi-track review |

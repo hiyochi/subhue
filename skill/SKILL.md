@@ -1,100 +1,96 @@
 ---
 name: subcli
-description: Multi-engine ASR subtitle production and burn-in pipeline. Use when creating, aligning, translating, formatting, styling, previewing, burning, or muxing subtitles for video or audio with the `subcli` CLI.
+description: Orchestrate end-to-end subtitle production with the `subcli` CLI—probing media, routing cloud/host-agent/offline transcription, reconciling colored reference lyrics, track-grouped alignment, strict 1:1 translation, declarative ASS gradients, preview telemetry, burn-in, and lossless MKV muxing.
 ---
 
-# subcli — Subtitle Production Playbook
+# subcli
 
-`subcli` renders deterministic media work in a Python CLI. You (the Agent) own semantic decisions:
-speaker reconciliation, reference lyrics adjudication, strict 1:1 translation, fx_plan authoring,
-and visual/telemetry acceptance. Never hand-write ASS color codes or `\clip` coordinates.
+`subcli` keeps deterministic media work inside Python (isolated workspaces, snapshot hashing, VAD/shot-cut chunking, forced alignment, Oklab color math, libass rendering, HDR10 PQ overlay, `.ttc` subset muxing). **You own semantic judgment**: route selection, cross-chunk speaker merging, lyrics/color adjudication, strict 1:1 translation, `fx_plan.json` design, and acceptance.
 
-## Hard Rules
+**Protocol**: Every command emits exactly one JSON object on `stdout` and logs to `stderr`. Check the exit code before acting on the next step.
 
-1. **Probe first, bind explicitly.** Start every task with `subcli doctor` and `subcli probe <video>`.
-   Resuming an existing task? Run `subcli resume-brief` or `subcli resume-brief --for <video>`.
-   Never guess GPU, libass/zscale, fonts, API keys, rotation/SAR, or `stale` state.
-   In multi-video projects, pass `--for <video>` or `-w <workdir>` on every command.
-2. **Four confirmation gates (plan before execute).**
-   - Dependency gate: never run `pip`/`uv pip`/`conda`/`sudo` yourself. When exit code 10 reports
-     `BINARY_MISSING`/`DEPENDENCY_MISSING`/`FONT_MISSING`, show size and offer managed async install
-     vs the documented degrade option, then wait for the user's choice.
-   - Transcription gate: before paid cloud calls, host-agent multimodal chunks, or long local inference,
-     report a 4–5 line plan card (provider/profile, chunk count, estimated tokens/time). With no cloud key,
-     propose `live_concert_agent` if the host agent has native multimodal input, otherwise route to
-     `live_concert_local` (offline).
-   - Burn gate: before full burn, report effective display resolution, fps, HDR/VFR/audio-only status,
-     encoder and quality preset. For HDR, ask `--hdr-tonemap` vs `--preserve-hdr`. For complex fx,
-     recommend a `--range` trial burn first, then full `--async`.
-   - Host-agent multimodal guardrails (`host_agent`): pick `video`, `audio`, or `audio+keyframes` based
-     on the host's supported attachments. Never write `01_raw.json` directly — every chunk draft must pass
-     `subcli transcribe ingest` before `subcli transcribe assemble`. For long videos, prefer one stateless
-     sub-agent per chunk to avoid context blowup; resume via `subcli resume-brief`.
-   - Cloud or host policy block (exit 25): never bypass. Fill only blocked chunks locally with
-     `subcli transcribe --fill-blocked-chunks` (cloud) or `subcli transcribe ingest --chunk N --local-fallback` (host_agent).
-3. **Reference lyrics and freeze order.**
-   When reference lyrics/script (plain or `[color=#HEX,...]`) are provided, never skip transcription.
-   Follow: `transcribe` (merge local cross-chunk speakers in `proofread`) →
-   `reconcile --propose` → Agent `view --with-ref` + `patch --mode reconcile_resolve` →
-   `align` → `refine-timing` (freezes `seg_id`, no more merge/split) →
-   sliding-window `view --compact` → `patch --mode translate_only` with `base_revision` →
-   `format-layout` → `lint` → `export`/`preview-frame`/`burn`/`mux`.
-   Never reorder translations across segments; never write lookahead translations early.
-4. **Declarative styling and acceptance.**
-   All color markup must preserve order and become a multi-stop gradient via `fx_plan.json`.
-   Declare `display_mode`, layers, `safe_zones`, `render_mode` (`char` default, `clip` fixed steps),
-   translation color mode. Never put `&HBBGGRR&` or `\clip` in `fx_plan.json`.
-   Before delivery: `subcli lint --strict`, then `subcli preview-frame --contact-sheet 2x2`.
-   Vision agents inspect the contact sheet; **text-only agents** check `telemetry_ok` /
-   `overflow_lines` / `safe_zone_violation` / `min_margin_px` and hand the contact-sheet path to
-   the user for a 1-second visual confirmation.
-   Stale snapshots block `export`/`burn`/`mux` (exit 2). Fix by re-running stages, not by deleting state.
-5. **Self-healing loop.**
-   - Batch patch failed? `subcli rollback --to-rev N` (single-step lossless) and retry.
-   - Async job hung? `subcli status --job ID` probes the PID; `subcli cancel ID` kills the process tree
-     and cleans `.part` files; re-run with `--resume` where supported.
-   - Missing fonts block burn by default; either install/add fonts or degrade to `char` gradient.
-   - Aegisub round-trip: `export --editable` → edit → `import-sub --file x.ass`. Review
-     `color_spans_dirty`, `stale`, `split_created`, `deleted_segments` in the report; re-align or
-     re-color only affected `seg_id`s, then re-export baked effects.
+## Operating Contract
 
-## Canonical Workflow Commands
+1. **Probe first, bind explicitly.**
+   - New task: run `subcli doctor`, then `subcli probe <video>`.
+   - Resuming: run `subcli resume-brief` (or `--for <video>`).
+   - Multi-video folder: pass `--for <video>` or `-w <workdir>` on **every** command. Never assume GPU, `libass`/`zscale`, fonts, API keys, rotation/SAR, HDR, or `stale` state.
+2. **Stop at the four confirmation gates.**
+   - **Dependency gate (exit 10)**: Never run `pip`, `uv pip`, `conda`, or `sudo`. Report the package size, present the managed async install command alongside the degrade option, and wait for user choice.
+   - **Transcription gate**: Before paid cloud calls, host-agent multimodal chunks, or long local inference, print a 4–5 line plan card (profile/provider, chunk count, estimated tokens/runtime) and wait. Routing order when `--profile auto` and no user override:
+     1. Cloud API key present & `allow_cloud_upload = true` → `live_concert` (`gemini`).
+     2. No cloud key, host agent supports native video/audio+image → `live_concert_agent` (`host_agent`).
+     3. Offline / uploads disabled / no multimodal input → `live_concert_local` (`qwen3-asr`).
+   - **Burn gate**: Before full-length burn, report effective display resolution, fps, HDR/VFR/audio-only status, encoder, and quality preset. For HDR, ask explicitly: `--hdr-tonemap` vs `--preserve-hdr`. For complex gradients, run a `--range` trial burn before full `--async`.
+   - **Policy block (exit 25)**: Never retry blocked content on the cloud or bypass filters. Backfill only the blocked chunk locally (`--fill-blocked-chunks` for Gemini, `ingest --chunk N --local-fallback` for `host_agent`).
+3. **Never touch `.subwork/` by hand or bypass `ingest`.**
+   - In `host_agent` mode, match `--modality` (`video` | `audio` | `audio+keyframes`) to your host's attachment capability, run one stateless sub-agent per chunk when possible, and **always** pass drafts through `subcli transcribe ingest` before `assemble`.
+   - Never hand-edit snapshots, manifests, or patch logs. Always carry `base_revision` from `view` into `patch.json` (note: `mode` lives **inside** `patch.json`, not as a CLI flag).
+4. **Respect the lyrics & freeze sequence.**
+   - Reference lyrics (plain or `[color=#HEX,...]`) **never** skip transcription—MC talk, ad-libs, and cuts live only in the audio.
+   - Fixed order: `transcribe` → merge local `cN_spk_M` speakers via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` → `refine-timing` (**freezes `seg_id` and segment count**) → windowed `view --compact` + `patch` (`translate_only`) → `format-layout` → `lint --strict` → `preview-frame` → `burn`/`mux`.
+   - Never reorder, merge, or spoil translations across segments.
+5. **Declarative FX & dual-mode acceptance.**
+   - Never write `&HBBGGRR&`, `\clip`, or soft `\n` into IR or `fx_plan.json`. Multi-color spans preserve declaration order and render via Oklab gradients.
+   - Run `subcli preview-frame --contact-sheet 2x2` before burning. Vision agents inspect the image; **text-only agents** require `telemetry_ok: true` (`overflow_lines: false`, `safe_zone_violation: false`) and hand the sheet path to the user for visual sign-off.
+   - Stale downstream snapshots block `export`/`burn`/`mux`/`patch` (exit 2, `STALE_SNAPSHOT`). Re-run the affected stage rather than editing `manifest.json`.
+
+## Standard Pipeline
 
 ```text
+# 1. Inspect
 subcli doctor
 subcli probe ./song.mp4
-subcli transcribe --for song.mp4 --profile auto          # gate: confirm cloud/long run first
-# OR host-agent native multimodal (no API key needed):
+
+# 2a. Transcribe — cloud or offline (confirm gate first)
+subcli transcribe --for song.mp4 --profile auto
+# 2b. Transcribe — host-agent native multimodal (no API key)
 subcli transcribe prepare --for song.mp4 --provider host_agent --modality video --max-chunk-mb 12
-subcli transcribe ingest --for song.mp4 --chunk 0 --input draft_000.json
+subcli transcribe ingest  --for song.mp4 --chunk 0 --input draft_000.json
 subcli transcribe assemble --for song.mp4
+
+# 3. Reconcile reference lyrics (skip if no reference)
 subcli reconcile --for song.mp4 --ref lyrics.txt --propose
-subcli view --for song.mp4 --with-ref
-# write patch.json, then:
-subcli patch --for song.mp4 --file patch.json --mode reconcile_resolve  # (mode is inside patch.json)
-subcli align --for song.mp4 --aligner auto
+subcli view      --for song.mp4 --with-ref
+subcli patch     --for song.mp4 --file resolve_patch.json --dry-run
+subcli patch     --for song.mp4 --file resolve_patch.json
+
+# 4. Align & freeze structure (add --center-channel for 5.1/7.1 sources)
+subcli align         --for song.mp4 --aligner auto
 subcli refine-timing --for song.mp4
-subcli view --for song.mp4 --compact --window 0:40
-subcli patch --for song.mp4 --file tr_patch.json        # mode: translate_only
+
+# 5. Translate 1:1 in 30–50 segment windows
+subcli view  --for song.mp4 --compact --window 0:40
+subcli patch --for song.mp4 --file tr_patch.json
+
+# 6. Non-destructive layout & strict lint
 subcli format-layout --for song.mp4
-subcli lint --for song.mp4 --strict
-subcli export --for song.mp4 --format ass --fx-plan fx_plan.json
+subcli lint          --for song.mp4 --strict
+
+# 7. Export, preview, trial burn, deliver
+subcli export        --for song.mp4 --format ass --fx-plan fx_plan.json
 subcli preview-frame --for song.mp4 --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
-subcli burn --for song.mp4 --fx-plan fx_plan.json --range 00:40-00:55   # trial
-subcli burn --for song.mp4 --fx-plan fx_plan.json --quality high --async
-subcli mux --for song.mp4 --fx-plan fx_plan.json
+subcli burn          --for song.mp4 --fx-plan fx_plan.json --range 00:40-00:55
+subcli burn          --for song.mp4 --fx-plan fx_plan.json --quality high --async
+subcli mux           --for song.mp4 --fx-plan fx_plan.json
 ```
 
-## Exit Codes
+## Exit Code Recovery
 
-`0` ok · `2` usage/schema/optimistic-lock/stale · `10` dependency/ffmpeg/model/font missing ·
-`20` network retryable · `25` policy/copyright blocked · `30` hardware/disk · `40` cloud budget cap.
-
-Every command prints exactly one JSON object on `stdout`; logs go to `stderr`.
+| Code | Meaning | Next Action |
+| --- | --- | --- |
+| `0` | Success | Read JSON payload and proceed. |
+| `2` | Bad args, schema/draft error, `REVISION_CONFLICT`, or `STALE_SNAPSHOT` | Fix reported field/index, re-run `view` for fresh `base_revision`, or re-run stale upstream stages. |
+| `10` | Missing FFmpeg, isolated env, model weight, API key, or font | Trigger dependency gate (show install cmd + degrade option). |
+| `20` | Transient network / rate-limit error | Retry later with `--resume` (respects `max_retries_per_chunk`). |
+| `25` | `CHUNK_BLOCKED_BY_POLICY` / `CLOUD_UPLOAD_DISABLED` | Never bypass. Backfill blocked chunk locally (`--fill-blocked-chunks` or `ingest --local-fallback`). |
+| `30` | Disk / VRAM / hardware constraint | Free disk (burn needs 1.2x source size) or drop to lighter profile/encoder. |
+| `40` | Cloud token budget cap exceeded | Stop cloud calls; resume cached chunks or switch remaining work local. |
 
 ## References
 
-- `references/ir-and-patch.md` — IR fields, grapheme rules, patch schema, rollback, stale ledger.
-- `references/providers-and-profiles.md` — profiles, providers, chunking, Gemini policy handling.
-- `references/translation-and-reconcile.md` — reconcile flags, 1:N/N:1 adoption, translation window rules.
-- `references/fx-and-burn.md` — fx_plan schema, gradient rules, preview telemetry, burn/mux/HDR.
+- `references/providers-and-profiles.md` — Profiles, cloud/offline/host-agent protocols, 5.1 center channel, async jobs.
+- `references/ir-and-patch.md` — Workspace layout, IR v1.0.0 invariants, patch modes and all operations, rollback, stale ledger.
+- `references/translation-and-reconcile.md` — Color markup syntax, Smith-Waterman reconcile flags, adjudication, 1:1 translation, layout & lint codes.
+- `references/fx-and-burn.md` — `fx_plan.json` schema, Oklab gradients, preview telemetry, HDR10 203-nit burn, `.ttc` mux, Aegisub round-trip.
+- `templates/styles/` — Ready-to-use `FxPlan` presets: `landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`.

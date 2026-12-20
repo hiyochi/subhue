@@ -1,58 +1,75 @@
-# Providers, Profiles and Cloud Safety
+# Providers, Profiles & Runtime Controls
 
-## Profiles (merged from CLI > project config.toml > user config > defaults)
+Config merges in strict precedence: `CLI flags > ./config.toml > ~/.config/subcli/config.toml > built-in defaults`. API keys live only in environment variables or project `.env`—never in `config.toml`.
 
-| Profile | Provider | Modality | Vocal sep | Align | Use when |
+## Built-in Profiles
+
+| Profile | Provider | Modality | Vocal Sep | Align | When to Use |
 | --- | --- | --- | --- | --- | --- |
-| `live_concert` | gemini | video 1 FPS | pre_align | anchor | Cloud multimodal available, need visual cues/speakers |
-| `live_concert_agent` | host_agent | video / audio / audio+keyframes | pre_align | anchor | Host agent has native multimodal input, no API key needed |
-| `live_concert_local` | qwen3-asr | audio | pre_transcribe | direct | Offline, no multimodal key, or `allow_cloud_upload=false` |
-| `podcast` | qwen3-asr | audio | off | direct | Pure speech talk |
-| `fast_draft` | faster-whisper small | audio | off | dtw | Quick rough draft |
+| `live_concert` | `gemini` | `video` (1 FPS) | `pre_align` | `anchor` / `qwen3` | Cloud multimodal key set; visual speaker cues matter |
+| `live_concert_agent` | `host_agent` | `video` / `audio` / `audio+keyframes` | `pre_align` | `anchor` / `qwen3` | Host agent reads media natively; no cloud key needed |
+| `live_concert_local` | `qwen3-asr` | `audio` | `pre_transcribe` | `direct` / `qwen3` | Offline, no multimodal input, or `allow_cloud_upload = false` |
+| `podcast` | `qwen3-asr` | `audio` | off | `direct` / `qwen3` | Clean speech / interview |
+| `fast_draft` | `faster-whisper` (`small`) | `audio` | off | `dtw` | Quick rough draft |
 
-`--profile auto` routes to `live_concert_local` automatically when `allow_cloud_upload=false` or
-`GEMINI_API_KEY` is missing. Never enable cloud upload without the user's transcription-gate approval.
+`--profile auto` falls back to `live_concert_local` when `GEMINI_API_KEY` is missing or `allow_cloud_upload = false`. Never silently enable cloud uploads.
 
-## Provider adapters
+## Provider Workflows
 
-- `gemini`: uploads compressed/proxy chunks via File API, registers URIs in
-  `remote_files.json`, stitches chunks at overlap midpoints with IoU + fuzzy-text dedupe,
-  supports known-role anchoring via `palette.json`. New speakers found in a chunk get local ids
-  `cN_spk_M` and `visual_cue`; merge them in a single `proofread` patch with `merge_speakers`.
-- `qwen3-asr` / `faster-whisper` / `funasr`: isolated envs (`align-qwen`, `local-asr`).
-- `deepgram` / `assemblyai`: cloud ASR via `DEEPGRAM_API_KEY` / `ASSEMBLYAI_API_KEY`; respect
-  `allow_cloud_upload` and budget caps (`max_retries_per_chunk`, `max_cloud_tokens_per_run`).
-- `host_agent` three-step inversion-of-control protocol (no cloud API key):
-  1. `subcli transcribe prepare --for <video> --provider host_agent --modality video|audio|audio+keyframes --max-chunk-mb 12`
-     cuts silence-valley chunks with bitrate caps and optional labeled keyframe contact sheets, skips already
-     ingested chunks for resume, and returns `palette` plus the 5-field flat draft schema (`start`, `end`, `spk`, `track`, `text`).
-  2. `subcli transcribe ingest --for <video> --chunk N --input draft.json` validates strictly (exit 2 on bad JSON
-     or timestamps) and stores chunk draft; use `--local-fallback` to backfill a blocked chunk locally.
-  3. `subcli transcribe assemble --for <video>` stitches with the same midpoint overlap dedupe and local speaker
-     collection as `gemini`, producing `01_raw.json` with `provider="host_agent"` and `has_word_timestamps=false`.
-- Surround 5.1/7.1 sources: pass `--center-channel` on `transcribe` / `align` to extract center channel `c2`
-  into a separate `*_center.wav` analysis cache (rejected on mono/stereo audio).
-- Alignment runs grouped by `track` with chunked windows (`qwen3` 240s / `ctc` 60s) and flags
-  cross-track overlaps via `ext.overlapping_tracks = true`.
-- Video chunking uses silence valleys and snaps to shot cuts on non-VFR long videos; Silero VAD is
-  used when the ONNX model is cached in `align-qwen`, falling back cleanly to RMS VAD.
+### `gemini` (Cloud Multimodal API)
+- Encodes 5–8 min silence-valley chunks (with shot-cut snapping on non-VFR long videos) and 7s overlap.
+- Anchors known speakers from `palette.json`; newly seen guests receive local IDs (`cN_spk_M`) plus `visual_cue`—merge them in one `proofread` patch (`merge_speakers`).
+- Stitches overlapping chunks at time midpoints with IoU + fuzzy-text deduplication.
+- Tracks File API resource names in `remote_files.json`. Run `subcli cleanup --for <video> --include-remote` to delete remote files (entries that fail deletion or lack an API key stay queued for retry).
+- Policy block (exit 25 `CHUNK_BLOCKED_BY_POLICY`): completed chunks remain cached and `chunks/gemini_state.json` records the blocked indices. Run `subcli transcribe --for <video> --fill-blocked-chunks` to backfill only those chunks locally and stitch into `01_raw.json`.
 
-## Policy block recovery (exit 25 CHUNK_BLOCKED_BY_POLICY)
+### `host_agent` (Inversion-of-Control Native Multimodal)
+No API key required; reuses the exact same stitching math as `gemini`.
 
-Completed chunks stay cached and the chunk plan is saved in `chunks/gemini_state.json`.
-Run `subcli transcribe --for <video> --fill-blocked-chunks` to transcribe only blocked chunks with
-the local engine and stitch them into the same `01_raw.json`. Do not retry the blocked chunk on
-the cloud provider.
+1. **Prepare**:
+   ```text
+   subcli transcribe prepare --for <video> --provider host_agent --modality video|audio|audio+keyframes --chunk-minutes 4 --max-chunk-mb 12 --fps 1.0
+   ```
+   - Bitrate-caps video/audio chunks under `--max-chunk-mb` (10% container headroom).
+   - `audio+keyframes` exports a capped `.m4a` plus a timestamp-labeled keyframe contact sheet PNG—use when the host accepts audio + images but not video containers.
+   - Automatically skips already-ingested chunks (resume-safe). Returns chunk list, offsets, compact `palette`, and the 5-field flat draft schema (`start`, `end`, `spk`, `track`, `text`; optional `kind`, `language`).
+2. **Ingest** (one chunk per call; prefer a stateless sub-agent per chunk on long videos):
+   ```text
+   subcli transcribe ingest --for <video> --chunk 0 --input draft_000.json
+   ```
+   - Accepts either a JSON array of segments or `{"language", "speakers", "segments"}`.
+   - Strict Pydantic validation (exit 2 with line/column or segment index on malformed JSON, invalid `MM:SS.mmm`, `end <= start`, or out-of-range start).
+   - Blocked chunk recovery: `subcli transcribe ingest --for <video> --chunk N --local-fallback`.
+3. **Assemble**:
+   ```text
+   subcli transcribe assemble --for <video>
+   ```
+   - Writes `01_raw.json` with `source.provider = "host_agent"` and `has_word_timestamps = false` (pass `--allow-partial` only when explicitly approved).
+   - Progress persists across sessions and surfaces in `subcli resume-brief`.
 
-## Async jobs
+### Local & Cloud Audio ASR
+- `qwen3-asr` (`align-qwen`), `faster-whisper` (`local-asr`), `funasr` (`local-asr`): run in short-lived isolated subprocesses so GPU VRAM is freed on exit.
+- `deepgram` (`DEEPGRAM_API_KEY`) / `assemblyai` (`ASSEMBLYAI_API_KEY`): honor `allow_cloud_upload`, `max_retries_per_chunk`, and `max_cloud_tokens_per_run`.
 
-`--async` returns a `job_id`. Poll `subcli status --job ID` (PID liveness check flips dead jobs to
-`crashed`), block with `subcli wait --job ID --timeout N`, and kill with `subcli cancel ID`
-(terminates process tree and removes `.part` files). Use `--resume` for transcribe cache reuse.
+## Audio Preprocessing & Alignment Routing
 
-## Missing dependencies
+- **5.1 / 7.1 Center channel**: pass `--center-channel` on `transcribe` or `align` to extract channel `c2` into a separate `*_center.wav` cache (rejected with `CENTER_CHANNEL_UNAVAILABLE` if fewer than 3 channels).
+- **Vocal separation**: `--vocal-sep` runs Demucs on stereo audio first, caches `stems/vocals_stereo.wav`, and shares it between `transcribe` and `align`.
+- **VAD**: `align` and `refine-timing` prefer cached Silero VAD ONNX (`align-qwen`) and transparently fall back to RMS VAD.
+- **Track-grouped alignment**: `align` processes each `track` independently and chunks windows (`qwen3`: 240s max; `ctc`: 60s max), flagging cross-track overlap with `ext.overlapping_tracks = true`.
+  - `qwen3` (default for 11 supported languages: `zh`, `en`, `ja`, `ko`, `yue`, `fr`, `de`, `es`, `ru`, `ar`, `pt`).
+  - `ctc` (Meta MMS-FA fallback for other languages or ultra-fine timing).
+  - `anchor` (recommended after `gemini` / `host_agent` when `has_word_timestamps = false`).
+  - `dtw` (monotonic weighted character DTW against local anchor words).
+  - `--degrade`: linearly interpolates word boundaries and marks `alignment_status = "interpolated"` when the requested env is missing.
 
-Exit 10 payload lists install command and degrade options. Available env groups:
-`align-qwen`, `align-ctc`, `local-asr`, `vocal-sep`, plus `ffmpeg` (portable static build).
-Models are explicit: `subcli models status` / `subcli models pull NAME --async`. Never pip install
-into the core environment.
+## Managed Environments, Models & Async Jobs
+
+- **Envs** (`~/.local/share/subcli/envs/`): `align-qwen`, `align-ctc`, `local-asr`, `vocal-sep`, plus portable `ffmpeg` (SHA-256 verified when configured/published).
+  - `subcli env status` · `subcli env install <extra> --cuda auto --async` · `subcli env remove <extra>`
+- **Models**: `subcli models status` · `subcli models pull <name> --async` (honors `HF_ENDPOINT`).
+- **Async jobs**: append `--async` to long commands to get a `job_id`.
+  - `subcli status --job <id>` (probes PID liveness; dead jobs flip to `crashed`).
+  - `subcli wait --job <id> --timeout <sec>`
+  - `subcli cancel <id>` (terminates isolated process tree safely and cleans `.part` files).
+  - `subcli resume-brief` (workspace overview including `host_agent` progress and stale flags).

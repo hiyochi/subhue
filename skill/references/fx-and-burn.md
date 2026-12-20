@@ -1,6 +1,8 @@
-# fx_plan, Preview Telemetry, Burn and Mux
+# fx_plan, Preview Telemetry, Burn, Mux & Round-Trip
 
-## fx_plan.json (declarative — never write ASS tags or clip coordinates)
+## Declarative `fx_plan.json`
+
+Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset from `templates/styles/` (`landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`):
 
 ```json
 {
@@ -12,13 +14,25 @@
   "translation_font": null,
   "safe_zones": {"top": 60, "bottom": 120, "left": 80, "right": 80},
   "orig_style": {
-    "alignment": 2, "margin_v": 140, "margin_h": 80, "font_size": 64,
-    "outline_mode": "outline", "outline_color": "#101010",
-    "outline_width": 3.0, "shadow": 1.0, "max_lines": 2, "top_margin_v": 80
+    "alignment": 2,
+    "margin_v": 140,
+    "margin_h": 80,
+    "font_size": 64,
+    "outline_mode": "outline",
+    "outline_color": "#101010",
+    "outline_width": 3.0,
+    "shadow": 1.0,
+    "max_lines": 2,
+    "top_margin_v": 80
   },
   "translation_style": {
-    "color_mode": "mirror", "fallback_color": "#FFFFFF", "font_size": 44,
-    "outline_color": "#101010", "outline_width": 2.0, "margin_v": 70, "gap": 12
+    "color_mode": "mirror",
+    "fallback_color": "#FFFFFF",
+    "font_size": 44,
+    "outline_color": "#101010",
+    "outline_width": 2.0,
+    "margin_v": 70,
+    "gap": 12
   },
   "layers": {"fx": 0, "tr": 1, "orig": 2, "harmony": 3},
   "collision_avoidance": true,
@@ -27,52 +41,62 @@
 }
 ```
 
-Key rules:
-- `display_mode`: `bilingual | translated_only | original_only`.
-- **Gradients**: multi-color spans always become Oklab-interpolated gradients (no muddy gray).
-  `render_mode: "char"` (default, per-grapheme inline colors, robust to font fallback);
-  `render_mode: "clip"` uses fixed `clip_steps` vertical strips, with the first strip clamped to
-  `x=0` and the last to `PlayResX` so no edge is cut. If fonts/glyphs are missing, export degrades
-  clip → char and warns.
-- `outline` vs `fill`: `outline` = colored text over dark outline; `fill` = colored fill with
-  contrast-aware outline for very bright stage colors.
-- Translation color: `mirror` uses `translation_color_spans`; if absent, it auto-degrades to a
-  smooth gradient across all speaker colors (safe for inverted word order). `subtle_outline`
-  keeps white fill and applies color to the outline.
-- Tracks: `track == 0` is the bottom main track. `track >= 1` renders at top (`\an8`) with a
-  reserved vertical slot per concurrent top line. Bilingual bottom margins reserve space for the
-  translation and safe zone.
-- `PlayResX/Y` comes from effective display geometry (`display_width/height`, rotation/SAR aware).
+### Rendering Rules
+- **Display mode**: `bilingual` | `translated_only` | `original_only`.
+- **Oklab gradients**: multi-color spans interpolate in Oklab (no muddy gray midpoints).
+  - `render_mode: "char"` (default): per-grapheme inline color tags; resilient to font fallback.
+  - `render_mode: "clip"`: fixed `clip_steps` vertical strips with outer edges clamped to `x = 0` and `x = PlayResX`. Missing fonts/glyphs degrade `clip` → `char` with a warning.
+- **Outline vs fill**: `outline` keeps crisp contrast for neon stage colors; `fill` uses colored fill with luminance-aware outline.
+- **Translation color**: `mirror` uses `translation_color_spans` when present, or auto-degrades to a smooth whole-line gradient across speaker colors (safe for inverted word order). `subtle_outline` uses white fill with tinted outline.
+- **Multi-track collision avoidance**: `track == 0` sits at bottom (above translation and `safe_zones.bottom`). `track >= 1` renders at top (`\an8`) with reserved vertical slots per concurrent line.
+- **Geometry**: `PlayResX`/`PlayResY` derive from effective display size (`display_width`/`display_height`, rotation and SAR aware).
 
-## Preview acceptance (contact sheet + telemetry)
+## Preview & Telemetry Acceptance
 
-Run `subcli preview-frame --for <video> --fx-plan fx.json --scale 720p --contact-sheet 2x2`.
-The JSON returns per-frame `telemetry`: subtitle bbox pixel range (`x_min..x_max`, `y_min..y_max`),
-estimated `lines`, `overflow_lines`, `safe_zone_violation`, `min_margin_px`, and `font_fallback`.
-- Vision-capable Agent: open `contact_sheet` and inspect visually.
-- Text-only Agent: require `telemetry_ok = true` (no overflow, no safe-zone violation), then give
-  the user the contact sheet path for 1-second confirmation before burning.
+```text
+subcli preview-frame --for <video> --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
+# or single frame / explicit timestamps:
+subcli preview-frame --for <video> --fx-plan fx_plan.json --at 00:45
+subcli preview-frame --for <video> --fx-plan fx_plan.json --times 00:10,00:45,01:20 --contact-sheet 3x1
+```
 
-## Burn
+Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation`, `min_margin_px`, `font_fallback`, and bbox coordinates; top-level `telemetry_ok` summarizes pass/fail.
+- **Vision agent**: inspect `contact_sheet` directly for legibility, color contrast, and collisions.
+- **Text-only agent**: confirm `telemetry_ok: true` first, then send the `contact_sheet` path to the user for quick visual sign-off before burning.
 
-- `burn` and `preview-frame` share the same libass filter and fonts directory. Only tiny `.ass`
-  and copied/hardlinked ASCII-named fonts live in `burn_stage/`; the source path goes directly to
-  `-i` (no symlink, Unicode-safe, no large-file copy).
-- Font check blocks by default (exit 10); fix fonts or re-run with `--allow-font-fallback`.
-- Quality presets: `archival` CRF16, `high` CRF18 (default), `balanced` CRF21, `web` CRF23 + faststart.
-  `--hwaccel auto|cpu|nvenc|qsv|videotoolbox|amf`.
-- Audio copy and chapter/metadata passthrough by default; incompatible MP4 audio (DTS/TrueHD/PCM)
-  is transcoded to AAC 320k with a warning.
-- HDR sources require an explicit decision: `--hdr-tonemap` (zscale + tonemap to BT.709 SDR) or
-  `--preserve-hdr` (10-bit HEVC; subtitles overlaid as a separate layer with 203-nit reference
-  white adaptation, never raw SDR white on PQ).
-- VFR defaults to fps passthrough (`--cfr FPS` overrides). Audio-only requires `--cover IMG`.
-  Output writes `.part` then atomically renames; disk precheck needs 1.2× source size;
-  source is never overwritten. Use `--range MM:SS-MM:SS` for trial burns.
-- `--async` is recommended for full burns; monitor via `status`/`wait`, cancel via `cancel`.
+## Burn (`subcli burn`)
 
-## Mux (lossless MKV with embedded fonts)
+Flags: `--fx-plan`, `--quality archival|high|balanced|web`, `--hwaccel auto|cpu|nvenc|qsv|videotoolbox|amf`, `--range MM:SS-MM:SS`, `--hdr-tonemap` | `--preserve-hdr`, `--allow-font-fallback`, `--cover IMG`, `--cfr FPS`, `--container mp4|mkv`, `--editable`, `--out PATH`, `--async`.
 
-`subcli mux --for <video> --fx-plan fx.json` subsets fonts with fonttools (including selecting
-the right face from `.ttc` collections and preserving the `name` table) and remuxes original
-streams + ASS subtitle + embedded font attachments into `.mkv` without re-encoding video/audio.
+- **Path & symlink safety**: source media goes straight to FFmpeg `-i` (Unicode/spaces safe, zero large copy). Only tiny `sub.ass` and hardlinked/copied ASCII-named fonts live in `burn_stage/`.
+- **Quality presets**: `archival` CRF 16 · `high` CRF 18 (default) · `balanced` CRF 21 · `web` CRF 23 + `+faststart`.
+- **HDR10 / HLG** (requires explicit choice):
+  - `--hdr-tonemap`: `zscale` + Hable tonemap to BT.709 SDR.
+  - `--preserve-hdr`: 10-bit HEVC with explicit BT.2020/PQ metadata; subtitles render on a separate `alpha=1` transparent layer, attenuate SDR white to `hdr_reference_white_nits` (default 203 nits) via `zscale`, and `alphamerge` + `overlay` onto the untouched HDR video.
+- **Audio & container**: `-c:a copy`, `-map_chapters 0`, `-map_metadata 0` by default. Incompatible MP4 codecs (DTS/TrueHD/PCM) auto-transcode to AAC 320k with a warning.
+- **VFR / audio-only / safety**: VFR defaults to `-fps_mode passthrough` (override with `--cfr`). Audio-only requires `--cover`. Writes `.part` first, checks output duration, requires 1.2× source disk space, and refuses to overwrite the source file.
+- **Recommended flow**: `--range` 15s trial burn → inspect → full burn with `--async`.
+
+## Lossless Mux (`subcli mux`)
+
+```text
+subcli mux --for <video> --fx-plan fx_plan.json [--editable] [--out out.mkv]
+```
+
+Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` collections while preserving `name` tables for `libass`), then remuxes original video/audio + ASS + font attachments into `.mkv` with zero re-encoding.
+
+## Aegisub Round-Trip (`export --editable` ↔ `import-sub`)
+
+Compound ASS `Effect` protocol: `seg_XXXX#orig` (source line), `seg_XXXX#tr:<lang>` (translation line), `seg_XXXX#fx` (derived glow/clip lines, ignored on import).
+
+```text
+subcli export     --for <video> --format ass --fx-plan fx_plan.json --editable
+# edit in Aegisub, then:
+subcli import-sub --for <video> --file edited.ass
+```
+
+Import reconciliation contract:
+- **Time-only edits**: shift/scale internal `words` timestamps; `color_spans` stay valid.
+- **Text edits**: migrate `color_spans` via char diff; if an edit crosses a color boundary, flags `ext.color_spans_dirty = true` and `ext.alignment_status = "stale"`.
+- **Splits / new lines**: assign new `seg_id`s and report them for color/alignment review.
+- **Deletions**: record deleted IDs and mark downstream snapshots `stale`.
