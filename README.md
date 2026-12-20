@@ -20,11 +20,11 @@ probe ──▶ transcribe ──▶ [reconcile --propose ──▶ view --with-
 
 | 路径 | Profile | 依赖 | 适用场景 |
 | --- | --- | --- | --- |
-| 云端多模态 API | `live_concert` | `GEMINI_API_KEY` | 需要画面站位/视觉线索，已配云端 Key |
-| 宿主 Agent 原生多模态 | `live_concert_agent` | 无（免 API Key） | 宿主支持直接读视频或「音频 + 图片」 |
-| 纯本地离线 | `live_concert_local` / `podcast` / `fast_draft` | 托管 venv + 本地模型 | 无云端 Key、禁用上传或追求低成本 |
+| 云端多模态 API | `live_concert` / `variety_drama` / `screencast` / `short_clip` | `GEMINI_API_KEY` | 需要视觉线索，`provider_chain` 可自动回退 |
+| 宿主 Agent 原生多模态 | `live_concert_agent`（`extends`） | 无（免 API Key） | 宿主支持直接读视频或「音频 + 图片」 |
+| 纯本地离线 | `studio_mv` / `podcast` / `fast_draft` / `live_concert_local` | 托管 venv + 本地模型 | 无云端 Key、禁用上传或加 `--offline` |
 
-另支持 `deepgram` / `assemblyai` 云端音频 ASR（按环境变量注入 Key）。
+内置 **7 大正交场景 Profile**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`podcast`、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档烧录）、`fast_draft`。另支持 `deepgram` / `assemblyai` 云端音频 ASR（按环境变量注入 Key）。
 
 ## 安装
 

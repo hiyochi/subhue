@@ -6,6 +6,21 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from ..schema.response import EXIT_USAGE, SubhueError
+
+CLOUD_PROVIDERS = {
+    "gemini": "GEMINI_API_KEY",
+    "deepgram": "DEEPGRAM_API_KEY",
+    "assemblyai": "ASSEMBLYAI_API_KEY",
+}
+LOCAL_PROVIDER_ENVS = {
+    "qwen3-asr": "align-qwen",
+    "faster-whisper": "local-asr",
+    "whisper": "local-asr",
+    "funasr": "local-asr",
+}
+MULTIMODAL_PROVIDERS = {"gemini", "host_agent"}
+
 DEFAULTS: dict[str, Any] = {
     "policies": {
         "allow_cloud_upload": True,
@@ -30,44 +45,80 @@ DEFAULTS: dict[str, Any] = {
     },
     "profiles": {
         "live_concert": {
-            "provider": "gemini",
+            "provider_chain": ["gemini", "host_agent", "qwen3-asr"],
             "modality": "video",
             "fps": 1,
             "vocal_sep": True,
-            "vocal_sep_stage": "pre_align",
-            "align_mode": "anchor",
+            "vocal_sep_stage": "auto",
+            "align_mode": "auto",
             "aligner": "qwen3",
+            "lock_singing_boundaries": True,
+            "burn_quality": "high",
         },
-        "live_concert_agent": {
-            "provider": "host_agent",
-            "modality": "video",
-            "chunk_minutes": 4,
-            "max_chunk_mb": 12,
-            "vocal_sep": True,
-            "vocal_sep_stage": "pre_align",
-            "align_mode": "anchor",
-            "aligner": "qwen3",
-        },
-        "live_concert_local": {
-            "provider": "qwen3-asr",
+        "studio_mv": {
+            "provider_chain": ["qwen3-asr", "faster-whisper"],
             "modality": "audio",
             "vocal_sep": True,
             "vocal_sep_stage": "pre_transcribe",
+            "skip_transcribe_if_ref": True,
             "align_mode": "direct",
+            "aligner": "qwen3",
+            "lock_singing_boundaries": True,
+        },
+        "variety_drama": {
+            "provider_chain": ["gemini", "host_agent", "qwen3-asr"],
+            "modality": "video",
+            "fps": 0.5,
+            "vocal_sep": False,
+            "center_channel": "auto",
+            "dynaudnorm": True,
+            "safe_zone_detect": True,
+            "align_mode": "auto",
             "aligner": "qwen3",
         },
         "podcast": {
-            "provider": "qwen3-asr",
+            "provider_chain": ["qwen3-asr", "faster-whisper", "deepgram"],
             "modality": "audio",
             "vocal_sep": False,
             "align_mode": "direct",
             "aligner": "qwen3",
         },
+        "screencast": {
+            "provider_chain": ["gemini", "host_agent", "qwen3-asr"],
+            "modality": "video",
+            "fps": 0.3,
+            "vocal_sep": False,
+            "align_mode": "auto",
+            "aligner": "qwen3",
+        },
+        "short_clip": {
+            "provider_chain": ["gemini", "host_agent", "qwen3-asr"],
+            "modality": "video",
+            "fps": 0.5,
+            "vocal_sep": False,
+            "align_mode": "auto",
+            "aligner": "qwen3",
+            "safe_zone_detect": True,
+            "burn_quality": "web",
+        },
         "fast_draft": {
-            "provider": "faster-whisper",
+            "provider_chain": ["faster-whisper"],
             "model": "small",
+            "modality": "audio",
             "vocal_sep": False,
             "aligner": "dtw",
+        },
+        "live_concert_agent": {
+            "extends": "live_concert",
+            "provider_chain": ["host_agent"],
+            "chunk_minutes": 4,
+            "max_chunk_mb": 12,
+        },
+        "live_concert_local": {
+            "extends": "live_concert",
+            "provider_chain": ["qwen3-asr", "faster-whisper"],
+            "modality": "audio",
+            "vocal_sep_stage": "pre_transcribe",
         },
     },
     "burn": {
@@ -155,15 +206,130 @@ def expand_path(value: str | Path) -> Path:
     return Path(str(value)).expanduser()
 
 
+def resolve_profile_dict(
+    profiles: dict[str, Any],
+    name: str,
+    _seen: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    if name in _seen:
+        cycle = " -> ".join([*_seen, name])
+        raise SubhueError(
+            "PROFILE_CYCLE",
+            f"circular profile extends chain: {cycle}",
+            exit_code=EXIT_USAGE,
+        )
+    if name not in profiles:
+        if _seen:
+            raise SubhueError(
+                "PROFILE_NOT_FOUND",
+                f"base profile {name!r} referenced by {_seen[-1]!r} not found",
+                exit_code=EXIT_USAGE,
+            )
+        return {}
+    raw = copy.deepcopy(profiles[name])
+    parent_name = raw.pop("extends", None)
+    if parent_name:
+        base = resolve_profile_dict(profiles, str(parent_name), (*_seen, name))
+        merged = deep_merge(base, raw)
+        # An explicit `provider` on a child overrides an inherited `provider_chain`.
+        if "provider" in raw and "provider_chain" not in raw:
+            merged["provider_chain"] = [raw["provider"]]
+        # An explicit `provider_chain` on a child overrides an inherited `provider`.
+        elif "provider_chain" in raw and "provider" not in raw:
+            merged.pop("provider", None)
+    else:
+        merged = raw
+    chain = merged.get("provider_chain")
+    if isinstance(chain, list) and chain:
+        merged.setdefault("provider", str(chain[0]))
+    elif merged.get("provider"):
+        merged["provider_chain"] = [str(merged["provider"])]
+    return merged
+
+
 def resolve_profile(cfg: dict[str, Any], name: str) -> tuple[str, dict[str, Any]]:
     if name == "auto":
         name = cfg["defaults"]["profile"]
     profiles = cfg.get("profiles", {})
     if name == "auto":
-        if not cfg["policies"].get("allow_cloud_upload", True):
-            name = "live_concert_local"
-        else:
-            name = "live_concert"
+        name = "live_concert_local" if not cfg["policies"].get("allow_cloud_upload", True) else "live_concert"
     if name not in profiles:
         return name, {}
-    return name, dict(profiles[name])
+    return name, resolve_profile_dict(profiles, name)
+
+
+def _local_env_installed(cfg: dict[str, Any], provider: str) -> bool:
+    extra = LOCAL_PROVIDER_ENVS.get(provider)
+    if not extra:
+        return False
+    root = expand_path(cfg["models"]["env_root"]) / extra
+    py = root / "Scripts" / "python.exe" if os.name == "nt" else root / "bin" / "python"
+    return py.is_file()
+
+
+def select_provider_from_chain(
+    cfg: dict[str, Any],
+    profile: dict[str, Any],
+    *,
+    project_dir: str | Path | None = None,
+    offline: bool = False,
+    explicit_provider: str | None = None,
+) -> tuple[str, list[dict[str, str]]]:
+    if explicit_provider:
+        return explicit_provider, []
+    chain_raw = profile.get("provider_chain")
+    if isinstance(chain_raw, list) and chain_raw:
+        chain = [str(p) for p in chain_raw if p]
+    elif profile.get("provider"):
+        chain = [str(profile["provider"])]
+    else:
+        chain = ["gemini"]
+    allow_cloud = bool(cfg.get("policies", {}).get("allow_cloud_upload", True))
+    skipped: list[dict[str, str]] = []
+    eligible_locals: list[str] = []
+    for candidate in chain:
+        if candidate in CLOUD_PROVIDERS:
+            if offline:
+                skipped.append({"provider": candidate, "reason": "offline_mode"})
+                continue
+            if not allow_cloud:
+                skipped.append({"provider": candidate, "reason": "cloud_upload_disabled"})
+                continue
+            secret_name = CLOUD_PROVIDERS[candidate]
+            if not get_secret(secret_name, project_dir):
+                skipped.append({"provider": candidate, "reason": f"missing_{secret_name}"})
+                continue
+            return candidate, skipped
+        if candidate == "host_agent":
+            if offline:
+                skipped.append({"provider": candidate, "reason": "offline_mode"})
+                continue
+            return candidate, skipped
+        if candidate in LOCAL_PROVIDER_ENVS:
+            eligible_locals.append(candidate)
+            if _local_env_installed(cfg, candidate):
+                return candidate, skipped
+            skipped.append({"provider": candidate, "reason": "env_not_installed"})
+            continue
+        return candidate, skipped
+    if eligible_locals:
+        return eligible_locals[0], skipped
+    return chain[-1], skipped
+
+
+def resolve_vocal_sep_stage(profile: dict[str, Any], provider: str) -> str:
+    stage = str(profile.get("vocal_sep_stage") or "pre_align")
+    if stage != "auto":
+        return stage
+    if provider in LOCAL_PROVIDER_ENVS:
+        return "pre_transcribe"
+    return "pre_align"
+
+
+def resolve_align_mode(profile: dict[str, Any], provider: str) -> str:
+    mode = str(profile.get("align_mode") or "auto")
+    if mode != "auto":
+        return mode
+    if provider in MULTIMODAL_PROVIDERS:
+        return "anchor"
+    return "direct"

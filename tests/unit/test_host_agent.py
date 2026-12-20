@@ -58,10 +58,17 @@ def test_parse_draft_timestamp_ms_variants():
 
 
 def test_live_concert_agent_profile_exists():
-    profile = DEFAULTS["profiles"]["live_concert_agent"]
+    from subhue.core.config import resolve_profile
+
+    name, profile = resolve_profile(DEFAULTS, "live_concert_agent")
+    assert name == "live_concert_agent"
     assert profile["provider"] == "host_agent"
+    assert profile["provider_chain"] == ["host_agent"]
     assert profile["max_chunk_mb"] == 12
     assert profile["chunk_minutes"] == 4
+    # Inherited from live_concert via extends
+    assert profile["vocal_sep"] is True
+    assert profile["aligner"] == "qwen3"
 
 
 def test_host_agent_prepare_ingest_assemble_and_resume(tmp_path, monkeypatch):

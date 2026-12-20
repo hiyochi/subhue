@@ -1,6 +1,6 @@
 [policies]
 allow_cloud_upload = true
-auto_install_policy = "ask"
+auto_install_policy = "ask"        # never | ask | light_only
 confirm_cloud_over_minutes = 10
 confirm_local_over_minutes = 30
 confirm_burn_over_minutes = 5
@@ -8,8 +8,8 @@ max_retries_per_chunk = 3
 max_cloud_tokens_per_run = 2000000
 
 [defaults]
-profile = "auto"
-aligner = "auto"
+profile = "auto"                   # auto 或锁死为具体 profile 名
+aligner = "auto"                   # auto: 11 语种内优先 qwen3，否则回退 ctc
 fonts_dir = "./fonts"
 audio_only_canvas = "1920x1080"
 
@@ -24,49 +24,89 @@ hf_endpoint = "https://hf-mirror.com"
 cache_dir = "~/.cache/subhue/models"
 env_root = "~/.local/share/subhue/envs"
 
+# --- 7 大正交内置场景 Profile（均支持用户通过 extends 自由派生） ---
+
 [profiles.live_concert]
-provider = "gemini"
+provider_chain = ["gemini", "host_agent", "qwen3-asr"]
 modality = "video"
 fps = 1
 vocal_sep = true
-vocal_sep_stage = "pre_align"
-align_mode = "anchor"
+vocal_sep_stage = "auto"
+align_mode = "auto"
 aligner = "qwen3"
+lock_singing_boundaries = true
+burn_quality = "high"
 
-[profiles.live_concert_agent]
-provider = "host_agent"
-modality = "video"
-chunk_minutes = 4
-max_chunk_mb = 12
-vocal_sep = true
-vocal_sep_stage = "pre_align"
-align_mode = "anchor"
-aligner = "qwen3"
-
-[profiles.live_concert_local]
-provider = "qwen3-asr"
+[profiles.studio_mv]
+provider_chain = ["qwen3-asr", "faster-whisper"]
 modality = "audio"
 vocal_sep = true
 vocal_sep_stage = "pre_transcribe"
+skip_transcribe_if_ref = true
 align_mode = "direct"
+aligner = "qwen3"
+lock_singing_boundaries = true
+
+[profiles.variety_drama]
+provider_chain = ["gemini", "host_agent", "qwen3-asr"]
+modality = "video"
+fps = 0.5
+vocal_sep = false
+center_channel = "auto"
+dynaudnorm = true
+safe_zone_detect = true
+align_mode = "auto"
 aligner = "qwen3"
 
 [profiles.podcast]
-provider = "qwen3-asr"
+provider_chain = ["qwen3-asr", "faster-whisper", "deepgram"]
 modality = "audio"
 vocal_sep = false
 align_mode = "direct"
 aligner = "qwen3"
 
+[profiles.screencast]
+provider_chain = ["gemini", "host_agent", "qwen3-asr"]
+modality = "video"
+fps = 0.3
+vocal_sep = false
+align_mode = "auto"
+aligner = "qwen3"
+
+[profiles.short_clip]
+provider_chain = ["gemini", "host_agent", "qwen3-asr"]
+modality = "video"
+fps = 0.5
+vocal_sep = false
+align_mode = "auto"
+aligner = "qwen3"
+safe_zone_detect = true
+burn_quality = "web"
+
 [profiles.fast_draft]
-provider = "faster-whisper"
+provider_chain = ["faster-whisper"]
 model = "small"
+modality = "audio"
 vocal_sep = false
 aligner = "dtw"
 
+# --- 基于 extends 的零冗余快捷别名 ---
+
+[profiles.live_concert_agent]
+extends = "live_concert"
+provider_chain = ["host_agent"]
+chunk_minutes = 4
+max_chunk_mb = 12
+
+[profiles.live_concert_local]
+extends = "live_concert"
+provider_chain = ["qwen3-asr", "faster-whisper"]
+modality = "audio"
+vocal_sep_stage = "pre_transcribe"
+
 [burn]
-default_quality = "high"
-default_hwaccel = "auto"
+default_quality = "high"           # archival | high | balanced | web
+default_hwaccel = "auto"           # auto | cpu | nvenc | qsv | videotoolbox | amf
 default_container = "mp4"
 hdr_reference_white_nits = 203
 prefer_soft_mux_hint = true

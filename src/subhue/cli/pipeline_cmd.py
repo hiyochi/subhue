@@ -2,13 +2,21 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import typer
 
 from ..align import run_alignment
+from ..align.color_markup import parse_reference
 from ..align.reconcile import propose_matches
-from ..core.config import load_config, resolve_profile
+from ..core.config import (
+    CLOUD_PROVIDERS,
+    load_config,
+    resolve_align_mode,
+    resolve_profile,
+    resolve_vocal_sep_stage,
+    select_provider_from_chain,
+)
 from ..core.workspace import Workspace, read_json
 from ..media.chunker import detect_speech_intervals_auto
 from ..media.ffmpeg import detect_shots, extract_audio, probe_media
@@ -31,6 +39,7 @@ from ..providers.qwen_asr import QwenAsrProvider
 from ..providers.whisper import WhisperProvider
 from ..schema.ir import (
     Chapter,
+    ColorSpan,
     MediaInfo,
     ReconcileProposal,
     Segment,
@@ -40,6 +49,7 @@ from ..schema.ir import (
     SpeakerStyle,
     TranscriptIR,
     Word,
+    grapheme_len,
 )
 from ..schema.response import SubhueError
 from .common import (
@@ -77,31 +87,114 @@ def _provider_for(name: str, cfg: dict[str, Any]):
     )
 
 
-def _resolve_profile_cfg(cfg: dict[str, Any], profile_arg: str, provider: str | None, model: str | None) -> tuple[str, dict[str, Any]]:
+def _resolve_profile_cfg(
+    cfg: dict[str, Any],
+    profile_arg: str,
+    provider: str | None,
+    model: str | None,
+    *,
+    offline: bool = False,
+) -> tuple[str, dict[str, Any], list[dict[str, str]]]:
     name, profile = resolve_profile(cfg, profile_arg)
-    if provider:
-        profile["provider"] = provider
+    if not profile:
+        profile = {"provider_chain": ["gemini", "host_agent", "qwen3-asr"], "modality": "video", "fps": 1}
+        name = name or "live_concert"
     if model:
         profile["model"] = model
-    if not profile:
-        profile = {"provider": "gemini", "modality": "video", "fps": 1}
-        name = name or "live_concert"
-    prov = profile.get("provider", "gemini")
-    if profile_arg == "auto" or name == "auto":
-        if prov == "gemini" and not cfg["policies"].get("allow_cloud_upload", True):
-            name = "live_concert_local"
-            profile = dict(cfg["profiles"]["live_concert_local"])
-            if provider:
-                profile["provider"] = provider
-        elif prov == "gemini":
-            from ..core.config import get_secret
+    if offline and provider and (provider in CLOUD_PROVIDERS or provider == "host_agent"):
+        raise SubhueError(
+            "OFFLINE_CONFLICT",
+            f"--offline cannot be combined with explicit --provider {provider!r}",
+            hint="remove --offline or pick a local provider (qwen3-asr, faster-whisper, funasr)",
+        )
+    chosen, skipped = select_provider_from_chain(
+        cfg,
+        profile,
+        project_dir=project_dir(),
+        offline=offline,
+        explicit_provider=provider,
+    )
+    profile["provider"] = chosen
+    return name, profile, skipped
 
-            if not get_secret("GEMINI_API_KEY", project_dir()):
-                name = "live_concert_local"
-                profile = dict(cfg["profiles"]["live_concert_local"])
-                if provider:
-                    profile["provider"] = provider
-    return name, profile
+
+def _build_ir_from_reference(
+    ws: Workspace,
+    media: dict[str, Any],
+    ref_path: Path,
+    language: str | None = None,
+) -> TranscriptIR:
+    media_dict = dict(media)
+    media_dict["fingerprint"] = ws.manifest.get("video", {}).get("fingerprint", media_dict.get("fingerprint", ""))
+    media_info = MediaInfo.model_validate(media_dict)
+    raw_text = ref_path.read_text(encoding="utf-8", errors="replace")
+    entries = parse_reference(raw_text)
+    if not entries:
+        raise SubhueError("REFERENCE_EMPTY", f"no usable lines found in reference: {ref_path}")
+    duration_ms = max(media_info.duration_ms, len(entries) * 1000)
+    weights = [max(grapheme_len(str(e["text"])), 1) for e in entries]
+    total_weight = sum(weights) or 1
+    cursor = 0
+    segments: list[Segment] = []
+    tr_lang = language or "zh-CN"
+    for idx, (entry, weight) in enumerate(zip(entries, weights), start=1):
+        text = str(entry["text"])
+        if entry.get("start_ms") is not None:
+            start = max(0, int(entry["start_ms"]))
+            end = (
+                int(entry["end_ms"])
+                if entry.get("end_ms") is not None
+                else start + max(1000, round(duration_ms * weight / total_weight))
+            )
+            end = min(max(end, start + 1), duration_ms + 500)
+        else:
+            start = cursor
+            span = max(1, round(duration_ms * weight / total_weight))
+            end = duration_ms if idx == len(entries) else min(duration_ms, start + span)
+            end = max(end, start + 1)
+            cursor = end
+        spans = [ColorSpan.model_validate(s) for s in (entry.get("color_spans") or [])]
+        translations: dict[str, str] = {}
+        tr_spans: dict[str, list[ColorSpan]] = {}
+        if entry.get("translation"):
+            translations[tr_lang] = str(entry["translation"])
+            raw_tr_spans = entry.get("translation_color_spans") or []
+            if raw_tr_spans:
+                tr_spans[tr_lang] = [
+                    ColorSpan.model_validate(s.model_dump() if hasattr(s, "model_dump") else s) for s in raw_tr_spans
+                ]
+        raw_kind = entry.get("kind")
+        seg_kind: Literal["speech", "singing", "sound_event", "music"] = (
+            raw_kind if raw_kind in ("speech", "singing", "sound_event", "music") else "singing"
+        )
+        segments.append(
+            Segment(
+                id=f"seg_{idx:04d}",
+                start_ms=start,
+                end_ms=end,
+                text=text,
+                language=entry.get("language") or language,
+                kind=seg_kind,
+                text_source="reference",
+                color_spans=spans,
+                translations=translations,
+                translation_color_spans=tr_spans,
+                ext={"provider": "reference", "alignment_status": "coarse"},
+            )
+        )
+    source = SourceInfo(
+        provider="reference",
+        model="skip_transcribe",
+        modality="text",
+        primary_language=language,
+        created_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        capabilities=SourceCapabilities(
+            has_word_timestamps=False,
+            has_diarization=False,
+            has_confidence=False,
+        ),
+    )
+    return TranscriptIR(media=media_info, source=source, segments=segments)
 
 
 def _build_ir_from_output(
@@ -201,7 +294,13 @@ def _build_ir_from_output(
         modality=output.modality,
         primary_language=output.primary_language,
         created_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        capabilities=SourceCapabilities(**{k: bool(v) for k, v in output.capabilities.items() if k in {"has_word_timestamps", "has_diarization", "has_confidence"}}),
+        capabilities=SourceCapabilities(
+            **{
+                k: bool(v)
+                for k, v in output.capabilities.items()
+                if k in {"has_word_timestamps", "has_diarization", "has_confidence"}
+            }
+        ),
     )
     ir = TranscriptIR(
         media=media_info,
@@ -236,6 +335,8 @@ def _resolve_center_channel(media: dict[str, Any], profile: dict[str, Any], requ
         return True
     if requested is False:
         return False
+    if profile.get("center_channel") == "auto":
+        return channels >= 6
     if profile.get("center_channel") is not None:
         return bool(profile.get("center_channel")) and channels >= 3
     return False
@@ -252,6 +353,9 @@ def _impl_transcribe(
     vocal_sep: bool | None = None,
     fill_blocked_chunks: bool = False,
     center_channel: bool | None = None,
+    offline: bool = False,
+    skip_transcribe: bool = False,
+    ref: str | None = None,
     async_: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
@@ -269,15 +373,62 @@ def _impl_transcribe(
                 *(["--language", language] if language else []),
                 *(["--resume"] if resume else []),
                 *(["--fill-blocked-chunks"] if fill_blocked_chunks else []),
-                *(["--center-channel"] if center_channel is True else (["--no-center-channel"] if center_channel is False else [])),
+                *(
+                    ["--center-channel"]
+                    if center_channel is True
+                    else (["--no-center-channel"] if center_channel is False else [])
+                ),
+                *(["--offline"] if offline else []),
+                *(["--skip-transcribe"] if skip_transcribe else []),
+                *(["--ref", ref] if ref else []),
             ],
             workspace=ws,
             description=f"transcribe {ws.manifest.get('video', {}).get('name')}",
         )
     media = _ensure_media(ws, cfg)
-    profile_name, profile = _resolve_profile_cfg(cfg, profile_arg, provider, model)
+    profile_name, profile, skipped_providers = _resolve_profile_cfg(cfg, profile_arg, provider, model, offline=offline)
     use_center = _resolve_center_channel(media, profile, center_channel)
+    prov_name = str(profile.get("provider") or "gemini")
+    sep_stage = resolve_vocal_sep_stage(profile, prov_name)
+    align_mode = resolve_align_mode(profile, prov_name)
     video_path = Path(ws.manifest["video"]["path"])
+    if skip_transcribe:
+        if not ref:
+            raise SubhueError(
+                "REFERENCE_REQUIRED",
+                "--skip-transcribe requires --ref <lyrics>",
+                hint="provide a reference lyrics file or remove --skip-transcribe",
+            )
+        ref_path = Path(ref).expanduser()
+        if not ref_path.is_file():
+            raise SubhueError("REFERENCE_NOT_FOUND", f"reference file not found: {ref_path}")
+        ir = _build_ir_from_reference(ws, media, ref_path, language=language)
+        with ws.lock():
+            ws.load_manifest()
+            ws.write_stage("01_raw", ir)
+            ws.manifest["profile"] = profile_name
+            ws.manifest["provider"] = "reference"
+            ws.manifest["align_mode"] = "direct"
+            ws.manifest["reference_file"] = str(ref_path)
+            ws.manifest["transcribe_report"] = {"skipped": True, "reference_file": str(ref_path)}
+            ws.save_manifest()
+        result: dict[str, Any] = {
+            "ok": True,
+            "workspace": str(ws.run_dir),
+            "stage": "01_raw",
+            "profile": profile_name,
+            "provider": "reference",
+            "align_mode": "direct",
+            "skipped_transcribe": True,
+            "segments": len(ir.segments),
+            "next": "run `subhue align` to refine word/line boundaries from audio",
+        }
+        if not profile.get("skip_transcribe_if_ref"):
+            result["warnings"] = [
+                f"profile {profile_name!r} does not set skip_transcribe_if_ref=true; "
+                + "ensure source is pure studio audio with complete lyrics"
+            ]
+        return result
     ctx = ProviderContext(
         cfg=cfg,
         profile=profile,
@@ -291,7 +442,7 @@ def _impl_transcribe(
     )
     want_vocal_sep = vocal_sep if vocal_sep is not None else bool(profile.get("vocal_sep"))
     stems_info = None
-    if not fill_blocked_chunks and want_vocal_sep and profile.get("vocal_sep_stage", "pre_align") == "pre_transcribe":
+    if not fill_blocked_chunks and want_vocal_sep and sep_stage == "pre_transcribe":
         stems_info = separate_vocals(
             ws.run_dir,
             video_path,
@@ -303,13 +454,15 @@ def _impl_transcribe(
     if fill_blocked_chunks:
         output = _fill_blocked_chunks(ctx)
     else:
-        prov_name = str(profile.get("provider") or "gemini")
         prov = _provider_for(prov_name, cfg)
         output = prov.transcribe(ctx)
     with ws.lock():
         ws.load_manifest()
         ir = _build_ir_from_output(ws, media, output)
         ws.write_stage("01_raw", ir)
+        ws.manifest["profile"] = profile_name
+        ws.manifest["provider"] = output.provider
+        ws.manifest["align_mode"] = align_mode
         ws.manifest["transcribe_report"] = output.report
         ws.save_manifest()
         if fill_blocked_chunks:
@@ -321,6 +474,9 @@ def _impl_transcribe(
         "profile": profile_name,
         "provider": output.provider,
         "model": output.model,
+        "align_mode": align_mode,
+        "vocal_sep_stage": sep_stage,
+        "skipped_providers": skipped_providers,
         "segments": len(ir.segments),
         "speakers": list(ir.speakers),
         "report": output.report,
@@ -374,6 +530,7 @@ def _prepare_align_audio(
     *,
     want_vocal_sep: bool,
     center: bool = False,
+    dynaudnorm: bool | None = None,
 ) -> dict[str, Any]:
     video_path = Path(ws.manifest["video"]["path"])
     source = video_path
@@ -392,6 +549,7 @@ def _prepare_align_audio(
         center = False
     wav_name = "align_16k_center.wav" if center else "align_16k.wav"
     align_wav = ws.run_dir / "chunks" / wav_name
+    use_dynaudnorm = (not want_vocal_sep) if dynaudnorm is None else (dynaudnorm and not want_vocal_sep)
     if not align_wav.is_file():
         extract_audio(
             source,
@@ -402,7 +560,7 @@ def _prepare_align_audio(
             audio_stream_index=media.get("audio_stream_index") if source == video_path else None,
             offset_ms=offset_ms,
             center=center,
-            dynaudnorm=not want_vocal_sep,
+            dynaudnorm=use_dynaudnorm,
         )
     intervals = detect_speech_intervals_auto(align_wav, cfg)
     return {"wav": align_wav, "intervals": intervals, "stems": stems_info, "center_channel": center}
@@ -432,7 +590,11 @@ def _impl_align(
                 *(["--scoped"] if scoped else []),
                 *(["--section", section] if section else []),
                 *(["--degrade"] if degrade else []),
-                *(["--center-channel"] if center_channel is True else (["--no-center-channel"] if center_channel is False else [])),
+                *(
+                    ["--center-channel"]
+                    if center_channel is True
+                    else (["--no-center-channel"] if center_channel is False else [])
+                ),
             ],
             workspace=ws,
             description=f"align {ws.manifest.get('video', {}).get('name')}",
@@ -448,18 +610,28 @@ def _impl_align(
     require_fresh(ws, base_stage)
     media = _ensure_media(ws, cfg)
     ir = ws.load_stage(base_stage)
+    manifest_profile = ws.load_manifest().get("profile") or "auto"
+    _profile_name, profile = resolve_profile(cfg, str(manifest_profile))
     if aligner == "auto":
-        aligner = cfg["defaults"].get("aligner", "auto")
-    _profile_name, profile = resolve_profile(cfg, "auto")
+        default_aligner = cfg["defaults"].get("aligner", "auto")
+        aligner = default_aligner if default_aligner != "auto" else str(profile.get("aligner") or "auto")
     if vocal_sep is None:
         vocal_sep = bool(profile.get("vocal_sep")) and bool(media.get("has_video"))
     use_center = _resolve_center_channel(media, profile, center_channel)
+    use_dynaudnorm = profile.get("dynaudnorm") if isinstance(profile.get("dynaudnorm"), bool) else None
     prep = None
     wav_path: Path | None = None
     intervals: list[tuple[int, int]] = []
     if media.get("has_video") or media.get("audio_stream_index") is not None:
         try:
-            prep = _prepare_align_audio(ws, media, cfg, want_vocal_sep=bool(vocal_sep), center=use_center)
+            prep = _prepare_align_audio(
+                ws,
+                media,
+                cfg,
+                want_vocal_sep=bool(vocal_sep),
+                center=use_center,
+                dynaudnorm=use_dynaudnorm,
+            )
             wav_path = prep["wav"]
             intervals = prep["intervals"]
         except SubhueError as exc:
@@ -499,7 +671,7 @@ def _impl_align(
 def _impl_refine_timing(
     video: str | None,
     work_dir: str | None,
-    lock_singing: bool = True,
+    lock_singing: bool | None = None,
     shots: bool = True,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
@@ -532,11 +704,16 @@ def _impl_refine_timing(
             shot_points = detect_shots(ws.manifest["video"]["path"], cfg)
         except SubhueError:
             shot_points = []
+    manifest_profile = ws.load_manifest().get("profile") or "auto"
+    _profile_name, profile = resolve_profile(cfg, str(manifest_profile))
+    effective_lock_singing = (
+        lock_singing if lock_singing is not None else bool(profile.get("lock_singing_boundaries", True))
+    )
     report = refine_timing(
         ir,
         speech_intervals=intervals,
         shots=shot_points,
-        lock_singing=lock_singing,
+        lock_singing=effective_lock_singing,
     )
     with ws.lock():
         ws.load_manifest()
@@ -626,6 +803,9 @@ def transcribe_cmd(
     vocal_sep: bool | None = typer.Option(None, "--vocal-sep/--no-vocal-sep"),
     fill_blocked_chunks: bool = typer.Option(False, "--fill-blocked-chunks"),
     center_channel: bool | None = typer.Option(None, "--center-channel/--no-center-channel"),
+    offline: bool = typer.Option(False, "--offline"),
+    skip_transcribe: bool = typer.Option(False, "--skip-transcribe"),
+    ref: str | None = typer.Option(None, "--ref"),
     async_: bool = typer.Option(False, "--async"),
 ) -> None:
     return guarded(_impl_transcribe)(
@@ -639,6 +819,9 @@ def transcribe_cmd(
         vocal_sep,
         fill_blocked_chunks,
         center_channel,
+        offline,
+        skip_transcribe,
+        ref,
         async_,
     )
 
@@ -665,15 +848,13 @@ def align_cmd(
     center_channel: bool | None = typer.Option(None, "--center-channel/--no-center-channel"),
     async_: bool = typer.Option(False, "--async"),
 ) -> None:
-    return guarded(_impl_align)(
-        video, work_dir, aligner, scoped, section, degrade, vocal_sep, center_channel, async_
-    )
+    return guarded(_impl_align)(video, work_dir, aligner, scoped, section, degrade, vocal_sep, center_channel, async_)
 
 
 def refine_timing_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
-    lock_singing: bool = typer.Option(True, "--lock-singing/--no-lock-singing"),
+    lock_singing: bool | None = typer.Option(None, "--lock-singing/--no-lock-singing"),
     shots: bool = typer.Option(True, "--shots/--no-shots"),
 ) -> None:
     return guarded(_impl_refine_timing)(video, work_dir, lock_singing, shots)
@@ -717,7 +898,7 @@ def _impl_transcribe_prepare(
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     media = _ensure_media(ws, cfg)
-    profile_name, profile = _resolve_profile_cfg(cfg, "live_concert_agent", provider, None)
+    profile_name, profile, _skipped = _resolve_profile_cfg(cfg, "live_concert_agent", provider, None)
     use_center = _resolve_center_channel(media, profile, center_channel)
     ctx = ProviderContext(
         cfg=cfg,
@@ -750,7 +931,7 @@ def _impl_transcribe_ingest(
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     media = _ensure_media(ws, cfg)
-    profile_name, profile = _resolve_profile_cfg(cfg, "live_concert_agent", "host_agent", None)
+    profile_name, profile, _skipped = _resolve_profile_cfg(cfg, "live_concert_agent", "host_agent", None)
     ctx = ProviderContext(
         cfg=cfg,
         profile=profile,
@@ -778,7 +959,7 @@ def _impl_transcribe_assemble(
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     media = _ensure_media(ws, cfg)
-    profile_name, profile = _resolve_profile_cfg(cfg, "live_concert_agent", "host_agent", None)
+    profile_name, profile, _skipped = _resolve_profile_cfg(cfg, "live_concert_agent", "host_agent", None)
     ctx = ProviderContext(
         cfg=cfg,
         profile=profile,
@@ -859,6 +1040,9 @@ def _build_transcribe_app() -> typer.Typer:
         vocal_sep: bool | None = typer.Option(None, "--vocal-sep/--no-vocal-sep"),
         fill_blocked_chunks: bool = typer.Option(False, "--fill-blocked-chunks"),
         center_channel: bool | None = typer.Option(None, "--center-channel/--no-center-channel"),
+        offline: bool = typer.Option(False, "--offline"),
+        skip_transcribe: bool = typer.Option(False, "--skip-transcribe"),
+        ref: str | None = typer.Option(None, "--ref"),
         async_: bool = typer.Option(False, "--async"),
     ) -> None:
         if ctx.invoked_subcommand is not None:
@@ -874,6 +1058,9 @@ def _build_transcribe_app() -> typer.Typer:
             vocal_sep,
             fill_blocked_chunks,
             center_channel,
+            offline,
+            skip_transcribe,
+            ref,
             async_,
         )
 

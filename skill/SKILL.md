@@ -17,10 +17,7 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
    - Multi-video folder: pass `--for <video>` or `-w <workdir>` on **every** command. Never assume GPU, `libass`/`zscale`, fonts, API keys, rotation/SAR, HDR, or `stale` state.
 2. **Stop at the four confirmation gates.**
    - **Dependency gate (exit 10)**: Never run `pip`, `uv pip`, `conda`, or `sudo`. Report the package size, present the managed async install command alongside the degrade option, and wait for user choice.
-   - **Transcription gate**: Before paid cloud calls, host-agent multimodal chunks, or long local inference, print a 4–5 line plan card (profile/provider, chunk count, estimated tokens/runtime) and wait. Routing order when `--profile auto` and no user override:
-     1. Cloud API key present & `allow_cloud_upload = true` → `live_concert` (`gemini`).
-     2. No cloud key, host agent supports native video/audio+image → `live_concert_agent` (`host_agent`).
-     3. Offline / uploads disabled / no multimodal input → `live_concert_local` (`qwen3-asr`).
+   - **Transcription gate**: Before paid cloud calls, host-agent multimodal chunks, or long local inference, print a 4–5 line plan card (selected scene profile, resolved `provider_chain` backend, chunk count, estimated tokens/runtime) and wait. Scene profiles: `live_concert`, `studio_mv`, `variety_drama`, `podcast`, `screencast`, `short_clip`, `fast_draft` (plus aliases `live_concert_agent`, `live_concert_local`). Use `--offline` to force local providers; `--skip-transcribe --ref` is only for pure studio sources (`studio_mv`).
    - **Burn gate**: Before full-length burn, report effective display resolution, fps, HDR/VFR/audio-only status, encoder, and quality preset. For HDR, ask explicitly: `--hdr-tonemap` vs `--preserve-hdr`. For complex gradients, run a `--range` trial burn before full `--async`.
    - **Policy block (exit 25)**: Never retry blocked content on the cloud or bypass filters. Backfill only the blocked chunk locally (`--fill-blocked-chunks` for Gemini, `ingest --chunk N --local-fallback` for `host_agent`).
 3. **Never touch `.subwork/` by hand or bypass `ingest`.**

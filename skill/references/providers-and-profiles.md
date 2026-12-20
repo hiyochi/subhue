@@ -2,17 +2,25 @@
 
 Config merges in strict precedence: `CLI flags > ./config.toml > ~/.config/subhue/config.toml > built-in defaults`. API keys live only in environment variables or project `.env`—never in `config.toml`.
 
-## Built-in Profiles
+## Built-in Profiles (7 Orthogonal Scenes + `extends` Aliases)
 
-| Profile | Provider | Modality | Vocal Sep | Align | When to Use |
+Profiles support `extends` inheritance and an ordered `provider_chain` fallback list. Explicit `--provider` always wins; `--offline` skips cloud APIs and `host_agent`.
+
+| Profile | `provider_chain` | Modality / FPS | Vocal Sep | Align | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `live_concert` | `gemini` | `video` (1 FPS) | `pre_align` | `anchor` / `qwen3` | Cloud multimodal key set; visual speaker cues matter |
-| `live_concert_agent` | `host_agent` | `video` / `audio` / `audio+keyframes` | `pre_align` | `anchor` / `qwen3` | Host agent reads media natively; no cloud key needed |
-| `live_concert_local` | `qwen3-asr` | `audio` | `pre_transcribe` | `direct` / `qwen3` | Offline, no multimodal input, or `allow_cloud_upload = false` |
-| `podcast` | `qwen3-asr` | `audio` | off | `direct` / `qwen3` | Clean speech / interview |
+| `live_concert` | `gemini → host_agent → qwen3-asr` | `video` (1 FPS) | `auto` | `auto` / `qwen3` | Locks `singing` boundaries, `burn_quality = high` |
+| `studio_mv` | `qwen3-asr → faster-whisper` | `audio` | `pre_transcribe` | `direct` / `qwen3` | Allows `--skip-transcribe --ref lyrics.txt` |
+| `variety_drama` | `gemini → host_agent → qwen3-asr` | `video` (0.5 FPS) | off | `auto` / `qwen3` | `center_channel = auto`, `dynaudnorm`, `safe_zone_detect` |
+| `podcast` | `qwen3-asr → faster-whisper → deepgram` | `audio` | off | `direct` / `qwen3` | Clean speech / interview |
+| `screencast` | `gemini → host_agent → qwen3-asr` | `video` (0.3 FPS) | off | `auto` / `qwen3` | Low FPS captures slides/code terms cheaply |
+| `short_clip` | `gemini → host_agent → qwen3-asr` | `video` (0.5 FPS) | off | `auto` / `qwen3` | `safe_zone_detect`, `burn_quality = web` |
 | `fast_draft` | `faster-whisper` (`small`) | `audio` | off | `dtw` | Quick rough draft |
+| `live_concert_agent` | `extends = live_concert` (`host_agent`) | `video` | `auto` | `auto` / `qwen3` | `chunk_minutes = 4`, `max_chunk_mb = 12` |
+| `live_concert_local` | `extends = live_concert` (`qwen3-asr → faster-whisper`) | `audio` | `pre_transcribe` | `auto` / `qwen3` | Offline / `allow_cloud_upload = false` |
 
-`--profile auto` falls back to `live_concert_local` when `GEMINI_API_KEY` is missing or `allow_cloud_upload = false`. Never silently enable cloud uploads.
+`vocal_sep_stage = "auto"` runs Demucs before `transcribe` when a local ASR is selected (reusing `stems/` in `align`), or defers to `align` when a cloud/multimodal provider is selected.
+`align_mode = "auto"` selects `anchor` for multimodal (`gemini`/`host_agent`) and `direct` otherwise.
+`--skip-transcribe --ref <lyrics>` is allowed only for pure studio audio with complete lyrics (e.g. `studio_mv`).
 
 ## Provider Workflows
 

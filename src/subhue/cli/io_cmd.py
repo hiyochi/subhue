@@ -346,7 +346,9 @@ def _impl_preview_frame(
         sample_times = sample_times[:cell_count]
     preview_dir = ws.run_dir / "preview"
     preview_dir.mkdir(parents=True, exist_ok=True)
-    stage_info = stage_subtitle_files(ws.run_dir / "burn_stage_preview", rendered["ass_text"], rendered_info["font_files"])
+    stage_info = stage_subtitle_files(
+        ws.run_dir / "burn_stage_preview", rendered["ass_text"], rendered_info["font_files"]
+    )
     src = str(Path(ws.manifest["video"]["path"]).resolve())
     frames: list[dict[str, Any]] = []
     cell_images: list[tuple[Path, int, str | None]] = []
@@ -354,29 +356,45 @@ def _impl_preview_frame(
     for idx, at_ms in enumerate(sample_times):
         with_png = preview_dir / f"frame_{idx:02d}.png"
         base_png = preview_dir / f"base_{idx:02d}.png"
-        filters_with = ",".join(
-            x for x in [scale_filter, "ass=sub.ass:fontsdir=fonts", "setpts=PTS-STARTPTS"] if x
-        )
+        filters_with = ",".join(x for x in [scale_filter, "ass=sub.ass:fontsdir=fonts", "setpts=PTS-STARTPTS"] if x)
         run_binary(
             cfg,
             "ffmpeg",
             [
-                "-y", "-v", "error", "-copyts",
-                "-ss", f"{at_ms / 1000:.3f}",
-                "-i", src, "-frames:v", "1", "-vf", filters_with, str(with_png),
+                "-y",
+                "-v",
+                "error",
+                "-copyts",
+                "-ss",
+                f"{at_ms / 1000:.3f}",
+                "-i",
+                src,
+                "-frames:v",
+                "1",
+                "-vf",
+                filters_with,
+                str(with_png),
             ],
             cwd=stage_info["stage_dir"],
         )
-        base_filters = ",".join(
-            x for x in [scale_filter, "setpts=PTS-STARTPTS"] if x
-        )
+        base_filters = ",".join(x for x in [scale_filter, "setpts=PTS-STARTPTS"] if x)
         run_binary(
             cfg,
             "ffmpeg",
             [
-                "-y", "-v", "error", "-copyts",
-                "-ss", f"{at_ms / 1000:.3f}",
-                "-i", src, "-frames:v", "1", "-vf", base_filters, str(base_png),
+                "-y",
+                "-v",
+                "error",
+                "-copyts",
+                "-ss",
+                f"{at_ms / 1000:.3f}",
+                "-i",
+                src,
+                "-frames:v",
+                "1",
+                "-vf",
+                base_filters,
+                str(base_png),
             ],
             cwd=stage_info["stage_dir"],
         )
@@ -405,8 +423,7 @@ def _impl_preview_frame(
             tr_lines=tr_line_count,
         )
         telemetry["font_fallback"] = bool(
-            rendered_info["font_check"].get("missing_fonts")
-            or rendered_info["font_check"].get("missing_glyphs")
+            rendered_info["font_check"].get("missing_fonts") or rendered_info["font_check"].get("missing_glyphs")
         )
         frames.append(
             {
@@ -528,7 +545,11 @@ def _impl_burn(
             hint="use --hdr-tonemap for SDR or --preserve-hdr to keep 10-bit HDR",
             options=[
                 {"id": "hdr_tonemap", "label": "tone map to BT.709 SDR", "flag": "--hdr-tonemap"},
-                {"id": "preserve_hdr", "label": "preserve HDR with 203-nit subtitle adaptation", "flag": "--preserve-hdr"},
+                {
+                    "id": "preserve_hdr",
+                    "label": "preserve HDR with 203-nit subtitle adaptation",
+                    "flag": "--preserve-hdr",
+                },
             ],
         )
     has_video = bool(media.get("has_video"))
@@ -553,7 +574,14 @@ def _impl_burn(
                 {"id": "switch", "label": "switch to char gradient with installed font", "flag": "--fx-plan"},
             ],
         )
-    quality_name = quality or cfg["burn"].get("default_quality", "high")
+    profile_quality = None
+    manifest_profile = ws.load_manifest().get("profile")
+    if manifest_profile:
+        from ..core.config import resolve_profile
+
+        _, resolved_prof = resolve_profile(cfg, str(manifest_profile))
+        profile_quality = resolved_prof.get("burn_quality")
+    quality_name = quality or profile_quality or cfg["burn"].get("default_quality", "high")
     if quality_name not in QUALITY_CRF:
         raise SubhueError("BAD_QUALITY", f"unknown quality: {quality_name}")
     hwaccel_name = hwaccel or cfg["burn"].get("default_hwaccel", "auto")
@@ -571,8 +599,10 @@ def _impl_burn(
             exit_code=EXIT_DEPENDENCY,
             hint="run `subhue env install ffmpeg`",
         )
-    out_path = Path(out).expanduser() if out else (
-        ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.subhue.{container_name}"
+    out_path = (
+        Path(out).expanduser()
+        if out
+        else (ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.subhue.{container_name}")
     )
     hdr_mode = "tonemap" if hdr_tonemap else ("preserve" if preserve_hdr else None)
     result = run_burn(
@@ -649,8 +679,8 @@ def _impl_mux(
     sub_path = subset_dir / "sub.ass"
     sub_path.write_text(rendered_info["rendered"]["ass_text"], encoding="utf-8")
     src = str(Path(ws.manifest["video"]["path"]).resolve())
-    out_path = Path(out).expanduser() if out else (
-        ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.subhue.mkv"
+    out_path = (
+        Path(out).expanduser() if out else (ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.subhue.mkv")
     )
     if out_path.resolve() == Path(src).resolve():
         raise SubhueError("OUTPUT_OVERWRITES_SOURCE", "refusing to overwrite source")
@@ -661,9 +691,12 @@ def _impl_mux(
     args += ["-metadata:s:s:0", "language=und"]
     for att in attachments:
         args += [
-            "-attach", str(att),
-            "-metadata:s:t", "mimetype=font/ttf",
-            "-metadata:s:t", f"filename={att.name}",
+            "-attach",
+            str(att),
+            "-metadata:s:t",
+            "mimetype=font/ttf",
+            "-metadata:s:t",
+            f"filename={att.name}",
         ]
     args += ["-map_chapters", "0", "-map_metadata", "0", str(part)]
     run_binary(cfg, "ffmpeg", args, timeout=7200)
@@ -716,9 +749,7 @@ def preview_frame_cmd(
     contact_sheet: str | None = typer.Option(None, "--contact-sheet"),
     out: str | None = typer.Option(None, "--out"),
 ) -> None:
-    return guarded(_impl_preview_frame)(
-        video, work_dir, fx_plan, at, times, scale, contact_sheet, out
-    )
+    return guarded(_impl_preview_frame)(video, work_dir, fx_plan, at, times, scale, contact_sheet, out)
 
 
 def burn_cmd(
@@ -739,8 +770,21 @@ def burn_cmd(
     async_: bool = typer.Option(False, "--async"),
 ) -> None:
     return guarded(_impl_burn)(
-        video, work_dir, fx_plan, quality, hwaccel, range_, hdr_tonemap, preserve_hdr,
-        allow_font_fallback, cover, cfr, container, editable, out, async_,
+        video,
+        work_dir,
+        fx_plan,
+        quality,
+        hwaccel,
+        range_,
+        hdr_tonemap,
+        preserve_hdr,
+        allow_font_fallback,
+        cover,
+        cfr,
+        container,
+        editable,
+        out,
+        async_,
     )
 
 
