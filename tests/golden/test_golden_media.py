@@ -9,13 +9,13 @@ import pytest
 from conftest import make_ir, make_segment
 from typer.testing import CliRunner
 
-from subcli.cli.main import app
-from subcli.core import jobs
-from subcli.core.config import DEFAULTS
-from subcli.core.workspace import Workspace
-from subcli.media.ffmpeg import probe_media
-from subcli.postprocess.layout import format_layout
-from subcli.schema.ir import MediaInfo
+from subhue.cli.main import app
+from subhue.core import jobs
+from subhue.core.config import DEFAULTS
+from subhue.core.workspace import Workspace
+from subhue.media.ffmpeg import probe_media
+from subhue.postprocess.layout import format_layout
+from subhue.schema.ir import MediaInfo
 
 runner = CliRunner()
 
@@ -79,7 +79,7 @@ def test_async_burn_job_cli(tmp_path, monkeypatch, sample_video, system_font):
     media = ws.media
     assert media is not None
     media["fingerprint"] = ws.manifest["video"]["fingerprint"]
-    from subcli.export.fonts import missing_glyphs_for_text
+    from subhue.export.fonts import missing_glyphs_for_text
 
     tr_text = "Hello world" if missing_glyphs_for_text(font_path, 0, "你好世界") else "你好世界"
     ir = make_ir(
@@ -139,8 +139,8 @@ def test_real_hdr10_preserve_burn_overlay(tmp_path, system_font):
         pytest.skip("ffmpeg not installed")
     from PIL import Image
 
-    from subcli.media.burner import burn
-    from subcli.media.ffmpeg import check_capabilities
+    from subhue.media.burner import burn
+    from subhue.media.ffmpeg import check_capabilities
 
     cfg = _cfg(tmp_path)
     caps = check_capabilities(cfg)
@@ -210,8 +210,8 @@ def test_real_hdr10_preserve_burn_overlay(tmp_path, system_font):
 def test_real_surround_center_channel_and_shot_detect(tmp_path):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("ffmpeg not installed")
-    from subcli.media.chunker import read_wav_mono16
-    from subcli.media.ffmpeg import detect_shots, extract_audio
+    from subhue.media.chunker import read_wav_mono16
+    from subhue.media.ffmpeg import detect_shots, extract_audio
 
     cfg = _cfg(tmp_path)
     surround = tmp_path / "surround_51.mkv"

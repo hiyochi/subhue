@@ -7,15 +7,15 @@ from typing import Any
 
 import httpx
 
-from subcli.cli import pipeline_cmd, workspace_cmd
-from subcli.core.config import DEFAULTS
-from subcli.core.env_manager import torch_index_for
-from subcli.core.workspace import Workspace, write_json_atomic
-from subcli.providers.base import ProviderContext, ProviderOutput, ProviderSegment
-from subcli.providers.funasr import FunAsrProvider
-from subcli.providers.gemini import GeminiProvider
-from subcli.providers.qwen_asr import QwenAsrProvider
-from subcli.schema.response import SubcliError
+from subhue.cli import pipeline_cmd, workspace_cmd
+from subhue.core.config import DEFAULTS
+from subhue.core.env_manager import torch_index_for
+from subhue.core.workspace import Workspace, write_json_atomic
+from subhue.providers.base import ProviderContext, ProviderOutput, ProviderSegment
+from subhue.providers.funasr import FunAsrProvider
+from subhue.providers.gemini import GeminiProvider
+from subhue.providers.qwen_asr import QwenAsrProvider
+from subhue.schema.response import SubhueError
 
 
 def _make_ctx(tmp_path: Path, video: Path) -> ProviderContext:
@@ -91,9 +91,9 @@ def test_gemini_overlap_ms_is_positive(tmp_path, monkeypatch):
     for idx in (0, 1):
         (audio_dir / f"audio_chunk_{idx:03d}.m4a").write_bytes(b"m4a")
 
-    monkeypatch.setattr("subcli.providers.gemini.detect_speech_intervals", lambda _p: [(0, 20_000)])
+    monkeypatch.setattr("subhue.providers.gemini.detect_speech_intervals", lambda _p: [(0, 20_000)])
     monkeypatch.setattr(
-        "subcli.providers.gemini.chunk_ranges",
+        "subhue.providers.gemini.chunk_ranges",
         lambda _dur, _sp: [
             {"index": 0, "start_ms": 0, "end_ms": 12_000},
             {"index": 1, "start_ms": 9_000, "end_ms": 20_000},
@@ -136,8 +136,8 @@ def test_gemini_upload_registers_resource_name_and_fails_on_failed_state(tmp_pat
     client2 = httpx.Client(transport=httpx.MockTransport(failed_handler))
     try:
         GeminiProvider(api_key="k", client=client2).upload_file(client2, "k", video, "video/mp4", ctx)
-        raise AssertionError("expected SubcliError")
-    except SubcliError as exc:
+        raise AssertionError("expected SubhueError")
+    except SubhueError as exc:
         assert exc.error_code == "GEMINI_UPLOAD_FAILED"
 
 
@@ -184,7 +184,7 @@ def test_funasr_nested_timestamps_and_qwen_seconds_conversion(tmp_path, monkeypa
     (ctx.workspace_dir / "chunks" / "analysis_16k.wav").write_bytes(b"RIFF")
 
     monkeypatch.setattr(
-        "subcli.providers.funasr.run_worker",
+        "subhue.providers.funasr.run_worker",
         lambda *_a, **_kw: {
             "raw": [
                 {"text": "你好", "timestamp": [[120, 350], [360, 780]]},
@@ -199,7 +199,7 @@ def test_funasr_nested_timestamps_and_qwen_seconds_conversion(tmp_path, monkeypa
     ]
 
     monkeypatch.setattr(
-        "subcli.providers.qwen_asr.run_worker",
+        "subhue.providers.qwen_asr.run_worker",
         lambda *_a, **_kw: {
             "raw": [
                 {"text": "one", "start": 1.25, "end": 2.5},
@@ -226,7 +226,7 @@ def test_torch_index_numeric_version_comparison():
 def test_align_with_qwen_groups_tracks_and_windows(tmp_path, monkeypatch):
     from conftest import make_ir, make_media, make_segment
 
-    from subcli.align.qwen3 import align_with_qwen
+    from subhue.align.qwen3 import align_with_qwen
 
     calls: list[dict[str, Any]] = []
 
@@ -242,7 +242,7 @@ def test_align_with_qwen_groups_tracks_and_windows(tmp_path, monkeypatch):
             ]
         }
 
-    monkeypatch.setattr("subcli.align.qwen3.run_worker", fake_worker)
+    monkeypatch.setattr("subhue.align.qwen3.run_worker", fake_worker)
     ir = make_ir(
         media=make_media(duration_ms=300_000),
         segments=[
@@ -271,14 +271,14 @@ def test_resolve_center_channel_validation():
     assert pipeline_cmd._resolve_center_channel({"audio_channels": 2}, {"center_channel": True}, None) is False
     try:
         pipeline_cmd._resolve_center_channel({"audio_channels": 2}, {}, True)
-        raise AssertionError("expected SubcliError")
-    except SubcliError as exc:
+        raise AssertionError("expected SubhueError")
+    except SubhueError as exc:
         assert exc.error_code == "CENTER_CHANNEL_UNAVAILABLE"
 
 
 def test_fill_blocked_chunks_applies_midpoint_filter(tmp_path, monkeypatch):
-    from subcli.core.cache import put_cached
-    from subcli.providers.gemini import fill_blocked_chunks
+    from subhue.core.cache import put_cached
+    from subhue.providers.gemini import fill_blocked_chunks
 
     video = tmp_path / "v.mp4"
     video.write_bytes(b"v")
@@ -314,7 +314,7 @@ def test_fill_blocked_chunks_applies_midpoint_filter(tmp_path, monkeypatch):
         },
     )
     monkeypatch.setattr(
-        "subcli.core.runner.run_worker",
+        "subhue.core.runner.run_worker",
         lambda *_a, **_kw: {
             "language": "en",
             "segments": [
@@ -330,8 +330,8 @@ def test_fill_blocked_chunks_applies_midpoint_filter(tmp_path, monkeypatch):
 def test_reconcile_distant_chorus_span_and_unmatched():
     from conftest import make_ir, make_media, make_segment
 
-    from subcli.align.reconcile import propose_matches
-    from subcli.schema.ir import SourceInfo
+    from subhue.align.reconcile import propose_matches
+    from subhue.schema.ir import SourceInfo
 
     ref = "君の声が聞こえる\n"
     ir = make_ir(

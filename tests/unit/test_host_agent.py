@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from subcli.cli.main import app
-from subcli.cli.workspace_cmd import _ws_brief
-from subcli.core.config import DEFAULTS
-from subcli.core.workspace import Workspace, write_json_atomic
-from subcli.media.ffmpeg import probe_media
-from subcli.providers.base import ProviderContext
-from subcli.providers.host_agent import (
+from subhue.cli.main import app
+from subhue.cli.workspace_cmd import _ws_brief
+from subhue.core.config import DEFAULTS
+from subhue.core.workspace import Workspace, write_json_atomic
+from subhue.media.ffmpeg import probe_media
+from subhue.providers.base import ProviderContext
+from subhue.providers.host_agent import (
     assemble_host_agent,
     host_agent_progress,
     ingest_host_agent_chunk,
@@ -22,7 +22,7 @@ from subcli.providers.host_agent import (
     parse_draft_timestamp_ms,
     prepare_host_agent,
 )
-from subcli.schema.response import EXIT_USAGE, SubcliError
+from subhue.schema.response import EXIT_USAGE, SubhueError
 
 runner = CliRunner()
 
@@ -100,16 +100,16 @@ def test_host_agent_prepare_ingest_assemble_and_resume(tmp_path, monkeypatch):
         Path(dst).write_bytes(b"CHUNK")
         return Path(dst)
 
-    monkeypatch.setattr("subcli.providers.host_agent.extract_audio", fake_extract)
-    monkeypatch.setattr("subcli.providers.host_agent.detect_speech_intervals_auto", lambda *_a, **_kw: [(0, 10_000)])
+    monkeypatch.setattr("subhue.providers.host_agent.extract_audio", fake_extract)
+    monkeypatch.setattr("subhue.providers.host_agent.detect_speech_intervals_auto", lambda *_a, **_kw: [(0, 10_000)])
     monkeypatch.setattr(
-        "subcli.providers.host_agent.chunk_ranges",
+        "subhue.providers.host_agent.chunk_ranges",
         lambda *_a, **_kw: [
             {"index": 0, "start_ms": 0, "end_ms": 6000},
             {"index": 1, "start_ms": 4000, "end_ms": 10_000},
         ],
     )
-    monkeypatch.setattr("subcli.providers.host_agent.encode_proxy_chunk_capped", fake_encode)
+    monkeypatch.setattr("subhue.providers.host_agent.encode_proxy_chunk_capped", fake_encode)
 
     ctx = _make_ctx(project, ws, cfg, video, media)
     prep = prepare_host_agent(ctx, modality="video", max_chunk_mb=10)
@@ -118,7 +118,7 @@ def test_host_agent_prepare_ingest_assemble_and_resume(tmp_path, monkeypatch):
     assert "segment_fields" in prep["draft_schema"]
 
     # Reject incomplete assemble
-    with pytest.raises(SubcliError) as exc:
+    with pytest.raises(SubhueError) as exc:
         assemble_host_agent(ctx)
     assert exc.value.error_code == "CHUNKS_INCOMPLETE"
     assert exc.value.exit_code == EXIT_USAGE
@@ -126,7 +126,7 @@ def test_host_agent_prepare_ingest_assemble_and_resume(tmp_path, monkeypatch):
     # Ingest validation failures -> exit code 2
     bad_json = tmp_path / "bad.json"
     bad_json.write_text("{invalid", encoding="utf-8")
-    with pytest.raises(SubcliError) as exc_json:
+    with pytest.raises(SubhueError) as exc_json:
         ingest_host_agent_chunk(ctx, chunk_index=0, input_path=bad_json)
     assert exc_json.value.error_code == "DRAFT_INVALID_JSON"
     assert exc_json.value.exit_code == EXIT_USAGE
@@ -134,7 +134,7 @@ def test_host_agent_prepare_ingest_assemble_and_resume(tmp_path, monkeypatch):
 
     bad_ts = tmp_path / "bad_ts.json"
     bad_ts.write_text(json.dumps([{"start": "00:05.000", "end": "00:02.000", "text": "oops"}]), encoding="utf-8")
-    with pytest.raises(SubcliError) as exc_ts:
+    with pytest.raises(SubhueError) as exc_ts:
         ingest_host_agent_chunk(ctx, chunk_index=0, input_path=bad_ts)
     assert exc_ts.value.error_code == "DRAFT_TIMESTAMP_INVALID"
     assert exc_ts.value.exit_code == EXIT_USAGE
@@ -213,7 +213,7 @@ def test_host_agent_local_fallback_ingest(tmp_path, monkeypatch):
         },
     )
     monkeypatch.setattr(
-        "subcli.core.runner.run_worker",
+        "subhue.core.runner.run_worker",
         lambda *_a, **_kw: {
             "language": "en",
             "segments": [{"start_ms": 200, "end_ms": 1500, "text": "fallback line"}],

@@ -12,21 +12,21 @@ from pathlib import Path
 import httpx
 import pytest
 
-from subcli.align.ctc_decode import forced_align_ctc, spans_from_frame_labels
-from subcli.core.cache import get_cached
-from subcli.core.config import DEFAULTS
-from subcli.core.env_manager import (
+from subhue.align.ctc_decode import forced_align_ctc, spans_from_frame_labels
+from subhue.core.cache import get_cached
+from subhue.core.config import DEFAULTS
+from subhue.core.env_manager import (
     FFMPEG_DOWNLOADS,
     install_portable_ffmpeg,
     parse_checksum_text,
     sha256_file,
     verify_sha256_file,
 )
-from subcli.core.workspace import Workspace
-from subcli.providers import gemini as gemini_mod
-from subcli.providers.base import ProviderContext
-from subcli.providers.gemini import GeminiProvider, fill_blocked_chunks
-from subcli.schema.response import SubcliError
+from subhue.core.workspace import Workspace
+from subhue.providers import gemini as gemini_mod
+from subhue.providers.base import ProviderContext
+from subhue.providers.gemini import GeminiProvider, fill_blocked_chunks
+from subhue.schema.response import SubhueError
 
 
 def _make_ctx(tmp_path: Path, policies: dict | None = None, palette: list | None = None) -> ProviderContext:
@@ -183,7 +183,7 @@ def test_gemini_policy_block_tracks_chunk_index_and_fills_locally(tmp_path, monk
         )
 
     provider, status = _provider(handler, ctx)
-    with pytest.raises(SubcliError) as exc:
+    with pytest.raises(SubhueError) as exc:
         provider.transcribe(ctx)
     assert exc.value.error_code == "CHUNK_BLOCKED_BY_POLICY"
     assert exc.value.exit_code == 25
@@ -210,7 +210,7 @@ def test_gemini_policy_block_tracks_chunk_index_and_fills_locally(tmp_path, monk
             "language": "en",
         }
 
-    monkeypatch.setattr("subcli.core.runner.run_worker", fake_worker)
+    monkeypatch.setattr("subhue.core.runner.run_worker", fake_worker)
     merged = fill_blocked_chunks(ctx)
     texts = [seg.text for seg in merged.segments]
     assert "local-blocked" in texts
@@ -225,7 +225,7 @@ def test_gemini_budget_cap_and_retry(tmp_path, monkeypatch):
     chunks = _chunks(tmp_path, 1, [(0, 0, 5000, 0)])
     monkeypatch.setattr(GeminiProvider, "_prepare_chunks", lambda self, c: chunks)
     provider, status = _provider(lambda req: _gemini_response({"segments": []}, tokens=100), ctx)
-    with pytest.raises(SubcliError) as exc:
+    with pytest.raises(SubhueError) as exc:
         provider.transcribe(ctx)
     assert exc.value.error_code == "CLOUD_BUDGET_EXCEEDED"
     assert exc.value.exit_code == 40
@@ -266,7 +266,7 @@ def test_portable_ffmpeg_sha256_verification(tmp_path):
     digest = sha256_file(archive)
     assert parse_checksum_text(f"{digest}  ffmpeg.zip") == digest
     assert parse_checksum_text("no checksum here") is None
-    with pytest.raises(SubcliError) as exc:
+    with pytest.raises(SubhueError) as exc:
         verify_sha256_file(archive, "0" * 64)
     assert exc.value.error_code == "FFMPEG_CHECKSUM_MISMATCH"
 
@@ -282,7 +282,7 @@ def test_portable_ffmpeg_sha256_verification(tmp_path):
 
     cfg_bad = copy.deepcopy(DEFAULTS)
     cfg_bad["models"]["env_root"] = str(tmp_path / "bad" / "envs")
-    with pytest.raises(SubcliError) as exc2:
+    with pytest.raises(SubhueError) as exc2:
         install_portable_ffmpeg(cfg_bad, archive_path=archive, expected_sha256="f" * 64)
     assert exc2.value.error_code == "FFMPEG_CHECKSUM_MISMATCH"
     bad_bins = Path(cfg_bad["models"]["env_root"]).parent / "bin"
@@ -351,7 +351,7 @@ def test_workspace_cross_process_lock_conflict(tmp_path):
         assert proc.stdout is not None
         line = proc.stdout.readline().strip()
         assert line == "locked"
-        with pytest.raises(SubcliError) as exc, ws.lock(timeout=0.2):
+        with pytest.raises(SubhueError) as exc, ws.lock(timeout=0.2):
             pass
         assert exc.value.error_code == "WORKSPACE_LOCKED"
     finally:

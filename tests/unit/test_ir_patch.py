@@ -4,9 +4,9 @@ import pytest
 from conftest import make_ir, make_segment
 from pydantic import ValidationError
 
-from subcli.schema.ir import ColorSpan, migrate_ir
-from subcli.schema.patch import PatchRequest, apply_patch
-from subcli.schema.response import SubcliError
+from subhue.schema.ir import ColorSpan, migrate_ir
+from subhue.schema.patch import PatchRequest, apply_patch
+from subhue.schema.response import SubhueError
 
 
 def test_migrate_ir_fills_defaults():
@@ -47,7 +47,7 @@ def test_patch_revision_conflict():
         mode="translate_only",
         operations=[{"op": "set_translation", "seg_id": "seg_0001", "lang": "zh-CN", "text": "你好"}],
     )
-    with pytest.raises(SubcliError) as exc:
+    with pytest.raises(SubhueError) as exc:
         apply_patch(ir, req)
     assert exc.value.error_code == "REVISION_CONFLICT"
 
@@ -59,7 +59,7 @@ def test_translate_only_locks_structure():
         mode="translate_only",
         operations=[{"op": "set_text", "seg_id": "seg_0001", "text": "x"}],
     )
-    with pytest.raises(SubcliError) as exc:
+    with pytest.raises(SubhueError) as exc:
         apply_patch(ir, req)
     assert exc.value.error_code == "PATCH_OP_FORBIDDEN"
     req_ok = PatchRequest(
@@ -91,7 +91,7 @@ def test_translate_only_rejects_color_span_out_of_range():
             }
         ],
     )
-    with pytest.raises(SubcliError) as exc:
+    with pytest.raises(SubhueError) as exc:
         apply_patch(ir, req)
     assert exc.value.error_code == "COLOR_SPAN_OUT_OF_RANGE"
 
@@ -185,7 +185,7 @@ def test_reject_proposal_and_missing_proposal():
     new_ir, _ = apply_patch(ir, req)
     assert new_ir.reconcile_proposals == []
     req2 = PatchRequest(base_revision=1, mode="reconcile_resolve", operations=[{"op": "reject_proposal", "proposal_id": "prop_999"}])
-    with pytest.raises(SubcliError):
+    with pytest.raises(SubhueError):
         apply_patch(new_ir, req2)
 
 
@@ -207,7 +207,7 @@ def test_proofread_speaker_merge_and_frozen_guard():
     assert new_ir.segments[0].speaker_ids == ["spk_0", "spk_1"]
     assert new_ir.segments[0].words[0].speaker_id == "spk_1"
     merge_req = PatchRequest(base_revision=1, mode="proofread", operations=[{"op": "merge_segments", "seg_ids": ["seg_0001", "seg_0002"]}])
-    with pytest.raises(SubcliError) as exc:
+    with pytest.raises(SubhueError) as exc:
         apply_patch(new_ir, merge_req, structure_frozen=True)
     assert exc.value.error_code == "STRUCTURE_FROZEN"
     merged, summary = apply_patch(new_ir, merge_req, structure_frozen=False)
@@ -239,5 +239,5 @@ def test_set_text_marks_color_dirty_and_split_segment():
 def test_merge_segments_rejects_single_segment():
     ir = make_ir()
     req = PatchRequest(base_revision=0, mode="proofread", operations=[{"op": "merge_segments", "seg_ids": ["seg_0001"]}])
-    with pytest.raises(SubcliError):
+    with pytest.raises(SubhueError):
         apply_patch(ir, req)

@@ -7,8 +7,8 @@ from pathlib import Path
 from conftest import make_ir, make_segment
 from typer.testing import CliRunner
 
-from subcli.cli.main import app
-from subcli.core.workspace import Workspace
+from subhue.cli.main import app
+from subhue.core.workspace import Workspace
 
 runner = CliRunner()
 

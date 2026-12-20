@@ -8,16 +8,16 @@ from pathlib import Path
 import pytest
 from conftest import make_ir, make_segment
 
-from subcli.cli.io_cmd import (
+from subhue.cli.io_cmd import (
     _impl_burn,
     _impl_export,
     _impl_import_sub,
     _impl_preview_frame,
 )
-from subcli.core.workspace import Workspace
-from subcli.media.ffmpeg import check_capabilities, probe_media
-from subcli.postprocess.layout import format_layout
-from subcli.schema.ir import MediaInfo
+from subhue.core.workspace import Workspace
+from subhue.media.ffmpeg import check_capabilities, probe_media
+from subhue.postprocess.layout import format_layout
+from subhue.schema.ir import MediaInfo
 
 
 def _setup_project(tmp_path, monkeypatch, video_path, system_font):
@@ -33,7 +33,7 @@ def _setup_project(tmp_path, monkeypatch, video_path, system_font):
 
 
 def test_ffmpeg_capabilities_and_probe(sample_video, sample_audio, tmp_path):
-    from subcli.core.config import DEFAULTS
+    from subhue.core.config import DEFAULTS
 
     cfg = {**DEFAULTS, "models": {**DEFAULTS["models"], "env_root": str(tmp_path / "envs")}}
     caps = check_capabilities(cfg)
@@ -54,13 +54,13 @@ def test_export_preview_burn_mux_import_flow(
     tmp_path, monkeypatch, sample_video, sample_audio, system_font
 ):
     project, ws, family = _setup_project(tmp_path, monkeypatch, sample_video, system_font)
-    media = probe_media(sample_video, __import__("subcli.core.config", fromlist=["DEFAULTS"]).DEFAULTS | {"models": {**__import__("subcli.core.config", fromlist=["DEFAULTS"]).DEFAULTS["models"], "env_root": str(tmp_path / "envs")}, "binaries": {"ffmpeg_path": "", "ffprobe_path": ""}})
+    media = probe_media(sample_video, __import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS | {"models": {**__import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS["models"], "env_root": str(tmp_path / "envs")}, "binaries": {"ffmpeg_path": "", "ffprobe_path": ""}})
     media["fingerprint"] = ws.manifest["video"]["fingerprint"]
     media["video_path"] = str(sample_video)
     ws.set_media(media)
 
-    from subcli.export.fonts import missing_glyphs_for_text
-    from subcli.schema.ir import grapheme_len
+    from subhue.export.fonts import missing_glyphs_for_text
+    from subhue.schema.ir import grapheme_len
 
     font_path = next((project / "fonts").iterdir())
     cjk_ok = not missing_glyphs_for_text(font_path, 0, "你好世界")
@@ -163,10 +163,10 @@ def test_export_preview_burn_mux_import_flow(
     assert burn_res["ok"] is True
     assert out_video.is_file() and out_video.stat().st_size > 1000
     assert burn_res["encoder"] == "libx264"
-    probed = probe_media(out_video, __import__("subcli.core.config", fromlist=["DEFAULTS"]).DEFAULTS | {"models": {**__import__("subcli.core.config", fromlist=["DEFAULTS"]).DEFAULTS["models"], "env_root": str(tmp_path / "envs")}, "binaries": {"ffmpeg_path": "", "ffprobe_path": ""}})
+    probed = probe_media(out_video, __import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS | {"models": {**__import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS["models"], "env_root": str(tmp_path / "envs")}, "binaries": {"ffmpeg_path": "", "ffprobe_path": ""}})
     assert 1800 <= probed["duration_ms"] <= 2600
 
-    mux_res = __import__("subcli.cli.io_cmd", fromlist=["_impl_mux"])._impl_mux(
+    mux_res = __import__("subhue.cli.io_cmd", fromlist=["_impl_mux"])._impl_mux(
         str(sample_video), None, str(fx_path), False, None
     )
     assert mux_res["ok"] is True
@@ -185,7 +185,7 @@ def test_audio_only_burn_requires_cover_and_cover_burn(
     tmp_path, monkeypatch, sample_audio, sample_video, system_font
 ):
     project, ws, family = _setup_project(tmp_path, monkeypatch, sample_audio, system_font)
-    from subcli.core.config import DEFAULTS
+    from subhue.core.config import DEFAULTS
 
     cfg = DEFAULTS | {"models": {**DEFAULTS["models"], "env_root": str(tmp_path / "envs")}, "binaries": {"ffmpeg_path": "", "ffprobe_path": ""}}
     media = probe_media(sample_audio, cfg)
@@ -213,9 +213,9 @@ def test_audio_only_burn_requires_cover_and_cover_burn(
         ),
         encoding="utf-8",
     )
-    from subcli.schema.response import SubcliError
+    from subhue.schema.response import SubhueError
 
-    with pytest.raises(SubcliError) as exc:
+    with pytest.raises(SubhueError) as exc:
         _impl_burn(
             str(sample_audio), None, str(fx_path), None, None, None,
             False, False, False, None, None, None, False, None, False,

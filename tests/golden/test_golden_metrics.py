@@ -6,8 +6,8 @@ from pathlib import Path
 from conftest import make_ir, make_segment
 from metrics import boundary_mae_ms, cer, evaluate_transcript, wer
 
-from subcli.align.anchor import dtw_align_chars
-from subcli.media.chunker import chunk_ranges, detect_speech_intervals_auto, detect_speech_intervals_silero
+from subhue.align.anchor import dtw_align_chars
+from subhue.media.chunker import chunk_ranges, detect_speech_intervals_auto, detect_speech_intervals_silero
 
 
 def test_golden_wer_cer_and_boundary_mae():
@@ -55,9 +55,9 @@ def test_detect_speech_intervals_silero_returns_none_without_model(tmp_path: Pat
     wav.write_bytes(b"RIFF")
     cfg = {"models": {"cache_dir": str(tmp_path / "empty_cache"), "env_root": str(tmp_path / "envs")}}
     assert detect_speech_intervals_silero(wav, cfg) is None
-    monkeypatch.setattr("subcli.media.chunker.detect_speech_intervals", lambda _p, **_kw: [(100, 900)])
+    monkeypatch.setattr("subhue.media.chunker.detect_speech_intervals", lambda _p, **_kw: [(100, 900)])
     assert detect_speech_intervals_auto(wav, cfg) == [(100, 900)]
-    monkeypatch.setattr("subcli.media.chunker.detect_speech_intervals_silero", lambda _p, _cfg: [(200, 800)])
+    monkeypatch.setattr("subhue.media.chunker.detect_speech_intervals_silero", lambda _p, _cfg: [(200, 800)])
     assert detect_speech_intervals_auto(wav, cfg) == [(200, 800)]
 
 

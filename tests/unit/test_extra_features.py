@@ -11,17 +11,17 @@ from conftest import make_ir, make_segment
 from PIL import Image, ImageChops
 from typer.testing import CliRunner
 
-from subcli.cli.main import app
-from subcli.core.workspace import Workspace
-from subcli.media.burner import build_burn_command, retime_ass
-from subcli.media.chunker import chunk_ranges
-from subcli.providers.gemini import (
+from subhue.cli.main import app
+from subhue.core.workspace import Workspace
+from subhue.media.burner import build_burn_command, retime_ass
+from subhue.media.chunker import chunk_ranges
+from subhue.providers.gemini import (
     GeminiPolicyBlock,
     build_request_body,
     extract_response_payload,
     parse_timestamp_ms,
 )
-from subcli.schema.ir import MediaInfo
+from subhue.schema.ir import MediaInfo
 
 runner = CliRunner()
 
@@ -147,7 +147,7 @@ def test_ttc_subset_font_keeps_name_table(tmp_path):
         pytest.skip("no .ttc font on this machine")
     ttc = None
     for candidate in candidates:
-        from subcli.export.fonts import _read_font_names
+        from subhue.export.fonts import _read_font_names
 
         entries = _read_font_names(candidate)
         if entries and entries[0]["families"]:
@@ -158,7 +158,7 @@ def test_ttc_subset_font_keeps_name_table(tmp_path):
     path, family, number = ttc
     from fontTools.ttLib import TTFont
 
-    from subcli.export.fonts import subset_font
+    from subhue.export.fonts import subset_font
 
     out = subset_font(path, "Hello 你好", tmp_path / "sub.ttf", font_number=number, family_hint=family)
     assert out.is_file()
@@ -169,9 +169,9 @@ def test_ttc_subset_font_keeps_name_table(tmp_path):
 
 
 def test_srt_roundtrip_matches_existing_segments():
-    from subcli.export.importer import import_events, parse_subtitle_file
-    from subcli.export.srt_vtt import render_srt
-    from subcli.schema.fx_plan import FxPlan
+    from subhue.export.importer import import_events, parse_subtitle_file
+    from subhue.export.srt_vtt import render_srt
+    from subhue.schema.fx_plan import FxPlan
 
     segs = [
         make_segment("seg_0001", 1000, 3000, "Hello world", translations={"zh-CN": "你好世界"}),
@@ -353,7 +353,7 @@ def test_clip_preview_and_range_burn_subtitle_visible(tmp_path, monkeypatch, sam
         ]
     )
     ir.media = MediaInfo.model_validate(media)
-    from subcli.postprocess.layout import format_layout
+    from subhue.postprocess.layout import format_layout
 
     format_layout(ir)
     ws.write_stage("07_formatted", ir)

@@ -1,6 +1,6 @@
 # Providers, Profiles & Runtime Controls
 
-Config merges in strict precedence: `CLI flags > ./config.toml > ~/.config/subcli/config.toml > built-in defaults`. API keys live only in environment variables or project `.env`—never in `config.toml`.
+Config merges in strict precedence: `CLI flags > ./config.toml > ~/.config/subhue/config.toml > built-in defaults`. API keys live only in environment variables or project `.env`—never in `config.toml`.
 
 ## Built-in Profiles
 
@@ -20,32 +20,32 @@ Config merges in strict precedence: `CLI flags > ./config.toml > ~/.config/subcl
 - Encodes 5–8 min silence-valley chunks (with shot-cut snapping on non-VFR long videos) and 7s overlap.
 - Anchors known speakers from `palette.json`; newly seen guests receive local IDs (`cN_spk_M`) plus `visual_cue`—merge them in one `proofread` patch (`merge_speakers`).
 - Stitches overlapping chunks at time midpoints with IoU + fuzzy-text deduplication.
-- Tracks File API resource names in `remote_files.json`. Run `subcli cleanup --for <video> --include-remote` to delete remote files (entries that fail deletion or lack an API key stay queued for retry).
-- Policy block (exit 25 `CHUNK_BLOCKED_BY_POLICY`): completed chunks remain cached and `chunks/gemini_state.json` records the blocked indices. Run `subcli transcribe --for <video> --fill-blocked-chunks` to backfill only those chunks locally and stitch into `01_raw.json`.
+- Tracks File API resource names in `remote_files.json`. Run `subhue cleanup --for <video> --include-remote` to delete remote files (entries that fail deletion or lack an API key stay queued for retry).
+- Policy block (exit 25 `CHUNK_BLOCKED_BY_POLICY`): completed chunks remain cached and `chunks/gemini_state.json` records the blocked indices. Run `subhue transcribe --for <video> --fill-blocked-chunks` to backfill only those chunks locally and stitch into `01_raw.json`.
 
 ### `host_agent` (Inversion-of-Control Native Multimodal)
 No API key required; reuses the exact same stitching math as `gemini`.
 
 1. **Prepare**:
    ```text
-   subcli transcribe prepare --for <video> --provider host_agent --modality video|audio|audio+keyframes --chunk-minutes 4 --max-chunk-mb 12 --fps 1.0
+   subhue transcribe prepare --for <video> --provider host_agent --modality video|audio|audio+keyframes --chunk-minutes 4 --max-chunk-mb 12 --fps 1.0
    ```
    - Bitrate-caps video/audio chunks under `--max-chunk-mb` (10% container headroom).
    - `audio+keyframes` exports a capped `.m4a` plus a timestamp-labeled keyframe contact sheet PNG—use when the host accepts audio + images but not video containers.
    - Automatically skips already-ingested chunks (resume-safe). Returns chunk list, offsets, compact `palette`, and the 5-field flat draft schema (`start`, `end`, `spk`, `track`, `text`; optional `kind`, `language`).
 2. **Ingest** (one chunk per call; prefer a stateless sub-agent per chunk on long videos):
    ```text
-   subcli transcribe ingest --for <video> --chunk 0 --input draft_000.json
+   subhue transcribe ingest --for <video> --chunk 0 --input draft_000.json
    ```
    - Accepts either a JSON array of segments or `{"language", "speakers", "segments"}`.
    - Strict Pydantic validation (exit 2 with line/column or segment index on malformed JSON, invalid `MM:SS.mmm`, `end <= start`, or out-of-range start).
-   - Blocked chunk recovery: `subcli transcribe ingest --for <video> --chunk N --local-fallback`.
+   - Blocked chunk recovery: `subhue transcribe ingest --for <video> --chunk N --local-fallback`.
 3. **Assemble**:
    ```text
-   subcli transcribe assemble --for <video>
+   subhue transcribe assemble --for <video>
    ```
    - Writes `01_raw.json` with `source.provider = "host_agent"` and `has_word_timestamps = false` (pass `--allow-partial` only when explicitly approved).
-   - Progress persists across sessions and surfaces in `subcli resume-brief`.
+   - Progress persists across sessions and surfaces in `subhue resume-brief`.
 
 ### Local & Cloud Audio ASR
 - `qwen3-asr` (`align-qwen`), `faster-whisper` (`local-asr`), `funasr` (`local-asr`): run in short-lived isolated subprocesses so GPU VRAM is freed on exit.
@@ -65,11 +65,11 @@ No API key required; reuses the exact same stitching math as `gemini`.
 
 ## Managed Environments, Models & Async Jobs
 
-- **Envs** (`~/.local/share/subcli/envs/`): `align-qwen`, `align-ctc`, `local-asr`, `vocal-sep`, plus portable `ffmpeg` (SHA-256 verified when configured/published).
-  - `subcli env status` · `subcli env install <extra> --cuda auto --async` · `subcli env remove <extra>`
-- **Models**: `subcli models status` · `subcli models pull <name> --async` (honors `HF_ENDPOINT`).
+- **Envs** (`~/.local/share/subhue/envs/`): `align-qwen`, `align-ctc`, `local-asr`, `vocal-sep`, plus portable `ffmpeg` (SHA-256 verified when configured/published).
+  - `subhue env status` · `subhue env install <extra> --cuda auto --async` · `subhue env remove <extra>`
+- **Models**: `subhue models status` · `subhue models pull <name> --async` (honors `HF_ENDPOINT`).
 - **Async jobs**: append `--async` to long commands to get a `job_id`.
-  - `subcli status --job <id>` (probes PID liveness; dead jobs flip to `crashed`).
-  - `subcli wait --job <id> --timeout <sec>`
-  - `subcli cancel <id>` (terminates isolated process tree safely and cleans `.part` files).
-  - `subcli resume-brief` (workspace overview including `host_agent` progress and stale flags).
+  - `subhue status --job <id>` (probes PID liveness; dead jobs flip to `crashed`).
+  - `subhue wait --job <id> --timeout <sec>`
+  - `subhue cancel <id>` (terminates isolated process tree safely and cleans `.part` files).
+  - `subhue resume-brief` (workspace overview including `host_agent` progress and stale flags).

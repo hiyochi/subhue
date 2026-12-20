@@ -1,8 +1,8 @@
-# subcli
+# subhue
 
 把字幕制作拆成两半：**确定性的重活交给 Python CLI，语义与审美决策留给 AI Agent（或人）。**
 
-`subcli` 是一个面向多引擎 ASR、多歌手 Live 现场与成品压制的字幕流水线工具（Python CLI + Agent Skill）。每条命令只做一件事、在 `stdout` 输出单个 JSON 对象，所有阶段产物落盘在按视频隔离的不可变快照里——可中断、可回滚、可复核。完整设计见 [subcli.md](./subcli.md)。
+`subhue` 是一个面向多引擎 ASR、多歌手 Live 现场与成品压制的字幕流水线工具（Python CLI + Agent Skill）。每条命令只做一件事、在 `stdout` 输出单个 JSON 对象，所有阶段产物落盘在按视频隔离的不可变快照里——可中断、可回滚、可复核。完整设计见 [subhue.md](./subhue.md)。
 
 ## 架构与数据流
 
@@ -32,16 +32,16 @@ probe ──▶ transcribe ──▶ [reconcile --propose ──▶ view --with-
 
 ```powershell
 uv sync
-uv run subcli doctor
+uv run subhue doctor
 ```
 
 缺 FFmpeg 或重型推理环境？用托管命令按需安装，主环境始终保持干净：
 
 ```powershell
-uv run subcli env install ffmpeg
-uv run subcli env install align-qwen --cuda auto --async   # Qwen3-ASR / ForcedAligner / Silero VAD
-uv run subcli env install local-asr --async                # Faster-Whisper / FunASR
-uv run subcli models pull qwen3-aligner --async
+uv run subhue env install ffmpeg
+uv run subhue env install align-qwen --cuda auto --async   # Qwen3-ASR / ForcedAligner / Silero VAD
+uv run subhue env install local-asr --async                # Faster-Whisper / FunASR
+uv run subhue models pull qwen3-aligner --async
 ```
 
 可用环境组：`align-qwen`、`align-ctc`、`local-asr`、`vocal-sep`、`ffmpeg`。
@@ -53,34 +53,34 @@ uv run subcli models pull qwen3-aligner --async
 
 ```powershell
 # 1. 探测并初始化隔离工作区
-uv run subcli probe .\song.mp4
+uv run subhue probe .\song.mp4
 
 # 2. 转写（5.1/7.1 环绕声可加 --center-channel 提取中置声道）
-uv run subcli transcribe --for .\song.mp4 --profile auto
+uv run subhue transcribe --for .\song.mp4 --profile auto
 
 # 3. 可选：带 [color=#HEX,...] 应援色的参考歌词对账（不跳过转写，只提议不覆盖）
-uv run subcli reconcile --for .\song.mp4 --ref .\lyrics.txt --propose
-uv run subcli view --for .\song.mp4 --with-ref
-uv run subcli patch --for .\song.mp4 --file .\resolve_patch.json --dry-run
-uv run subcli patch --for .\song.mp4 --file .\resolve_patch.json
+uv run subhue reconcile --for .\song.mp4 --ref .\lyrics.txt --propose
+uv run subhue view --for .\song.mp4 --with-ref
+uv run subhue patch --for .\song.mp4 --file .\resolve_patch.json --dry-run
+uv run subhue patch --for .\song.mp4 --file .\resolve_patch.json
 
 # 4. 分轨对齐（qwen3 240s / ctc 60s 切窗，自动标记跨轨重叠）并冻结结构
-uv run subcli align --for .\song.mp4 --aligner auto
-uv run subcli refine-timing --for .\song.mp4
+uv run subhue align --for .\song.mp4 --aligner auto
+uv run subhue refine-timing --for .\song.mp4
 
 # 5. 滑动窗口 1:1 顺译（mode 写在 patch.json 内）
-uv run subcli view --for .\song.mp4 --compact --window 0:40
-uv run subcli patch --for .\song.mp4 --file .\tr_patch.json
+uv run subhue view --for .\song.mp4 --compact --window 0:40
+uv run subhue patch --for .\song.mp4 --file .\tr_patch.json
 
 # 6. 非破坏性折行、严格体检与预览遥测
-uv run subcli format-layout --for .\song.mp4
-uv run subcli lint --for .\song.mp4 --strict
-uv run subcli preview-frame --for .\song.mp4 --fx-plan .\fx_plan.json --scale 720p --contact-sheet 2x2
+uv run subhue format-layout --for .\song.mp4
+uv run subhue lint --for .\song.mp4 --strict
+uv run subhue preview-frame --for .\song.mp4 --fx-plan .\fx_plan.json --scale 720p --contact-sheet 2x2
 
 # 7. 试烧验收 -> 全片烧录 / 无损 MKV 封装
-uv run subcli burn --for .\song.mp4 --fx-plan .\fx_plan.json --range 00:40-00:55
-uv run subcli burn --for .\song.mp4 --fx-plan .\fx_plan.json --quality high --async
-uv run subcli mux --for .\song.mp4 --fx-plan .\fx_plan.json
+uv run subhue burn --for .\song.mp4 --fx-plan .\fx_plan.json --range 00:40-00:55
+uv run subhue burn --for .\song.mp4 --fx-plan .\fx_plan.json --quality high --async
+uv run subhue mux --for .\song.mp4 --fx-plan .\fx_plan.json
 ```
 
 ### 宿主 Agent 反转控制（`host_agent`，免 API Key）
@@ -89,9 +89,9 @@ uv run subcli mux --for .\song.mp4 --fx-plan .\fx_plan.json
 
 ```powershell
 # modality: video | audio | audio+keyframes（audio+keyframes 会附带带时间戳的关键帧拼图）
-uv run subcli transcribe prepare --for .\song.mp4 --provider host_agent --modality audio+keyframes --max-chunk-mb 12
-uv run subcli transcribe ingest  --for .\song.mp4 --chunk 0 --input .\draft_000.json
-uv run subcli transcribe assemble --for .\song.mp4
+uv run subhue transcribe prepare --for .\song.mp4 --provider host_agent --modality audio+keyframes --max-chunk-mb 12
+uv run subhue transcribe ingest  --for .\song.mp4 --chunk 0 --input .\draft_000.json
+uv run subhue transcribe assemble --for .\song.mp4
 ```
 
 某一分片触发策略拦截？加 `--local-fallback` 仅用本地引擎补齐该分片。中断后重跑 `prepare` 会自动跳过已入库分片，`resume-brief` 可直接查看进度。
@@ -107,7 +107,7 @@ uv run subcli transcribe assemble --for .\song.mp4
 
 ## 配置与命令速查
 
-配置优先级：`CLI 参数 > ./config.toml > ~/.config/subcli/config.toml > 内置默认`。模板见 [config.example.toml](./config.example.toml)。密钥仅走环境变量或 `.env`（`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY`），严禁写入 `config.toml`。
+配置优先级：`CLI 参数 > ./config.toml > ~/.config/subhue/config.toml > 内置默认`。模板见 [config.example.toml](./config.example.toml)。密钥仅走环境变量或 `.env`（`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY`），严禁写入 `config.toml`。
 
 | 类别 | 命令 |
 | --- | --- |
@@ -132,12 +132,12 @@ uv run subcli transcribe assemble --for .\song.mp4
 内置 Skill 位于 [skill/](./skill/)（精炼的 96 行 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 4 套 `templates/styles/` 预设）：
 
 ```powershell
-uv run subcli install-skill
+uv run subhue install-skill
 # 或指定目录
-uv run subcli install-skill --dest D:\path\to\skills\subcli
+uv run subhue install-skill --dest D:\path\to\skills\subhue
 ```
 
-默认安装到 `~/.commandcode/skills/subcli`。
+默认安装到 `~/.commandcode/skills/subhue`。
 
 ## 开发与校验
 

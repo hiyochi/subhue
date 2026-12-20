@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from subcli.schema.ir import (
+from subhue.schema.ir import (
     Chapter,
     MediaInfo,
     Segment,
@@ -94,7 +94,7 @@ def _find_font_candidate() -> tuple[Path, str] | None:
     for path_str in candidates:
         path = Path(path_str)
         if path.is_file():
-            from subcli.export.fonts import _read_font_names
+            from subhue.export.fonts import _read_font_names
 
             entries = _read_font_names(path)
             if entries and entries[0]["families"]:

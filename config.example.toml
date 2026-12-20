@@ -21,8 +21,8 @@ ffmpeg_sha256 = ""
 
 [models]
 hf_endpoint = "https://hf-mirror.com"
-cache_dir = "~/.cache/subcli/models"
-env_root = "~/.local/share/subcli/envs"
+cache_dir = "~/.cache/subhue/models"
+env_root = "~/.local/share/subhue/envs"
 
 [profiles.live_concert]
 provider = "gemini"

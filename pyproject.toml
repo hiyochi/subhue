@@ -1,5 +1,5 @@
 [project]
-name = "subcli"
+name = "subhue"
 version = "0.1.0"
 description = "Multi-engine ASR subtitle production and burn-in CLI"
 readme = "README.md"
@@ -35,11 +35,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/hiyochi/subcli"
-Repository = "https://github.com/hiyochi/subcli"
+Homepage = "https://github.com/hiyochi/subhue"
+Repository = "https://github.com/hiyochi/subhue"
 
 [project.scripts]
-subcli = "subcli.cli.main:app"
+subhue = "subhue.cli.main:app"
 
 [dependency-groups]
 dev = ["pytest>=8.2", "pytest-timeout>=2.3"]
@@ -52,14 +52,14 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.data-files]
-"share/subcli/skill" = ["skill/SKILL.md"]
-"share/subcli/skill/references" = [
+"share/subhue/skill" = ["skill/SKILL.md"]
+"share/subhue/skill/references" = [
     "skill/references/ir-and-patch.md",
     "skill/references/providers-and-profiles.md",
     "skill/references/translation-and-reconcile.md",
     "skill/references/fx-and-burn.md",
 ]
-"share/subcli/skill/templates/styles" = [
+"share/subhue/skill/templates/styles" = [
     "skill/templates/styles/landscape.json",
     "skill/templates/styles/portrait.json",
     "skill/templates/styles/square.json",

@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from conftest import make_ir, make_segment
 
-from subcli.postprocess.layout import compute_breaks, format_layout, layout_text
-from subcli.postprocess.linter import lint_ir
-from subcli.postprocess.shift import shift_timeline
-from subcli.postprocess.timing import refine_timing
-from subcli.schema.ir import split_graphemes
+from subhue.postprocess.layout import compute_breaks, format_layout, layout_text
+from subhue.postprocess.linter import lint_ir
+from subhue.postprocess.shift import shift_timeline
+from subhue.postprocess.timing import refine_timing
+from subhue.schema.ir import split_graphemes
 
 
 def test_layout_breaks_kinsoku_and_no_orphan():

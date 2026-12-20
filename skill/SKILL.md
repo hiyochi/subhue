@@ -1,19 +1,19 @@
 ---
-name: subcli
-description: Orchestrate end-to-end subtitle production with the `subcli` CLI—probing media, routing cloud/host-agent/offline transcription, reconciling colored reference lyrics, track-grouped alignment, strict 1:1 translation, declarative ASS gradients, preview telemetry, burn-in, and lossless MKV muxing.
+name: subhue
+description: Orchestrate end-to-end subtitle production with the `subhue` CLI—probing media, routing cloud/host-agent/offline transcription, reconciling colored reference lyrics, track-grouped alignment, strict 1:1 translation, declarative ASS gradients, preview telemetry, burn-in, and lossless MKV muxing.
 ---
 
-# subcli
+# subhue
 
-`subcli` keeps deterministic media work inside Python (isolated workspaces, snapshot hashing, VAD/shot-cut chunking, forced alignment, Oklab color math, libass rendering, HDR10 PQ overlay, `.ttc` subset muxing). **You own semantic judgment**: route selection, cross-chunk speaker merging, lyrics/color adjudication, strict 1:1 translation, `fx_plan.json` design, and acceptance.
+`subhue` keeps deterministic media work inside Python (isolated workspaces, snapshot hashing, VAD/shot-cut chunking, forced alignment, Oklab color math, libass rendering, HDR10 PQ overlay, `.ttc` subset muxing). **You own semantic judgment**: route selection, cross-chunk speaker merging, lyrics/color adjudication, strict 1:1 translation, `fx_plan.json` design, and acceptance.
 
 **Protocol**: Every command emits exactly one JSON object on `stdout` and logs to `stderr`. Check the exit code before acting on the next step.
 
 ## Operating Contract
 
 1. **Probe first, bind explicitly.**
-   - New task: run `subcli doctor`, then `subcli probe <video>`.
-   - Resuming: run `subcli resume-brief` (or `--for <video>`).
+   - New task: run `subhue doctor`, then `subhue probe <video>`.
+   - Resuming: run `subhue resume-brief` (or `--for <video>`).
    - Multi-video folder: pass `--for <video>` or `-w <workdir>` on **every** command. Never assume GPU, `libass`/`zscale`, fonts, API keys, rotation/SAR, HDR, or `stale` state.
 2. **Stop at the four confirmation gates.**
    - **Dependency gate (exit 10)**: Never run `pip`, `uv pip`, `conda`, or `sudo`. Report the package size, present the managed async install command alongside the degrade option, and wait for user choice.
@@ -24,7 +24,7 @@ description: Orchestrate end-to-end subtitle production with the `subcli` CLI—
    - **Burn gate**: Before full-length burn, report effective display resolution, fps, HDR/VFR/audio-only status, encoder, and quality preset. For HDR, ask explicitly: `--hdr-tonemap` vs `--preserve-hdr`. For complex gradients, run a `--range` trial burn before full `--async`.
    - **Policy block (exit 25)**: Never retry blocked content on the cloud or bypass filters. Backfill only the blocked chunk locally (`--fill-blocked-chunks` for Gemini, `ingest --chunk N --local-fallback` for `host_agent`).
 3. **Never touch `.subwork/` by hand or bypass `ingest`.**
-   - In `host_agent` mode, match `--modality` (`video` | `audio` | `audio+keyframes`) to your host's attachment capability, run one stateless sub-agent per chunk when possible, and **always** pass drafts through `subcli transcribe ingest` before `assemble`.
+   - In `host_agent` mode, match `--modality` (`video` | `audio` | `audio+keyframes`) to your host's attachment capability, run one stateless sub-agent per chunk when possible, and **always** pass drafts through `subhue transcribe ingest` before `assemble`.
    - Never hand-edit snapshots, manifests, or patch logs. Always carry `base_revision` from `view` into `patch.json` (note: `mode` lives **inside** `patch.json`, not as a CLI flag).
 4. **Respect the lyrics & freeze sequence.**
    - Reference lyrics (plain or `[color=#HEX,...]`) **never** skip transcription—MC talk, ad-libs, and cuts live only in the audio.
@@ -32,47 +32,47 @@ description: Orchestrate end-to-end subtitle production with the `subcli` CLI—
    - Never reorder, merge, or spoil translations across segments.
 5. **Declarative FX & dual-mode acceptance.**
    - Never write `&HBBGGRR&`, `\clip`, or soft `\n` into IR or `fx_plan.json`. Multi-color spans preserve declaration order and render via Oklab gradients.
-   - Run `subcli preview-frame --contact-sheet 2x2` before burning. Vision agents inspect the image; **text-only agents** require `telemetry_ok: true` (`overflow_lines: false`, `safe_zone_violation: false`) and hand the sheet path to the user for visual sign-off.
+   - Run `subhue preview-frame --contact-sheet 2x2` before burning. Vision agents inspect the image; **text-only agents** require `telemetry_ok: true` (`overflow_lines: false`, `safe_zone_violation: false`) and hand the sheet path to the user for visual sign-off.
    - Stale downstream snapshots block `export`/`burn`/`mux`/`patch` (exit 2, `STALE_SNAPSHOT`). Re-run the affected stage rather than editing `manifest.json`.
 
 ## Standard Pipeline
 
 ```text
 # 1. Inspect
-subcli doctor
-subcli probe ./song.mp4
+subhue doctor
+subhue probe ./song.mp4
 
 # 2a. Transcribe — cloud or offline (confirm gate first)
-subcli transcribe --for song.mp4 --profile auto
+subhue transcribe --for song.mp4 --profile auto
 # 2b. Transcribe — host-agent native multimodal (no API key)
-subcli transcribe prepare --for song.mp4 --provider host_agent --modality video --max-chunk-mb 12
-subcli transcribe ingest  --for song.mp4 --chunk 0 --input draft_000.json
-subcli transcribe assemble --for song.mp4
+subhue transcribe prepare --for song.mp4 --provider host_agent --modality video --max-chunk-mb 12
+subhue transcribe ingest  --for song.mp4 --chunk 0 --input draft_000.json
+subhue transcribe assemble --for song.mp4
 
 # 3. Reconcile reference lyrics (skip if no reference)
-subcli reconcile --for song.mp4 --ref lyrics.txt --propose
-subcli view      --for song.mp4 --with-ref
-subcli patch     --for song.mp4 --file resolve_patch.json --dry-run
-subcli patch     --for song.mp4 --file resolve_patch.json
+subhue reconcile --for song.mp4 --ref lyrics.txt --propose
+subhue view      --for song.mp4 --with-ref
+subhue patch     --for song.mp4 --file resolve_patch.json --dry-run
+subhue patch     --for song.mp4 --file resolve_patch.json
 
 # 4. Align & freeze structure (add --center-channel for 5.1/7.1 sources)
-subcli align         --for song.mp4 --aligner auto
-subcli refine-timing --for song.mp4
+subhue align         --for song.mp4 --aligner auto
+subhue refine-timing --for song.mp4
 
 # 5. Translate 1:1 in 30–50 segment windows
-subcli view  --for song.mp4 --compact --window 0:40
-subcli patch --for song.mp4 --file tr_patch.json
+subhue view  --for song.mp4 --compact --window 0:40
+subhue patch --for song.mp4 --file tr_patch.json
 
 # 6. Non-destructive layout & strict lint
-subcli format-layout --for song.mp4
-subcli lint          --for song.mp4 --strict
+subhue format-layout --for song.mp4
+subhue lint          --for song.mp4 --strict
 
 # 7. Export, preview, trial burn, deliver
-subcli export        --for song.mp4 --format ass --fx-plan fx_plan.json
-subcli preview-frame --for song.mp4 --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
-subcli burn          --for song.mp4 --fx-plan fx_plan.json --range 00:40-00:55
-subcli burn          --for song.mp4 --fx-plan fx_plan.json --quality high --async
-subcli mux           --for song.mp4 --fx-plan fx_plan.json
+subhue export        --for song.mp4 --format ass --fx-plan fx_plan.json
+subhue preview-frame --for song.mp4 --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
+subhue burn          --for song.mp4 --fx-plan fx_plan.json --range 00:40-00:55
+subhue burn          --for song.mp4 --fx-plan fx_plan.json --quality high --async
+subhue mux           --for song.mp4 --fx-plan fx_plan.json
 ```
 
 ## Exit Code Recovery

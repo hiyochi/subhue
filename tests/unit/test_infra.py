@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from subcli.core import config as config_mod
-from subcli.core.cache import get_cached, put_cached, stem_vocals_path
-from subcli.core.jobs import (
+from subhue.core import config as config_mod
+from subhue.core.cache import get_cached, put_cached, stem_vocals_path
+from subhue.core.jobs import (
     cancel_job,
     job_path,
     list_jobs,
@@ -17,10 +17,10 @@ from subcli.core.jobs import (
     start_async,
     wait_job,
 )
-from subcli.core.sanitize import redact_obj, redact_text
-from subcli.core.workspace import write_json_atomic
-from subcli.media.ffmpeg import parse_probe
-from subcli.schema.ir import MediaInfo
+from subhue.core.sanitize import redact_obj, redact_text
+from subhue.core.workspace import write_json_atomic
+from subhue.media.ffmpeg import parse_probe
+from subhue.schema.ir import MediaInfo
 
 
 def test_redaction():

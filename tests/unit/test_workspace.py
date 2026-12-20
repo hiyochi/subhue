@@ -6,13 +6,13 @@ from pathlib import Path
 import pytest
 from conftest import make_ir
 
-from subcli.core.workspace import (
+from subhue.core.workspace import (
     Workspace,
     file_fingerprint,
     safe_slug,
     write_json_atomic,
 )
-from subcli.schema.response import SubcliError
+from subhue.schema.response import SubhueError
 
 
 def _fake_video(path: Path, marker: bytes) -> Path:
@@ -65,7 +65,7 @@ def test_manifest_stale_propagation(tmp_path):
     assert ws.manifest["stages"]["01_raw"]["stale"] is False
     assert ws.manifest["stages"]["02_proposed"]["stale"] is False
     assert ws.manifest["stages"]["03_resolved"]["stale"] is True
-    with pytest.raises(SubcliError) as exc:
+    with pytest.raises(SubhueError) as exc:
         ws.check_not_stale(["03_resolved"])
     assert exc.value.error_code == "STALE_SNAPSHOT"
     # regenerate 03 -> fresh

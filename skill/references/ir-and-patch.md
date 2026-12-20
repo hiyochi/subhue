@@ -35,7 +35,7 @@ burn_stage/       # ASCII-only staging dir holding sub.ass and fonts/
 
 ## Patch Protocol
 
-`mode` goes **inside the JSON file** (CLI command: `subcli patch --for <video> --file patch.json [--dry-run]`):
+`mode` goes **inside the JSON file** (CLI command: `subhue patch --for <video> --file patch.json [--dry-run]`):
 
 ```json
 {
@@ -68,8 +68,8 @@ burn_stage/       # ASCII-only staging dir holding sub.ass and fonts/
 
 ### Optimistic Locking, Adoption & Rollback
 
-- **Always dry-run first**: `subcli patch --for <video> --file patch.json --dry-run`.
+- **Always dry-run first**: `subhue patch --for <video> --file patch.json --dry-run`.
 - `base_revision` must match the latest `revision` returned by `view`. On `REVISION_CONFLICT` (exit 2), re-read via `view` and rebuild—never force overwrite.
 - **1:N adoption** splits the source segment into proposed lines with non-overlapping placeholder times proportional to grapheme length and sets `alignment_status = "coarse"`.
 - **N:1 adoption** merges fragments across the combined time span. Always follow with `align` to refine word boundaries.
-- **Undo**: `subcli rollback --for <video> --to-rev N` restores `rev_(N+1).before.json` losslessly. Inspect changes between revisions or stages with `subcli diff --for <video> [--rev-a A --rev-b B | --stage S]`.
+- **Undo**: `subhue rollback --for <video> --to-rev N` restores `rev_(N+1).before.json` losslessly. Inspect changes between revisions or stages with `subhue diff --for <video> [--rev-a A --rev-b B | --stage S]`.

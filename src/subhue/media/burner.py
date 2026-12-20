@@ -1,0 +1,311 @@
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+from typing import Any
+
+from .ffmpeg import (
+    check_disk_space,
+    find_binary,
+    is_incompatible_mp4_audio,
+    probe_media,
+    run_binary,
+)
+
+QUALITY_CRF = {"archival": 16, "high": 18, "balanced": 21, "web": 23}
+
+
+def _ass_time_to_ms(value: str) -> int:
+    text = value.strip()
+    parts = text.split(":")
+    if len(parts) != 3:
+        return 0
+    hours = int(parts[0])
+    minutes = int(parts[1])
+    sec, _, cs = parts[2].partition(".")
+    cs = cs.ljust(2, "0")[:2] if cs else "00"
+    return hours * 3_600_000 + minutes * 60_000 + int(sec) * 1000 + int(cs) * 10
+
+
+def _ms_to_ass_time(ms: int) -> str:
+    ms = max(0, int(ms))
+    cs = (ms // 10) % 100
+    total_s = ms // 1000
+    s = total_s % 60
+    m = (total_s // 60) % 60
+    h = total_s // 3600
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def retime_ass(ass_text: str, start_ms: int, end_ms: int | None = None) -> str:
+    out: list[str] = []
+    for line in ass_text.splitlines():
+        if line.startswith("Dialogue: "):
+            parts = line.split(",", 9)
+            if len(parts) == 10:
+                ev_start = _ass_time_to_ms(parts[1])
+                ev_end = _ass_time_to_ms(parts[2])
+                limit = end_ms if end_ms is not None else ev_end
+                if ev_end <= start_ms or ev_start >= limit:
+                    continue
+                new_start = max(0, ev_start - start_ms)
+                new_end = min(ev_end, limit) - start_ms
+                if new_end <= new_start:
+                    continue
+                parts[1] = _ms_to_ass_time(new_start)
+                parts[2] = _ms_to_ass_time(new_end)
+                line = ",".join(parts)
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def stage_subtitle_files(
+    stage_dir: Path,
+    ass_text: str,
+    font_files: list[Path] | None = None,
+) -> dict[str, Path]:
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    sub_path = stage_dir / "sub.ass"
+    sub_path.write_text(ass_text, encoding="utf-8")
+    fonts_dir = stage_dir / "fonts"
+    fonts_dir.mkdir(exist_ok=True)
+    for idx, font in enumerate(font_files or []):
+        if not font.is_file():
+            continue
+        suffix = font.suffix.lower() or ".ttf"
+        target = fonts_dir / f"font_{idx}{suffix}"
+        try:
+            os.link(font, target)
+        except OSError:
+            shutil.copy2(font, target)
+    return {"stage_dir": stage_dir, "sub": sub_path, "fonts": fonts_dir}
+
+
+def libass_filter(ass_name: str = "sub.ass", fonts_name: str = "fonts") -> str:
+    return f"ass={ass_name}:fontsdir={fonts_name}"
+
+
+def select_encoder(
+    hwaccel: str,
+    encoders: dict[str, bool],
+    *,
+    hdr_preserve: bool = False,
+) -> dict[str, Any]:
+    if hdr_preserve:
+        if hwaccel in {"nvenc", "qsv", "amf", "videotoolbox"}:
+            return {"codec": "hevc_" + hwaccel, "kind": hwaccel, "hdr_capable": True}
+        return {"codec": "libx265", "kind": "cpu", "hdr_capable": True}
+    mapping = {
+        "nvenc": ("h264_nvenc", "nvenc"),
+        "qsv": ("h264_qsv", "qsv"),
+        "videotoolbox": ("h264_videotoolbox", "videotoolbox"),
+        "amf": ("h264_amf", "amf"),
+    }
+    if hwaccel == "auto":
+        for name in ("nvenc", "qsv", "videotoolbox", "amf"):
+            if encoders.get(name):
+                return {"codec": mapping[name][0], "kind": name, "hdr_capable": False}
+        return {"codec": "libx264", "kind": "cpu", "hdr_capable": False}
+    if hwaccel == "cpu":
+        return {"codec": "libx264", "kind": "cpu", "hdr_capable": False}
+    if hwaccel in mapping and encoders.get(hwaccel):
+        return {"codec": mapping[hwaccel][0], "kind": hwaccel, "hdr_capable": False}
+    return {"codec": "libx264", "kind": "cpu", "hdr_capable": False}
+
+
+def _encoder_quality_args(kind: str, codec: str, crf: int) -> list[str]:
+    if kind == "nvenc":
+        return ["-rc", "vbr", "-cq", str(crf), "-b:v", "0"]
+    if kind == "qsv":
+        return ["-global_quality", str(crf)]
+    if kind == "amf":
+        return ["-quality", "quality", "-qp_i", str(crf), "-qp_p", str(crf)]
+    if kind == "videotoolbox":
+        return ["-q:v", str(max(1, 100 - crf * 2))]
+    if codec == "libx265":
+        return ["-preset", "medium", "-x265-params", f"crf={crf}"]
+    return ["-preset", "medium", "-crf", str(crf)]
+
+
+def build_burn_command(
+    *,
+    src_video: str,
+    out_file: str,
+    ass_name: str,
+    fonts_name: str,
+    media: dict[str, Any],
+    quality: str = "high",
+    hwaccel: str = "auto",
+    encoders: dict[str, bool] | None = None,
+    container: str = "mp4",
+    hdr_mode: str | None = None,
+    hdr_reference_white_nits: int = 203,
+    cfr: float | None = None,
+    range_ms: tuple[int, int] | None = None,
+    cover_image: str | None = None,
+    has_video: bool = True,
+    audio_codec: str | None = None,
+) -> dict[str, Any]:
+    encoders = encoders or {"libx264": True}
+    crf = QUALITY_CRF.get(quality, 18)
+    preserve_hdr = hdr_mode == "preserve"
+    tonemap = hdr_mode == "tonemap"
+    encoder = select_encoder(hwaccel, encoders, hdr_preserve=preserve_hdr)
+    ass = libass_filter(ass_name, fonts_name)
+    args: list[str] = ["-y", "-v", "error"]
+    if range_ms:
+        args += ["-ss", f"{range_ms[0] / 1000:.3f}"]
+    if has_video:
+        args += ["-i", src_video]
+    elif cover_image:
+        args += ["-loop", "1", "-i", cover_image, "-i", src_video]
+    else:
+        raise ValueError("audio-only burn requires --cover")
+    if range_ms:
+        args += ["-t", f"{(range_ms[1] - range_ms[0]) / 1000:.3f}"]
+    vf_parts: list[str] = []
+    audio_args: list[str] = []
+    if has_video:
+        if preserve_hdr:
+            ref = int(hdr_reference_white_nits)
+            filter_complex = (
+                f"[0:v]split=2[bg][fg];"
+                f"[fg]format=rgba,colorchannelmixer=rr=0:gg=0:bb=0:aa=0,{ass}:alpha=1,split=2[sub_rgb][sub_a];"
+                f"[sub_a]alphaextract,format=gray10le[alpha];"
+                f"[sub_rgb]format=gbrpf32le,"
+                f"zscale=pin=bt709:tin=iec61966-2-1:min=gbr:rin=pc:t=linear:npl={ref}:p=bt2020:m=gbr,"
+                f"zscale=t=smpte2084:p=bt2020:m=2020_ncl:r=tv:npl={ref},format=yuv420p10le[sub_pq];"
+                f"[sub_pq][alpha]alphamerge[sub];"
+                f"[bg][sub]overlay=format=auto,format=yuv420p10le[vout]"
+            )
+            args += ["-filter_complex", filter_complex, "-map", "[vout]"]
+        else:
+            if tonemap:
+                vf_parts.append(
+                    "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+                    "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+                )
+            vf_parts.append(ass)
+            args += ["-map", "0:v:0", "-vf", ",".join(vf_parts)]
+        q_args = _encoder_quality_args(encoder["kind"], encoder["codec"], crf)
+        if preserve_hdr and encoder["codec"] == "libx265" and "-x265-params" in q_args:
+            idx = q_args.index("-x265-params") + 1
+            q_args[idx] = f"{q_args[idx]}:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited"
+        args += ["-c:v", encoder["codec"], *q_args]
+        if preserve_hdr:
+            args += [
+                "-pix_fmt",
+                "yuv420p10le",
+                "-colorspace",
+                "bt2020nc",
+                "-color_primaries",
+                "bt2020",
+                "-color_trc",
+                "smpte2084",
+            ]
+            if container == "mp4":
+                args += ["-tag:v", "hvc1"]
+        else:
+            args += ["-pix_fmt", "yuv420p"]
+        if not tonemap and not preserve_hdr:
+            args += ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+        if cfr:
+            args += ["-r", str(cfr)]
+        elif media.get("is_vfr"):
+            args += ["-fps_mode", "passthrough"]
+    elif cover_image:
+        vf_parts.append(ass)
+        args += ["-map", "1:a:0", "-vf", ",".join(vf_parts), "-map", "0:v:0"]
+        args += ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-pix_fmt", "yuv420p"]
+        args += ["-shortest"]
+    if has_video:
+        args += ["-map", "0:a?"]
+    if audio_codec and is_incompatible_mp4_audio(audio_codec) and container == "mp4":
+        audio_args += ["-c:a", "aac", "-b:a", "320k"]
+    else:
+        audio_args += ["-c:a", "copy"]
+    args += audio_args
+    args += ["-map_chapters", "0", "-map_metadata", "0"]
+    if container == "mp4" and quality == "web":
+        args += ["-movflags", "+faststart"]
+    args.append(out_file)
+    return {"args": args, "encoder": encoder, "quality": quality, "crf": crf}
+
+
+def burn(
+    *,
+    src_video: str | Path,
+    out_file: str | Path,
+    workspace_dir: Path,
+    ass_text: str,
+    font_files: list[Path],
+    cfg: dict[str, Any],
+    media: dict[str, Any],
+    capabilities: dict[str, Any],
+    quality: str = "high",
+    hwaccel: str = "auto",
+    container: str = "mp4",
+    hdr_mode: str | None = None,
+    cfr: float | None = None,
+    range_ms: tuple[int, int] | None = None,
+    cover_image: str | Path | None = None,
+) -> dict[str, Any]:
+    src = Path(src_video).expanduser().resolve()
+    out = Path(out_file).expanduser().resolve()
+    if out == src:
+        from ..schema.response import SubhueError
+
+        raise SubhueError("OUTPUT_OVERWRITES_SOURCE", "refusing to overwrite source video")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    source_size = src.stat().st_size if src.exists() else 0
+    check_disk_space(out, int(source_size * 1.2) + 16 * 1024 * 1024)
+    staged_ass = (
+        retime_ass(ass_text, range_ms[0], range_ms[1]) if range_ms else ass_text
+    )
+    stage = stage_subtitle_files(workspace_dir / "burn_stage", staged_ass, font_files)
+    part = out.with_name(out.name + ".part" + out.suffix)
+    command = build_burn_command(
+        src_video=str(src),
+        out_file=str(part),
+        ass_name="sub.ass",
+        fonts_name="fonts",
+        media=media,
+        quality=quality,
+        hwaccel=hwaccel,
+        encoders=capabilities.get("encoders", {}),
+        container=container,
+        hdr_mode=hdr_mode,
+        hdr_reference_white_nits=int(cfg.get("burn", {}).get("hdr_reference_white_nits", 203)),
+        cfr=cfr,
+        range_ms=range_ms,
+        cover_image=str(Path(cover_image).expanduser().resolve()) if cover_image else None,
+        has_video=bool(media.get("has_video", True)),
+        audio_codec=media.get("audio_codec"),
+    )
+    find_binary(cfg, "ffmpeg")
+    run_binary(cfg, "ffmpeg", command["args"], cwd=stage["stage_dir"], timeout=14400)
+    if not part.is_file():
+        from ..schema.response import SubhueError
+
+        raise SubhueError("BURN_FAILED", "ffmpeg produced no output")
+    try:
+        probed = probe_media(part, cfg)
+        if probed.get("duration_ms", 0) <= 0:
+            raise RuntimeError("output has zero duration")
+    except Exception as exc:
+        part.unlink(missing_ok=True)
+        from ..schema.response import SubhueError
+
+        raise SubhueError("BURN_VERIFY_FAILED", f"output verification failed: {exc}") from exc
+    os.replace(part, out)
+    return {
+        "output": str(out),
+        "size_bytes": out.stat().st_size,
+        "encoder": command["encoder"]["codec"],
+        "quality": quality,
+        "duration_ms": probed.get("duration_ms"),
+        "stage_dir": str(stage["stage_dir"]),
+    }

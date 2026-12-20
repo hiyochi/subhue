@@ -54,17 +54,17 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
 ## Preview & Telemetry Acceptance
 
 ```text
-subcli preview-frame --for <video> --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
+subhue preview-frame --for <video> --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
 # or single frame / explicit timestamps:
-subcli preview-frame --for <video> --fx-plan fx_plan.json --at 00:45
-subcli preview-frame --for <video> --fx-plan fx_plan.json --times 00:10,00:45,01:20 --contact-sheet 3x1
+subhue preview-frame --for <video> --fx-plan fx_plan.json --at 00:45
+subhue preview-frame --for <video> --fx-plan fx_plan.json --times 00:10,00:45,01:20 --contact-sheet 3x1
 ```
 
 Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation`, `min_margin_px`, `font_fallback`, and bbox coordinates; top-level `telemetry_ok` summarizes pass/fail.
 - **Vision agent**: inspect `contact_sheet` directly for legibility, color contrast, and collisions.
 - **Text-only agent**: confirm `telemetry_ok: true` first, then send the `contact_sheet` path to the user for quick visual sign-off before burning.
 
-## Burn (`subcli burn`)
+## Burn (`subhue burn`)
 
 Flags: `--fx-plan`, `--quality archival|high|balanced|web`, `--hwaccel auto|cpu|nvenc|qsv|videotoolbox|amf`, `--range MM:SS-MM:SS`, `--hdr-tonemap` | `--preserve-hdr`, `--allow-font-fallback`, `--cover IMG`, `--cfr FPS`, `--container mp4|mkv`, `--editable`, `--out PATH`, `--async`.
 
@@ -77,10 +77,10 @@ Flags: `--fx-plan`, `--quality archival|high|balanced|web`, `--hwaccel auto|cpu|
 - **VFR / audio-only / safety**: VFR defaults to `-fps_mode passthrough` (override with `--cfr`). Audio-only requires `--cover`. Writes `.part` first, checks output duration, requires 1.2× source disk space, and refuses to overwrite the source file.
 - **Recommended flow**: `--range` 15s trial burn → inspect → full burn with `--async`.
 
-## Lossless Mux (`subcli mux`)
+## Lossless Mux (`subhue mux`)
 
 ```text
-subcli mux --for <video> --fx-plan fx_plan.json [--editable] [--out out.mkv]
+subhue mux --for <video> --fx-plan fx_plan.json [--editable] [--out out.mkv]
 ```
 
 Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` collections while preserving `name` tables for `libass`), then remuxes original video/audio + ASS + font attachments into `.mkv` with zero re-encoding.
@@ -90,9 +90,9 @@ Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` c
 Compound ASS `Effect` protocol: `seg_XXXX#orig` (source line), `seg_XXXX#tr:<lang>` (translation line), `seg_XXXX#fx` (derived glow/clip lines, ignored on import).
 
 ```text
-subcli export     --for <video> --format ass --fx-plan fx_plan.json --editable
+subhue export     --for <video> --format ass --fx-plan fx_plan.json --editable
 # edit in Aegisub, then:
-subcli import-sub --for <video> --file edited.ass
+subhue import-sub --for <video> --file edited.ass
 ```
 
 Import reconciliation contract:

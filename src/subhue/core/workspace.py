@@ -1,0 +1,451 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+from collections.abc import Generator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from filelock import FileLock, Timeout
+
+from .. import SCHEMA_VERSION
+from ..schema.ir import TranscriptIR, migrate_ir
+from ..schema.response import SubhueError
+
+STAGE_ORDER = [
+    "01_raw",
+    "02_proposed",
+    "03_resolved",
+    "04_aligned",
+    "05_timed",
+    "06_translated",
+    "07_formatted",
+]
+STAGE_FILES = {stage: f"{stage}.json" for stage in STAGE_ORDER}
+
+
+def now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def safe_slug(name: str, limit: int = 24) -> str:
+    text = re.sub(r"[^a-zA-Z0-9]+", "_", name).strip("_").lower()
+    text = text.strip("_") or "video"
+    return text[:limit].rstrip("_") or "video"
+
+
+def file_fingerprint(path: str | Path, sample_bytes: int = 1024 * 1024) -> str:
+    file_path = Path(path)
+    size = file_path.stat().st_size
+    hasher = hashlib.sha256()
+    hasher.update(str(size).encode())
+    with file_path.open("rb") as fh:
+        hasher.update(fh.read(sample_bytes))
+        if size > sample_bytes * 2:
+            fh.seek(size // 2 - sample_bytes // 2)
+            hasher.update(fh.read(sample_bytes))
+        if size > sample_bytes:
+            fh.seek(max(0, size - sample_bytes))
+            hasher.update(fh.read(sample_bytes))
+    return hasher.hexdigest()[:8]
+
+
+def file_sha256(path: str | Path) -> str:
+    hasher = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            hasher.update(block)
+    return hasher.hexdigest()
+
+
+def write_json_atomic(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+class Workspace:
+    def __init__(self, project_dir: Path, run_dir: Path) -> None:
+        self.project_dir = project_dir
+        self.run_dir = run_dir
+        self.manifest_path = run_dir / "manifest.json"
+        self.manifest = read_json(self.manifest_path) if self.manifest_path.is_file() else {}
+
+    @classmethod
+    def create(
+        cls,
+        project_dir: str | Path,
+        video_path: str | Path,
+        *,
+        run_name: str | None = None,
+    ) -> Workspace:
+        root = Path(project_dir).expanduser().resolve()
+        video = Path(video_path).expanduser().resolve()
+        fingerprint = file_fingerprint(video)
+        base = f"{safe_slug(video.stem)}_{fingerprint}"
+        if run_name:
+            base = f"{base}_{safe_slug(run_name)}"
+        runs_dir = root / ".subwork" / "runs"
+        run_dir = runs_dir / base
+        if run_name is None and not run_dir.exists() and runs_dir.is_dir():
+            for candidate in runs_dir.iterdir():
+                mpath = candidate / "manifest.json"
+                if not mpath.is_file():
+                    continue
+                try:
+                    manifest = read_json(mpath)
+                except Exception:
+                    continue
+                vinfo = manifest.get("video", {})
+                if vinfo.get("fingerprint") == fingerprint and not manifest.get("run_name"):
+                    run_dir = candidate
+                    break
+        run_dir.mkdir(parents=True, exist_ok=True)
+        if not (run_dir / "manifest.json").is_file():
+            manifest = {
+                "schema_version": SCHEMA_VERSION,
+                "video": {
+                    "path": str(video),
+                    "name": video.name,
+                    "fingerprint": fingerprint,
+                    "slug": safe_slug(video.stem),
+                },
+                "run_name": run_name,
+                "media": None,
+                "stages": {},
+                "frozen": False,
+                "current_revision": 0,
+                "created_at": now_iso(),
+                "updated_at": now_iso(),
+            }
+            write_json_atomic(run_dir / "manifest.json", manifest)
+        return cls(root, run_dir)
+
+    @classmethod
+    def find(
+        cls,
+        project_dir: str | Path,
+        *,
+        video_path: str | Path | None = None,
+        work_dir: str | Path | None = None,
+    ) -> Workspace:
+        root = Path(project_dir).expanduser().resolve()
+        if work_dir:
+            wdir = Path(work_dir).expanduser()
+            if not wdir.is_absolute():
+                wdir = (root / wdir).resolve()
+            if not (wdir / "manifest.json").is_file():
+                raise SubhueError("WORKSPACE_NOT_FOUND", f"no workspace manifest in {wdir}")
+            return cls(root, wdir)
+        if not video_path:
+            raise SubhueError("USAGE", "either --for VIDEO or -w WORK_DIR is required")
+        video = Path(video_path).expanduser()
+        if not video.is_absolute() and not video.exists():
+            candidate = root / video
+            if candidate.exists():
+                video = candidate
+        video = video.resolve()
+        if not video.exists():
+            raise SubhueError("MEDIA_NOT_FOUND", f"video not found: {video}")
+        fingerprint = file_fingerprint(video)
+        runs_dir = root / ".subwork" / "runs"
+        matches: list[Path] = []
+        if runs_dir.is_dir():
+            for candidate in runs_dir.iterdir():
+                mpath = candidate / "manifest.json"
+                if not mpath.is_file():
+                    continue
+                try:
+                    manifest = read_json(mpath)
+                except Exception:
+                    continue
+                if manifest.get("video", {}).get("fingerprint") == fingerprint:
+                    matches.append(candidate)
+        if not matches:
+            raise SubhueError(
+                "WORKSPACE_NOT_FOUND",
+                "no workspace initialized for this video; run `subhue probe` first",
+                hint=f"subhue probe {video}",
+            )
+        matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        return cls(root, matches[0])
+
+    def load_manifest(self) -> dict[str, Any]:
+        if self.manifest_path.is_file():
+            self.manifest = read_json(self.manifest_path)
+        return self.manifest
+
+    def save_manifest(self) -> None:
+        self.manifest["updated_at"] = now_iso()
+        write_json_atomic(self.manifest_path, self.manifest)
+
+    @contextmanager
+    def lock(self, timeout: float = 30.0) -> Generator[None, None, None]:
+        if getattr(self, "_lock_depth", 0) > 0:
+            self._lock_depth += 1
+            try:
+                yield
+            finally:
+                self._lock_depth -= 1
+            return
+        fl = FileLock(str(self.run_dir / ".lock"), timeout=timeout)
+        try:
+            fl.acquire()
+        except Timeout as exc:
+            raise SubhueError(
+                "WORKSPACE_LOCKED",
+                f"workspace busy: {self.run_dir}",
+                hint="another subhue process is writing this workspace; wait or run `subhue status`",
+            ) from exc
+        self._lock_depth = 1
+        try:
+            yield
+        finally:
+            self._lock_depth = 0
+            fl.release()
+
+    @property
+    def media(self) -> dict[str, Any] | None:
+        return self.load_manifest().get("media")
+
+    def set_media(self, media: dict[str, Any]) -> None:
+        with self.lock():
+            self.load_manifest()
+            self.manifest["media"] = media
+            self.save_manifest()
+
+    def stage_path(self, stage: str) -> Path:
+        return self.run_dir / STAGE_FILES[stage]
+
+    def has_stage(self, stage: str) -> bool:
+        return self.stage_path(stage).is_file()
+
+    def load_stage(self, stage: str) -> TranscriptIR:
+        path = self.stage_path(stage)
+        if not path.is_file():
+            raise SubhueError(
+                "STAGE_MISSING",
+                f"stage {stage} not found in {self.run_dir}",
+                details={"stage": stage},
+            )
+        raw = read_json(path)
+        try:
+            return migrate_ir(raw)
+        except Exception as exc:
+            raise SubhueError("SCHEMA_INVALID", f"invalid IR in {stage}: {exc}") from exc
+
+    def latest_stage(self, candidates: list[str] | None = None) -> str | None:
+        order = candidates or STAGE_ORDER
+        for stage in reversed(order):
+            if self.has_stage(stage):
+                return stage
+        return None
+
+    def _upstream_hash(self, stage: str) -> str | None:
+        idx = STAGE_ORDER.index(stage)
+        if idx == 0:
+            return None
+        prev = STAGE_ORDER[idx - 1]
+        prev_path = self.stage_path(prev)
+        if prev_path.is_file():
+            return file_sha256(prev_path)
+        return None
+
+    def refresh_stale(self) -> dict[str, Any]:
+        self.load_manifest()
+        stages = self.manifest.setdefault("stages", {})
+        prev_hash: str | None = None
+        for stage in STAGE_ORDER:
+            path = self.stage_path(stage)
+            entry = stages.get(stage)
+            if not path.is_file():
+                prev_hash = None
+                if entry is not None:
+                    entry["stale"] = True
+                continue
+            actual = file_sha256(path)
+            if entry is None:
+                entry = {
+                    "file": STAGE_FILES[stage],
+                    "sha256": actual,
+                    "upstream_hash": prev_hash,
+                    "revision": self._stage_revision(path),
+                    "stale": False,
+                    "updated_at": now_iso(),
+                }
+                stages[stage] = entry
+            stale = False
+            if entry.get("sha256") != actual:
+                stale = True
+            if entry.get("upstream_hash") != prev_hash:
+                stale = True
+            entry["stale"] = stale
+            prev_hash = actual
+        self.save_manifest()
+        return stages
+
+    def write_stage(self, stage: str, ir: TranscriptIR, *, skip_downstream: bool = False) -> dict[str, Any]:
+        with self.lock():
+            self.load_manifest()
+            path = self.stage_path(stage)
+            write_json_atomic(path, ir.model_dump(mode="json"))
+            sha = file_sha256(path)
+            upstream = self._upstream_hash(stage)
+            stages = self.manifest.setdefault("stages", {})
+            stages[stage] = {
+                "file": STAGE_FILES[stage],
+                "sha256": sha,
+                "upstream_hash": upstream,
+                "revision": ir.revision,
+                "stale": False,
+                "updated_at": now_iso(),
+            }
+            if not skip_downstream:
+                idx = STAGE_ORDER.index(stage)
+                for downstream in STAGE_ORDER[idx + 1 :]:
+                    if downstream in stages:
+                        stages[downstream]["stale"] = True
+            self.manifest["current_revision"] = ir.revision
+            self.save_manifest()
+            return stages[stage]
+
+    def _stage_revision(self, path: Path) -> int:
+        try:
+            return int(read_json(path).get("revision", 0))
+        except Exception:
+            return 0
+
+    def stage_info(self, stage: str) -> dict[str, Any]:
+        self.refresh_stale()
+        return self.manifest["stages"].get(stage, {})
+
+    def check_not_stale(self, stages: list[str] | None = None) -> None:
+        self.refresh_stale()
+        stages = stages or STAGE_ORDER
+        stale = [
+            s
+            for s in stages
+            if self.has_stage(s) and self.manifest.get("stages", {}).get(s, {}).get("stale")
+        ]
+        if stale:
+            raise SubhueError(
+                "STALE_SNAPSHOT",
+                f"downstream snapshots are stale: {', '.join(stale)}",
+                hint="re-run the affected stages or rollback upstream changes",
+                details={"stale_stages": stale},
+            )
+
+    def patches_dir(self) -> Path:
+        path = self.run_dir / "patches"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def list_patch_revs(self) -> list[int]:
+        revs: list[int] = []
+        for f in self.patches_dir().glob("rev_*.json"):
+            if f.name.endswith(".before.json"):
+                continue
+            m = re.match(r"rev_(\d+)\.json$", f.name)
+            if m:
+                revs.append(int(m.group(1)))
+        return sorted(revs)
+
+    def record_patch(
+        self,
+        rev: int,
+        request: dict[str, Any],
+        before_ir: TranscriptIR,
+        after_ir: TranscriptIR,
+        *,
+        target_stage: str,
+    ) -> Path:
+        pdir = self.patches_dir()
+        before_path = pdir / f"rev_{rev:04d}.before.json"
+        if not before_path.exists():
+            write_json_atomic(before_path, before_ir.model_dump(mode="json"))
+        log = {
+            "rev": rev,
+            "created_at": now_iso(),
+            "target_stage": target_stage,
+            "base_revision": request.get("base_revision"),
+            "mode": request.get("mode"),
+            "operations": request.get("operations", []),
+            "before_revision": before_ir.revision,
+            "after_revision": after_ir.revision,
+            "before_sha256": hashlib.sha256(
+                before_ir.model_dump_json().encode()
+            ).hexdigest(),
+            "after_sha256": hashlib.sha256(
+                after_ir.model_dump_json().encode()
+            ).hexdigest(),
+        }
+        log_path = pdir / f"rev_{rev:04d}.json"
+        write_json_atomic(log_path, log)
+        return log_path
+
+    def rollback(self, target_stage: str, to_rev: int) -> TranscriptIR:
+        revs = self.list_patch_revs()
+        if not revs:
+            raise SubhueError("NO_PATCHES", "no patch history to rollback")
+        if (
+            to_rev not in revs
+            and to_rev not in {0}
+            and not (self.patches_dir() / f"rev_{to_rev + 1:04d}.before.json").is_file()
+        ):
+            raise SubhueError(
+                "REVISION_NOT_FOUND",
+                f"cannot rollback to rev {to_rev}; available revs: {revs}",
+            )
+        pdir = self.patches_dir()
+        candidate = pdir / f"rev_{to_rev + 1:04d}.before.json"
+        if candidate.is_file():
+            raw = read_json(candidate)
+        else:
+            current = self.load_stage(target_stage)
+            if current.revision != to_rev:
+                raise SubhueError(
+                    "REVISION_NOT_FOUND",
+                    f"no stored state for rev {to_rev}",
+                )
+            return current
+        ir = migrate_ir(raw)
+        ir.revision = to_rev
+        keep = {r for r in revs if r <= to_rev}
+        for f in pdir.glob("rev_*.json"):
+            m = re.match(r"rev_(\d+)\.(before\.)?json$", f.name)
+            if not m:
+                continue
+            num = int(m.group(1))
+            if num > to_rev or (num == to_rev + 1 and m.group(2)) or num not in keep and not m.group(2):
+                f.unlink(missing_ok=True)
+        return ir
+
+    def all_workspaces(self) -> list[Workspace]:
+        runs_dir = self.project_dir / ".subwork" / "runs"
+        out: list[Workspace] = []
+        if runs_dir.is_dir():
+            for candidate in sorted(runs_dir.iterdir()):
+                if (candidate / "manifest.json").is_file():
+                    out.append(Workspace(self.project_dir, candidate))
+        return out
+
+    def cleanup_part_files(self) -> list[str]:
+        removed: list[str] = []
+        for pattern in ("**/*.part", "**/*.tmp*"):
+            for f in self.run_dir.glob(pattern):
+                if f.is_file():
+                    try:
+                        f.unlink()
+                        removed.append(str(f))
+                    except OSError:
+                        pass
+        return removed

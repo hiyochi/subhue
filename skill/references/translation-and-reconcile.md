@@ -13,7 +13,7 @@ Plain lines represent spoken/sung lines. Optional markup:
 
 ## Reconciliation (`reconcile --propose`)
 
-`subcli reconcile --for <video> --ref lyrics.txt --propose` writes `02_proposed.json` **without mutating segments**. Matching runs iterative masked Smith-Waterman (up to 3 rounds for repeated choruses) over phonetic tokens (pinyin, kana romaji, English loanword aliases such as `ラヴ` ↔ `love`) with a time-monotonicity / span-jump penalty (`MAX_SPAN_MS = 180s`).
+`subhue reconcile --for <video> --ref lyrics.txt --propose` writes `02_proposed.json` **without mutating segments**. Matching runs iterative masked Smith-Waterman (up to 3 rounds for repeated choruses) over phonetic tokens (pinyin, kana romaji, English loanword aliases such as `ラヴ` ↔ `love`) with a time-monotonicity / span-jump penalty (`MAX_SPAN_MS = 180s`).
 
 ### Mapping Types & Flags
 
@@ -21,7 +21,7 @@ Plain lines represent spoken/sung lines. Optional markup:
 - `1:N` — one glued ASR segment splits into multiple reference lines.
 - `N:1` — fragmented ASR segments merge into one reference line.
 
-Inspect proposals via `subcli view --for <video> --with-ref`:
+Inspect proposals via `subhue view --for <video> --with-ref`:
 
 | Flag | Meaning | Action |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ Inspect proposals via `subcli view --for <video> --with-ref`:
 2. Live lyric deviation, MC talk, or cut verse → `reject_proposal` (keep ASR or apply `set_text`).
 3. Changed singer or fewer singers → adopt `text`/`color_spans`, then override via `set_speaker_ids`.
 4. Wrong reference translation → limit `fields` (or adopt and override with `set_translation` in the same patch).
-5. Uncertain staging → `subcli preview-frame --for <video> --at MM:SS`; text-only agents send the PNG path to the user before committing.
+5. Uncertain staging → `subhue preview-frame --for <video> --at MM:SS`; text-only agents send the PNG path to the user before committing.
 
 Run `align` on `03_resolved`, then `refine-timing` (which locks `singing` line boundaries unless `--no-lock-singing` and sets `manifest.frozen = true`).
 
@@ -46,7 +46,7 @@ Run `align` on `03_resolved`, then `refine-timing` (which locks `singing` line b
 Fetch 30–50 segments per batch:
 
 ```text
-subcli view --for <video> --compact --window 0:40 --context 5 --lang zh-CN
+subhue view --for <video> --compact --window 0:40 --context 5 --lang zh-CN
 ```
 
 The response includes current `revision`, up to 5 prior translated context lines, 3 original lookahead lines, and `glossary.json`.
@@ -76,9 +76,9 @@ The response includes current `revision`, up to 5 prior translated context lines
 
 ## Non-Destructive Layout & Lint
 
-`subcli format-layout --for <video> [--aspect landscape|portrait|square]` writes **only** `layout.orig_breaks` / `layout.tr_breaks` (aspect-aware line limits, CJK kinsoku rules, no split Latin words/numbers), absorbs flicker gaps < 200ms, and pads ultra-short cues to 600ms. It never alters `text` or `translations`.
+`subhue format-layout --for <video> [--aspect landscape|portrait|square]` writes **only** `layout.orig_breaks` / `layout.tr_breaks` (aspect-aware line limits, CJK kinsoku rules, no split Latin words/numbers), absorbs flicker gaps < 200ms, and pads ultra-short cues to 600ms. It never alters `text` or `translations`.
 
-Run `subcli lint --for <video> --strict [--font <name>]` and drill in with `subcli inspect --for <video> --codes CODE1,CODE2 --limit 50`.
+Run `subhue lint --for <video> --strict [--font <name>]` and drill in with `subhue inspect --for <video> --codes CODE1,CODE2 --limit 50`.
 
 | Code | Severity | Meaning |
 | --- | --- | --- |

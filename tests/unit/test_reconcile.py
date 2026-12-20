@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from conftest import make_ir, make_segment
 
-from subcli.align.reconcile import propose_matches
-from subcli.schema.ir import SourceInfo
+from subhue.align.reconcile import propose_matches
+from subhue.schema.ir import SourceInfo
 
 
 def _ir_with_segments(segments, language="ja"):
