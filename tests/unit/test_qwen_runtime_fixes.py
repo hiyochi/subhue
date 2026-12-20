@@ -173,3 +173,31 @@ def test_prepare_align_audio_separates_vocal_stem_cache(tmp_path, monkeypatch):
     extracted.clear()
     pipeline_cmd._prepare_align_audio(ws, media, {}, want_vocal_sep=True)
     assert extracted == [(str(stems_wav), "align_16k_vocals.wav")]
+
+
+def test_bridge_singing_gaps_preserves_rest_and_bridges_active(tmp_path):
+    import math
+    import struct
+    import wave
+
+    wav_path = tmp_path / "vocals.wav"
+    sr = 16000
+    # 0..1s loud, 1.0..1.35s silence (rest), 1.35..2.5s loud (continuous through 2.0-2.4s gap)
+    samples = []
+    for i in range(int(sr * 3.0)):
+        t = i / sr
+        amp = 0.0 if (1.0 <= t < 1.35) else 0.18
+        samples.append(int(amp * 32767 * math.sin(2 * math.pi * 440 * t)))
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(struct.pack("<" + "h" * len(samples), *samples))
+
+    s1 = make_segment("seg_0001", 0, 1000, "A", kind="singing")
+    s2 = make_segment("seg_0002", 1350, 2000, "B", kind="singing")
+    s3 = make_segment("seg_0003", 2400, 3000, "C", kind="singing")
+    bridged = qwen3.bridge_singing_gaps([s1, s2, s3], wav_path)
+    assert bridged == 1
+    assert s1.end_ms == 1000  # true rest preserved
+    assert s2.end_ms == 2400  # active singing gap bridged

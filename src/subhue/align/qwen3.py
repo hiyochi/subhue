@@ -65,6 +65,62 @@ def assign_segments_to_chunks(
     return assignment
 
 
+def bridge_singing_gaps(
+    segments: list[Segment],
+    audio_path: str | Path | None,
+    *,
+    max_gap_ms: int = 550,
+    min_active_rms: float = 0.04,
+) -> int:
+    """Extend singing segment ends across short vocal-active gaps (no true rest)."""
+    if not audio_path or not Path(audio_path).is_file() or len(segments) < 2:
+        return 0
+    import math
+    import struct
+    import wave
+
+    try:
+        with wave.open(str(audio_path), "rb") as wf:
+            rate = wf.getframerate()
+            channels = wf.getnchannels()
+            width = wf.getsampwidth()
+            nframes = wf.getnframes()
+            if width != 2 or rate <= 0 or nframes <= 0:
+                return 0
+            pcm = wf.readframes(nframes)
+    except Exception:
+        return 0
+    win_frames = max(1, int(rate * 0.05))
+    frame_bytes = width * channels
+    bridged = 0
+    for i in range(len(segments) - 1):
+        prev_s = segments[i]
+        next_s = segments[i + 1]
+        if prev_s.kind != "singing" or next_s.kind != "singing":
+            continue
+        gap = next_s.start_ms - prev_s.end_ms
+        if gap <= 0 or gap > max_gap_ms:
+            continue
+        start_f = max(0, min(nframes - 1, int(prev_s.end_ms / 1000.0 * rate)))
+        end_f = max(start_f + 1, min(nframes, int(next_s.start_ms / 1000.0 * rate)))
+        if end_f <= start_f:
+            continue
+        min_rms = float("inf")
+        pos = start_f
+        while pos < end_f:
+            hi = min(end_f, pos + win_frames)
+            chunk = pcm[pos * frame_bytes : hi * frame_bytes]
+            if len(chunk) >= 2:
+                vals = struct.unpack("<" + "h" * (len(chunk) // 2), chunk[: (len(chunk) // 2) * 2])
+                rms = math.sqrt(sum(v * v for v in vals) / len(vals)) / 32768.0
+                min_rms = min(min_rms, rms)
+            pos = hi
+        if min_rms != float("inf") and min_rms >= min_active_rms:
+            prev_s.end_ms = next_s.start_ms
+            bridged += 1
+    return bridged
+
+
 def repair_collapsed_segments(
     targets: list[Segment],
     collapsed_indices: list[int],
@@ -349,7 +405,7 @@ def align_with_qwen(
                         {
                             "audio_path": str(audio_path),
                             "language": ir.source.primary_language or win_segs[0].language,
-                            "chunk_ms": 10_000,
+                            "chunk_ms": 16_000,
                         },
                         cfg,
                         timeout=1800,
@@ -363,7 +419,7 @@ def align_with_qwen(
                         grouped: dict[int, list[dict[str, Any]]] = {}
                         for seg_item, chunk_idx in zip(payload_items, assign):
                             grouped.setdefault(chunk_idx, []).append(seg_item)
-                        pad_ms = 800
+                        pad_ms = 1000
                         multi_windows_payload = []
                         for chunk_idx in sorted(grouped):
                             ch = asr_chunks[chunk_idx]
@@ -433,12 +489,17 @@ def align_with_qwen(
             # Replace coarse equal-weight placeholder bounds with real aligned word span.
             seg.start_ms = raw_start
             seg.end_ms = raw_end
-        words = guard_words_with_vad(
-            words,
-            seg_start_ms=seg.start_ms,
-            seg_end_ms=seg.end_ms,
-            speech_intervals=speech_intervals or [],
-        )
+        # Speech-oriented Silero VAD drops sustained singing vowels; only clamp non-singing segments.
+        if speech_intervals and seg.kind != "singing":
+            words = guard_words_with_vad(
+                words,
+                seg_start_ms=seg.start_ms,
+                seg_end_ms=seg.end_ms,
+                speech_intervals=speech_intervals,
+            )
+            if is_coarse_ref and words:
+                seg.start_ms = min(w.start_ms for w in words)
+                seg.end_ms = max(w.end_ms for w in words)
         seg.words = words
         seg.ext["alignment_status"] = "aligned"
         aligned += 1
@@ -469,6 +530,9 @@ def align_with_qwen(
                 interpolated += 1
     if collapsed_indices:
         repair_collapsed_segments(targets, collapsed_indices, media_duration_ms=media_duration_ms)
+    bridged_gaps = 0
+    if is_coarse_ref and audio_path:
+        bridged_gaps = bridge_singing_gaps(targets, audio_path)
     overlapping = mark_overlapping_tracks(ir)
     return {
         "aligned": aligned,
@@ -477,6 +541,7 @@ def align_with_qwen(
         "tracks": len(tracks),
         "windows": window_count,
         "anchored_chunks": anchored_chunks,
+        "bridged_singing_gaps": bridged_gaps,
         "overlapping_tracks": overlapping,
     }
 

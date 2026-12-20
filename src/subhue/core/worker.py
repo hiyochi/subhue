@@ -164,6 +164,10 @@ def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
         clip = _slice_audio(win_path, win_start, win_end)
         aligned_list = aligner.align(audio=clip, text=joined, language=lang)
         all_words = _align_items_to_dicts(aligned_list[0], offset_ms=win_start) if aligned_list else []
+        if win_end is not None:
+            for w in all_words:
+                w["start_ms"] = max(win_start, min(win_end, w["start_ms"]))
+                w["end_ms"] = max(w["start_ms"], min(win_end, w["end_ms"]))
 
         def _count_key(s: str) -> int:
             return sum(1 for ch in s if ch.isalnum()) or len(s.strip())
