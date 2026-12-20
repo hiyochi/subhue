@@ -89,3 +89,28 @@ def test_align_with_qwen_joint_window_and_collapsed_guard(monkeypatch):
     # s2 collapsed span flagged interpolated instead of invisible 0ms subtitle
     assert s2.ext["alignment_status"] == "interpolated"
     assert s2.ext["align_note"] == "collapsed_span"
+
+
+def test_assign_segments_to_chunks_and_repair_collapsed():
+    segs = [
+        make_segment("seg_0001", 0, 1000, "せーのでできた", language="ja"),
+        make_segment("seg_0002", 1000, 2000, "キラキラ", language="ja"),
+        make_segment("seg_0003", 2000, 3000, "世界はひとつになる", language="ja"),
+        make_segment("seg_0004", 3000, 4000, "フェスティバルだ", language="ja"),
+    ]
+    chunks = [
+        {"start_ms": 0, "end_ms": 12000, "text": "せーのでできたキラキラ"},
+        {"start_ms": 12000, "end_ms": 24000, "text": "世界は一つになるフェスティバル"},
+    ]
+    assert qwen3.assign_segments_to_chunks(segs, chunks, language="ja") == [0, 0, 1, 1]
+
+    # Repair a contiguous collapsed run [1, 2] between reliable neighbors [0..1000] and [4000..5000]
+    segs[0].start_ms, segs[0].end_ms = 0, 1000
+    segs[3].start_ms, segs[3].end_ms = 4000, 5000
+    qwen3.repair_collapsed_segments(segs, [1, 2], media_duration_ms=5000)
+    assert segs[1].start_ms == 1000
+    assert segs[1].end_ms > segs[1].start_ms
+    assert segs[2].start_ms == segs[1].end_ms
+    assert segs[2].end_ms == 4000
+    assert segs[1].ext["align_note"] == "collapsed_span"
+    assert segs[2].ext["align_note"] == "collapsed_span"

@@ -145,7 +145,7 @@ def _build_ir_from_reference(
     total_weight = sum(weights) or 1
     cursor = 0
     segments: list[Segment] = []
-    tr_lang = language or "zh-CN"
+    tr_lang = "zh-CN"
     for idx, (entry, weight) in enumerate(zip(entries, weights), start=1):
         text = str(entry["text"])
         if entry.get("start_ms") is not None:
@@ -691,6 +691,7 @@ def _impl_align(
         "interpolated": report.get("interpolated"),
         "tracks": report.get("tracks"),
         "windows": report.get("windows"),
+        "anchored_chunks": report.get("anchored_chunks"),
         "overlapping_tracks": report.get("overlapping_tracks"),
         "center_channel": bool(prep.get("center_channel")) if prep else False,
         "stems": prep.get("stems") if prep else None,

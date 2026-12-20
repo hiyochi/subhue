@@ -4,9 +4,118 @@ from pathlib import Path
 from typing import Any
 
 from ..core.runner import run_worker
-from ..schema.ir import Segment, TranscriptIR, Word
+from ..schema.ir import Segment, TranscriptIR, Word, grapheme_len
 
 QWEN3_LANGUAGES = {"zh", "en", "ja", "ko", "yue", "fr", "de", "es", "ru", "ar", "pt"}
+
+
+def assign_segments_to_chunks(
+    segments: list[Segment],
+    chunks: list[dict[str, Any]],
+    *,
+    language: str | None = None,
+) -> list[int]:
+    """Monotonically map ordered segments to coarse ASR chunks via phonetic similarity DP."""
+    n = len(segments)
+    m = len(chunks)
+    if n == 0 or m == 0:
+        return [0] * n
+    if m == 1:
+        return [0] * n
+    from rapidfuzz import fuzz
+
+    from .phonetic import phonetic_string
+
+    chunk_ph = [phonetic_string(str(c.get("text", "")), language=language) for c in chunks]
+    seg_ph = [phonetic_string(s.text, language=s.language or language) for s in segments]
+
+    scores: list[list[float]] = []
+    for i in range(n):
+        sp = seg_ph[i]
+        row: list[float] = []
+        # Mild positional prior breaks ties cleanly on repeated choruses / short chants.
+        expected_j = (i / max(n - 1, 1)) * (m - 1) if n > 1 else 0.0
+        for j in range(m):
+            cp = chunk_ph[j]
+            sim = float(fuzz.partial_ratio(sp, cp)) if (sp and cp) else 0.0
+            prior = -6.0 * abs(j - expected_j)
+            row.append(sim + prior)
+        scores.append(row)
+
+    neg_inf = float("-inf")
+    dp = [[neg_inf] * m for _ in range(n)]
+    parent = [[0] * m for _ in range(n)]
+    for j in range(m):
+        dp[0][j] = scores[0][j]
+    for i in range(1, n):
+        best_prev = neg_inf
+        best_k = 0
+        for j in range(m):
+            if dp[i - 1][j] > best_prev:
+                best_prev = dp[i - 1][j]
+                best_k = j
+            dp[i][j] = best_prev + scores[i][j]
+            parent[i][j] = best_k
+    last_j = max(range(m), key=lambda j: dp[n - 1][j])
+    assignment = [0] * n
+    cur = last_j
+    for i in range(n - 1, -1, -1):
+        assignment[i] = cur
+        cur = parent[i][cur]
+    return assignment
+
+
+def repair_collapsed_segments(
+    targets: list[Segment],
+    collapsed_indices: list[int],
+    *,
+    media_duration_ms: int = 0,
+) -> None:
+    """Smoothly distribute contiguous collapsed/zero-duration spans across neighbor gaps."""
+    if not collapsed_indices:
+        return
+    collapsed_set = set(collapsed_indices)
+    ordered = sorted(collapsed_indices)
+    runs: list[list[int]] = [[ordered[0]]]
+    for idx in ordered[1:]:
+        if idx == runs[-1][-1] + 1:
+            runs[-1].append(idx)
+        else:
+            runs.append([idx])
+    for run in runs:
+        lo, hi = run[0], run[-1]
+        left_ms = 0
+        for k in range(lo - 1, -1, -1):
+            if k not in collapsed_set:
+                left_ms = targets[k].end_ms
+                break
+        right_ms = media_duration_ms or max(targets[hi].end_ms, left_ms + len(run) * 800)
+        for k in range(hi + 1, len(targets)):
+            if k not in collapsed_set:
+                right_ms = targets[k].start_ms
+                break
+        if right_ms - left_ms < len(run) * 200:
+            # No free gap between neighbors; keep original coarse slots rather than overlapping 0ms.
+            for idx in run:
+                seg = targets[idx]
+                seg.words = interpolate_words(seg)
+                seg.ext["alignment_status"] = "interpolated"
+                seg.ext["align_note"] = "collapsed_span"
+            continue
+        weights = [max(grapheme_len(targets[idx].text), 1) for idx in run]
+        total_w = sum(weights) or 1
+        cursor = left_ms
+        for pos, (idx, w) in enumerate(zip(run, weights)):
+            seg = targets[idx]
+            span = max(200, round((right_ms - left_ms) * w / total_w))
+            end = right_ms if pos == len(run) - 1 else min(right_ms, cursor + span)
+            end = max(end, cursor + 1)
+            seg.start_ms = cursor
+            seg.end_ms = end
+            seg.words = interpolate_words(seg)
+            seg.ext["alignment_status"] = "interpolated"
+            seg.ext["align_note"] = "collapsed_span"
+            cursor = end
 
 
 def interpolate_words(seg: Segment) -> list[Word]:
@@ -183,13 +292,15 @@ def align_with_qwen(
     by_seg: dict[Any, Any] = {}
     window_count = 0
     is_coarse_ref = ir.source.provider == "reference"
+    media_duration_ms = int(ir.media.duration_ms or 0)
+    anchored_chunks = 0
     for track_id, track_segs in tracks.items():
         windows = window_segments(track_segs, max_window_ms=240_000)
         for win_idx, win_segs in enumerate(windows):
             window_count += 1
             win_start = 0 if (is_coarse_ref and len(windows) == 1) else max(0, min(s.start_ms for s in win_segs) - 300)
             win_end = (
-                (ir.media.duration_ms or max(s.end_ms for s in win_segs))
+                (media_duration_ms or max(s.end_ms for s in win_segs))
                 if (is_coarse_ref and len(windows) == 1)
                 else max(s.end_ms for s in win_segs) + 300
             )
@@ -206,19 +317,62 @@ def align_with_qwen(
                 }
                 for seg in win_segs
             ]
+            multi_windows_payload: list[dict[str, Any]] | None = None
+            if is_coarse_ref and audio_path and media_duration_ms > 15_000 and len(win_segs) > 2:
+                try:
+                    anchor_res = run_worker(
+                        python_env,
+                        "transcribe_qwen_asr_chunks",
+                        {
+                            "audio_path": str(audio_path),
+                            "language": ir.source.primary_language or win_segs[0].language,
+                            "chunk_ms": 12_000,
+                        },
+                        cfg,
+                        timeout=1800,
+                    )
+                    asr_chunks = anchor_res.get("chunks") or []
+                    if len(asr_chunks) > 1:
+                        anchored_chunks = len(asr_chunks)
+                        assign = assign_segments_to_chunks(
+                            win_segs, asr_chunks, language=ir.source.primary_language or win_segs[0].language
+                        )
+                        grouped: dict[int, list[dict[str, Any]]] = {}
+                        for seg_item, chunk_idx in zip(payload_items, assign):
+                            grouped.setdefault(chunk_idx, []).append(seg_item)
+                        pad_ms = 1500
+                        multi_windows_payload = []
+                        for chunk_idx in sorted(grouped):
+                            ch = asr_chunks[chunk_idx]
+                            multi_windows_payload.append(
+                                {
+                                    "start_ms": max(0, int(ch["start_ms"]) - pad_ms),
+                                    "end_ms": min(
+                                        media_duration_ms or int(ch["end_ms"]) + pad_ms, int(ch["end_ms"]) + pad_ms
+                                    ),
+                                    "language": ir.source.primary_language or win_segs[0].language,
+                                    "items": grouped[chunk_idx],
+                                }
+                            )
+                except Exception:
+                    multi_windows_payload = None
+            worker_payload: dict[str, Any] = {
+                "items": payload_items,
+                "track": track_id,
+                "audio_path": str(audio_path) if audio_path else None,
+                "model_path": None,
+                "language": ir.source.primary_language or win_segs[0].language,
+            }
+            if multi_windows_payload:
+                worker_payload["multi_windows"] = multi_windows_payload
+            else:
+                worker_payload["joint_window"] = bool(audio_path and len(win_segs) > 1)
+                worker_payload["window_start_ms"] = win_start
+                worker_payload["window_end_ms"] = win_end
             result = run_worker(
                 python_env,
                 "align_qwen",
-                {
-                    "items": payload_items,
-                    "track": track_id,
-                    "audio_path": str(audio_path) if audio_path else None,
-                    "model_path": None,
-                    "joint_window": bool(audio_path and len(win_segs) > 1),
-                    "window_start_ms": win_start,
-                    "window_end_ms": win_end,
-                    "language": ir.source.primary_language or win_segs[0].language,
-                },
+                worker_payload,
                 cfg,
                 timeout=3600,
             )
@@ -226,12 +380,12 @@ def align_with_qwen(
                 by_seg[r.get("segment_id")] = r.get("words")
     aligned = 0
     interpolated = 0
-    for seg in targets:
+    collapsed_indices: list[int] = []
+    for idx, seg in enumerate(targets):
         raw = by_seg.get(seg.id)
         words_data = normalize_backend_words(raw)
         if not words_data:
-            seg.words = interpolate_words(seg)
-            seg.ext["alignment_status"] = "interpolated"
+            collapsed_indices.append(idx)
             interpolated += 1
             continue
         words = [
@@ -248,10 +402,8 @@ def align_with_qwen(
         raw_start = min(w.start_ms for w in words)
         raw_end = max(w.end_ms for w in words)
         if raw_end - raw_start < 120:
-            # Collapsed zero/near-zero alignment (common on fast overlapping vocals): mark interpolated.
-            seg.words = interpolate_words(seg)
-            seg.ext["alignment_status"] = "interpolated"
-            seg.ext["align_note"] = "collapsed_span"
+            # Collapsed zero/near-zero alignment (common on fast overlapping vocals).
+            collapsed_indices.append(idx)
             interpolated += 1
             continue
         if is_coarse_ref or seg.ext.get("alignment_status") == "coarse":
@@ -267,6 +419,25 @@ def align_with_qwen(
         seg.words = words
         seg.ext["alignment_status"] = "aligned"
         aligned += 1
+    # Enforce non-overlap across monotonic reference lines first, then repair any squeezed spans.
+    if is_coarse_ref:
+        for i in range(1, len(targets)):
+            prev_s = targets[i - 1]
+            cur_s = targets[i]
+            if i in collapsed_indices or (i - 1) in collapsed_indices:
+                continue
+            if cur_s.start_ms < prev_s.end_ms and cur_s.end_ms > prev_s.start_ms and prev_s.end_ms > prev_s.start_ms:
+                cur_s.start_ms = min(cur_s.end_ms, prev_s.end_ms)
+                for w in cur_s.words:
+                    w.start_ms = max(w.start_ms, cur_s.start_ms)
+                    w.end_ms = max(w.end_ms, w.start_ms)
+        for idx, seg in enumerate(targets):
+            if idx not in collapsed_indices and seg.end_ms - seg.start_ms < 120:
+                collapsed_indices.append(idx)
+                aligned = max(0, aligned - 1)
+                interpolated += 1
+    if collapsed_indices:
+        repair_collapsed_segments(targets, collapsed_indices, media_duration_ms=media_duration_ms)
     overlapping = mark_overlapping_tracks(ir)
     return {
         "aligned": aligned,
@@ -274,6 +445,7 @@ def align_with_qwen(
         "aligner": "qwen3",
         "tracks": len(tracks),
         "windows": window_count,
+        "anchored_chunks": anchored_chunks,
         "overlapping_tracks": overlapping,
     }
 

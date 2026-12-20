@@ -154,28 +154,27 @@ def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
         e_idx = len(data) if end_ms is None else max(s_idx + 1, min(len(data), int(end_ms / 1000.0 * sr)))
         return (data[s_idx:e_idx], sr)
 
-    if payload.get("joint_window") and items and payload.get("audio_path"):
-        win_path = str(payload["audio_path"])
-        win_start = int(payload.get("window_start_ms", 0))
-        win_end_raw = payload.get("window_end_ms")
-        win_end = int(win_end_raw) if win_end_raw is not None else None
-        lang = _qwen_language_name(payload.get("language") or items[0].get("language")) or "Japanese"
-        seg_texts = [str(it.get("text", "")) for it in items]
+    def _align_joint_items(
+        win_path: str, win_start: int, win_end: int | None, win_items: list[dict[str, Any]], lang: str
+    ) -> list[dict[str, Any]]:
+        seg_texts = [str(it.get("text", "")) for it in win_items]
         joined = " ".join(t for t in seg_texts if t.strip())
+        if not joined:
+            return [{"segment_id": it["segment_id"], "words": []} for it in win_items]
         clip = _slice_audio(win_path, win_start, win_end)
         aligned_list = aligner.align(audio=clip, text=joined, language=lang)
         all_words = _align_items_to_dicts(aligned_list[0], offset_ms=win_start) if aligned_list else []
 
-        # Map aligned token stream back to each segment sequentially by character length (alnum/kana/han).
         def _count_key(s: str) -> int:
             return sum(1 for ch in s if ch.isalnum()) or len(s.strip())
 
+        out: list[dict[str, Any]] = []
         cursor = 0
         total_words = len(all_words)
         seg_counts = [_count_key(t) for t in seg_texts]
-        for seg_idx, item in enumerate(items):
+        for seg_idx, item in enumerate(win_items):
             target = seg_counts[seg_idx]
-            if seg_idx == len(items) - 1:
+            if seg_idx == len(win_items) - 1:
                 seg_words = all_words[cursor:]
                 cursor = total_words
             else:
@@ -185,7 +184,31 @@ def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
                     got += _count_key(all_words[cursor]["text"])
                     cursor += 1
                 seg_words = all_words[start_cur:cursor]
-            results.append({"segment_id": item["segment_id"], "words": seg_words})
+            out.append({"segment_id": item["segment_id"], "words": seg_words})
+        return out
+
+    multi_windows = payload.get("multi_windows")
+    if multi_windows and payload.get("audio_path"):
+        win_path = str(payload["audio_path"])
+        default_lang = _qwen_language_name(payload.get("language")) or "Japanese"
+        for win in multi_windows:
+            w_items = win.get("items") or []
+            if not w_items:
+                continue
+            w_start = int(win.get("start_ms", 0))
+            w_end_raw = win.get("end_ms")
+            w_end = int(w_end_raw) if w_end_raw is not None else None
+            w_lang = _qwen_language_name(win.get("language") or w_items[0].get("language")) or default_lang
+            results.extend(_align_joint_items(win_path, w_start, w_end, w_items, w_lang))
+        return {"results": results, "aligner": "qwen3", "multi_windows": len(multi_windows)}
+
+    if payload.get("joint_window") and items and payload.get("audio_path"):
+        win_path = str(payload["audio_path"])
+        win_start = int(payload.get("window_start_ms", 0))
+        win_end_raw = payload.get("window_end_ms")
+        win_end = int(win_end_raw) if win_end_raw is not None else None
+        lang = _qwen_language_name(payload.get("language") or items[0].get("language")) or "Japanese"
+        results = _align_joint_items(win_path, win_start, win_end, items, lang)
         return {"results": results, "aligner": "qwen3", "joint_window": True, "language": lang}
 
     for item in items:
@@ -425,6 +448,46 @@ def _task_silero_vad(payload: dict[str, Any]) -> dict[str, Any]:
     return {"intervals": intervals}
 
 
+def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        import numpy as np  # ty: ignore[import-not-found]
+        import soundfile as sf  # ty: ignore[import-not-found]
+        import torch  # ty: ignore[import-not-found]
+        from qwen_asr import Qwen3ASRModel  # type: ignore
+    except Exception as exc:
+        _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
+    repo_or_path = payload.get("model_path") or "Qwen/Qwen3-ASR-0.6B"
+    model_path = _resolve_hf_model_path(repo_or_path)
+    load_kwargs: dict[str, Any] = (
+        {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
+    )
+    model = Qwen3ASRModel.from_pretrained(model_path, **load_kwargs)
+    lang_name = _qwen_language_name(payload.get("language"))
+    audio_path = str(payload["audio_path"])
+    chunk_ms = max(4_000, int(payload.get("chunk_ms") or 12_000))
+    data, sr = sf.read(audio_path, dtype="float32")
+    if getattr(data, "ndim", 1) > 1:
+        data = np.mean(data, axis=1)
+    dur_ms = int(len(data) / sr * 1000) if sr > 0 else 0
+    spans: list[tuple[int, int]] = []
+    for s in range(0, max(dur_ms, 1), chunk_ms):
+        e = min(dur_ms, s + chunk_ms)
+        if e - s < 2_000 and spans:
+            spans[-1] = (spans[-1][0], e)
+            continue
+        if e > s:
+            spans.append((s, e))
+    chunks: list[dict[str, Any]] = []
+    for s, e in spans:
+        s_idx = max(0, min(len(data), int(s / 1000.0 * sr)))
+        e_idx = max(s_idx + 1, min(len(data), int(e / 1000.0 * sr)))
+        res = model.transcribe(audio=(data[s_idx:e_idx], int(sr)), language=lang_name)
+        first = res[0] if isinstance(res, list) and res else res
+        text = str(getattr(first, "text", "") if not isinstance(first, dict) else first.get("text", "")).strip()
+        chunks.append({"start_ms": s, "end_ms": e, "text": text})
+    return {"chunks": chunks, "duration_ms": dur_ms}
+
+
 TASKS = {
     "transcribe_faster_whisper": _task_transcribe_faster_whisper,
     "align_qwen": _task_align_qwen,
@@ -432,6 +495,7 @@ TASKS = {
     "asr_funasr": _task_asr_funasr,
     "align_ctc": _task_ctc_align,
     "transcribe_qwen_asr": _task_qwen_asr,
+    "transcribe_qwen_asr_chunks": _task_qwen_asr_chunks,
     "silero_vad": _task_silero_vad,
 }
 
