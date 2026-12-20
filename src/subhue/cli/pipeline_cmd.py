@@ -7,7 +7,7 @@ from typing import Any, Literal
 import typer
 
 from ..align import run_alignment
-from ..align.color_markup import parse_reference
+from ..align.color_markup import interleaved_hint, parse_reference
 from ..align.reconcile import propose_matches
 from ..core.config import (
     CLOUD_PROVIDERS,
@@ -123,14 +123,23 @@ def _build_ir_from_reference(
     media: dict[str, Any],
     ref_path: Path,
     language: str | None = None,
-) -> TranscriptIR:
+    ref_format: str = "inline",
+) -> tuple[TranscriptIR, list[str]]:
     media_dict = dict(media)
     media_dict["fingerprint"] = ws.manifest.get("video", {}).get("fingerprint", media_dict.get("fingerprint", ""))
     media_info = MediaInfo.model_validate(media_dict)
     raw_text = ref_path.read_text(encoding="utf-8", errors="replace")
-    entries = parse_reference(raw_text)
+    try:
+        entries = parse_reference(raw_text, ref_format=ref_format)
+    except ValueError as exc:
+        raise SubhueError("REFERENCE_PARSE_ERROR", str(exc)) from exc
     if not entries:
         raise SubhueError("REFERENCE_EMPTY", f"no usable lines found in reference: {ref_path}")
+    warnings: list[str] = []
+    if ref_format == "inline":
+        hint = interleaved_hint(raw_text)
+        if hint:
+            warnings.append(hint)
     duration_ms = max(media_info.duration_ms, len(entries) * 1000)
     weights = [max(grapheme_len(str(e["text"])), 1) for e in entries]
     total_weight = sum(weights) or 1
@@ -194,7 +203,7 @@ def _build_ir_from_reference(
             has_confidence=False,
         ),
     )
-    return TranscriptIR(media=media_info, source=source, segments=segments)
+    return TranscriptIR(media=media_info, source=source, segments=segments), warnings
 
 
 def _build_ir_from_output(
@@ -356,6 +365,7 @@ def _impl_transcribe(
     offline: bool = False,
     skip_transcribe: bool = False,
     ref: str | None = None,
+    ref_format: str = "inline",
     async_: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
@@ -381,6 +391,7 @@ def _impl_transcribe(
                 *(["--offline"] if offline else []),
                 *(["--skip-transcribe"] if skip_transcribe else []),
                 *(["--ref", ref] if ref else []),
+                *(["--ref-format", ref_format] if ref and ref_format != "inline" else []),
             ],
             workspace=ws,
             description=f"transcribe {ws.manifest.get('video', {}).get('name')}",
@@ -402,7 +413,7 @@ def _impl_transcribe(
         ref_path = Path(ref).expanduser()
         if not ref_path.is_file():
             raise SubhueError("REFERENCE_NOT_FOUND", f"reference file not found: {ref_path}")
-        ir = _build_ir_from_reference(ws, media, ref_path, language=language)
+        ir, ref_warnings = _build_ir_from_reference(ws, media, ref_path, language=language, ref_format=ref_format)
         with ws.lock():
             ws.load_manifest()
             ws.write_stage("01_raw", ir)
@@ -410,7 +421,12 @@ def _impl_transcribe(
             ws.manifest["provider"] = "reference"
             ws.manifest["align_mode"] = "direct"
             ws.manifest["reference_file"] = str(ref_path)
-            ws.manifest["transcribe_report"] = {"skipped": True, "reference_file": str(ref_path)}
+            ws.manifest["ref_format"] = ref_format
+            ws.manifest["transcribe_report"] = {
+                "skipped": True,
+                "reference_file": str(ref_path),
+                "ref_format": ref_format,
+            }
             ws.save_manifest()
         result: dict[str, Any] = {
             "ok": True,
@@ -419,15 +435,19 @@ def _impl_transcribe(
             "profile": profile_name,
             "provider": "reference",
             "align_mode": "direct",
+            "ref_format": ref_format,
             "skipped_transcribe": True,
             "segments": len(ir.segments),
             "next": "run `subhue align` to refine word/line boundaries from audio",
         }
+        warnings = list(ref_warnings)
         if not profile.get("skip_transcribe_if_ref"):
-            result["warnings"] = [
+            warnings.append(
                 f"profile {profile_name!r} does not set skip_transcribe_if_ref=true; "
                 + "ensure source is pure studio audio with complete lyrics"
-            ]
+            )
+        if warnings:
+            result["warnings"] = warnings
         return result
     ctx = ProviderContext(
         cfg=cfg,
@@ -489,6 +509,7 @@ def _impl_reconcile(
     video: str | None,
     work_dir: str | None,
     ref: str,
+    ref_format: str = "inline",
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     if not ws.has_stage("01_raw"):
@@ -502,7 +523,7 @@ def _impl_reconcile(
     text = ref_path.read_text(encoding="utf-8", errors="replace")
     ir = ws.load_stage("01_raw")
     try:
-        result = propose_matches(ir, text)
+        result = propose_matches(ir, text, ref_format=ref_format)
     except ValueError as exc:
         raise SubhueError("REFERENCE_PARSE_ERROR", str(exc)) from exc
     proposals = [ReconcileProposal.model_validate(p) for p in result.proposals]
@@ -816,6 +837,7 @@ def transcribe_cmd(
     offline: bool = typer.Option(False, "--offline"),
     skip_transcribe: bool = typer.Option(False, "--skip-transcribe"),
     ref: str | None = typer.Option(None, "--ref"),
+    ref_format: str = typer.Option("inline", "--ref-format", help="inline | interleaved | monolingual"),
     async_: bool = typer.Option(False, "--async"),
 ) -> None:
     return guarded(_impl_transcribe)(
@@ -832,6 +854,7 @@ def transcribe_cmd(
         offline,
         skip_transcribe,
         ref,
+        ref_format,
         async_,
     )
 
@@ -840,11 +863,12 @@ def reconcile_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
     ref: str = typer.Option(..., "--ref", help="reference lyrics / script file"),
+    ref_format: str = typer.Option("inline", "--ref-format", help="inline | interleaved | monolingual"),
     propose: bool = typer.Option(True, "--propose/--no-propose"),
 ) -> None:
     if not propose:
         raise typer.BadParameter("only --propose is supported in this release")
-    return guarded(_impl_reconcile)(video, work_dir, ref)
+    return guarded(_impl_reconcile)(video, work_dir, ref, ref_format)
 
 
 def align_cmd(
@@ -1056,6 +1080,7 @@ def _build_transcribe_app() -> typer.Typer:
         offline: bool = typer.Option(False, "--offline"),
         skip_transcribe: bool = typer.Option(False, "--skip-transcribe"),
         ref: str | None = typer.Option(None, "--ref"),
+        ref_format: str = typer.Option("inline", "--ref-format", help="inline | interleaved | monolingual"),
         async_: bool = typer.Option(False, "--async"),
     ) -> None:
         if ctx.invoked_subcommand is not None:
@@ -1074,6 +1099,7 @@ def _build_transcribe_app() -> typer.Typer:
             offline,
             skip_transcribe,
             ref,
+            ref_format,
             async_,
         )
 

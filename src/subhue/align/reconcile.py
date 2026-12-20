@@ -187,10 +187,18 @@ def _color_speaker_mismatch(entry: dict[str, Any], segs: list[Segment]) -> bool:
     return bool(not speakers and len(segs) == 1 and max_colors > 1)
 
 
-def propose_matches(ir: TranscriptIR, reference_text: str) -> ReconcileResult:
-    entries = parse_reference(reference_text)
+def propose_matches(
+    ir: TranscriptIR,
+    reference_text: str,
+    *,
+    ref_format: str = "inline",
+) -> ReconcileResult:
+    from .color_markup import interleaved_hint
+
+    entries = parse_reference(reference_text, ref_format=ref_format)
     if not entries:
-        return ReconcileResult([], {"ref_lines": 0, "proposals": 0})
+        return ReconcileResult([], {"ref_lines": 0, "proposals": 0, "ref_format": ref_format})
+    hint = interleaved_hint(reference_text) if ref_format == "inline" else None
     language = ir.source.primary_language
     ref_stream, per_ref = _flatten_reference(entries)
     seg_stream, _per_seg = _flatten_segments(ir.segments, language)
@@ -239,9 +247,9 @@ def propose_matches(ir: TranscriptIR, reference_text: str) -> ReconcileResult:
         matched_tokens = sum(len(ref_to_segs.get(ref_idx, {}).get(s, [])) for s in segs)
         if total_tokens == 0:
             return 0.0
-        avg_sim = sum(
-            sum(ref_to_segs[ref_idx][s]) for s in segs if s in ref_to_segs.get(ref_idx, {})
-        ) / max(matched_tokens, 1)
+        avg_sim = sum(sum(ref_to_segs[ref_idx][s]) for s in segs if s in ref_to_segs.get(ref_idx, {})) / max(
+            matched_tokens, 1
+        )
         coverage = min(matched_tokens / total_tokens, 1.0)
         return round(min(1.0, coverage * (0.5 + 0.5 * avg_sim)), 4)
 
@@ -322,24 +330,26 @@ def propose_matches(ir: TranscriptIR, reference_text: str) -> ReconcileResult:
 
     unmatched = [i for i in range(len(entries)) if i not in claimed_refs]
     seg_start_by_id = {s.id: s.start_ms for s in ir.segments}
-    proposals.sort(
-        key=lambda p: min(seg_start_by_id.get(sid, 0) for sid in p["source_segment_ids"]) or 0
-    )
+    proposals.sort(key=lambda p: min(seg_start_by_id.get(sid, 0) for sid in p["source_segment_ids"]) or 0)
     for idx, prop in enumerate(proposals, start=1):
         prop["proposal_id"] = f"prop_{idx:03d}"
+    summary: dict[str, Any] = {
+        "ref_lines": len(entries),
+        "ref_format": ref_format,
+        "segments": len(ir.segments),
+        "proposals": len(proposals),
+        "matched_ref_lines": len(claimed_refs),
+        "unmatched_ref_lines": [entries[i]["ref_line_id"] for i in unmatched],
+        "proposal_types": {
+            "1:1": sum(1 for p in proposals if p["mapping_type"] == "1:1"),
+            "1:N": sum(1 for p in proposals if p["mapping_type"] == "1:N"),
+            "N:1": sum(1 for p in proposals if p["mapping_type"] == "N:1"),
+        },
+    }
+    if hint:
+        summary["warnings"] = [hint]
     return ReconcileResult(
         proposals=proposals,
-        summary={
-            "ref_lines": len(entries),
-            "segments": len(ir.segments),
-            "proposals": len(proposals),
-            "matched_ref_lines": len(claimed_refs),
-            "unmatched_ref_lines": [entries[i]["ref_line_id"] for i in unmatched],
-            "proposal_types": {
-                "1:1": sum(1 for p in proposals if p["mapping_type"] == "1:1"),
-                "1:N": sum(1 for p in proposals if p["mapping_type"] == "1:N"),
-                "N:1": sum(1 for p in proposals if p["mapping_type"] == "N:1"),
-            },
-        },
+        summary=summary,
         unmatched_ref_lines=unmatched,
     )

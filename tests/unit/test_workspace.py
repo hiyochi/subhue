@@ -124,3 +124,11 @@ def test_lock_is_reentrant(tmp_path):
             pass
         ws.write_stage("01_raw", make_ir())
     assert ws.has_stage("01_raw")
+
+
+def test_read_json_accepts_utf8_bom(tmp_path):
+    from subhue.core.workspace import read_json
+
+    bom_json = tmp_path / "fx.json"
+    bom_json.write_bytes(b'\xef\xbb\xbf{"font": "Microsoft YaHei"}')
+    assert read_json(bom_json) == {"font": "Microsoft YaHei"}

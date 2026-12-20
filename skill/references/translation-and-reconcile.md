@@ -10,6 +10,11 @@ Plain lines represent spoken/sung lines. Optional markup:
 - **Paired translation**: `orig || tr`, `orig | tr`, a following `tr: ...` / `译文: ...` line, or a following `>` / `>>` line (translations accept `[color=...]` markup as well).
 - **Timestamp prefix**: `[00:42.10]` or `[00:42.10-00:46.00]`
 - **Comments**: lines starting with `#` or `//`
+- **Format flag (`--ref-format`)**: Before running `reconcile` or `transcribe --skip-transcribe`, inspect the first lines of the reference file and pass `--ref-format` explicitly:
+  - `inline` (default): explicit separators/prefixes (`||`, ` | `, `>>`, `> `, `tr:`, `译文:`). Never guesses or merges plain adjacent lines.
+  - `interleaved`: strict alternating `orig` / `translation` line pairs (ignoring blank lines and comments). Errors on odd line count instead of silently shifting translations.
+  - `monolingual`: every content line is an independent original line.
+  - If a file mixes translated and untranslated lines irregularly, normalize it to `||` in a scratch copy before invoking the CLI.
 
 ## Reconciliation (`reconcile --propose`)
 
