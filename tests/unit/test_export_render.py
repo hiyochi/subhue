@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import pytest
+from conftest import make_ir, make_media, make_segment
 
 from subcli.export.ass_renderer import ass_time, render_ass
 from subcli.export.color_math import (
@@ -16,8 +16,6 @@ from subcli.export.color_math import (
 from subcli.export.importer import import_events, parse_subtitle_file
 from subcli.export.srt_vtt import render_srt, render_vtt
 from subcli.schema.fx_plan import FxPlan
-
-from conftest import make_ir, make_media, make_segment
 
 
 def test_oklab_roundtrip_and_gradient():

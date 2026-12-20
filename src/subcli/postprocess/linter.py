@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import re
 from typing import Any
 
@@ -126,7 +127,7 @@ def lint_ir(
             issues.append(_issue("warning", "REPEAT_LOOP", "three or more identical consecutive segments", seg.id))
     for track, segs in by_track.items():
         segs.sort(key=lambda s: (s.start_ms, s.end_ms))
-        for prev, cur in zip(segs, segs[1:]):
+        for prev, cur in itertools.pairwise(segs):
             if prev.end_ms > cur.start_ms:
                 issues.append(
                     _issue(

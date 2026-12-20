@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from ..schema.ir import Segment, TranscriptIR, split_graphemes
 from ..schema.fx_plan import FxPlan
+from ..schema.ir import Segment, TranscriptIR, split_graphemes
 
 
 def _apply_breaks(text: str, breaks: list[int]) -> str:

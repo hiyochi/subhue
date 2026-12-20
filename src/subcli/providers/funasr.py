@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import ClassVar
+
 from ..core.runner import run_worker
 from ..media.ffmpeg import extract_audio
 from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
@@ -7,7 +9,7 @@ from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
 
 class FunAsrProvider(Provider):
     name = "funasr"
-    capabilities = {
+    capabilities: ClassVar[dict[str, bool]] = {
         "has_word_timestamps": False,
         "has_diarization": False,
         "has_confidence": False,
@@ -43,9 +45,21 @@ class FunAsrProvider(Provider):
             if not text:
                 continue
             ts = item.get("timestamp") or []
-            start = int(ts[0]) if ts else 0
-            end = int(ts[-1]) if ts else start + 1000
-            segments.append(ProviderSegment(start_ms=start, end_ms=end, text=text))
+            start = 0
+            end = 1000
+            if isinstance(ts, list) and ts:
+                first = ts[0]
+                last = ts[-1]
+                if isinstance(first, (list, tuple)) and first:
+                    start = round(float(first[0]))
+                else:
+                    start = round(float(first))
+                if isinstance(last, (list, tuple)) and last:
+                    end = round(float(last[-1]))
+                else:
+                    end = round(float(last))
+                end = max(end, start)
+            segments.append(ProviderSegment(start_ms=max(0, start), end_ms=max(0, end), text=text))
         return ProviderOutput(
             provider="funasr",
             model=ctx.profile.get("model", "paraformer-zh"),

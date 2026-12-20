@@ -4,14 +4,11 @@ import json
 import shutil
 from pathlib import Path
 
-import pytest
+from conftest import make_ir, make_segment
 from typer.testing import CliRunner
 
 from subcli.cli.main import app
 from subcli.core.workspace import Workspace
-from subcli.schema.fx_plan import FxPlan
-
-from conftest import make_ir, make_segment
 
 runner = CliRunner()
 
@@ -48,6 +45,7 @@ def test_cli_probe_view_patch_export_lint_roundtrip(tmp_path, monkeypatch, sampl
     ws = Workspace.find(project, video_path=sample_video)
     ws.load_manifest()
     media = ws.media
+    assert media is not None
     media["fingerprint"] = ws.manifest["video"]["fingerprint"]
 
     # seed a 01_raw snapshot directly

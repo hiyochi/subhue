@@ -6,8 +6,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .config import expand_path
-from .sanitize import redact_text
 from ..schema.response import (
     EXIT_DEPENDENCY,
     EXIT_NETWORK,
@@ -15,6 +13,8 @@ from ..schema.response import (
     SubcliError,
     dependency_missing,
 )
+from .config import expand_path
+from .sanitize import redact_text
 
 WORKER_SCRIPT = Path(__file__).with_name("worker.py")
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import ClassVar
+
 from ..core.runner import run_worker
 from ..media.ffmpeg import extract_audio
 from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
@@ -7,7 +9,7 @@ from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
 
 class QwenAsrProvider(Provider):
     name = "qwen3-asr"
-    capabilities = {
+    capabilities: ClassVar[dict[str, bool]] = {
         "has_word_timestamps": False,
         "has_diarization": False,
         "has_confidence": False,
@@ -49,13 +51,31 @@ class QwenAsrProvider(Provider):
             raw_segments = raw
         else:
             raw_segments = []
+        def _to_ms(value: object, is_seconds_key: bool) -> int:
+            if not isinstance(value, (int, float, str)):
+                return 0
+            num = float(value)
+            if is_seconds_key:
+                num *= 1000.0
+            return max(0, round(num))
+
         for seg in raw_segments:
             if not isinstance(seg, dict):
                 continue
+            start_ms = (
+                _to_ms(seg["start_ms"], False)
+                if seg.get("start_ms") is not None
+                else _to_ms(seg.get("start", seg.get("start_time", 0)), True)
+            )
+            end_ms = (
+                _to_ms(seg["end_ms"], False)
+                if seg.get("end_ms") is not None
+                else _to_ms(seg.get("end", seg.get("end_time", 0)), True)
+            )
             segments.append(
                 ProviderSegment(
-                    start_ms=max(0, int(seg.get("start_ms", seg.get("start", 0)))),
-                    end_ms=max(0, int(seg.get("end_ms", seg.get("end", 0)))),
+                    start_ms=start_ms,
+                    end_ms=max(start_ms, end_ms),
                     text=str(seg.get("text", "")).strip(),
                     language=seg.get("language") or ctx.extra.get("language"),
                     kind=seg.get("kind", "speech"),

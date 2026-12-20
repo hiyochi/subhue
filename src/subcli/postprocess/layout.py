@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import itertools
 from typing import Any
 
 import regex as rex
 
-from ..schema.ir import TranscriptIR, grapheme_len, split_graphemes
-from ..schema.response import SubcliError, EXIT_USAGE
+from ..schema.ir import TranscriptIR, split_graphemes
+from ..schema.response import EXIT_USAGE, SubcliError
 
 LINE_LIMITS = {
     "landscape": 18.0,
@@ -73,9 +74,7 @@ def compute_breaks(text: str, max_units: float) -> list[int]:
         width += w
         if idx + 1 < n:
             nxt = graphemes[idx + 1]
-            if _SPACE_RE.match(g) or _SPACE_RE.match(nxt):
-                last_break_ok = idx + 1
-            elif nxt not in NO_LINE_START and g not in NO_LINE_END and (
+            if _SPACE_RE.match(g) or _SPACE_RE.match(nxt) or nxt not in NO_LINE_START and g not in NO_LINE_END and (
                 _CJK_RE.match(g) or _CJK_RE.match(nxt)
             ):
                 last_break_ok = idx + 1
@@ -124,9 +123,9 @@ def format_layout(
     absorbed = 0
     padded = 0
     media_limit = ir.media.duration_ms + 500
-    for track, segs in by_track.items():
+    for segs in by_track.values():
         segs.sort(key=lambda s: (s.start_ms, s.end_ms))
-        for prev, cur in zip(segs, segs[1:]):
+        for prev, cur in itertools.pairwise(segs):
             gap = cur.start_ms - prev.end_ms
             if 0 < gap < flicker_gap_ms:
                 prev.end_ms = cur.start_ms

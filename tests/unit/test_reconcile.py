@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+from conftest import make_ir, make_segment
+
 from subcli.align.reconcile import propose_matches
 from subcli.schema.ir import SourceInfo
-
-from conftest import make_ir, make_media, make_segment
 
 
 def _ir_with_segments(segments, language="ja"):

@@ -16,7 +16,7 @@ def anchor_words_for_segment(
     *,
     margin_ms: int = 800,
 ) -> list[Word]:
-    text, mapping = normalize_for_ctc(seg.text)
+    text, _mapping = normalize_for_ctc(seg.text)
     anchor_chars: list[str] = []
     anchor_times: list[tuple[int, int]] = []
     for word in anchor_words:
@@ -51,7 +51,6 @@ def anchor_words_for_segment(
     last_end = assigned[-1][1]
     if last_end <= first_start:
         return interpolate_words(seg)
-    total_span = last_end - first_start
     fallback_start = max(seg.start_ms, first_start)
     fallback_end = min(seg.end_ms, last_end)
     if fallback_end <= fallback_start:

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import pytest
+from conftest import make_ir, make_segment
+from pydantic import ValidationError
 
-from subcli.schema.ir import ColorSpan, Segment, TranscriptIR, migrate_ir
+from subcli.schema.ir import ColorSpan, migrate_ir
 from subcli.schema.patch import PatchRequest, apply_patch
 from subcli.schema.response import SubcliError
-
-from conftest import make_ir, make_media, make_segment
 
 
 def test_migrate_ir_fills_defaults():
@@ -28,15 +28,15 @@ def test_migrate_ir_fills_defaults():
 
 
 def test_invariants_reject_bad_ir():
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         make_ir(segments=[make_segment("seg_0001", 0, 1000, "a", speaker_ids=["ghost"])])
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         make_ir(segments=[make_segment("seg_0001", 0, 1000, "abc", color_spans=[ColorSpan(start_grapheme=0, end_grapheme=9, colors=["#FFFFFF"])])])
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         make_ir(segments=[make_segment("seg_0001", 0, 1000, "a"), make_segment("seg_0001", 1000, 2000, "b")])
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         make_ir(segments=[make_segment("seg_0001", 0, 70_000, "a")])
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         make_ir(segments=[make_segment("seg_0001", 500, 100, "a")])
 
 

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from ..schema.ir import TranscriptIR
-from ..schema.response import SubcliError, dependency_missing
+from ..schema.response import SubcliError
 from .qwen3 import QWEN3_LANGUAGES
 
 

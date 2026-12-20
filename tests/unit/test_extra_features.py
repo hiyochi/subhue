@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import itertools
 import json
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import make_ir, make_segment
 from PIL import Image, ImageChops
 from typer.testing import CliRunner
 
@@ -13,7 +15,6 @@ from subcli.cli.main import app
 from subcli.core.workspace import Workspace
 from subcli.media.burner import build_burn_command, retime_ass
 from subcli.media.chunker import chunk_ranges
-from subcli.providers.base import ProviderOutput, ProviderSegment
 from subcli.providers.gemini import (
     GeminiPolicyBlock,
     build_request_body,
@@ -21,9 +22,6 @@ from subcli.providers.gemini import (
     parse_timestamp_ms,
 )
 from subcli.schema.ir import MediaInfo
-from subcli.schema.response import SubcliError
-
-from conftest import make_ir, make_segment
 
 runner = CliRunner()
 
@@ -40,7 +38,7 @@ def test_chunk_ranges_uses_silence_valley_and_overlap():
     assert len(chunks) >= 2
     assert chunks[0]["start_ms"] == 0
     assert chunks[-1]["end_ms"] == duration
-    for prev, cur in zip(chunks, chunks[1:]):
+    for prev, cur in itertools.pairwise(chunks):
         assert cur["start_ms"] == prev["end_ms"] - 7_000
         assert cur["start_ms"] > prev["start_ms"]
     small = chunk_ranges(100_000, [(0, 100_000)])
@@ -205,6 +203,7 @@ def test_cli_diff_inspect_cleanup(tmp_path, monkeypatch, sample_video):
     ws = Workspace.find(project, video_path=sample_video)
     ws.load_manifest()
     media = ws.media
+    assert media is not None
     media["fingerprint"] = ws.manifest["video"]["fingerprint"]
     ir = make_ir(segments=[make_segment("seg_0001", 500, 3000, "请不吝点赞订阅", language="zh-CN")])
     ir.media = MediaInfo.model_validate(media)
@@ -233,6 +232,7 @@ def test_reconcile_stage_align_degrade_refine_format_cli(tmp_path, monkeypatch, 
     ws = Workspace.find(project, video_path=sample_video)
     ws.load_manifest()
     media = ws.media
+    assert media is not None
     media["fingerprint"] = ws.manifest["video"]["fingerprint"]
     ir = make_ir(
         segments=[
@@ -337,6 +337,7 @@ def test_clip_preview_and_range_burn_subtitle_visible(tmp_path, monkeypatch, sam
     ws = Workspace.find(project, video_path=sample_video)
     ws.load_manifest()
     media = ws.media
+    assert media is not None
     media["fingerprint"] = ws.manifest["video"]["fingerprint"]
     ir = make_ir(
         segments=[

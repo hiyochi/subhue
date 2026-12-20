@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 
@@ -13,7 +13,7 @@ from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
 
 
 class CloudAsrProvider(Provider):
-    capabilities = {
+    capabilities: ClassVar[dict[str, bool]] = {
         "has_word_timestamps": True,
         "has_diarization": True,
         "has_confidence": True,
@@ -95,15 +95,15 @@ class CloudAsrProvider(Provider):
                 words = [
                     {
                         "text": w.get("punctuated_word") or w.get("word", ""),
-                        "start_ms": int(round(float(w.get("start", 0)) * 1000)),
-                        "end_ms": int(round(float(w.get("end", 0)) * 1000)),
+                        "start_ms": round(float(w.get("start", 0)) * 1000),
+                        "end_ms": round(float(w.get("end", 0)) * 1000),
                         "confidence": w.get("confidence"),
                         "speaker_id": f"spk_{w.get('speaker')}" if w.get("speaker") is not None else None,
                     }
                     for w in utt.get("words") or []
                 ]
-                start_ms = int(round(float(utt.get("start", 0)) * 1000))
-                end_ms = int(round(float(utt.get("end", 0)) * 1000))
+                start_ms = round(float(utt.get("start", 0)) * 1000)
+                end_ms = round(float(utt.get("end", 0)) * 1000)
                 if spk_id:
                     speakers.setdefault(spk_id, {"name": f"Speaker {spk}", "style": {"color": "#CCCCCC"}})
                 segments.append(

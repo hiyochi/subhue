@@ -5,8 +5,6 @@ from typing import Any
 
 from ..core.runner import run_worker
 from ..schema.ir import Segment, TranscriptIR, Word
-from ..schema.response import EXIT_DEPENDENCY, SubcliError, dependency_missing
-from .normalize import normalize_for_ctc
 
 QWEN3_LANGUAGES = {"zh", "en", "ja", "ko", "yue", "fr", "de", "es", "ru", "ar", "pt"}
 
@@ -63,8 +61,7 @@ def guard_words_with_vad(
             start = anchor_start
         if abs(end - anchor_end) > max_drift_ms:
             end = anchor_end
-        if end < start:
-            end = start
+        end = max(end, start)
         clamped.append(
             Word(
                 text=word.text,
@@ -77,10 +74,8 @@ def guard_words_with_vad(
         )
     prev_end = seg_start_ms
     for word in clamped:
-        if word.start_ms < prev_end:
-            word.start_ms = prev_end
-        if word.end_ms < word.start_ms:
-            word.end_ms = word.start_ms
+        word.start_ms = max(word.start_ms, prev_end)
+        word.end_ms = max(word.end_ms, word.start_ms)
         prev_end = word.end_ms
     return clamped
 
@@ -103,8 +98,8 @@ def normalize_backend_words(raw: Any, *, offset_ms: int = 0) -> list[dict[str, A
             words.append(
                 {
                     "text": text,
-                    "start_ms": int(round(float(start))) + offset_ms,
-                    "end_ms": int(round(float(end))) + offset_ms,
+                    "start_ms": round(float(start)) + offset_ms,
+                    "end_ms": round(float(end)) + offset_ms,
                     "confidence": item.get("confidence"),
                     "speaker_id": item.get("speaker_id") or item.get("speaker"),
                 }
@@ -113,9 +108,9 @@ def normalize_backend_words(raw: Any, *, offset_ms: int = 0) -> list[dict[str, A
             words.append(
                 {
                     "text": str(item[2]) if len(item) > 2 else "",
-                    "start_ms": int(round(float(item[0]) * (1000 if float(item[0]) < 1000 else 1)))
+                    "start_ms": round(float(item[0]) * (1000 if float(item[0]) < 1000 else 1))
                     + offset_ms,
-                    "end_ms": int(round(float(item[1]) * (1000 if float(item[1]) < 1000 else 1)))
+                    "end_ms": round(float(item[1]) * (1000 if float(item[1]) < 1000 else 1))
                     + offset_ms,
                 }
             )

@@ -3,23 +3,26 @@ from __future__ import annotations
 import functools
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import typer
 
 from ..core.config import load_config
 from ..core.jobs import finish_job_from_env, start_async
 from ..core.workspace import Workspace
-from ..schema.response import EXIT_USAGE, SubcliError, emit_json, log
+from ..schema.response import EXIT_USAGE, SubcliError, emit_json
 
 
 def _configure_streams() -> None:
     for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8")
-        except Exception:
-            pass
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8")
+            except Exception:
+                pass
 
 
 def guarded(fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -63,22 +66,22 @@ def find_workspace(
     return Workspace.find(project_dir(), video_path=video, work_dir=work_dir)
 
 
-def parse_time_ms(value: str | int | float) -> int:
+def parse_time_ms(value: str | float) -> int:
     if isinstance(value, (int, float)):
-        return int(round(float(value)))
+        return round(float(value))
     text = str(value).strip()
     if not text:
         return 0
     if ":" not in text:
-        return int(round(float(text.rstrip("s")) * 1000))
+        return round(float(text.rstrip("s")) * 1000)
     parts = text.split(":")
     try:
         if len(parts) == 2:
             minutes, secs = parts
-            return int(round((int(minutes) * 60 + float(secs)) * 1000))
+            return round((int(minutes) * 60 + float(secs)) * 1000)
         if len(parts) == 3:
             hours, minutes, secs = parts
-            return int(round((int(hours) * 3600 + int(minutes) * 60 + float(secs)) * 1000))
+            return round((int(hours) * 3600 + int(minutes) * 60 + float(secs)) * 1000)
     except ValueError as exc:
         raise SubcliError("BAD_TIME", f"invalid time value: {value!r}") from exc
     raise SubcliError("BAD_TIME", f"invalid time value: {value!r}")

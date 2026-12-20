@@ -8,7 +8,7 @@ from typing import Any
 import pysubs2
 from rapidfuzz import fuzz
 
-from ..schema.ir import ColorSpan, Segment, TranscriptIR, grapheme_len, split_graphemes
+from ..schema.ir import ColorSpan, Segment, TranscriptIR, split_graphemes
 
 EFFECT_RE = re.compile(r"^(?P<seg>[A-Za-z0-9_]+)#(?P<kind>orig|tr:[^#]+|fx)$")
 ASS_TAG_RE = re.compile(r"\{[^}]*\}")

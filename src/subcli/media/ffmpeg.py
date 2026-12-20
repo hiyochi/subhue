@@ -11,7 +11,6 @@ from typing import Any
 from ..core.config import expand_path
 from ..core.env_manager import managed_bin_dir
 from ..schema.response import (
-    EXIT_DEPENDENCY,
     EXIT_HARDWARE,
     SubcliError,
     binary_missing,
@@ -132,7 +131,7 @@ def parse_probe(
     info: dict[str, Any] = {
         "file_name": file_path.name,
         "has_video": video is not None,
-        "duration_ms": int(round(duration * 1000)),
+        "duration_ms": round(duration * 1000),
         "coded_width": None,
         "coded_height": None,
         "rotation": 0,
@@ -163,7 +162,7 @@ def parse_probe(
         for sd in video.get("side_data_list", []) or []:
             if "rotation" in sd:
                 try:
-                    rotation = int(round(float(sd["rotation"])))
+                    rotation = round(float(sd["rotation"]))
                 except (TypeError, ValueError):
                     pass
         if rotation == 0:
@@ -180,7 +179,7 @@ def parse_probe(
         sar_raw = video.get("sample_aspect_ratio")
         sar = _parse_sar(sar_raw)
         info["sar"] = f"{sar[0]}:{sar[1]}"
-        dw = int(round(cw * sar[0] / sar[1]))
+        dw = round(cw * sar[0] / sar[1])
         dh = ch
         if abs(rotation) % 180 == 90:
             dw, dh = dh, dw
@@ -226,7 +225,7 @@ def parse_probe(
         try:
             a_start = float(audio.get("start_time") or 0)
             v_start = float(video.get("start_time") or 0) if video else 0.0
-            info["audio_start_offset_ms"] = int(round((a_start - v_start) * 1000))
+            info["audio_start_offset_ms"] = round((a_start - v_start) * 1000)
         except (TypeError, ValueError):
             info["audio_start_offset_ms"] = 0
     return info
@@ -337,7 +336,7 @@ def _audio_filters(
         parts.append("dynaudnorm=f=150:g=15")
     parts.append(f"aresample={sample_rate}")
     if center:
-        parts.append(f"aformat=channel_layouts=mono")
+        parts.append("aformat=channel_layouts=mono")
     return ",".join(parts)
 
 
@@ -434,7 +433,7 @@ def detect_shots(path: str | Path, cfg: dict[str, Any], threshold: float = 5.0) 
     times: list[int] = []
     for match in re.finditer(r"lavfi\.scd\.time=([0-9]+(?:\.[0-9]+)?)", text):
         try:
-            times.append(int(round(float(match.group(1)) * 1000)))
+            times.append(round(float(match.group(1)) * 1000))
         except ValueError:
             continue
     return sorted(set(times))

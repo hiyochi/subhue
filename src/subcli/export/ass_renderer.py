@@ -206,8 +206,8 @@ def _clip_strips(
     steps = max(2, min(int(steps), 64))
     strips: list[tuple[int, int, str]] = []
     for i in range(steps):
-        x1 = 0 if i == 0 else int(round(play_x * i / steps))
-        x2 = play_x if i == steps - 1 else int(round(play_x * (i + 1) / steps))
+        x1 = 0 if i == 0 else round(play_x * i / steps)
+        x2 = play_x if i == steps - 1 else round(play_x * (i + 1) / steps)
         if x2 <= x1:
             continue
         t = (x1 + x2) / 2 / play_x
@@ -451,7 +451,6 @@ def render_ass(
                 )
                 tr_primary = primary
                 tr_outline = outline
-                outline_field = 3
             else:
                 tr_primary, tr_outline = _color_map_for_spans(
                     tr_text,
@@ -461,7 +460,6 @@ def render_ass(
                     outline_mode="outline",
                 )
                 tr_outline = [plan.translation_style.outline_color] * len(tr_primary)
-                outline_field = 3
             tr_margin = margin_v_tr
             tr_style = style_tr
             tr_tag = tr_pos_tag
@@ -475,6 +473,8 @@ def render_ass(
                 tr_breaks,
                 outline_colors=tr_outline if plan.translation_style.color_mode == "subtle_outline" or plan.orig_style.outline_mode == "fill" else None,
             )
+            tr_margin_h_raw = getattr(plan.translation_style, "margin_h", 40)
+            tr_margin_h = tr_margin_h_raw if isinstance(tr_margin_h_raw, int) else 40
             lines.append(
                 _dialogue(
                     plan.layer("tr"),
@@ -485,9 +485,7 @@ def render_ass(
                     tr_margin,
                     f"{seg.id}#tr:{lang}",
                     text,
-                    plan.translation_style.margin_h
-                    if hasattr(plan.translation_style, "margin_h")
-                    else 40,
+                    tr_margin_h,
                 )
             )
             stats["translation_lines"] += 1
@@ -526,4 +524,4 @@ def _gradient_sequence(
 
 
 def _has_multi_color(colors: list[str]) -> bool:
-    return len(set(c.upper() for c in colors)) > 1
+    return len({c.upper() for c in colors}) > 1

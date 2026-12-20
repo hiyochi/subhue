@@ -93,7 +93,7 @@ def parse_reference(text: str, *, default_kind: str = "singing") -> list[dict[st
         if (
             pending_translation is not None
             and pending_translation.get("translation") is None
-            and (line.startswith(">>") or line.startswith("> "))
+            and (line.startswith((">>", "> ")))
         ):
             tr_markup = line[2:].strip()
             plain, spans = parse_color_markup(tr_markup)
@@ -101,10 +101,10 @@ def parse_reference(text: str, *, default_kind: str = "singing") -> list[dict[st
             pending_translation["translation_color_spans"] = spans
             pending_translation = None
             continue
-        if line.startswith(">") or line.startswith(">>"):
+        if line.startswith((">", ">>")):
             continue
         translation_markup: str | None = None
-        if line.startswith("tr:") or line.startswith("译文:"):
+        if line.startswith(("tr:", "译文:")):
             line = line.split(":", 1)[1].strip()
             if entries and entries[-1].get("translation") is None:
                 plain, spans = parse_color_markup(line)

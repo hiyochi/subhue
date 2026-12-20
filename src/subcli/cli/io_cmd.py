@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import math
 import os
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -10,16 +8,21 @@ import typer
 from PIL import Image, ImageChops, ImageDraw
 
 from ..core.config import load_config
-from ..core.workspace import read_json, write_json_atomic
+from ..core.workspace import read_json
 from ..export.ass_renderer import render_ass
-from ..export.fonts import check_fonts, font_search_dirs, resolve_font_files, subset_font
+from ..export.fonts import (
+    check_fonts,
+    font_search_dirs,
+    resolve_font_files,
+    subset_font,
+)
 from ..export.importer import import_events, parse_subtitle_file
 from ..export.srt_vtt import render_srt, render_vtt
 from ..media.burner import QUALITY_CRF, stage_subtitle_files
 from ..media.burner import burn as run_burn
 from ..media.ffmpeg import probe_media, run_binary
 from ..schema.fx_plan import FxPlan
-from ..schema.response import EXIT_DEPENDENCY, EXIT_HARDWARE, EXIT_USAGE, SubcliError
+from ..schema.response import EXIT_DEPENDENCY, SubcliError
 from .common import (
     guarded,
     load_latest,
@@ -329,7 +332,7 @@ def _impl_preview_frame(
             else:
                 step = (len(candidates) - 1) / max(cell_count - 1, 1)
                 sample_times = [
-                    (candidates[int(round(i * step))].start_ms + candidates[int(round(i * step))].end_ms) // 2
+                    (candidates[round(i * step)].start_ms + candidates[round(i * step)].end_ms) // 2
                     for i in range(cell_count)
                 ]
         else:
@@ -379,7 +382,7 @@ def _impl_preview_frame(
         )
         seg = _segment_at(ir, at_ms)
         with Image.open(with_png) as img:
-            width, h = img.size
+            _width, h = img.size
         scale_factor = h / max(int(rendered["play_res"]["y"]), 1)
         orig_line_count = None
         tr_line_count = 0

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import make_ir
 
 from subcli.core.workspace import (
     Workspace,
@@ -12,8 +13,6 @@ from subcli.core.workspace import (
     write_json_atomic,
 )
 from subcli.schema.response import SubcliError
-
-from conftest import make_ir
 
 
 def _fake_video(path: Path, marker: bytes) -> Path:
@@ -122,6 +121,6 @@ def test_lock_is_reentrant(tmp_path):
     ws = Workspace.create(tmp_path, video)
     with ws.lock():
         with ws.lock():
-            ws.load_stage if False else None
+            pass
         ws.write_stage("01_raw", make_ir())
     assert ws.has_stage("01_raw")

@@ -8,14 +8,12 @@ import pytest
 
 from subcli.schema.ir import (
     Chapter,
-    ColorSpan,
     MediaInfo,
     Segment,
     SourceInfo,
     Speaker,
     SpeakerStyle,
     TranscriptIR,
-    Word,
 )
 
 

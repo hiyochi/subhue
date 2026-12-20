@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -56,7 +56,7 @@ class ProviderContext:
 
 class Provider:
     name = "base"
-    capabilities = {
+    capabilities: ClassVar[dict[str, bool]] = {
         "has_word_timestamps": False,
         "has_diarization": False,
         "has_confidence": False,

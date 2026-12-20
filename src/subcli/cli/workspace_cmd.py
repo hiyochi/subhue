@@ -185,26 +185,42 @@ def _impl_cleanup(video: str | None, work_dir: str | None, include_remote: bool 
             from ..core.workspace import read_json, write_json_atomic
 
             entries = read_json(remote_path)
+            if not isinstance(entries, list):
+                entries = []
             key = get_secret("GEMINI_API_KEY", ws.project_dir)
-            uris = [e.get("uri") for e in entries if isinstance(e, dict)]
+            remaining: list = []
             if key:
                 import httpx
 
-                for uri in uris:
-                    m = re.search(r"(files/[A-Za-z0-9_-]+)", str(uri))
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    uri = entry.get("uri")
+                    target_name = entry.get("name")
+                    m = re.search(r"(files/[A-Za-z0-9_-]+)", str(target_name or uri or ""))
                     if not m:
+                        remaining.append(entry)
+                        remote_removed.append({"uri": uri, "deleted": False, "reason": "unrecognized resource name"})
                         continue
                     try:
                         resp = httpx.delete(
                             f"https://generativelanguage.googleapis.com/v1beta/{m.group(1)}?key={key}",
                             timeout=30.0,
                         )
-                        remote_removed.append({"uri": uri, "deleted": resp.status_code < 400})
+                        ok = resp.status_code < 400 or resp.status_code == 404
+                        remote_removed.append({"uri": uri, "name": m.group(1), "deleted": ok})
+                        if not ok:
+                            remaining.append(entry)
                     except Exception:
-                        remote_removed.append({"uri": uri, "deleted": False})
+                        remote_removed.append({"uri": uri, "name": m.group(1), "deleted": False})
+                        remaining.append(entry)
+                write_json_atomic(remote_path, remaining)
             else:
-                remote_removed = [{"uri": u, "deleted": False, "reason": "no GEMINI_API_KEY"} for u in uris]
-            write_json_atomic(remote_path, [])
+                remote_removed = [
+                    {"uri": e.get("uri"), "deleted": False, "reason": "no GEMINI_API_KEY"}
+                    for e in entries
+                    if isinstance(e, dict)
+                ]
     return {
         "ok": True,
         "workspace": str(ws.run_dir),

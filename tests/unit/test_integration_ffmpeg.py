@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import make_ir, make_segment
 
 from subcli.cli.io_cmd import (
     _impl_burn,
@@ -15,10 +17,7 @@ from subcli.cli.io_cmd import (
 from subcli.core.workspace import Workspace
 from subcli.media.ffmpeg import check_capabilities, probe_media
 from subcli.postprocess.layout import format_layout
-from subcli.schema.fx_plan import FxPlan
-from subcli.schema.ir import MediaInfo, Speaker, SpeakerStyle
-
-from conftest import make_ir, make_segment
+from subcli.schema.ir import MediaInfo
 
 
 def _setup_project(tmp_path, monkeypatch, video_path, system_font):
@@ -104,10 +103,17 @@ def test_export_preview_burn_mux_import_flow(
 
     fx_path = project / "fx.json"
     fx_path.write_text(
-        '{"font": "%s", "render_mode": "char", "display_mode": "bilingual", "glow_fx": true, '
-        '"safe_zones": {"top": 20, "bottom": 40, "left": 20, "right": 20}, '
-        '"orig_style": {"font_size": 36, "margin_v": 90, "margin_h": 30, "max_lines": 2}, '
-        '"translation_style": {"font_size": 24, "margin_v": 36, "gap": 6}}' % family,
+        json.dumps(
+            {
+                "font": family,
+                "render_mode": "char",
+                "display_mode": "bilingual",
+                "glow_fx": True,
+                "safe_zones": {"top": 20, "bottom": 40, "left": 20, "right": 20},
+                "orig_style": {"font_size": 36, "margin_v": 90, "margin_h": 30, "max_lines": 2},
+                "translation_style": {"font_size": 24, "margin_v": 36, "gap": 6},
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -198,7 +204,13 @@ def test_audio_only_burn_requires_cover_and_cover_burn(
     ws.write_stage("07_formatted", ir)
     fx_path = project / "fx.json"
     fx_path.write_text(
-        '{"font": "%s", "orig_style": {"font_size": 48}, "translation_style": {"font_size": 30}}' % family,
+        json.dumps(
+            {
+                "font": family,
+                "orig_style": {"font_size": 48},
+                "translation_style": {"font_size": 30},
+            }
+        ),
         encoding="utf-8",
     )
     from subcli.schema.response import SubcliError

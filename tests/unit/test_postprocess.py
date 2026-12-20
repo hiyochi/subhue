@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+from conftest import make_ir, make_segment
+
 from subcli.postprocess.layout import compute_breaks, format_layout, layout_text
 from subcli.postprocess.linter import lint_ir
 from subcli.postprocess.shift import shift_timeline
 from subcli.postprocess.timing import refine_timing
 from subcli.schema.ir import split_graphemes
-
-from conftest import make_ir, make_media, make_segment
 
 
 def test_layout_breaks_kinsoku_and_no_orphan():
@@ -114,11 +114,13 @@ def test_shift_timeline_and_section():
         ]
     )
     report = shift_timeline(ir, 2000)
+    assert report["shifted_segments"] == 2
     assert ir.segments[0].start_ms == 3000
     assert ir.segments[0].words[0].start_ms == 3000
     assert ir.segments[1].start_ms == 33_000
     assert ir.chapters[0].start_ms == 2000
     report2 = shift_timeline(ir, -1000, section="ch_02")
+    assert report2["shifted_segments"] == 1
     assert ir.segments[1].start_ms == 32_000
     assert ir.segments[0].start_ms == 3000
 

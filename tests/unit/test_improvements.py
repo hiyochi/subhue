@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from subcli.align.ctc_decode import forced_align_ctc, spans_from_frame_labels
-from subcli.core.cache import get_cached, put_cached
+from subcli.core.cache import get_cached
 from subcli.core.config import DEFAULTS
 from subcli.core.env_manager import (
     FFMPEG_DOWNLOADS,
@@ -52,7 +52,7 @@ def _make_ctx(tmp_path: Path, policies: dict | None = None, palette: list | None
     )
 
 
-def _chunks(tmp_path: Path, count: int, ranges: list[tuple[int, int, int]] | None = None) -> list[dict]:
+def _chunks(tmp_path: Path, count: int, ranges: list[tuple[int, int, int, int]] | None = None) -> list[dict]:
     ranges = ranges or [
         (0, 0, 5000, 1000),
         (1, 4000, 9000, 0),
@@ -87,7 +87,7 @@ def _provider(handler, ctx: ProviderContext) -> tuple[GeminiProvider, dict[str, 
     provider = GeminiProvider(api_key="test-key", client=httpx.Client(transport=httpx.MockTransport(handler)))
     status = {"uploaded": [], "deleted": [], "bodies": []}
 
-    def fake_upload(client, key, path, mime_type, ctx_):
+    def fake_upload(client, key, path, mime_type, ctx):
         status["uploaded"].append(Path(path).name)
         return {"uri": f"files/{Path(path).name}", "name": f"files/{Path(path).name}", "mime_type": mime_type}
 
@@ -286,7 +286,9 @@ def test_portable_ffmpeg_sha256_verification(tmp_path):
         install_portable_ffmpeg(cfg_bad, archive_path=archive, expected_sha256="f" * 64)
     assert exc2.value.error_code == "FFMPEG_CHECKSUM_MISMATCH"
     bad_bins = Path(cfg_bad["models"]["env_root"]).parent / "bin"
-    assert not (bad_bins / spec["binary"]).exists()
+    binary_name = spec["binary"]
+    assert binary_name is not None
+    assert not (bad_bins / binary_name).exists()
 
     sidecar = archive.with_name(archive.name + ".sha256")
     sidecar.write_text(f"{digest}  ffmpeg.zip\n", encoding="utf-8")
@@ -346,11 +348,11 @@ def test_workspace_cross_process_lock_conflict(tmp_path):
         text=True,
     )
     try:
+        assert proc.stdout is not None
         line = proc.stdout.readline().strip()
         assert line == "locked"
-        with pytest.raises(SubcliError) as exc:
-            with ws.lock(timeout=0.2):
-                pass
+        with pytest.raises(SubcliError) as exc, ws.lock(timeout=0.2):
+            pass
         assert exc.value.error_code == "WORKSPACE_LOCKED"
     finally:
         proc.terminate()

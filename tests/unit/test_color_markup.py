@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from subcli.align.color_markup import parse_color_markup, parse_reference
-from subcli.align.phonetic import phonetic_tokens, phonetic_string
+from subcli.align.phonetic import phonetic_string, phonetic_tokens
 
 
 def test_parse_single_color():

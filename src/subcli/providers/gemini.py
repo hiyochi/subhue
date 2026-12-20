@@ -6,7 +6,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 from rapidfuzz import fuzz
@@ -22,7 +22,6 @@ from ..schema.response import (
     EXIT_NETWORK,
     EXIT_POLICY,
     SubcliError,
-    log,
 )
 from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
 
@@ -32,13 +31,13 @@ TIME_RE = re.compile(r"(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?")
 
 def parse_timestamp_ms(value: Any) -> int:
     if isinstance(value, (int, float)):
-        return int(round(float(value)))
+        return round(float(value))
     if not isinstance(value, str):
         return 0
     m = TIME_RE.search(value)
     if not m:
         try:
-            return int(round(float(value) * 1000))
+            return round(float(value) * 1000)
         except ValueError:
             return 0
     ms = int(m.group(1)) * 60_000 + int(m.group(2)) * 1000
@@ -203,7 +202,7 @@ class GeminiPolicyBlock(Exception):
 
 class GeminiProvider(Provider):
     name = "gemini"
-    capabilities = {
+    capabilities: ClassVar[dict[str, bool]] = {
         "has_word_timestamps": False,
         "has_diarization": True,
         "has_confidence": False,
@@ -212,6 +211,7 @@ class GeminiProvider(Provider):
     def __init__(self, api_key: str | None = None, client: httpx.Client | None = None) -> None:
         self._api_key = api_key
         self._client = client
+        self._remote_lock = threading.Lock()
 
     def _key(self, ctx: ProviderContext) -> str:
         key = self._api_key or get_secret("GEMINI_API_KEY", ctx.project_dir)
@@ -234,9 +234,16 @@ class GeminiProvider(Provider):
 
     def _register_remote(self, ctx: ProviderContext, file_uri: str, name: str) -> None:
         path = ctx.workspace_dir / "remote_files.json"
-        entries = read_json(path) if path.is_file() else []
-        entries.append({"name": name, "uri": file_uri, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-        write_json_atomic(path, entries)
+        with self._remote_lock:
+            entries = read_json(path) if path.is_file() else []
+            entries.append(
+                {
+                    "name": name,
+                    "uri": file_uri,
+                    "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                }
+            )
+            write_json_atomic(path, entries)
 
     def upload_file(self, client: httpx.Client, key: str, path: Path, mime_type: str, ctx: ProviderContext) -> dict[str, Any]:
         size = path.stat().st_size
@@ -286,13 +293,31 @@ class GeminiProvider(Provider):
         state = info.get("state", "ACTIVE")
         deadline = time.monotonic() + 180
         while state != "ACTIVE" and name and time.monotonic() < deadline:
+            if state == "FAILED":
+                raise SubcliError(
+                    "GEMINI_UPLOAD_FAILED",
+                    f"uploaded file processing failed: {name}",
+                    exit_code=EXIT_NETWORK,
+                )
             time.sleep(1.0)
             poll = client.get(f"{API_BASE}/{name}?key={key}")
+            if poll.status_code >= 400:
+                raise SubcliError(
+                    "GEMINI_UPLOAD_FAILED",
+                    f"upload status poll failed ({poll.status_code})",
+                    exit_code=EXIT_NETWORK,
+                )
             info = poll.json()
             state = info.get("state", "ACTIVE")
+        if state != "ACTIVE":
+            raise SubcliError(
+                "GEMINI_UPLOAD_FAILED",
+                f"uploaded file did not become active in time (state={state})",
+                exit_code=EXIT_NETWORK,
+            )
         if not uri:
             raise SubcliError("GEMINI_UPLOAD_FAILED", "upload returned no file uri", exit_code=EXIT_NETWORK)
-        self._register_remote(ctx, uri, path.name)
+        self._register_remote(ctx, uri, str(name or path.name))
         return {"uri": uri, "name": name, "mime_type": info.get("mimeType", mime_type)}
 
     def delete_file(self, client: httpx.Client, key: str, name: str | None) -> None:
@@ -327,7 +352,6 @@ class GeminiProvider(Provider):
             idx = rng["index"]
             start, end = rng["start_ms"], rng["end_ms"]
             if use_video:
-                proxy = ctx.workspace_dir / "chunks" / f"proxy_chunk_{idx:03d}.mp4"
                 clip_src = ctx.workspace_dir / "chunks" / f"clip_{idx:03d}.mp4"
                 if not clip_src.is_file():
                     from ..media.ffmpeg import run_binary
@@ -352,7 +376,7 @@ class GeminiProvider(Provider):
                         **rng,
                         "path": str(clip_src),
                         "mime_type": "video/mp4",
-                        "overlap_ms": ranges[idx + 1]["start_ms"] - end if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end else 0,
+                        "overlap_ms": end - ranges[idx + 1]["start_ms"] if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end else 0,
                     }
                 )
             else:
@@ -377,7 +401,7 @@ class GeminiProvider(Provider):
                         **rng,
                         "path": str(audio),
                         "mime_type": "audio/mp4",
-                        "overlap_ms": ranges[idx + 1]["start_ms"] - end if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end else 0,
+                        "overlap_ms": end - ranges[idx + 1]["start_ms"] if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end else 0,
                     }
                 )
         return chunks
@@ -532,9 +556,7 @@ class GeminiProvider(Provider):
                     raw_id = str(raw)
                     mapped = chunk_speaker_map.get(raw_id)
                     if mapped is None:
-                        if raw_id in speakers:
-                            mapped = raw_id
-                        elif raw_id.startswith(f"c{idx}_"):
+                        if raw_id in speakers or raw_id.startswith(f"c{idx}_"):
                             mapped = raw_id
                         else:
                             mapped = f"c{idx}_{raw_id}"
@@ -710,8 +732,10 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
     speakers: dict[str, Any] = {}
     lang: str | None = None
     local_filled: list[int] = []
+    palette = load_palette(ctx.project_dir)
+    known = known_speakers_from_palette(palette)
     if results:
-        segments, speakers, _, lang, _ = provider._stitch(ctx, results, {})
+        segments, speakers, _, lang, _ = provider._stitch(ctx, results, known)
     from ..core.runner import run_worker
 
     for blocked in state.get("blocked_chunks", []):

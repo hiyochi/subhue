@@ -13,9 +13,9 @@ from typing import Any
 
 import httpx
 
+from ..schema.response import EXIT_DEPENDENCY, SubcliError, log
 from .config import expand_path
 from .runner import ENV_GROUPS, MODEL_REGISTRY, env_dir, env_python, model_cache_dir
-from ..schema.response import EXIT_DEPENDENCY, SubcliError, log
 
 FFMPEG_DOWNLOADS = {
     "win32": {
@@ -133,13 +133,14 @@ def torch_index_for(cuda: str, detected: dict[str, Any]) -> str | None:
     if cuda == "cpu" or (cuda == "auto" and detected["kind"] != "cuda"):
         return "https://download.pytorch.org/whl/cpu"
     version = cuda if cuda not in {"auto", "cu"} else (detected.get("cuda_version") or "12.4")
-    major_minor = ".".join(str(version).split(".")[:2])
-    compact = major_minor.replace(".", "")
-    if int(major_minor.split(".")[0]) >= 13:
+    parts = [p for p in str(version).split(".")[:2] if p.isdigit()]
+    major = int(parts[0]) if parts else 12
+    minor = int(parts[1]) if len(parts) > 1 else 0
+    if major >= 13:
         tag = "cu130"
-    elif major_minor >= "12.6":
+    elif (major, minor) >= (12, 6):
         tag = "cu126"
-    elif major_minor >= "12.4":
+    elif (major, minor) >= (12, 4):
         tag = "cu124"
     else:
         tag = "cu121"
@@ -254,6 +255,12 @@ def install_portable_ffmpeg(
     url = spec["url"]
     downloaded = archive_path is None
     if downloaded:
+        if not url:
+            raise SubcliError(
+                "FFMPEG_INSTALL_FAILED",
+                f"no download url configured for platform {key}",
+                exit_code=EXIT_DEPENDENCY,
+            )
         tmp_dir = bins / ".download"
         tmp_dir.mkdir(parents=True, exist_ok=True)
         archive = tmp_dir / ("ffmpeg" + (".zip" if url.endswith(".zip") else ".tar.xz"))
@@ -303,7 +310,10 @@ def install_portable_ffmpeg(
                 name = Path(member.name).name
                 if member.isfile() and name in {spec["binary"], spec["probe"]}:
                     target = bins / name
-                    with tf.extractfile(member) as src, target.open("wb") as dst:  # type: ignore[union-attr]
+                    src_file = tf.extractfile(member)
+                    if src_file is None:
+                        continue
+                    with src_file as src, target.open("wb") as dst:
                         shutil.copyfileobj(src, dst)
                     target.chmod(0o755)
                     extracted.append(target)
@@ -349,7 +359,6 @@ def pull_model(cfg: dict[str, Any], name: str) -> dict[str, Any]:
         )
     python = env_python(cfg, spec["env"])
     if not python.is_file():
-        from .runner import run_worker
 
         raise SubcliError(
             "DEPENDENCY_MISSING",

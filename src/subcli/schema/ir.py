@@ -1,13 +1,12 @@
 from __future__ import annotations
 
+import re as _re
 from typing import Any, Literal
 
 import regex as rex
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .. import SCHEMA_VERSION
-
-import re as _re
 
 _HEX_COLOR_RE = _re.compile(r"^#[0-9A-Fa-f]{6}$")
 
@@ -42,7 +41,7 @@ class ColorSpan(BaseModel):
         return [validate_hex_color(c) for c in v]
 
     @model_validator(mode="after")
-    def _check_range(self) -> "ColorSpan":
+    def _check_range(self) -> ColorSpan:
         if self.end_grapheme <= self.start_grapheme:
             raise ValueError("end_grapheme must be greater than start_grapheme")
         return self
@@ -58,7 +57,7 @@ class Word(BaseModel):
     is_punctuation: bool = False
 
     @model_validator(mode="after")
-    def _check_time(self) -> "Word":
+    def _check_time(self) -> Word:
         if self.end_ms < self.start_ms:
             raise ValueError("word end_ms must be >= start_ms")
         return self
@@ -91,7 +90,7 @@ class Chapter(BaseModel):
     kind: str = "speech"
 
     @model_validator(mode="after")
-    def _check_time(self) -> "Chapter":
+    def _check_time(self) -> Chapter:
         if self.end_ms < self.start_ms:
             raise ValueError("chapter end_ms must be >= start_ms")
         return self
@@ -142,7 +141,7 @@ class MediaInfo(BaseModel):
     video_path: str | None = None
 
     @model_validator(mode="after")
-    def _check_audio(self) -> "MediaInfo":
+    def _check_audio(self) -> MediaInfo:
         if not self.has_video:
             if self.display_width is None:
                 self.display_width = 1920
@@ -182,7 +181,7 @@ class Segment(BaseModel):
     ext: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def _check_time(self) -> "Segment":
+    def _check_time(self) -> Segment:
         if self.end_ms < self.start_ms:
             raise ValueError(f"segment {self.id}: end_ms must be >= start_ms")
         status = self.ext.get("alignment_status")
@@ -233,7 +232,7 @@ class TranscriptIR(BaseModel):
     segments: list[Segment] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _check_invariants(self) -> "TranscriptIR":
+    def _check_invariants(self) -> TranscriptIR:
         ids = [s.id for s in self.segments]
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate segment ids")

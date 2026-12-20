@@ -3,21 +3,21 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 _SRC_ROOT = Path(__file__).resolve().parents[2]
 if str(_SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(_SRC_ROOT))
 
 
-def _fail(code: str, message: str) -> None:
+def _fail(code: str, message: str) -> NoReturn:
     print(json.dumps({"error": {"code": code, "message": message}}, ensure_ascii=False))
     raise SystemExit(0)
 
 
 def _task_transcribe_faster_whisper(payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        from faster_whisper import WhisperModel
+        from faster_whisper import WhisperModel  # ty: ignore[import-not-found]
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"faster-whisper unavailable: {exc}")
     model = WhisperModel(payload.get("model", "small"), device="auto", compute_type="auto")
@@ -32,16 +32,16 @@ def _task_transcribe_faster_whisper(payload: dict[str, Any]) -> dict[str, Any]:
         words = [
             {
                 "text": w.word,
-                "start_ms": int(round(w.start * 1000)),
-                "end_ms": int(round(w.end * 1000)),
+                "start_ms": round(w.start * 1000),
+                "end_ms": round(w.end * 1000),
                 "confidence": float(w.probability) if w.probability is not None else None,
             }
             for w in (seg.words or [])
         ]
         out.append(
             {
-                "start_ms": int(round(seg.start * 1000)),
-                "end_ms": int(round(seg.end * 1000)),
+                "start_ms": round(seg.start * 1000),
+                "end_ms": round(seg.end * 1000),
                 "text": seg.text.strip(),
                 "language": info.language,
                 "words": words,
@@ -52,7 +52,7 @@ def _task_transcribe_faster_whisper(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        import torch
+        import torch  # ty: ignore[import-not-found]
         from qwen_asr import Qwen3ForcedAligner  # type: ignore
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
@@ -72,11 +72,11 @@ def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _task_vocal_sep(payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        import torch
-        import torchaudio  # noqa: F401
-        from demucs.pretrained import get_model
-        from demucs.apply import apply_model
-        from demucs.audio import AudioFile, save_audio
+        import torch  # ty: ignore[import-not-found]
+        import torchaudio  # noqa: F401  # ty: ignore[import-not-found]
+        from demucs.apply import apply_model  # ty: ignore[import-not-found]
+        from demucs.audio import AudioFile, save_audio  # ty: ignore[import-not-found]
+        from demucs.pretrained import get_model  # ty: ignore[import-not-found]
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"demucs unavailable: {exc}")
     model = get_model("htdemucs")
@@ -94,7 +94,7 @@ def _task_vocal_sep(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _task_asr_funasr(payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        from funasr import AutoModel
+        from funasr import AutoModel  # ty: ignore[import-not-found]
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"funasr unavailable: {exc}")
     model = AutoModel(model=payload.get("model", "paraformer-zh"), vad_model="fsmn-vad")
@@ -104,8 +104,8 @@ def _task_asr_funasr(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        import torch
-        import torchaudio
+        import torch  # ty: ignore[import-not-found]
+        import torchaudio  # ty: ignore[import-not-found]
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"torchaudio unavailable: {exc}")
     from subcli.align.ctc_decode import spans_from_frame_labels
@@ -145,7 +145,18 @@ def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
             with torch.inference_mode():
                 emission, _ = model(clip.to(device))
             log_probs = torch.log_softmax(emission, dim=-1)
-            token_ids = list(tokenizer(text))
+            token_chars: list[str] = []
+            token_ids: list[int] = []
+            for ch in text:
+                if ch.isspace():
+                    continue
+                try:
+                    ids = list(tokenizer(ch))
+                except Exception:
+                    ids = []
+                if ids:
+                    token_ids.extend(ids)
+                    token_chars.extend([ch] * len(ids))
             if not token_ids:
                 results.append({"segment_id": seg_id, "words": []})
                 continue
@@ -165,11 +176,11 @@ def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
             for k, span in enumerate(spans):
                 if span is None or span[1] <= span[0]:
                     continue
-                char = text[k] if k < len(text) else ""
+                char = token_chars[k] if k < len(token_chars) else ""
                 if not char:
                     continue
-                start_ms = int(round(offset_ms + span[0] * frame_ms))
-                end_ms = int(round(offset_ms + span[1] * frame_ms))
+                start_ms = round(offset_ms + span[0] * frame_ms)
+                end_ms = round(offset_ms + span[1] * frame_ms)
                 words.append(
                     {"text": char, "start_ms": start_ms, "end_ms": max(start_ms, end_ms)}
                 )
@@ -186,7 +197,15 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
     model = Qwen3ASRModel.from_pretrained(payload.get("model_path") or "Qwen/Qwen3-ASR-0.6B")
     result = model.transcribe(payload["audio_path"], language=payload.get("language"))
-    return {"raw": result}
+    if isinstance(result, (dict, list, str, int, float, bool)) or result is None:
+        raw = result
+    elif hasattr(result, "model_dump"):
+        raw = result.model_dump()
+    elif hasattr(result, "__dict__"):
+        raw = dict(vars(result))
+    else:
+        raw = str(result)
+    return {"raw": raw}
 
 
 TASKS = {

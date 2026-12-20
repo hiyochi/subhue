@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +9,7 @@ import typer
 from ..align import run_alignment
 from ..align.reconcile import propose_matches
 from ..core.config import load_config, resolve_profile
-from ..core.workspace import STAGE_ORDER, Workspace, read_json, write_json_atomic
+from ..core.workspace import Workspace, read_json
 from ..media.chunker import detect_speech_intervals
 from ..media.ffmpeg import detect_shots, extract_audio, probe_media
 from ..media.vocal_sep import separate_vocals
@@ -19,7 +19,8 @@ from ..postprocess.timing import refine_timing
 from ..providers.base import ProviderContext, ProviderOutput
 from ..providers.cloud_asr import CloudAsrProvider
 from ..providers.funasr import FunAsrProvider
-from ..providers.gemini import GeminiProvider, fill_blocked_chunks
+from ..providers.gemini import GeminiProvider
+from ..providers.gemini import fill_blocked_chunks as _fill_blocked_chunks
 from ..providers.qwen_asr import QwenAsrProvider
 from ..providers.whisper import WhisperProvider
 from ..schema.ir import (
@@ -34,7 +35,7 @@ from ..schema.ir import (
     TranscriptIR,
     Word,
 )
-from ..schema.response import EXIT_DEPENDENCY, EXIT_POLICY, SubcliError
+from ..schema.response import SubcliError
 from .common import (
     guarded,
     load_latest,
@@ -116,7 +117,9 @@ def _build_ir_from_output(
         if not isinstance(sp, dict):
             sp = {"name": str(sp)}
         name = str(sp.get("name") or sid)
-        color = palette_colors.get(name.lower()) or (sp.get("style") or {}).get("color") or "#CCCCCC"
+        raw_style = sp.get("style")
+        style_color = raw_style.get("color") if isinstance(raw_style, dict) else None
+        color = palette_colors.get(name.lower()) or style_color or "#CCCCCC"
         style = {"color": color}
         speakers[sid] = Speaker(name=name, visual_cue=sp.get("visual_cue"), style=SpeakerStyle.model_validate(style))
     segments: list[Segment] = []
@@ -162,7 +165,7 @@ def _build_ir_from_output(
                 words=words,
                 ext={
                     "provider": output.provider,
-                    "alignment_status": None if words else None,
+                    "alignment_status": None,
                 },
             )
         )
@@ -185,7 +188,7 @@ def _build_ir_from_output(
         model=output.model,
         modality=output.modality,
         primary_language=output.primary_language,
-        created_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        created_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         capabilities=SourceCapabilities(**{k: bool(v) for k, v in output.capabilities.items() if k in {"has_word_timestamps", "has_diarization", "has_confidence"}}),
     )
     ir = TranscriptIR(
@@ -256,7 +259,7 @@ def _impl_transcribe(
     )
     want_vocal_sep = vocal_sep if vocal_sep is not None else bool(profile.get("vocal_sep"))
     stems_info = None
-    if want_vocal_sep and profile.get("vocal_sep_stage", "pre_align") == "pre_transcribe":
+    if not fill_blocked_chunks and want_vocal_sep and profile.get("vocal_sep_stage", "pre_align") == "pre_transcribe":
         stems_info = separate_vocals(
             ws.run_dir,
             video_path,
@@ -266,7 +269,7 @@ def _impl_transcribe(
         )
         ctx.media = {**media, "audio_start_offset_ms": 0}
     if fill_blocked_chunks:
-        output = fill_blocked_chunks(ctx)
+        output = _fill_blocked_chunks(ctx)
     else:
         prov_name = str(profile.get("provider") or "gemini")
         prov = _provider_for(prov_name, cfg)
@@ -297,7 +300,7 @@ def _impl_transcribe(
 def _impl_reconcile(
     video: str | None,
     work_dir: str | None,
-    ref: str = typer.Option(...),
+    ref: str,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     if not ws.has_stage("01_raw"):
@@ -410,7 +413,7 @@ def _impl_align(
     if aligner == "auto":
         aligner = cfg["defaults"].get("aligner", "auto")
     if vocal_sep is None:
-        profile_name, profile = resolve_profile(cfg, "auto")
+        _profile_name, profile = resolve_profile(cfg, "auto")
         vocal_sep = bool(profile.get("vocal_sep")) and bool(media.get("has_video"))
     prep = None
     wav_path: Path | None = None

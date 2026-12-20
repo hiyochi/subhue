@@ -8,7 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..schema.ir import (
     ColorSpan,
-    ReconcileProposal,
     Segment,
     Speaker,
     SpeakerStyle,
@@ -16,7 +15,7 @@ from ..schema.ir import (
     grapheme_len,
     split_graphemes,
 )
-from .response import EXIT_USAGE, SubcliError
+from .response import SubcliError
 
 MODES = ("reconcile_resolve", "translate_only", "proofread")
 

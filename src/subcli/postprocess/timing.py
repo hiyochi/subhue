@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import itertools
 import re
 from typing import Any
 
-from ..schema.ir import Segment, TranscriptIR, Word, grapheme_len
+from ..schema.ir import Segment, TranscriptIR, Word
 
 _SENTENCE_END = re.compile(r"[.!?。！？…]$")
 
@@ -100,12 +101,9 @@ def _vad_closure(seg: Segment, intervals: list[tuple[int, int]], tolerance: int 
         seg.end_ms = last_end
     if seg.words:
         for word in seg.words:
-            if word.start_ms < seg.start_ms:
-                word.start_ms = seg.start_ms
-            if word.end_ms > seg.end_ms:
-                word.end_ms = seg.end_ms
-            if word.end_ms < word.start_ms:
-                word.end_ms = word.start_ms
+            word.start_ms = max(word.start_ms, seg.start_ms)
+            word.end_ms = min(word.end_ms, seg.end_ms)
+            word.end_ms = max(word.end_ms, word.start_ms)
 
 
 def refine_timing(
@@ -139,16 +137,15 @@ def refine_timing(
         if shot_points:
             seg.start_ms = _snap_boundary(seg.start_ms, shot_points, shot_tolerance_ms)
             seg.end_ms = _snap_boundary(seg.end_ms, shot_points, shot_tolerance_ms)
-            if seg.end_ms < seg.start_ms:
-                seg.end_ms = seg.start_ms
+            seg.end_ms = max(seg.end_ms, seg.start_ms)
         seg.layout = seg.layout.__class__(orig_breaks=[], tr_breaks={})
     by_track: dict[int, list[Segment]] = {}
     for seg in ir.segments:
         by_track.setdefault(seg.track, []).append(seg)
     trimmed = 0
-    for track, segs in by_track.items():
+    for segs in by_track.values():
         segs.sort(key=lambda s: (s.start_ms, s.end_ms))
-        for prev, cur in zip(segs, segs[1:]):
+        for prev, cur in itertools.pairwise(segs):
             if prev.end_ms > cur.start_ms:
                 prev.end_ms = max(prev.start_ms, cur.start_ms)
                 trimmed += 1

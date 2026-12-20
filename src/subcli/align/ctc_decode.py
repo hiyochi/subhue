@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 _NEG_INF = float("-inf")
 
@@ -60,8 +60,7 @@ def forced_align_ctc(
         path[t] = state
         if t > 0:
             state = back[t][state]
-            if state < 0:
-                state = 0
+            state = max(state, 0)
     spans: list[tuple[int, int]] = []
     for k in range(len(token_list)):
         token_state = 2 * k + 1

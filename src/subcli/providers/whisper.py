@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import ClassVar
+
 from ..core.runner import run_worker
 from ..media.ffmpeg import extract_audio
 from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
@@ -7,7 +9,7 @@ from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
 
 class WhisperProvider(Provider):
     name = "faster-whisper"
-    capabilities = {
+    capabilities: ClassVar[dict[str, bool]] = {
         "has_word_timestamps": True,
         "has_diarization": False,
         "has_confidence": True,

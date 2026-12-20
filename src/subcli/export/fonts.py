@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from typing import Any
 
 from fontTools import subset as ft_subset
-from fontTools.ttLib import TTFont, TTCollection
+from fontTools.ttLib import TTCollection, TTFont
 from PIL import ImageFont
 
 from ..core.config import expand_path
@@ -62,11 +61,11 @@ def _read_font_names(path: Path) -> list[dict[str, Any]]:
 
 
 def _font_meta(font: TTFont, path: Path, font_number: int) -> dict[str, Any]:
-    name_table = font["name"] if "name" in font else None
+    name_table = font.get("name", None)
     families: set[str] = set()
     styles: set[str] = set()
     if name_table is not None:
-        for rec in name_table.names:
+        for rec in getattr(name_table, "names", ()):
             if rec.nameID in {1, 16}:
                 try:
                     families.add(rec.toUnicode().strip())
@@ -274,8 +273,8 @@ def subset_font(
     else:
         font = load_font(src, 0)
     options = ft_subset.Options()
-    options.name_IDs = ["*"]
-    options.name_languages = ["*"]
+    options.name_IDs = ["*"]  # ty: ignore[invalid-assignment]
+    options.name_languages = ["*"]  # ty: ignore[invalid-assignment]
     options.layout_features = ["*"]
     options.notdef_outline = True
     options.recommended_glyphs = True

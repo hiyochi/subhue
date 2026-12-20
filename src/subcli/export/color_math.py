@@ -11,7 +11,7 @@ def hex_to_rgb(color: str) -> tuple[int, int, int]:
 
 
 def rgb_to_hex(rgb: tuple[int, int, int]) -> str:
-    return "#{:02X}{:02X}{:02X}".format(*(max(0, min(255, int(round(c)))) for c in rgb))
+    return "#{:02X}{:02X}{:02X}".format(*(max(0, min(255, round(c))) for c in rgb))
 
 
 def srgb_to_linear(c: float) -> float:
@@ -53,9 +53,10 @@ def oklab_to_rgb(lab: tuple[float, float, float]) -> tuple[int, int, int]:
     r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
     g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
     bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
-    return tuple(  # type: ignore[return-value]
-        int(round(linear_to_srgb(max(0.0, min(1.0, c))) * 255)) for c in (r, g, bl)
-    )
+    def _ch(c: float) -> int:
+        return round(linear_to_srgb(max(0.0, min(1.0, c))) * 255)
+
+    return (_ch(r), _ch(g), _ch(bl))
 
 
 def gradient_color(colors: list[str], t: float) -> str:
@@ -69,8 +70,12 @@ def gradient_color(colors: list[str], t: float) -> str:
     local_t = scaled - idx
     c1 = rgb_to_oklab(hex_to_rgb(colors[idx]))
     c2 = rgb_to_oklab(hex_to_rgb(colors[idx + 1]))
-    lab = tuple(c1[i] + (c2[i] - c1[i]) * local_t for i in range(3))
-    return rgb_to_hex(oklab_to_rgb(lab))  # type: ignore[arg-type]
+    lab = (
+        c1[0] + (c2[0] - c1[0]) * local_t,
+        c1[1] + (c2[1] - c1[1]) * local_t,
+        c1[2] + (c2[2] - c1[2]) * local_t,
+    )
+    return rgb_to_hex(oklab_to_rgb(lab))
 
 
 def relative_luminance(color: str) -> float:

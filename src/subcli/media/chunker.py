@@ -20,7 +20,7 @@ def read_wav_mono16(path: str | Path) -> tuple[list[int], int]:
     total = len(frames) // 2
     samples = struct.unpack("<" + "h" * total, frames[: total * 2])
     if channels > 1:
-        mono = samples[::channels]
+        mono = list(samples[::channels])
     else:
         mono = list(samples)
     return mono, rate
@@ -70,19 +70,19 @@ def detect_speech_intervals(
     if in_speech:
         raw_intervals.append([start_frame, len(active)])
     merged: list[list[int]] = []
-    min_silence_frames = int(round(min_silence_ms / frame_ms))
+    min_silence_frames = round(min_silence_ms / frame_ms)
     for start, end in raw_intervals:
         if merged and start - merged[-1][1] < min_silence_frames:
             merged[-1][1] = end
         else:
             merged.append([start, end])
-    min_speech_frames = int(round(min_speech_ms / frame_ms))
+    min_speech_frames = round(min_speech_ms / frame_ms)
     out: list[tuple[int, int]] = []
     for start, end in merged:
         if end - start >= min_speech_frames:
             out.append((start * frame_ms, end * frame_ms))
     if not out:
-        total_ms = int(round(len(samples) / rate * 1000))
+        total_ms = round(len(samples) / rate * 1000)
         return [(0, total_ms)]
     return out
 

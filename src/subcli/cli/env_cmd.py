@@ -15,10 +15,9 @@ from ..core.env_manager import (
     pull_model,
     remove_env,
 )
-from ..core.runner import ENV_GROUPS, env_python
 from ..media.ffmpeg import check_capabilities
 from ..schema.response import EXIT_DEPENDENCY, SubcliError
-from .common import build_async_args, guarded, project_dir, start_background
+from .common import guarded, project_dir, start_background
 
 env_app = typer.Typer(add_completion=False, no_args_is_help=True)
 models_app = typer.Typer(add_completion=False, no_args_is_help=True)

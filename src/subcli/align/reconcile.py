@@ -115,12 +115,12 @@ def smith_waterman(
     return path
 
 
-def _flatten_reference(entries: list[dict[str, Any]]) -> tuple[list[StreamToken], list[PhoneticToken]]:
+def _flatten_reference(entries: list[dict[str, Any]]) -> tuple[list[StreamToken], list[list[PhoneticToken]]]:
     stream: list[StreamToken] = []
-    per_line: list[PhoneticToken] = []
+    per_line: list[list[PhoneticToken]] = []
     for line_idx, entry in enumerate(entries):
         tokens = phonetic_tokens(entry["text"], language=entry.get("language"))
-        per_line.append(tokens)  # type: ignore[arg-type]
+        per_line.append(tokens)
         for tok in tokens:
             stream.append(
                 StreamToken(
@@ -131,7 +131,7 @@ def _flatten_reference(entries: list[dict[str, Any]]) -> tuple[list[StreamToken]
                     end_grapheme=tok.end_grapheme,
                 )
             )
-    return stream, per_line  # type: ignore[return-value]
+    return stream, per_line
 
 
 def _flatten_segments(
@@ -166,9 +166,7 @@ def _color_speaker_mismatch(entry: dict[str, Any], segs: list[Segment]) -> bool:
     colors = {c for span in spans for c in (span.get("colors") or [])}
     if speakers and len(speakers) < len(colors):
         return True
-    if not speakers and len(segs) == 1 and max_colors > 1:
-        return True
-    return False
+    return bool(not speakers and len(segs) == 1 and max_colors > 1)
 
 
 def propose_matches(ir: TranscriptIR, reference_text: str) -> ReconcileResult:
@@ -177,7 +175,7 @@ def propose_matches(ir: TranscriptIR, reference_text: str) -> ReconcileResult:
         return ReconcileResult([], {"ref_lines": 0, "proposals": 0})
     language = ir.source.primary_language
     ref_stream, per_ref = _flatten_reference(entries)
-    seg_stream, per_seg = _flatten_segments(ir.segments, language)
+    seg_stream, _per_seg = _flatten_segments(ir.segments, language)
 
     masked_ref: set[int] = set()
     masked_seg: set[int] = set()
@@ -189,10 +187,12 @@ def propose_matches(ir: TranscriptIR, reference_text: str) -> ReconcileResult:
         for ri, si, sim in path:
             rt = ref_stream[ri]
             st = seg_stream[si]
+            if rt.ref_line is None or st.seg_index is None:
+                continue
             matches.append(
                 MatchRecord(
-                    ref_line=int(rt.ref_line),  # type: ignore[arg-type]
-                    seg_index=int(st.seg_index),  # type: ignore[arg-type]
+                    ref_line=rt.ref_line,
+                    seg_index=st.seg_index,
                     score=sim,
                     tokens=1,
                 )

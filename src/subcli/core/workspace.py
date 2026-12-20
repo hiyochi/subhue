@@ -5,15 +5,16 @@ import json
 import os
 import re
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from filelock import FileLock, Timeout
 
 from .. import SCHEMA_VERSION
 from ..schema.ir import TranscriptIR, migrate_ir
-from ..schema.response import EXIT_USAGE, SubcliError
+from ..schema.response import SubcliError
 
 STAGE_ORDER = [
     "01_raw",
@@ -86,7 +87,7 @@ class Workspace:
         video_path: str | Path,
         *,
         run_name: str | None = None,
-    ) -> "Workspace":
+    ) -> Workspace:
         root = Path(project_dir).expanduser().resolve()
         video = Path(video_path).expanduser().resolve()
         fingerprint = file_fingerprint(video)
@@ -136,7 +137,7 @@ class Workspace:
         *,
         video_path: str | Path | None = None,
         work_dir: str | Path | None = None,
-    ) -> "Workspace":
+    ) -> Workspace:
         root = Path(project_dir).expanduser().resolve()
         if work_dir:
             wdir = Path(work_dir).expanduser()
@@ -188,7 +189,7 @@ class Workspace:
         write_json_atomic(self.manifest_path, self.manifest)
 
     @contextmanager
-    def lock(self, timeout: float = 30.0) -> Iterator[None]:
+    def lock(self, timeout: float = 30.0) -> Generator[None, None, None]:
         if getattr(self, "_lock_depth", 0) > 0:
             self._lock_depth += 1
             try:
@@ -395,12 +396,15 @@ class Workspace:
         revs = self.list_patch_revs()
         if not revs:
             raise SubcliError("NO_PATCHES", "no patch history to rollback")
-        if to_rev not in revs and to_rev not in {0}:
-            if not (self.patches_dir() / f"rev_{to_rev + 1:04d}.before.json").is_file():
-                raise SubcliError(
-                    "REVISION_NOT_FOUND",
-                    f"cannot rollback to rev {to_rev}; available revs: {revs}",
-                )
+        if (
+            to_rev not in revs
+            and to_rev not in {0}
+            and not (self.patches_dir() / f"rev_{to_rev + 1:04d}.before.json").is_file()
+        ):
+            raise SubcliError(
+                "REVISION_NOT_FOUND",
+                f"cannot rollback to rev {to_rev}; available revs: {revs}",
+            )
         pdir = self.patches_dir()
         candidate = pdir / f"rev_{to_rev + 1:04d}.before.json"
         if candidate.is_file():
@@ -421,13 +425,11 @@ class Workspace:
             if not m:
                 continue
             num = int(m.group(1))
-            if num > to_rev or (num == to_rev + 1 and m.group(2)):
-                f.unlink(missing_ok=True)
-            elif num not in keep and not m.group(2):
+            if num > to_rev or (num == to_rev + 1 and m.group(2)) or num not in keep and not m.group(2):
                 f.unlink(missing_ok=True)
         return ir
 
-    def all_workspaces(self) -> list["Workspace"]:
+    def all_workspaces(self) -> list[Workspace]:
         runs_dir = self.project_dir / ".subwork" / "runs"
         out: list[Workspace] = []
         if runs_dir.is_dir():

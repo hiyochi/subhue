@@ -11,7 +11,7 @@ from ..export.fonts import check_fonts, font_search_dirs
 from ..postprocess.linter import lint_ir
 from ..schema.ir import TranscriptIR, migrate_ir
 from ..schema.patch import PatchRequest, apply_patch
-from ..schema.response import EXIT_USAGE, SubcliError
+from ..schema.response import SubcliError
 from .common import (
     guarded,
     load_glossary,
@@ -331,10 +331,10 @@ def _diff_irs(a: TranscriptIR, b: TranscriptIR) -> dict[str, Any]:
     added = [sid for sid in b_map if sid not in a_map]
     removed = [sid for sid in a_map if sid not in b_map]
     changed = []
-    for sid in a_map:
+    for sid, sa in a_map.items():
         if sid not in b_map:
             continue
-        sa, sb = a_map[sid], b_map[sid]
+        sb = b_map[sid]
         fields = []
         if sa.text != sb.text:
             fields.append("text")

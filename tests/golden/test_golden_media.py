@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import make_ir, make_segment
 from typer.testing import CliRunner
 
 from subcli.cli.main import app
@@ -15,8 +16,6 @@ from subcli.core.workspace import Workspace
 from subcli.media.ffmpeg import probe_media
 from subcli.postprocess.layout import format_layout
 from subcli.schema.ir import MediaInfo
-
-from conftest import make_ir, make_segment
 
 runner = CliRunner()
 
@@ -78,6 +77,7 @@ def test_async_burn_job_cli(tmp_path, monkeypatch, sample_video, system_font):
     ws = Workspace.find(project, video_path=sample_video)
     ws.load_manifest()
     media = ws.media
+    assert media is not None
     media["fingerprint"] = ws.manifest["video"]["fingerprint"]
     from subcli.export.fonts import missing_glyphs_for_text
 
@@ -126,7 +126,9 @@ def test_async_burn_job_cli(tmp_path, monkeypatch, sample_video, system_font):
     assert payload["async"] is True
     job_id = payload["job"]["job_id"]
     finished = jobs.wait_job(project, job_id, timeout=180)
-    assert finished["status"] == "succeeded", {**finished, "log": Path(finished.get("log_path", "")).read_text(encoding="utf-8", errors="replace")[-2000:] if finished.get("log_path") and Path(finished.get("log_path")).is_file() else ""}
+    log_path = finished.get("log_path")
+    tail = Path(log_path).read_text(encoding="utf-8", errors="replace")[-2000:] if log_path and Path(log_path).is_file() else ""
+    assert finished["status"] == "succeeded", {**finished, "log": tail}
     assert out.is_file() and out.stat().st_size > 1000
     probed = probe_media(out, _cfg(tmp_path))
     assert 1800 <= probed["duration_ms"] <= 2600
