@@ -19,12 +19,18 @@ class QwenAsrProvider(Provider):
         source_path = ctx.media_path
         stems = ctx.workspace_dir / "stems" / "vocals_stereo.wav"
         use_center = bool(ctx.extra.get("center_channel"))
-        if ctx.profile.get("vocal_sep") and stems.is_file():
+        using_stems = bool(ctx.profile.get("vocal_sep") and stems.is_file())
+        if using_stems:
             source_path = stems
             use_center = False
-        wav_name = "analysis_16k_center.wav" if use_center else "analysis_16k.wav"
+        if using_stems:
+            wav_name = "analysis_16k_vocals.wav"
+        elif use_center:
+            wav_name = "analysis_16k_center.wav"
+        else:
+            wav_name = "analysis_16k.wav"
         audio = ctx.workspace_dir / "chunks" / wav_name
-        if not audio.is_file():
+        if not audio.is_file() or (using_stems and audio.stat().st_mtime < source_path.stat().st_mtime):
             extract_audio(
                 source_path,
                 audio,
@@ -55,6 +61,7 @@ class QwenAsrProvider(Provider):
             raw_segments = raw
         else:
             raw_segments = []
+
         def _to_ms(value: object, is_seconds_key: bool) -> int:
             if not isinstance(value, (int, float, str)):
                 return 0

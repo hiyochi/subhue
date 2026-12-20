@@ -128,3 +128,48 @@ def test_assign_segments_to_chunks_and_repair_collapsed():
     assert z_segs[0].end_ms - z_segs[0].start_ms >= 1500
     assert z_segs[2].end_ms - z_segs[2].start_ms >= 1500
     assert z_segs[1].ext["align_note"] == "collapsed_span"
+
+
+def test_prepare_align_audio_separates_vocal_stem_cache(tmp_path, monkeypatch):
+    import os
+
+    from subhue.cli import pipeline_cmd
+    from subhue.core.workspace import Workspace
+
+    video = tmp_path / "song.mp4"
+    video.write_bytes(b"SONG" + b"0" * 32)
+    ws = Workspace.create(tmp_path, video)
+    media = {"audio_stream_index": 0, "audio_start_offset_ms": 0}
+    chunks = ws.run_dir / "chunks"
+    chunks.mkdir(parents=True, exist_ok=True)
+    mixed_wav = chunks / "align_16k.wav"
+    mixed_wav.write_bytes(b"MIXED")
+
+    stems_wav = ws.run_dir / "stems" / "vocals_stereo.wav"
+    stems_wav.parent.mkdir(parents=True, exist_ok=True)
+    stems_wav.write_bytes(b"VOCALS")
+
+    extracted: list[tuple[str, str]] = []
+
+    def fake_sep(run_dir, vid, cfg, offset_ms=0, audio_stream_index=None):
+        return {"path": str(stems_wav), "cached": True}
+
+    def fake_extract(source, out, cfg, **kwargs):
+        out.write_bytes(b"EXTRACTED")
+        extracted.append((str(source), out.name))
+        return out
+
+    monkeypatch.setattr(pipeline_cmd, "separate_vocals", fake_sep)
+    monkeypatch.setattr(pipeline_cmd, "extract_audio", fake_extract)
+    monkeypatch.setattr(pipeline_cmd, "detect_speech_intervals_auto", lambda p, c: [])
+
+    res = pipeline_cmd._prepare_align_audio(ws, media, {}, want_vocal_sep=True)
+    assert res["wav"].name == "align_16k_vocals.wav"
+    assert extracted == [(str(stems_wav), "align_16k_vocals.wav")]
+
+    # Updating the stem file invalidates the cached align_16k_vocals.wav
+    future = stems_wav.stat().st_mtime + 10
+    os.utime(stems_wav, (future, future))
+    extracted.clear()
+    pipeline_cmd._prepare_align_audio(ws, media, {}, want_vocal_sep=True)
+    assert extracted == [(str(stems_wav), "align_16k_vocals.wav")]

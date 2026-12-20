@@ -568,10 +568,18 @@ def _prepare_align_audio(
         source = Path(stems_info["path"])
         offset_ms = 0
         center = False
-    wav_name = "align_16k_center.wav" if center else "align_16k.wav"
+    if want_vocal_sep:
+        wav_name = "align_16k_vocals.wav"
+    elif center:
+        wav_name = "align_16k_center.wav"
+    else:
+        wav_name = "align_16k.wav"
     align_wav = ws.run_dir / "chunks" / wav_name
     use_dynaudnorm = (not want_vocal_sep) if dynaudnorm is None else (dynaudnorm and not want_vocal_sep)
-    if not align_wav.is_file():
+    needs_extract = not align_wav.is_file() or (
+        want_vocal_sep and source.is_file() and align_wav.stat().st_mtime < source.stat().st_mtime
+    )
+    if needs_extract:
         extract_audio(
             source,
             align_wav,
@@ -718,12 +726,11 @@ def _impl_refine_timing(
     require_fresh(ws, base_stage)
     media = _ensure_media(ws, cfg)
     ir = ws.load_stage(base_stage)
-    align_wav = ws.run_dir / "chunks" / "align_16k.wav"
-    align_center_wav = ws.run_dir / "chunks" / "align_16k_center.wav"
-    if align_center_wav.is_file() and (
-        not align_wav.is_file() or align_center_wav.stat().st_mtime >= align_wav.stat().st_mtime
-    ):
-        align_wav = align_center_wav
+    align_candidates = [
+        ws.run_dir / "chunks" / name for name in ("align_16k.wav", "align_16k_center.wav", "align_16k_vocals.wav")
+    ]
+    existing_align = [p for p in align_candidates if p.is_file()]
+    align_wav = max(existing_align, key=lambda p: p.stat().st_mtime) if existing_align else align_candidates[0]
     intervals: list[tuple[int, int]] = []
     if align_wav.is_file():
         try:
