@@ -19,9 +19,7 @@ def interpolate_words(seg: Segment) -> list[Word]:
     for idx, ch in enumerate(units):
         start = seg.start_ms + round(total * idx / n)
         end = seg.start_ms + round(total * (idx + 1) / n)
-        words.append(
-            Word(text=ch, start_ms=start, end_ms=max(end, start), is_punctuation=not ch.strip())
-        )
+        words.append(Word(text=ch, start_ms=start, end_ms=max(end, start), is_punctuation=not ch.strip()))
     return words
 
 
@@ -108,10 +106,8 @@ def normalize_backend_words(raw: Any, *, offset_ms: int = 0) -> list[dict[str, A
             words.append(
                 {
                     "text": str(item[2]) if len(item) > 2 else "",
-                    "start_ms": round(float(item[0]) * (1000 if float(item[0]) < 1000 else 1))
-                    + offset_ms,
-                    "end_ms": round(float(item[1]) * (1000 if float(item[1]) < 1000 else 1))
-                    + offset_ms,
+                    "start_ms": round(float(item[0]) * (1000 if float(item[0]) < 1000 else 1)) + offset_ms,
+                    "end_ms": round(float(item[1]) * (1000 if float(item[1]) < 1000 else 1)) + offset_ms,
                 }
             )
     return words
@@ -186,16 +182,24 @@ def align_with_qwen(
     tracks = group_by_track(targets)
     by_seg: dict[Any, Any] = {}
     window_count = 0
+    is_coarse_ref = ir.source.provider == "reference"
     for track_id, track_segs in tracks.items():
         windows = window_segments(track_segs, max_window_ms=240_000)
         for win_idx, win_segs in enumerate(windows):
             window_count += 1
+            win_start = 0 if (is_coarse_ref and len(windows) == 1) else max(0, min(s.start_ms for s in win_segs) - 300)
+            win_end = (
+                (ir.media.duration_ms or max(s.end_ms for s in win_segs))
+                if (is_coarse_ref and len(windows) == 1)
+                else max(s.end_ms for s in win_segs) + 300
+            )
             payload_items = [
                 {
                     "segment_id": seg.id,
                     "text": seg.text,
                     "offset_ms": seg.start_ms,
-                    "language": seg.language,
+                    "end_ms": seg.end_ms,
+                    "language": seg.language or ir.source.primary_language,
                     "track": track_id,
                     "window_id": f"t{track_id}_w{win_idx:03d}",
                     "audio_path": str(audio_path) if audio_path else None,
@@ -210,6 +214,10 @@ def align_with_qwen(
                     "track": track_id,
                     "audio_path": str(audio_path) if audio_path else None,
                     "model_path": None,
+                    "joint_window": bool(audio_path and len(win_segs) > 1),
+                    "window_start_ms": win_start,
+                    "window_end_ms": win_end,
+                    "language": ir.source.primary_language or win_segs[0].language,
                 },
                 cfg,
                 timeout=3600,
@@ -237,6 +245,19 @@ def align_with_qwen(
             )
             for w in words_data
         ]
+        raw_start = min(w.start_ms for w in words)
+        raw_end = max(w.end_ms for w in words)
+        if raw_end - raw_start < 120:
+            # Collapsed zero/near-zero alignment (common on fast overlapping vocals): mark interpolated.
+            seg.words = interpolate_words(seg)
+            seg.ext["alignment_status"] = "interpolated"
+            seg.ext["align_note"] = "collapsed_span"
+            interpolated += 1
+            continue
+        if is_coarse_ref or seg.ext.get("alignment_status") == "coarse":
+            # Replace coarse equal-weight placeholder bounds with real aligned word span.
+            seg.start_ms = raw_start
+            seg.end_ms = raw_end
         words = guard_words_with_vad(
             words,
             seg_start_ms=seg.start_ms,

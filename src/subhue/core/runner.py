@@ -108,9 +108,11 @@ def run_worker(
         )
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
-    env["HF_ENDPOINT"] = cfg["models"].get("hf_endpoint", "https://hf-mirror.com")
-    env["HF_HOME"] = str(model_cache_dir(cfg))
-    env["SUBHUE_MODEL_CACHE"] = str(model_cache_dir(cfg))
+    env.setdefault("HF_ENDPOINT", cfg["models"].get("hf_endpoint", "https://hf-mirror.com"))
+    cache_dir = str(model_cache_dir(cfg))
+    env["HF_HOME"] = cache_dir
+    env["HF_HUB_CACHE"] = cache_dir
+    env["SUBHUE_MODEL_CACHE"] = cache_dir
     request = {"task": task, "payload": payload}
     try:
         proc = subprocess.run(

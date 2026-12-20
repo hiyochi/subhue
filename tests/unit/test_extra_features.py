@@ -223,6 +223,10 @@ def test_cli_diff_inspect_cleanup(tmp_path, monkeypatch, sample_video):
 def test_reconcile_stage_align_degrade_refine_format_cli(tmp_path, monkeypatch, sample_video, system_font):
     project = tmp_path / "proj"
     project.mkdir()
+    (project / "config.toml").write_text(
+        f'[models]\nenv_root = "{(tmp_path / "empty_envs").as_posix()}"\n',
+        encoding="utf-8",
+    )
     font_path, font_family = system_font
     (project / "fonts").mkdir()
     shutil.copy2(font_path, project / "fonts" / font_path.name)
@@ -328,6 +332,10 @@ def test_reconcile_stage_align_degrade_refine_format_cli(tmp_path, monkeypatch, 
 def test_clip_preview_and_range_burn_subtitle_visible(tmp_path, monkeypatch, sample_video, system_font):
     project = tmp_path / "proj"
     project.mkdir()
+    (project / "config.toml").write_text(
+        f'[models]\nenv_root = "{(tmp_path / "empty_envs").as_posix()}"\n',
+        encoding="utf-8",
+    )
     font_path, font_family = system_font
     (project / "fonts").mkdir()
     shutil.copy2(font_path, project / "fonts" / font_path.name)

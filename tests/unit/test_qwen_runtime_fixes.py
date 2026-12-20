@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from conftest import make_ir, make_segment
+
+from subhue.align import qwen3
+from subhue.core import runner, worker
+
+
+def test_runner_sets_hf_hub_cache_and_respects_endpoint(tmp_path, monkeypatch):
+    fake_py = tmp_path / "envs" / "align-qwen" / ("Scripts/python.exe" if runner.os.name == "nt" else "bin/python")
+    fake_py.parent.mkdir(parents=True)
+    fake_py.write_text("", encoding="utf-8")
+    captured_env: dict[str, str] = {}
+
+    def fake_run(cmd, input, capture_output, env, timeout):
+        captured_env.update(env)
+        return SimpleNamespace(returncode=0, stdout=b'{"ok": true}\n', stderr=b"")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    monkeypatch.setenv("HF_ENDPOINT", "https://huggingface.co")
+    cache_dir = tmp_path / "cache"
+    cfg = {
+        "models": {
+            "env_root": str(tmp_path / "envs"),
+            "cache_dir": str(cache_dir),
+            "hf_endpoint": "https://hf-mirror.com",
+        }
+    }
+    res = runner.run_worker("align-qwen", "align_qwen", {}, cfg)
+    assert res == {"ok": True}
+    assert captured_env["HF_ENDPOINT"] == "https://huggingface.co"
+    assert captured_env["HF_HUB_CACHE"] == str(cache_dir)
+    assert captured_env["HF_HOME"] == str(cache_dir)
+
+
+def test_worker_qwen_helpers():
+    assert worker._qwen_language_name("ja") == "Japanese"
+    assert worker._qwen_language_name("zh-CN") == "Chinese"
+    assert worker._qwen_language_name(None) is None
+    items = [SimpleNamespace(text="せー", start_time=0.5, end_time=1.2)]
+    res = SimpleNamespace(items=items)
+    assert worker._align_items_to_dicts(res, offset_ms=1000) == [{"text": "せー", "start_ms": 1500, "end_ms": 2200}]
+
+
+def test_align_with_qwen_joint_window_and_collapsed_guard(monkeypatch):
+    s1 = make_segment("seg_0001", 0, 2000, "Hello world", language="en")
+    s1.ext["alignment_status"] = "coarse"
+    s2 = make_segment("seg_0002", 2000, 4000, "Second line", language="en")
+    s2.ext["alignment_status"] = "coarse"
+    ir = make_ir(segments=[s1, s2])
+    ir.source.provider = "reference"
+    ir.media.duration_ms = 5000
+
+    captured_payload: dict[str, object] = {}
+
+    def fake_run_worker(extra, task, payload, cfg, timeout=3600):
+        captured_payload.update(payload)
+        return {
+            "results": [
+                {
+                    "segment_id": "seg_0001",
+                    "words": [
+                        {"text": "Hello", "start_ms": 400, "end_ms": 900},
+                        {"text": "world", "start_ms": 900, "end_ms": 1500},
+                    ],
+                },
+                {
+                    "segment_id": "seg_0002",
+                    "words": [
+                        {"text": "Second", "start_ms": 4000, "end_ms": 4000},
+                        {"text": "line", "start_ms": 4000, "end_ms": 4000},
+                    ],
+                },
+            ]
+        }
+
+    monkeypatch.setattr(qwen3, "run_worker", fake_run_worker)
+    report = qwen3.align_with_qwen(ir, {}, audio_path="fake.wav")
+    assert captured_payload["joint_window"] is True
+    assert captured_payload["window_start_ms"] == 0
+    assert captured_payload["window_end_ms"] == 5000
+    assert report["aligned"] == 1
+    assert report["interpolated"] == 1
+    # s1 bounds updated from real aligned words
+    assert (s1.start_ms, s1.end_ms) == (400, 1500)
+    assert s1.ext["alignment_status"] == "aligned"
+    # s2 collapsed span flagged interpolated instead of invisible 0ms subtitle
+    assert s2.ext["alignment_status"] == "interpolated"
+    assert s2.ext["align_note"] == "collapsed_span"

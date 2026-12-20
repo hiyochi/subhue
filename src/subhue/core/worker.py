@@ -50,24 +50,154 @@ def _task_transcribe_faster_whisper(payload: dict[str, Any]) -> dict[str, Any]:
     return {"segments": out, "language": info.language, "model": payload.get("model", "small")}
 
 
+_QWEN_LANG_MAP = {
+    "zh": "Chinese",
+    "zh-cn": "Chinese",
+    "zh-tw": "Chinese",
+    "en": "English",
+    "yue": "Cantonese",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "fr": "French",
+    "de": "German",
+    "es": "Spanish",
+    "ru": "Russian",
+    "ar": "Arabic",
+    "pt": "Portuguese",
+    "it": "Italian",
+    "vi": "Vietnamese",
+    "th": "Thai",
+    "id": "Indonesian",
+    "tr": "Turkish",
+    "hi": "Hindi",
+    "ms": "Malay",
+    "nl": "Dutch",
+}
+
+
+def _qwen_language_name(code: str | None) -> str | None:
+    if not code:
+        return None
+    low = str(code).strip().lower()
+    if low in _QWEN_LANG_MAP:
+        return _QWEN_LANG_MAP[low]
+    base = low.split("-")[0]
+    if base in _QWEN_LANG_MAP:
+        return _QWEN_LANG_MAP[base]
+    return str(code).strip().title()
+
+
+def _resolve_hf_model_path(repo_id: str) -> str:
+    import os
+
+    for env_name in ("SUBHUE_MODEL_CACHE", "HF_HUB_CACHE", "HF_HOME"):
+        base = os.environ.get(env_name)
+        if not base:
+            continue
+        snaps = Path(base) / ("models--" + repo_id.replace("/", "--")) / "snapshots"
+        if snaps.is_dir():
+            candidates = sorted(
+                (p for p in snaps.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True
+            )
+            if candidates:
+                return str(candidates[0])
+    return repo_id
+
+
+def _align_items_to_dicts(aligned_result: Any, *, offset_ms: int = 0) -> list[dict[str, Any]]:
+    words: list[dict[str, Any]] = []
+    raw_items = getattr(aligned_result, "items", aligned_result) or []
+    for it in raw_items:
+        if isinstance(it, dict):
+            text = str(it.get("text") or it.get("word") or "")
+            start_ms = round(float(it.get("start_ms", float(it.get("start_time", 0)) * 1000))) + offset_ms
+            end_ms = round(float(it.get("end_ms", float(it.get("end_time", 0)) * 1000))) + offset_ms
+        else:
+            text = str(getattr(it, "text", ""))
+            st = float(getattr(it, "start_time", 0.0))
+            et = float(getattr(it, "end_time", st))
+            start_ms = round(st * 1000) + offset_ms
+            end_ms = round(et * 1000) + offset_ms
+        words.append({"text": text, "start_ms": max(0, start_ms), "end_ms": max(start_ms, end_ms)})
+    return words
+
+
 def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
     try:
+        import numpy as np  # ty: ignore[import-not-found]
+        import soundfile as sf  # ty: ignore[import-not-found]
         import torch  # ty: ignore[import-not-found]
         from qwen_asr import Qwen3ForcedAligner  # type: ignore
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
-    model_path = payload.get("model_path") or "Qwen/Qwen3-ForcedAligner-0.6B"
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    aligner = Qwen3ForcedAligner.from_pretrained(model_path).to(device)
-    results = []
-    for item in payload.get("items", []):
-        res = aligner.align(
-            audio=item["audio_path"],
-            text=item["text"],
-            offset_ms=item.get("offset_ms", 0),
-        )
-        results.append({"segment_id": item["segment_id"], "words": res})
-    return {"results": results}
+    repo_or_path = payload.get("model_path") or "Qwen/Qwen3-ForcedAligner-0.6B"
+    model_path = _resolve_hf_model_path(repo_or_path)
+    load_kwargs: dict[str, Any] = (
+        {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
+    )
+    aligner = Qwen3ForcedAligner.from_pretrained(model_path, **load_kwargs)
+    items = payload.get("items", [])
+    results: list[dict[str, Any]] = []
+    audio_cache: dict[str, tuple[Any, int]] = {}
+
+    def _load_audio(path: str) -> tuple[Any, int]:
+        if path not in audio_cache:
+            data, sr = sf.read(path, dtype="float32")
+            if getattr(data, "ndim", 1) > 1:
+                data = np.mean(data, axis=1)
+            audio_cache[path] = (data, int(sr))
+        return audio_cache[path]
+
+    def _slice_audio(path: str, start_ms: int, end_ms: int | None) -> tuple[Any, int]:
+        data, sr = _load_audio(path)
+        s_idx = max(0, min(len(data), int(start_ms / 1000.0 * sr)))
+        e_idx = len(data) if end_ms is None else max(s_idx + 1, min(len(data), int(end_ms / 1000.0 * sr)))
+        return (data[s_idx:e_idx], sr)
+
+    if payload.get("joint_window") and items and payload.get("audio_path"):
+        win_path = str(payload["audio_path"])
+        win_start = int(payload.get("window_start_ms", 0))
+        win_end_raw = payload.get("window_end_ms")
+        win_end = int(win_end_raw) if win_end_raw is not None else None
+        lang = _qwen_language_name(payload.get("language") or items[0].get("language")) or "Japanese"
+        seg_texts = [str(it.get("text", "")) for it in items]
+        joined = " ".join(t for t in seg_texts if t.strip())
+        clip = _slice_audio(win_path, win_start, win_end)
+        aligned_list = aligner.align(audio=clip, text=joined, language=lang)
+        all_words = _align_items_to_dicts(aligned_list[0], offset_ms=win_start) if aligned_list else []
+
+        # Map aligned token stream back to each segment sequentially by character length (alnum/kana/han).
+        def _count_key(s: str) -> int:
+            return sum(1 for ch in s if ch.isalnum()) or len(s.strip())
+
+        cursor = 0
+        total_words = len(all_words)
+        seg_counts = [_count_key(t) for t in seg_texts]
+        for seg_idx, item in enumerate(items):
+            target = seg_counts[seg_idx]
+            if seg_idx == len(items) - 1:
+                seg_words = all_words[cursor:]
+                cursor = total_words
+            else:
+                got = 0
+                start_cur = cursor
+                while cursor < total_words and got < target:
+                    got += _count_key(all_words[cursor]["text"])
+                    cursor += 1
+                seg_words = all_words[start_cur:cursor]
+            results.append({"segment_id": item["segment_id"], "words": seg_words})
+        return {"results": results, "aligner": "qwen3", "joint_window": True, "language": lang}
+
+    for item in items:
+        lang = _qwen_language_name(item.get("language") or payload.get("language")) or "Japanese"
+        a_path = item.get("audio_path") or payload.get("audio_path")
+        offset_ms = int(item.get("offset_ms", 0))
+        end_ms_raw = item.get("end_ms")
+        clip = _slice_audio(str(a_path), offset_ms, int(end_ms_raw) if end_ms_raw is not None else None)
+        res = aligner.align(audio=clip, text=str(item.get("text", "")), language=lang)
+        words = _align_items_to_dicts(res[0], offset_ms=offset_ms) if res else []
+        results.append({"segment_id": item["segment_id"], "words": words})
+    return {"results": results, "aligner": "qwen3"}
 
 
 def _task_vocal_sep(payload: dict[str, Any]) -> dict[str, Any]:
@@ -164,9 +294,7 @@ def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
             if log_probs.shape[-1] <= max(token_ids):
                 results.append({"segment_id": seg_id, "words": []})
                 continue
-            aligned, _scores = torchaudio.functional.forced_align(
-                log_probs, targets, blank=0
-            )
+            aligned, _scores = torchaudio.functional.forced_align(log_probs, targets, blank=0)
             labels = [int(v) for v in aligned[0].tolist()]
             spans = spans_from_frame_labels(labels, token_ids, blank=0)
             frame_count = max(log_probs.shape[1], 1)
@@ -181,9 +309,7 @@ def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
                     continue
                 start_ms = round(offset_ms + span[0] * frame_ms)
                 end_ms = round(offset_ms + span[1] * frame_ms)
-                words.append(
-                    {"text": char, "start_ms": start_ms, "end_ms": max(start_ms, end_ms)}
-                )
+                words.append({"text": char, "start_ms": start_ms, "end_ms": max(start_ms, end_ms)})
             results.append({"segment_id": seg_id, "words": words})
         except Exception as exc:
             results.append({"segment_id": seg_id, "words": [], "error": str(exc)})
@@ -192,20 +318,38 @@ def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
     try:
+        import soundfile as sf  # ty: ignore[import-not-found]
+        import torch  # ty: ignore[import-not-found]
         from qwen_asr import Qwen3ASRModel  # type: ignore
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
-    model = Qwen3ASRModel.from_pretrained(payload.get("model_path") or "Qwen/Qwen3-ASR-0.6B")
-    result = model.transcribe(payload["audio_path"], language=payload.get("language"))
-    if isinstance(result, (dict, list, str, int, float, bool)) or result is None:
-        raw = result
-    elif hasattr(result, "model_dump"):
-        raw = result.model_dump()
-    elif hasattr(result, "__dict__"):
-        raw = dict(vars(result))
-    else:
-        raw = str(result)
-    return {"raw": raw}
+    repo_or_path = payload.get("model_path") or "Qwen/Qwen3-ASR-0.6B"
+    model_path = _resolve_hf_model_path(repo_or_path)
+    load_kwargs: dict[str, Any] = (
+        {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
+    )
+    model = Qwen3ASRModel.from_pretrained(model_path, **load_kwargs)
+    lang_name = _qwen_language_name(payload.get("language"))
+    audio_path = str(payload["audio_path"])
+    duration_ms = 1000
+    try:
+        info = sf.info(audio_path)
+        if info.frames > 0 and info.samplerate > 0:
+            duration_ms = round(info.frames / info.samplerate * 1000)
+    except Exception:
+        pass
+    result = model.transcribe(audio=audio_path, language=lang_name)
+    items = result if isinstance(result, list) else [result]
+    segments: list[dict[str, Any]] = []
+    detected_lang: str | None = None
+    for item in items:
+        text = str(getattr(item, "text", "") if not isinstance(item, dict) else item.get("text", "")).strip()
+        lang = str(getattr(item, "language", "") if not isinstance(item, dict) else item.get("language", "")).strip()
+        if lang and not detected_lang:
+            detected_lang = lang
+        if text:
+            segments.append({"start_ms": 0, "end_ms": duration_ms, "text": text, "language": lang or None})
+    return {"raw": {"segments": segments, "language": detected_lang}}
 
 
 def _task_silero_vad(payload: dict[str, Any]) -> dict[str, Any]:
@@ -277,11 +421,7 @@ def _task_silero_vad(payload: dict[str, Any]) -> dict[str, Any]:
         else:
             merged.append([s, e])
     min_speech_frames = max(1, round(min_speech_ms / frame_ms))
-    intervals = [
-        [round(s * frame_ms), round(e * frame_ms)]
-        for s, e in merged
-        if e - s >= min_speech_frames
-    ]
+    intervals = [[round(s * frame_ms), round(e * frame_ms)] for s, e in merged if e - s >= min_speech_frames]
     return {"intervals": intervals}
 
 

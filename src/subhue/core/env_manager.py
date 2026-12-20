@@ -211,7 +211,11 @@ def install_env(cfg: dict[str, Any], extra: str, cuda: str = "auto") -> dict[str
             _run([sys.executable, "-m", "venv", str(root)])
     uv = shutil.which("uv")
     index_url = torch_index_for(cuda, detected) if group.get("extra_index") == "torch" else None
-    for pkg in group["packages"]:
+    # Install torch* packages first so transitive deps reuse the CUDA wheel instead of pulling CPU torch.
+    ordered_pkgs = [p for p in group["packages"] if p == "torch" or p.startswith("torch")] + [
+        p for p in group["packages"] if not (p == "torch" or p.startswith("torch"))
+    ]
+    for pkg in ordered_pkgs:
         if uv:
             cmd = ["uv", "pip", "install", "--python", str(python)]
             if index_url and (pkg == "torch" or pkg.startswith("torch")):
@@ -278,9 +282,7 @@ def install_portable_ffmpeg(
                 f"archive not found: {archive}",
                 exit_code=EXIT_DEPENDENCY,
             )
-    expected = _expected_ffmpeg_sha256(
-        cfg, spec, explicit=expected_sha256, fetch_remote=downloaded
-    )
+    expected = _expected_ffmpeg_sha256(cfg, spec, explicit=expected_sha256, fetch_remote=downloaded)
     if not expected:
         sidecar = archive.with_name(archive.name + ".sha256")
         if sidecar.is_file():
@@ -359,7 +361,6 @@ def pull_model(cfg: dict[str, Any], name: str) -> dict[str, Any]:
         )
     python = env_python(cfg, spec["env"])
     if not python.is_file():
-
         raise SubhueError(
             "DEPENDENCY_MISSING",
             f"model {name} requires environment {spec['env']}",
@@ -374,8 +375,9 @@ def pull_model(cfg: dict[str, Any], name: str) -> dict[str, Any]:
     cache = model_cache_dir(cfg)
     cache.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env["HF_ENDPOINT"] = cfg["models"].get("hf_endpoint", "https://hf-mirror.com")
+    env.setdefault("HF_ENDPOINT", cfg["models"].get("hf_endpoint", "https://hf-mirror.com"))
     env["HF_HOME"] = str(cache)
+    env["HF_HUB_CACHE"] = str(cache)
     proc = subprocess.run(
         [str(python), "-c", script, spec["repo_id"], str(cache)],
         capture_output=True,
