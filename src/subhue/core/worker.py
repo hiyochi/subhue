@@ -261,35 +261,147 @@ def _task_asr_funasr(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
     try:
+        import numpy as np  # ty: ignore[import-not-found]
+        import soundfile as sf  # ty: ignore[import-not-found]
         import torch  # ty: ignore[import-not-found]
         import torchaudio  # ty: ignore[import-not-found]
     except Exception as exc:
-        _fail("DEPENDENCY_MISSING", f"torchaudio unavailable: {exc}")
-    from subhue.align.ctc_decode import spans_from_frame_labels
+        _fail("DEPENDENCY_MISSING", f"torchaudio/soundfile unavailable: {exc}")
+
+    def spans_from_frame_labels(
+        frame_labels: list[int], token_ids: list[int], blank: int = 0
+    ) -> list[tuple[int, int] | None]:
+        segments: list[tuple[int, int, int]] = []
+        current: tuple[int, int, int] | None = None
+        for idx, value in enumerate(frame_labels):
+            if value == blank:
+                if current is not None:
+                    segments.append(current)
+                    current = None
+                continue
+            if current is not None and current[0] == value:
+                current = (value, current[1], idx + 1)
+            else:
+                if current is not None:
+                    segments.append(current)
+                current = (value, idx, idx + 1)
+        if current is not None:
+            segments.append(current)
+        spans: list[tuple[int, int] | None] = []
+        pointer = 0
+        for token in token_ids:
+            found: tuple[int, int] | None = None
+            while pointer < len(segments):
+                value, start, end = segments[pointer]
+                pointer += 1
+                if value == token:
+                    found = (start, end)
+                    break
+            spans.append(found)
+        return spans
 
     try:
         bundle = torchaudio.pipelines.MMS_FA
         model = bundle.get_model(with_star=False)
         model.eval()
-        tokenizer = bundle.get_tokenizer()
+        dictionary = bundle.get_dict(star=None)
         device = "cuda" if torch.cuda.is_available() else "cpu"
         model.to(device)
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"MMS_FA forced aligner unavailable: {exc}")
+
+    audio_cache: dict[str, Any] = {}
+
+    def _load_wave(path: str) -> Any:
+        if path not in audio_cache:
+            data, sr = sf.read(path, dtype="float32")
+            if getattr(data, "ndim", 1) > 1:
+                data = np.mean(data, axis=1)
+            wav = torch.from_numpy(np.ascontiguousarray(data)).unsqueeze(0)
+            if sr != bundle.sample_rate:
+                wav = torchaudio.functional.resample(wav, int(sr), bundle.sample_rate)
+            audio_cache[path] = wav
+        return audio_cache[path]
+
+    def _tokenize(text: str) -> tuple[list[int], list[str]]:
+        t_ids: list[int] = []
+        t_chars: list[str] = []
+        for ch in text.lower():
+            if ch in dictionary and dictionary[ch] != 0:
+                t_ids.append(int(dictionary[ch]))
+                t_chars.append(ch)
+        return t_ids, t_chars
+
+    items = payload.get("items", [])
     results: list[dict[str, Any]] = []
-    for item in payload.get("items", []):
+
+    if payload.get("joint_window") and items and payload.get("audio_path"):
+        try:
+            waveform = _load_wave(str(payload["audio_path"]))
+            total_samples = waveform.shape[-1]
+            win_start_ms = max(0, int(payload.get("window_start_ms", 0)))
+            win_end_raw = payload.get("window_end_ms")
+            win_end_ms = (
+                int(win_end_raw) if win_end_raw is not None else round(total_samples / bundle.sample_rate * 1000.0)
+            )
+            s_sample = max(0, min(total_samples, int(win_start_ms / 1000.0 * bundle.sample_rate)))
+            e_sample = max(s_sample + 1, min(total_samples, int(win_end_ms / 1000.0 * bundle.sample_rate)))
+            clip = waveform[:, s_sample:e_sample]
+            if clip.shape[-1] < 400:
+                return {
+                    "results": [{"segment_id": it["segment_id"], "words": []} for it in items],
+                    "aligner": "ctc",
+                    "model": "mms-fa",
+                }
+            all_ids: list[int] = []
+            all_chars: list[str] = []
+            seg_ranges: list[tuple[str, int, int]] = []
+            for it in items:
+                seg_text = str(it.get("roman_text") or it.get("text") or "")
+                t_ids, t_chars = _tokenize(seg_text)
+                lo = len(all_ids)
+                all_ids.extend(t_ids)
+                all_chars.extend(t_chars)
+                seg_ranges.append((str(it["segment_id"]), lo, len(all_ids)))
+            if not all_ids:
+                return {
+                    "results": [{"segment_id": it["segment_id"], "words": []} for it in items],
+                    "aligner": "ctc",
+                    "model": "mms-fa",
+                }
+            with torch.inference_mode():
+                emission, _ = model(clip.to(device))
+            log_probs = torch.log_softmax(emission, dim=-1)
+            targets = torch.tensor([all_ids], dtype=torch.int32, device=log_probs.device)
+            aligned, _scores = torchaudio.functional.forced_align(log_probs, targets, blank=0)
+            labels = [int(v) for v in aligned[0].tolist()]
+            spans = spans_from_frame_labels(labels, all_ids, blank=0)
+            frame_count = max(log_probs.shape[1], 1)
+            clip_duration_ms = clip.shape[-1] / bundle.sample_rate * 1000.0
+            frame_ms = clip_duration_ms / frame_count
+            for seg_id, lo, hi in seg_ranges:
+                words: list[dict[str, Any]] = []
+                for k in range(lo, hi):
+                    span = spans[k] if k < len(spans) else None
+                    if span is None or span[1] <= span[0]:
+                        continue
+                    start_ms = max(win_start_ms, round(win_start_ms + span[0] * frame_ms))
+                    end_ms = min(win_end_ms, round(win_start_ms + span[1] * frame_ms))
+                    words.append({"text": all_chars[k], "start_ms": start_ms, "end_ms": max(start_ms, end_ms)})
+                results.append({"segment_id": seg_id, "words": words})
+            return {"results": results, "aligner": "ctc", "model": "mms-fa", "joint_window": True, "frame_ms": frame_ms}
+        except Exception as exc:
+            _fail("WORKER_FAILED", f"MMS_FA joint alignment failed: {type(exc).__name__}: {exc}")
+
+    for item in items:
         seg_id = item.get("segment_id")
-        text = str(item.get("text", ""))
+        text = str(item.get("roman_text") or item.get("text") or "")
         audio_path = item.get("audio_path") or payload.get("audio_path")
         if not text or not audio_path:
             results.append({"segment_id": seg_id, "words": []})
             continue
         try:
-            waveform, sr = torchaudio.load(audio_path)
-            if waveform.dim() > 1:
-                waveform = waveform.mean(0, keepdim=True)
-            if sr != bundle.sample_rate:
-                waveform = torchaudio.functional.resample(waveform, sr, bundle.sample_rate)
+            waveform = _load_wave(str(audio_path))
             offset_ms = int(item.get("offset_ms", 0))
             window_ms = int(item.get("window_ms") or 30_000)
             total_samples = waveform.shape[-1]
@@ -299,24 +411,13 @@ def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
             if clip.shape[-1] < 400:
                 results.append({"segment_id": seg_id, "words": []})
                 continue
-            with torch.inference_mode():
-                emission, _ = model(clip.to(device))
-            log_probs = torch.log_softmax(emission, dim=-1)
-            token_chars: list[str] = []
-            token_ids: list[int] = []
-            for ch in text:
-                if ch.isspace():
-                    continue
-                try:
-                    ids = list(tokenizer(ch))
-                except Exception:
-                    ids = []
-                if ids:
-                    token_ids.extend(ids)
-                    token_chars.extend([ch] * len(ids))
+            token_ids, token_chars = _tokenize(text)
             if not token_ids:
                 results.append({"segment_id": seg_id, "words": []})
                 continue
+            with torch.inference_mode():
+                emission, _ = model(clip.to(device))
+            log_probs = torch.log_softmax(emission, dim=-1)
             targets = torch.tensor([token_ids], dtype=torch.int32, device=log_probs.device)
             if log_probs.shape[-1] <= max(token_ids):
                 results.append({"segment_id": seg_id, "words": []})

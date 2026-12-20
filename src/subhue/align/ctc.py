@@ -6,14 +6,23 @@ from typing import Any
 from ..core.runner import run_worker
 from ..schema.ir import TranscriptIR, Word
 from .normalize import normalize_for_ctc
+from .phonetic import phonetic_tokens
 from .qwen3 import (
+    bridge_singing_gaps,
     group_by_track,
     guard_words_with_vad,
-    interpolate_words,
     mark_overlapping_tracks,
     normalize_backend_words,
+    repair_collapsed_segments,
+    trim_singing_tail,
     window_segments,
 )
+
+
+def _romanize_for_mms(text: str, language: str | None) -> str:
+    tokens = phonetic_tokens(text, language=language)
+    parts = ["".join(ch for ch in t.phonetic.lower() if "a" <= ch <= "z" or ch == "'") for t in tokens]
+    return "".join(p for p in parts if p)
 
 
 def align_with_ctc(
@@ -24,27 +33,33 @@ def align_with_ctc(
     speech_intervals: list[tuple[int, int]] | None = None,
     section: str | None = None,
 ) -> dict[str, Any]:
-    targets = [
-        seg
-        for seg in ir.segments
-        if seg.text.strip() and (section is None or seg.chapter_id == section)
-    ]
+    targets = [seg for seg in ir.segments if seg.text.strip() and (section is None or seg.chapter_id == section)]
     if not targets:
         return {"aligned": 0, "interpolated": 0, "aligner": "ctc", "tracks": 0, "windows": 0, "overlapping_tracks": 0}
     tracks = group_by_track(targets)
     by_seg: dict[Any, Any] = {}
     window_count = 0
+    is_coarse_ref = ir.source.provider == "reference"
+    media_duration_ms = int(ir.media.duration_ms or 0)
     for track_id, track_segs in tracks.items():
         windows = window_segments(track_segs, max_window_ms=60_000)
         for win_idx, win_segs in enumerate(windows):
             window_count += 1
+            win_start = 0 if (is_coarse_ref and len(windows) == 1) else max(0, min(s.start_ms for s in win_segs) - 300)
+            win_end = (
+                (media_duration_ms or max(s.end_ms for s in win_segs))
+                if (is_coarse_ref and len(windows) == 1)
+                else max(s.end_ms for s in win_segs) + 300
+            )
             items = []
             for seg in win_segs:
                 normalized, mapping = normalize_for_ctc(seg.text)
+                roman = _romanize_for_mms(seg.text, seg.language or ir.source.primary_language)
                 items.append(
                     {
                         "segment_id": seg.id,
                         "text": normalized,
+                        "roman_text": roman or normalized,
                         "grapheme_map": mapping,
                         "offset_ms": seg.start_ms,
                         "track": track_id,
@@ -56,18 +71,25 @@ def align_with_ctc(
             result = run_worker(
                 "align-ctc",
                 "align_ctc",
-                {"items": items, "track": track_id, "audio_path": str(audio_path) if audio_path else None},
+                {
+                    "items": items,
+                    "track": track_id,
+                    "audio_path": str(audio_path) if audio_path else None,
+                    "joint_window": bool(audio_path and len(win_segs) > 1),
+                    "window_start_ms": win_start,
+                    "window_end_ms": win_end,
+                },
                 cfg,
             )
             for r in result.get("results", []):
                 by_seg[r.get("segment_id")] = r.get("words")
     aligned = 0
     interpolated = 0
-    for seg in targets:
+    collapsed_indices: list[int] = []
+    for idx, seg in enumerate(targets):
         words_data = normalize_backend_words(by_seg.get(seg.id))
         if not words_data:
-            seg.words = interpolate_words(seg)
-            seg.ext["alignment_status"] = "interpolated"
+            collapsed_indices.append(idx)
             interpolated += 1
             continue
         words = [
@@ -81,14 +103,36 @@ def align_with_ctc(
             )
             for w in words_data
         ]
-        seg.words = guard_words_with_vad(
-            words,
-            seg_start_ms=seg.start_ms,
-            seg_end_ms=seg.end_ms,
-            speech_intervals=speech_intervals or [],
-        )
+        raw_start = min(w.start_ms for w in words)
+        raw_end = max(w.end_ms for w in words)
+        if raw_end - raw_start < 120:
+            collapsed_indices.append(idx)
+            interpolated += 1
+            continue
+        if is_coarse_ref or seg.ext.get("alignment_status") == "coarse":
+            seg.start_ms = raw_start
+            seg.end_ms = raw_end
+        if speech_intervals and seg.kind != "singing":
+            words = guard_words_with_vad(
+                words,
+                seg_start_ms=seg.start_ms,
+                seg_end_ms=seg.end_ms,
+                speech_intervals=speech_intervals,
+            )
+            if is_coarse_ref and words:
+                seg.start_ms = min(w.start_ms for w in words)
+                seg.end_ms = max(w.end_ms for w in words)
+        seg.words = words
         seg.ext["alignment_status"] = "aligned"
+        seg.ext["aligner"] = "ctc"
         aligned += 1
+    if collapsed_indices:
+        repair_collapsed_segments(targets, collapsed_indices, media_duration_ms=media_duration_ms)
+    bridged_gaps = 0
+    trimmed_tail_ms = 0
+    if is_coarse_ref and audio_path:
+        bridged_gaps = bridge_singing_gaps(targets, audio_path)
+        trimmed_tail_ms = trim_singing_tail(targets, audio_path)
     overlapping = mark_overlapping_tracks(ir)
     return {
         "aligned": aligned,
@@ -96,5 +140,7 @@ def align_with_ctc(
         "aligner": "ctc",
         "tracks": len(tracks),
         "windows": window_count,
+        "bridged_singing_gaps": bridged_gaps,
+        "trimmed_tail_ms": trimmed_tail_ms,
         "overlapping_tracks": overlapping,
     }

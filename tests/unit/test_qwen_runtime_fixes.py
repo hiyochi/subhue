@@ -201,3 +201,54 @@ def test_bridge_singing_gaps_preserves_rest_and_bridges_active(tmp_path):
     assert bridged == 1
     assert s1.end_ms == 1000  # true rest preserved
     assert s2.end_ms == 2400  # active singing gap bridged
+
+
+def test_trim_singing_tail_and_ctc_romanization(tmp_path):
+    import math
+    import struct
+    import wave
+
+    from subhue.align.ctc import _romanize_for_mms
+    from subhue.postprocess.linter import lint_ir
+
+    wav_path = tmp_path / "tail.wav"
+    sr = 16000
+    # 0..3.0s singing, 3.0..8.0s quiet cheer/silence tail
+    samples = []
+    for i in range(int(sr * 8.0)):
+        t = i / sr
+        amp = 0.20 if t < 3.0 else 0.005
+        samples.append(int(amp * 32767 * math.sin(2 * math.pi * 440 * t)))
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(struct.pack("<" + "h" * len(samples), *samples))
+
+    seg = make_segment(
+        "seg_0001",
+        0,
+        8000,
+        "フェスティバルだ！",
+        kind="singing",
+        words=[{"text": "a", "start_ms": 0, "end_ms": 8000}],
+    )
+    saved = qwen3.trim_singing_tail([seg], wav_path)
+    assert saved >= 4000
+    assert 3000 <= seg.end_ms <= 3600
+    assert seg.words[0].end_ms == seg.end_ms
+
+    # Romanization produces lowercase ASCII accepted by MMS_FA
+    rom_ja = _romanize_for_mms("手を鳴らして", "ja")
+    assert rom_ja and all("a" <= ch <= "z" or ch == "'" for ch in rom_ja)
+    rom_zh = _romanize_for_mms("你好世界", "zh")
+    assert rom_zh and all("a" <= ch <= "z" or ch == "'" for ch in rom_zh)
+
+    # Linter flags ALIGN_COLLAPSED, ALIGN_LONG_CUE, and LOW_CPS
+    s_col = make_segment("seg_0001", 0, 1000, "test", kind="singing")
+    s_col.ext["align_note"] = "collapsed_span"
+    s_long = make_segment("seg_0002", 1000, 9000, "long line", kind="singing")
+    s_slow = make_segment("seg_0003", 9000, 13000, "hi", kind="speech")
+    res = lint_ir(make_ir(segments=[s_col, s_long, s_slow]))
+    codes = {i["code"] for i in res["issues"]}
+    assert {"ALIGN_COLLAPSED", "ALIGN_LONG_CUE", "LOW_CPS"}.issubset(codes)

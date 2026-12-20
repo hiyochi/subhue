@@ -26,7 +26,7 @@ ENV_GROUPS: dict[str, dict[str, Any]] = {
         "degrade": "linear interpolation with coarse timestamps",
     },
     "align-ctc": {
-        "packages": ["torchaudio", "torch"],
+        "packages": ["torch", "torchaudio", "soundfile", "numpy"],
         "size_mb": "1800",
         "extra_index": "torch",
         "degrade": "linear interpolation with coarse timestamps",

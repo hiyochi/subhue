@@ -83,6 +83,16 @@ The response includes current `revision`, up to 5 prior translated context lines
 
 `subhue format-layout --for <video> [--aspect landscape|portrait|square]` writes **only** `layout.orig_breaks` / `layout.tr_breaks` (aspect-aware line limits, CJK kinsoku rules, no split Latin words/numbers), absorbs flicker gaps < 200ms, and pads ultra-short cues to 600ms. It never alters `text` or `translations`.
 
+## Timing Refinement SOP (Fast Singing / Live Choruses)
+
+After `align`, run `subhue lint --for <video>` (or `subhue inspect --for <video>`). Prioritize reviewing any segment flagged with:
+
+- `ALIGN_COLLAPSED` — forced aligner collapsed the span (`align_note: "collapsed_span"`).
+- `ALIGN_LONG_CUE` — singing cue > 6s (often trailing crowd cheer or swallowed neighbor).
+- `HIGH_CPS` / `LOW_CPS` / `FLICKER` — abnormally squeezed or stretched cue.
+
+Cross-check suspect windows using `align --aligner ctc` (when `align-ctc` env is installed), short overlapping ASR slices, or 50ms vocal-stem RMS energy valleys. Apply verified fixes through `subhue patch` (`"mode": "proofread"`, `"op": "set_timing"` with `start_ms` / `end_ms`) rather than editing stage JSON by hand, then re-run `format-layout` before `preview-frame` or `burn`.
+
 Run `subhue lint --for <video> --strict [--font <name>]` and drill in with `subhue inspect --for <video> --codes CODE1,CODE2 --limit 50`.
 
 | Code | Severity | Meaning |

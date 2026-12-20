@@ -80,26 +80,47 @@ def lint_ir(
                 _issue("warning", "COLOR_SPANS_DIRTY", "color spans need re-alignment after text edit", seg.id)
             )
         if seg.ext.get("alignment_status") == "stale":
+            issues.append(_issue("warning", "ALIGNMENT_STALE", "alignment marked stale", seg.id))
+        if seg.ext.get("align_note") == "collapsed_span":
             issues.append(
-                _issue("warning", "ALIGNMENT_STALE", "alignment marked stale", seg.id)
+                _issue(
+                    "warning",
+                    "ALIGN_COLLAPSED",
+                    "segment alignment collapsed and was interpolated; verify timing",
+                    seg.id,
+                )
+            )
+        if seg.kind == "singing" and duration > 6000:
+            issues.append(
+                _issue(
+                    "warning",
+                    "ALIGN_LONG_CUE",
+                    f"singing segment unusually long ({duration}ms); check trailing drift",
+                    seg.id,
+                    duration_ms=duration,
+                )
+            )
+        elif duration > 2500 and (chars / (duration / 1000)) < 1.2:
+            issues.append(
+                _issue(
+                    "info",
+                    "LOW_CPS",
+                    f"unusually slow CPS {chars / (duration / 1000):.2f}; check stretched boundary",
+                    seg.id,
+                    cps=round(chars / (duration / 1000), 2),
+                )
             )
         if seg.ext.get("alignment_status") is None and seg.text.strip() and not seg.words:
-            issues.append(
-                _issue("info", "NO_ALIGNMENT", "segment has no word alignment", seg.id)
-            )
+            issues.append(_issue("info", "NO_ALIGNMENT", "segment has no word alignment", seg.id))
         orig_len = grapheme_len(seg.text)
         for span in seg.color_spans:
             if span.end_grapheme > orig_len:
-                issues.append(
-                    _issue("error", "COLOR_SPAN_OUT_OF_RANGE", "color span exceeds text length", seg.id)
-                )
+                issues.append(_issue("error", "COLOR_SPAN_OUT_OF_RANGE", "color span exceeds text length", seg.id))
         if seen_translations:
             for lang in translation_langs:
                 tr = seg.translations.get(lang)
                 if not tr or not tr.strip():
-                    issues.append(
-                        _issue("warning", "MISSING_TRANSLATION", f"missing translation [{lang}]", seg.id)
-                    )
+                    issues.append(_issue("warning", "MISSING_TRANSLATION", f"missing translation [{lang}]", seg.id))
                 else:
                     for span in seg.translation_color_spans.get(lang, []):
                         if span.end_grapheme > grapheme_len(tr):
@@ -112,9 +133,7 @@ def lint_ir(
                                 )
                             )
         if seg.ext.get("overlapping_tracks"):
-            issues.append(
-                _issue("info", "OVERLAPPING_TRACKS", "segment overlaps another track", seg.id)
-            )
+            issues.append(_issue("info", "OVERLAPPING_TRACKS", "segment overlaps another track", seg.id))
     repeat_runs = 0
     prev_text = None
     for seg in sorted(ir.segments, key=lambda s: s.start_ms):

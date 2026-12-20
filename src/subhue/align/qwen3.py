@@ -121,6 +121,75 @@ def bridge_singing_gaps(
     return bridged
 
 
+def trim_singing_tail(
+    segments: list[Segment],
+    audio_path: str | Path | None,
+    *,
+    min_active_rms: float = 0.05,
+    tail_pad_ms: int = 250,
+    min_trim_ms: int = 800,
+) -> int:
+    """Trim trailing silence/crowd-cheer tail from the final long singing segment."""
+    if not audio_path or not Path(audio_path).is_file() or not segments:
+        return 0
+    last = segments[-1]
+    if last.kind != "singing" or (last.end_ms - last.start_ms) < 2500:
+        return 0
+    import math
+    import struct
+    import wave
+
+    try:
+        with wave.open(str(audio_path), "rb") as wf:
+            rate = wf.getframerate()
+            channels = wf.getnchannels()
+            width = wf.getsampwidth()
+            nframes = wf.getnframes()
+            if width != 2 or rate <= 0 or nframes <= 0:
+                return 0
+            pcm = wf.readframes(nframes)
+    except Exception:
+        return 0
+    win_frames = max(1, int(rate * 0.05))
+    frame_bytes = width * channels
+    start_f = max(0, min(nframes - 1, int(last.start_ms / 1000.0 * rate)))
+    end_f = max(start_f + 1, min(nframes, int(last.end_ms / 1000.0 * rate)))
+    # Require a short sustained active tail (>= 2 consecutive 50ms frames) to ignore isolated claps/pops.
+    consecutive = 0
+    last_active_f: int | None = None
+    pos = end_f
+    while pos > start_f:
+        lo = max(start_f, pos - win_frames)
+        chunk = pcm[lo * frame_bytes : pos * frame_bytes]
+        if len(chunk) >= 2:
+            vals = struct.unpack("<" + "h" * (len(chunk) // 2), chunk[: (len(chunk) // 2) * 2])
+            rms = math.sqrt(sum(v * v for v in vals) / len(vals)) / 32768.0
+            if rms >= min_active_rms:
+                consecutive += 1
+                if consecutive >= 3:
+                    last_active_f = pos + win_frames * 2
+                    break
+            else:
+                consecutive = 0
+        pos = lo
+    if last_active_f is None:
+        return 0
+    new_end = min(last.end_ms, round(last_active_f / rate * 1000) + tail_pad_ms)
+    new_end = max(new_end, last.start_ms + 800)
+    saved = last.end_ms - new_end
+    if saved < min_trim_ms:
+        return 0
+    old_span = max(last.end_ms - last.start_ms, 1)
+    new_span = new_end - last.start_ms
+    for w in last.words:
+        rs = (w.start_ms - last.start_ms) / old_span
+        re_ = (w.end_ms - last.start_ms) / old_span
+        w.start_ms = max(last.start_ms, min(new_end, round(last.start_ms + rs * new_span)))
+        w.end_ms = max(w.start_ms, min(new_end, round(last.start_ms + re_ * new_span)))
+    last.end_ms = new_end
+    return saved
+
+
 def repair_collapsed_segments(
     targets: list[Segment],
     collapsed_indices: list[int],
@@ -531,8 +600,10 @@ def align_with_qwen(
     if collapsed_indices:
         repair_collapsed_segments(targets, collapsed_indices, media_duration_ms=media_duration_ms)
     bridged_gaps = 0
+    trimmed_tail_ms = 0
     if is_coarse_ref and audio_path:
         bridged_gaps = bridge_singing_gaps(targets, audio_path)
+        trimmed_tail_ms = trim_singing_tail(targets, audio_path)
     overlapping = mark_overlapping_tracks(ir)
     return {
         "aligned": aligned,
@@ -542,6 +613,7 @@ def align_with_qwen(
         "windows": window_count,
         "anchored_chunks": anchored_chunks,
         "bridged_singing_gaps": bridged_gaps,
+        "trimmed_tail_ms": trimmed_tail_ms,
         "overlapping_tracks": overlapping,
     }
 
