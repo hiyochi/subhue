@@ -254,3 +254,39 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
     res_anchor = pipeline_cmd._impl_align(str(video), None)
     assert captured["aligner"] == "anchor"
     assert res_anchor["align_mode"] == "anchor"
+
+
+def test_auto_aligner_and_singing_profile_defaults():
+    from conftest import make_ir, make_segment
+
+    from subhue.align import resolve_aligner
+
+    for singing_prof in ("live_concert", "studio_mv", "live_concert_agent", "live_concert_local"):
+        _, prof = cfg_mod.resolve_profile(cfg_mod.DEFAULTS, singing_prof)
+        assert prof["aligner"] == "ctc"
+
+    for speech_prof in ("podcast", "variety_drama", "screencast", "short_clip"):
+        _, prof = cfg_mod.resolve_profile(cfg_mod.DEFAULTS, speech_prof)
+        assert prof["aligner"] == "qwen3"
+
+    singing_ja = make_ir(segments=[make_segment("seg_0001", 0, 1000, "せーの", language="ja", kind="singing")])
+    speech_ja = make_ir(segments=[make_segment("seg_0001", 0, 1000, "こんにちは", language="ja", kind="speech")])
+    speech_other = make_ir(segments=[make_segment("seg_0001", 0, 1000, "sawubona", language="zu", kind="speech")])
+    mixed_singing = make_ir(
+        segments=[
+            make_segment("seg_0001", 0, 1000, "a", language="ja", kind="singing"),
+            make_segment("seg_0002", 1000, 2000, "b", language="ja", kind="speech"),
+        ]
+    )
+    mixed_speech = make_ir(
+        segments=[
+            make_segment("seg_0001", 0, 1000, "a", language="ja", kind="singing"),
+            make_segment("seg_0002", 1000, 2000, "b", language="ja", kind="speech"),
+            make_segment("seg_0003", 2000, 3000, "c", language="ja", kind="speech"),
+        ]
+    )
+    assert resolve_aligner(singing_ja, "auto") == "ctc"
+    assert resolve_aligner(speech_ja, "auto") == "qwen3"
+    assert resolve_aligner(speech_other, "auto") == "ctc"
+    assert resolve_aligner(mixed_singing, "auto") == "ctc"
+    assert resolve_aligner(mixed_speech, "auto") == "qwen3"

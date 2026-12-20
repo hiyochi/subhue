@@ -68,7 +68,7 @@ def test_live_concert_agent_profile_exists():
     assert profile["chunk_minutes"] == 4
     # Inherited from live_concert via extends
     assert profile["vocal_sep"] is True
-    assert profile["aligner"] == "qwen3"
+    assert profile["aligner"] == "ctc"
 
 
 def test_host_agent_prepare_ingest_assemble_and_resume(tmp_path, monkeypatch):

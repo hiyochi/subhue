@@ -11,7 +11,12 @@ from .qwen3 import QWEN3_LANGUAGES
 def resolve_aligner(ir: TranscriptIR, requested: str) -> str:
     if requested != "auto":
         return requested
-    languages = {((s.language or ir.source.primary_language or "en").split("-")[0].lower()) for s in ir.segments if s.text.strip()}
+    active = [s for s in ir.segments if s.text.strip()]
+    singing_count = sum(1 for s in active if s.kind == "singing")
+    speech_count = sum(1 for s in active if s.kind == "speech")
+    if singing_count > 0 and singing_count >= speech_count:
+        return "ctc"
+    languages = {((s.language or ir.source.primary_language or "en").split("-")[0].lower()) for s in active}
     if languages and languages.issubset(QWEN3_LANGUAGES):
         return "qwen3"
     return "ctc"

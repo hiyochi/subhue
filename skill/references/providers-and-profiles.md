@@ -8,15 +8,15 @@ Profiles support `extends` inheritance and an ordered `provider_chain` fallback 
 
 | Profile | `provider_chain` | Modality / FPS | Vocal Sep | Align | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `live_concert` | `gemini → host_agent → qwen3-asr` | `video` (1 FPS) | `auto` | `auto` / `qwen3` | Locks `singing` boundaries, `burn_quality = high` |
-| `studio_mv` | `qwen3-asr → faster-whisper` | `audio` | `pre_transcribe` | `direct` / `qwen3` | Allows `--skip-transcribe --ref lyrics.txt` |
+| `live_concert` | `gemini → host_agent → qwen3-asr` | `video` (1 FPS) | `auto` | `auto` / `ctc` | Locks `singing` boundaries, `burn_quality = high` |
+| `studio_mv` | `qwen3-asr → faster-whisper` | `audio` | `pre_transcribe` | `direct` / `ctc` | Allows `--skip-transcribe --ref lyrics.txt` |
 | `variety_drama` | `gemini → host_agent → qwen3-asr` | `video` (0.5 FPS) | off | `auto` / `qwen3` | `center_channel = auto`, `dynaudnorm`, `safe_zone_detect` |
 | `podcast` | `qwen3-asr → faster-whisper → deepgram` | `audio` | off | `direct` / `qwen3` | Clean speech / interview |
 | `screencast` | `gemini → host_agent → qwen3-asr` | `video` (0.3 FPS) | off | `auto` / `qwen3` | Low FPS captures slides/code terms cheaply |
 | `short_clip` | `gemini → host_agent → qwen3-asr` | `video` (0.5 FPS) | off | `auto` / `qwen3` | `safe_zone_detect`, `burn_quality = web` |
 | `fast_draft` | `faster-whisper` (`small`) | `audio` | off | `dtw` | Quick rough draft |
-| `live_concert_agent` | `extends = live_concert` (`host_agent`) | `video` | `auto` | `auto` / `qwen3` | `chunk_minutes = 4`, `max_chunk_mb = 12` |
-| `live_concert_local` | `extends = live_concert` (`qwen3-asr → faster-whisper`) | `audio` | `pre_transcribe` | `auto` / `qwen3` | Offline / `allow_cloud_upload = false` |
+| `live_concert_agent` | `extends = live_concert` (`host_agent`) | `video` | `auto` | `auto` / `ctc` | `chunk_minutes = 4`, `max_chunk_mb = 12` |
+| `live_concert_local` | `extends = live_concert` (`qwen3-asr → faster-whisper`) | `audio` | `pre_transcribe` | `auto` / `ctc` | Offline / `allow_cloud_upload = false` |
 
 `vocal_sep_stage = "auto"` runs Demucs before `transcribe` when a local ASR is selected (reusing `stems/` in `align`), or defers to `align` when a cloud/multimodal provider is selected.
 `align_mode = "auto"` selects `anchor` for multimodal (`gemini`/`host_agent`) and `direct` otherwise.
@@ -65,7 +65,8 @@ No API key required; reuses the exact same stitching math as `gemini`.
 - **Vocal separation**: `--vocal-sep` runs Demucs on stereo audio first, caches `stems/vocals_stereo.wav`, and shares it between `transcribe` and `align`.
 - **VAD**: `align` and `refine-timing` prefer cached Silero VAD ONNX (`align-qwen`) and transparently fall back to RMS VAD.
 - **Track-grouped alignment**: `align` processes each `track` independently and chunks windows (`qwen3`: 240s max; `ctc`: 60s max), flagging cross-track overlap with `ext.overlapping_tracks = true`.
-  - `qwen3` (default for 11 supported languages: `zh`, `en`, `ja`, `ko`, `yue`, `fr`, `de`, `es`, `ru`, `ar`, `pt`).
+  - `ctc` (default for `singing` segments and `live_concert` / `studio_mv`, plus fallback outside `qwen3`'s 11 languages; 20ms frame `MMS_FA` with automatic romanization via `phonetic_tokens`).
+  - `qwen3` (default for `speech` segments in 11 supported languages: `zh`, `en`, `ja`, `ko`, `yue`, `fr`, `de`, `es`, `ru`, `ar`, `pt`).
   - `ctc` (Meta MMS-FA fallback for other languages or ultra-fine timing).
   - `anchor` (recommended after `gemini` / `host_agent` when `has_word_timestamps = false`).
   - `dtw` (monotonic weighted character DTW against local anchor words).

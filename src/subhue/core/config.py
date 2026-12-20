@@ -51,7 +51,7 @@ DEFAULTS: dict[str, Any] = {
             "vocal_sep": True,
             "vocal_sep_stage": "auto",
             "align_mode": "auto",
-            "aligner": "qwen3",
+            "aligner": "ctc",
             "lock_singing_boundaries": True,
             "burn_quality": "high",
         },
@@ -62,7 +62,7 @@ DEFAULTS: dict[str, Any] = {
             "vocal_sep_stage": "pre_transcribe",
             "skip_transcribe_if_ref": True,
             "align_mode": "direct",
-            "aligner": "qwen3",
+            "aligner": "ctc",
             "lock_singing_boundaries": True,
         },
         "variety_drama": {
