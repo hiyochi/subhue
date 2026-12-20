@@ -132,3 +132,124 @@ def test_async_burn_job_cli(tmp_path, monkeypatch, sample_video, system_font):
     assert out.is_file() and out.stat().st_size > 1000
     probed = probe_media(out, _cfg(tmp_path))
     assert 1800 <= probed["duration_ms"] <= 2600
+
+
+def test_real_hdr10_preserve_burn_overlay(tmp_path, system_font):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg not installed")
+    from PIL import Image
+
+    from subcli.media.burner import burn
+    from subcli.media.ffmpeg import check_capabilities
+
+    cfg = _cfg(tmp_path)
+    caps = check_capabilities(cfg)
+    if not caps["filters"].get("zscale") or not caps["encoders"].get("libx265"):
+        pytest.skip("ffmpeg lacks zscale or libx265")
+    font_path, family = system_font
+    src = tmp_path / "hdr_src.mkv"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=c=red:s=320x180:r=10:d=1",
+            "-c:v", "libx265", "-pix_fmt", "yuv420p10le",
+            "-x265-params", "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+            str(src),
+        ],
+        check=True,
+    )
+    ass_text = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        f"Style: Default,{family},28,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,HDR TEST\n"
+    )
+    out = tmp_path / "hdr_out.mkv"
+    media = probe_media(src, cfg)
+    burn(
+        src_video=src,
+        out_file=out,
+        workspace_dir=tmp_path / "ws",
+        ass_text=ass_text,
+        font_files=[font_path],
+        cfg=cfg,
+        media=media,
+        capabilities=caps,
+        quality="high",
+        hwaccel="cpu",
+        container="mkv",
+        hdr_mode="preserve",
+    )
+    probed = probe_media(out, cfg)
+    assert probed["pix_fmt"] == "yuv420p10le"
+    assert probed["color_primaries"] == "bt2020"
+    assert probed["color_transfer"] == "smpte2084"
+    assert probed["color_space"] == "bt2020nc"
+    frame = tmp_path / "hdr_frame.png"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(out), "-frames:v", "1", str(frame)], check=True)
+    with Image.open(frame) as img:
+        pixels = [
+            (int(p[0]), int(p[1]), int(p[2]))
+            for p in img.convert("RGB").get_flattened_data()
+            if isinstance(p, tuple) and len(p) >= 3
+        ]
+    bg_red = sum(1 for r, g, b in pixels if r > 150 and g < 40 and b < 40)
+    bright_text = sum(1 for r, g, b in pixels if r > 100 and g > 100 and b > 100)
+    max_g = max(g for _, g, _ in pixels)
+    assert bg_red > 40_000
+    assert bright_text > 100
+    # 203-nit PQ white maps well below peak SDR 255 (typically ~148/255)
+    assert 110 <= max_g <= 190
+
+
+def test_real_surround_center_channel_and_shot_detect(tmp_path):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg not installed")
+    from subcli.media.chunker import read_wav_mono16
+    from subcli.media.ffmpeg import detect_shots, extract_audio
+
+    cfg = _cfg(tmp_path)
+    surround = tmp_path / "surround_51.mkv"
+    # Silence on L/R/LFE/SL/SR; 440Hz tone only on center channel (c2)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+            "-filter_complex",
+            (
+                "[0:a]asplit=5[s0][s1][s2][s3][s4];"
+                "[s0][s1][1:a][s2][s3][s4]join=inputs=6:channel_layout=5.1:"
+                "map=0.0-FL|1.0-FR|2.0-FC|3.0-LFE|4.0-BL|5.0-BR[aout]"
+            ),
+            "-map", "[aout]", "-c:a", "flac", str(surround),
+        ],
+        check=True,
+    )
+    info = probe_media(surround, cfg)
+    assert info["audio_channels"] == 6
+    center_wav = tmp_path / "center.wav"
+    extract_audio(surround, center_wav, cfg, sample_rate=16000, mono=True, center=True)
+    samples, rate = read_wav_mono16(center_wav)
+    assert rate == 16000
+    assert len(samples) > 10_000
+    assert max(abs(s) for s in samples) > 1000
+
+    cuts_vid = tmp_path / "cuts.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=c=black:s=160x90:r=10:d=1",
+            "-f", "lavfi", "-i", "color=c=white:s=160x90:r=10:d=1",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(cuts_vid),
+        ],
+        check=True,
+    )
+    shots = detect_shots(cuts_vid, cfg)
+    assert any(800 <= t <= 1200 for t in shots)

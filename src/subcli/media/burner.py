@@ -173,9 +173,12 @@ def build_burn_command(
             ref = int(hdr_reference_white_nits)
             filter_complex = (
                 f"[0:v]split=2[bg][fg];"
-                f"[fg]{ass},format=rgba,"
-                f"zscale=t=linear:npl={ref},format=gbrpf32le,"
-                f"zscale=t=smpte2084:p=bt2020:m=bt2020:r=full,format=yuva420p[sub];"
+                f"[fg]format=rgba,colorchannelmixer=rr=0:gg=0:bb=0:aa=0,{ass}:alpha=1,split=2[sub_rgb][sub_a];"
+                f"[sub_a]alphaextract,format=gray10le[alpha];"
+                f"[sub_rgb]format=gbrpf32le,"
+                f"zscale=pin=bt709:tin=iec61966-2-1:min=gbr:rin=pc:t=linear:npl={ref}:p=bt2020:m=gbr,"
+                f"zscale=t=smpte2084:p=bt2020:m=2020_ncl:r=tv:npl={ref},format=yuv420p10le[sub_pq];"
+                f"[sub_pq][alpha]alphamerge[sub];"
                 f"[bg][sub]overlay=format=auto,format=yuv420p10le[vout]"
             )
             args += ["-filter_complex", filter_complex, "-map", "[vout]"]
@@ -187,9 +190,22 @@ def build_burn_command(
                 )
             vf_parts.append(ass)
             args += ["-map", "0:v:0", "-vf", ",".join(vf_parts)]
-        args += ["-c:v", encoder["codec"], *_encoder_quality_args(encoder["kind"], encoder["codec"], crf)]
+        q_args = _encoder_quality_args(encoder["kind"], encoder["codec"], crf)
+        if preserve_hdr and encoder["codec"] == "libx265" and "-x265-params" in q_args:
+            idx = q_args.index("-x265-params") + 1
+            q_args[idx] = f"{q_args[idx]}:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited"
+        args += ["-c:v", encoder["codec"], *q_args]
         if preserve_hdr:
-            args += ["-pix_fmt", "yuv420p10le"]
+            args += [
+                "-pix_fmt",
+                "yuv420p10le",
+                "-colorspace",
+                "bt2020nc",
+                "-color_primaries",
+                "bt2020",
+                "-color_trc",
+                "smpte2084",
+            ]
             if container == "mp4":
                 args += ["-tag:v", "hvc1"]
         else:
@@ -215,8 +231,6 @@ def build_burn_command(
     args += ["-map_chapters", "0", "-map_metadata", "0"]
     if container == "mp4" and quality == "web":
         args += ["-movflags", "+faststart"]
-    if not has_video:
-        args += ["-pix_fmt", "yuv420p"]
     args.append(out_file)
     return {"args": args, "encoder": encoder, "quality": quality, "crf": crf}
 
@@ -264,6 +278,7 @@ def burn(
         encoders=capabilities.get("encoders", {}),
         container=container,
         hdr_mode=hdr_mode,
+        hdr_reference_white_nits=int(cfg.get("burn", {}).get("hdr_reference_white_nits", 203)),
         cfr=cfr,
         range_ms=range_ms,
         cover_image=str(Path(cover_image).expanduser().resolve()) if cover_image else None,
