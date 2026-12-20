@@ -165,8 +165,11 @@ def test_jobs_lifecycle(tmp_path):
     assert done["status"] == "succeeded", done
     assert done["exit_code"] == 0
     assert list_jobs(tmp_path)
-    # cancel a sleeping process tracked as a job
-    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    # cancel a sleeping process tracked as a job (isolated session on POSIX)
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True,
+    )
     sleep_job = {
         "job_id": "job_sleep001",
         "pid": proc.pid,

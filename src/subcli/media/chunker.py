@@ -125,6 +125,19 @@ def detect_speech_intervals_silero(
     return intervals or None
 
 
+def detect_speech_intervals_auto(
+    wav_path: str | Path,
+    cfg: dict[str, Any] | None = None,
+    **kwargs: Any,
+) -> list[tuple[int, int]]:
+    """Prefer Silero VAD when available and cached; fall back cleanly to RMS VAD."""
+    if cfg is not None:
+        silero = detect_speech_intervals_silero(wav_path, cfg)
+        if silero:
+            return silero
+    return detect_speech_intervals(wav_path, **kwargs)
+
+
 def chunk_ranges(
     duration_ms: int,
     speech_intervals: list[tuple[int, int]],

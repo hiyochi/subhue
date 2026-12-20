@@ -10,7 +10,7 @@ from ..align import run_alignment
 from ..align.reconcile import propose_matches
 from ..core.config import load_config, resolve_profile
 from ..core.workspace import Workspace, read_json
-from ..media.chunker import detect_speech_intervals
+from ..media.chunker import detect_speech_intervals_auto
 from ..media.ffmpeg import detect_shots, extract_audio, probe_media
 from ..media.vocal_sep import separate_vocals
 from ..postprocess.layout import format_layout
@@ -392,7 +392,7 @@ def _prepare_align_audio(
             center=center,
             dynaudnorm=not want_vocal_sep,
         )
-    intervals = detect_speech_intervals(align_wav)
+    intervals = detect_speech_intervals_auto(align_wav, cfg)
     return {"wav": align_wav, "intervals": intervals, "stems": stems_info, "center_channel": center}
 
 
@@ -511,7 +511,7 @@ def _impl_refine_timing(
     intervals: list[tuple[int, int]] = []
     if align_wav.is_file():
         try:
-            intervals = detect_speech_intervals(align_wav)
+            intervals = detect_speech_intervals_auto(align_wav, cfg)
         except Exception:
             intervals = []
     shot_points: list[int] = []

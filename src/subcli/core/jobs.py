@@ -171,19 +171,23 @@ def cancel_job(project_dir: str | Path, job_id: str) -> dict[str, Any]:
                 check=False,
             )
         else:
-            try:
-                os.killpg(os.getpgid(pid), signal.SIGTERM)
-            except Exception:
+            def _send(sig: int) -> None:
                 try:
-                    os.kill(pid, signal.SIGTERM)
+                    pgid = os.getpgid(pid)
+                    if pgid != os.getpgrp():
+                        os.killpg(pgid, sig)
+                    else:
+                        os.kill(pid, sig)
                 except Exception:
-                    pass
+                    try:
+                        os.kill(pid, sig)
+                    except Exception:
+                        pass
+
+            _send(signal.SIGTERM)
             time.sleep(0.3)
             if pid_alive(pid):
-                try:
-                    os.killpg(os.getpgid(pid), signal.SIGKILL)
-                except Exception:
-                    pass
+                _send(signal.SIGKILL)
         job["status"] = "cancelled"
         job["finished_at"] = now_iso()
         path = job_path(project_dir, job_id)
