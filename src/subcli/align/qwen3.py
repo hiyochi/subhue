@@ -117,6 +117,53 @@ def normalize_backend_words(raw: Any, *, offset_ms: int = 0) -> list[dict[str, A
     return words
 
 
+def group_by_track(segments: list[Segment]) -> dict[int, list[Segment]]:
+    grouped: dict[int, list[Segment]] = {}
+    for seg in segments:
+        grouped.setdefault(seg.track, []).append(seg)
+    for segs in grouped.values():
+        segs.sort(key=lambda s: (s.start_ms, s.end_ms, s.id))
+    return dict(sorted(grouped.items()))
+
+
+def window_segments(
+    segments: list[Segment],
+    *,
+    max_window_ms: int = 240_000,
+) -> list[list[Segment]]:
+    if not segments:
+        return []
+    ordered = sorted(segments, key=lambda s: (s.start_ms, s.end_ms, s.id))
+    windows: list[list[Segment]] = []
+    current: list[Segment] = []
+    win_start = 0
+    for seg in ordered:
+        if current and seg.end_ms - win_start > max_window_ms:
+            windows.append(current)
+            current = []
+        if not current:
+            win_start = seg.start_ms
+        current.append(seg)
+    if current:
+        windows.append(current)
+    return windows
+
+
+def mark_overlapping_tracks(ir: TranscriptIR) -> int:
+    flagged_ids: set[str] = set()
+    ordered = sorted(ir.segments, key=lambda s: (s.start_ms, s.end_ms, s.track))
+    for i, a in enumerate(ordered):
+        for b in ordered[i + 1 :]:
+            if b.start_ms >= a.end_ms:
+                break
+            if a.track != b.track:
+                a.ext["overlapping_tracks"] = True
+                b.ext["overlapping_tracks"] = True
+                flagged_ids.add(a.id)
+                flagged_ids.add(b.id)
+    return len(flagged_ids)
+
+
 def align_with_qwen(
     ir: TranscriptIR,
     cfg: dict[str, Any],
@@ -134,31 +181,41 @@ def align_with_qwen(
         and (not scoped or seg.kind in {"singing", "speech"})
     ]
     if not targets:
-        return {"aligned": 0, "interpolated": 0, "aligner": "qwen3"}
+        return {"aligned": 0, "interpolated": 0, "aligner": "qwen3", "tracks": 0, "windows": 0, "overlapping_tracks": 0}
     python_env = "align-qwen"
-    payload_items = []
-    for seg in targets:
-        payload_items.append(
-            {
-                "segment_id": seg.id,
-                "text": seg.text,
-                "offset_ms": seg.start_ms,
-                "language": seg.language,
-                "audio_path": str(audio_path) if audio_path else None,
-            }
-        )
-    result = run_worker(
-        python_env,
-        "align_qwen",
-        {
-            "items": payload_items,
-            "audio_path": str(audio_path) if audio_path else None,
-            "model_path": None,
-        },
-        cfg,
-        timeout=3600,
-    )
-    by_seg = {r.get("segment_id"): r.get("words") for r in result.get("results", [])}
+    tracks = group_by_track(targets)
+    by_seg: dict[Any, Any] = {}
+    window_count = 0
+    for track_id, track_segs in tracks.items():
+        windows = window_segments(track_segs, max_window_ms=240_000)
+        for win_idx, win_segs in enumerate(windows):
+            window_count += 1
+            payload_items = [
+                {
+                    "segment_id": seg.id,
+                    "text": seg.text,
+                    "offset_ms": seg.start_ms,
+                    "language": seg.language,
+                    "track": track_id,
+                    "window_id": f"t{track_id}_w{win_idx:03d}",
+                    "audio_path": str(audio_path) if audio_path else None,
+                }
+                for seg in win_segs
+            ]
+            result = run_worker(
+                python_env,
+                "align_qwen",
+                {
+                    "items": payload_items,
+                    "track": track_id,
+                    "audio_path": str(audio_path) if audio_path else None,
+                    "model_path": None,
+                },
+                cfg,
+                timeout=3600,
+            )
+            for r in result.get("results", []):
+                by_seg[r.get("segment_id")] = r.get("words")
     aligned = 0
     interpolated = 0
     for seg in targets:
@@ -189,7 +246,15 @@ def align_with_qwen(
         seg.words = words
         seg.ext["alignment_status"] = "aligned"
         aligned += 1
-    return {"aligned": aligned, "interpolated": interpolated, "aligner": "qwen3"}
+    overlapping = mark_overlapping_tracks(ir)
+    return {
+        "aligned": aligned,
+        "interpolated": interpolated,
+        "aligner": "qwen3",
+        "tracks": len(tracks),
+        "windows": window_count,
+        "overlapping_tracks": overlapping,
+    }
 
 
 def degrade_align(ir: TranscriptIR, *, reason: str = "dependency_missing") -> dict[str, Any]:

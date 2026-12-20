@@ -21,6 +21,7 @@ class StreamToken:
     seg_index: int | None
     start_grapheme: int = 0
     end_grapheme: int = 0
+    start_ms: int | None = None
 
 
 @dataclass
@@ -57,6 +58,8 @@ def smith_waterman(
     match_score: float = 2.0,
     mismatch_penalty: float = -1.2,
     gap_penalty: float = -0.9,
+    max_span_ms: int = MAX_SPAN_MS,
+    span_penalty: float = -4.0,
 ) -> list[tuple[int, int, float]]:
     n, m = len(ref), len(seg)
     if n == 0 or m == 0:
@@ -77,6 +80,20 @@ def smith_waterman(
             sim = _similarity(r, s)
             if sim >= MATCH_THRESHOLD:
                 diag = prev_row[j - 1] + match_score * sim
+                if i >= 2 and j >= 2 and trace[i - 1][j - 1] == 1:
+                    prev_ref = ref[i - 2].ref_line
+                    cur_ref = ref[i - 1].ref_line
+                    prev_ms = seg[j - 2].start_ms
+                    cur_ms = seg[j - 1].start_ms
+                    if (
+                        prev_ref is not None
+                        and cur_ref is not None
+                        and prev_ms is not None
+                        and cur_ms is not None
+                        and abs(cur_ref - prev_ref) <= 1
+                        and (cur_ms < prev_ms or cur_ms - prev_ms > max_span_ms)
+                    ):
+                        diag += span_penalty
             else:
                 diag = prev_row[j - 1] + mismatch_penalty
             up = prev_row[j] + gap_penalty
@@ -150,6 +167,7 @@ def _flatten_segments(
                     seg_index=seg_idx,
                     start_grapheme=tok.start_grapheme,
                     end_grapheme=tok.end_grapheme,
+                    start_ms=seg.start_ms,
                 )
             )
     return stream, per_seg
@@ -291,7 +309,6 @@ def propose_matches(ir: TranscriptIR, reference_text: str) -> ReconcileResult:
             and ref_idx not in claimed_refs
             and all(s not in claimed_segs for s in segs)
             and all(len(seg_to_refs[s]) == 1 for s in segs)
-            and all(s not in claimed_segs for s in segs)
         ):
             add_proposal("N:1", segs, [ref_idx])
 
@@ -303,6 +320,7 @@ def propose_matches(ir: TranscriptIR, reference_text: str) -> ReconcileResult:
             continue
         add_proposal("1:1", [segs[0]], [ref_idx])
 
+    unmatched = [i for i in range(len(entries)) if i not in claimed_refs]
     seg_start_by_id = {s.id: s.start_ms for s in ir.segments}
     proposals.sort(
         key=lambda p: min(seg_start_by_id.get(sid, 0) for sid in p["source_segment_ids"]) or 0

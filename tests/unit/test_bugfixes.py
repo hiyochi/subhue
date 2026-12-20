@@ -221,3 +221,140 @@ def test_torch_index_numeric_version_comparison():
     assert torch_index_for("12.1", detected) == "https://download.pytorch.org/whl/cu121"
     assert torch_index_for("13.0", detected) == "https://download.pytorch.org/whl/cu130"
     assert torch_index_for("cpu", detected) == "https://download.pytorch.org/whl/cpu"
+
+
+def test_align_with_qwen_groups_tracks_and_windows(tmp_path, monkeypatch):
+    from conftest import make_ir, make_media, make_segment
+
+    from subcli.align.qwen3 import align_with_qwen
+
+    calls: list[dict[str, Any]] = []
+
+    def fake_worker(extra, task, payload, cfg, *, timeout=3600.0):
+        calls.append({"extra": extra, "task": task, "payload": payload})
+        return {
+            "results": [
+                {
+                    "segment_id": item["segment_id"],
+                    "words": [{"text": item["text"], "start_ms": item["offset_ms"], "end_ms": item["offset_ms"] + 500}],
+                }
+                for item in payload["items"]
+            ]
+        }
+
+    monkeypatch.setattr("subcli.align.qwen3.run_worker", fake_worker)
+    ir = make_ir(
+        media=make_media(duration_ms=300_000),
+        segments=[
+            make_segment("seg_0001", 0, 2000, "a", track=0),
+            make_segment("seg_0002", 500, 2500, "b", track=1),
+            make_segment("seg_0003", 260_000, 262_000, "c", track=0),
+        ],
+    )
+    report = align_with_qwen(ir, copy.deepcopy(DEFAULTS), audio_path=tmp_path / "a.wav")
+    assert report["tracks"] == 2
+    assert report["windows"] == 3
+    assert report["overlapping_tracks"] == 2
+    assert len(calls) == 3
+    assert calls[0]["payload"]["track"] == 0
+    assert calls[1]["payload"]["track"] == 0
+    assert calls[2]["payload"]["track"] == 1
+    assert ir.segments[0].ext["overlapping_tracks"] is True
+    assert ir.segments[1].ext["overlapping_tracks"] is True
+    assert not ir.segments[2].ext.get("overlapping_tracks")
+
+
+def test_resolve_center_channel_validation():
+    assert pipeline_cmd._resolve_center_channel({"audio_channels": 6}, {}, True) is True
+    assert pipeline_cmd._resolve_center_channel({"audio_channels": 6}, {}, False) is False
+    assert pipeline_cmd._resolve_center_channel({"audio_channels": 6}, {"center_channel": True}, None) is True
+    assert pipeline_cmd._resolve_center_channel({"audio_channels": 2}, {"center_channel": True}, None) is False
+    try:
+        pipeline_cmd._resolve_center_channel({"audio_channels": 2}, {}, True)
+        raise AssertionError("expected SubcliError")
+    except SubcliError as exc:
+        assert exc.error_code == "CENTER_CHANNEL_UNAVAILABLE"
+
+
+def test_fill_blocked_chunks_applies_midpoint_filter(tmp_path, monkeypatch):
+    from subcli.core.cache import put_cached
+    from subcli.providers.gemini import fill_blocked_chunks
+
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"v")
+    ctx = _make_ctx(tmp_path, video)
+    ctx.media = {"duration_ms": 12_000, "has_video": False, "fingerprint": "fp99"}
+    put_cached(
+        ctx.workspace_dir,
+        "gemini_chunk:fp99:0:gemini-2.5-pro",
+        {
+            "chunk_index": 0,
+            "start_ms": 0,
+            "end_ms": 5000,
+            "overlap_ms": 1000,
+            "payload": {
+                "language": "en",
+                "segments": [
+                    {"start": "00:01.000", "end": "00:02.000", "text": "early-0"},
+                    {"start": "00:04.600", "end": "00:04.950", "text": "late-dup-in-0"},
+                ],
+            },
+        },
+    )
+    write_json_atomic(
+        ctx.workspace_dir / "chunks" / "gemini_state.json",
+        {
+            "model": "gemini-2.5-pro",
+            "completed_chunks": [0],
+            "blocked_chunks": [{"chunk_index": 1, "reason": "RECITATION"}],
+            "chunks": [
+                {"index": 0, "start_ms": 0, "end_ms": 5000, "path": str(tmp_path / "c0.m4a")},
+                {"index": 1, "start_ms": 4000, "end_ms": 9000, "path": str(tmp_path / "c1.m4a")},
+            ],
+        },
+    )
+    monkeypatch.setattr(
+        "subcli.core.runner.run_worker",
+        lambda *_a, **_kw: {
+            "language": "en",
+            "segments": [
+                {"start_ms": 100, "end_ms": 400, "text": "early-dup-in-1"},
+                {"start_ms": 600, "end_ms": 1200, "text": "kept-in-1"},
+            ],
+        },
+    )
+    out = fill_blocked_chunks(ctx)
+    assert [s.text for s in out.segments] == ["early-0", "kept-in-1"]
+
+
+def test_reconcile_distant_chorus_span_and_unmatched():
+    from conftest import make_ir, make_media, make_segment
+
+    from subcli.align.reconcile import propose_matches
+    from subcli.schema.ir import SourceInfo
+
+    ref = "君の声が聞こえる\n"
+    ir = make_ir(
+        media=make_media(duration_ms=300_000),
+        segments=[
+            make_segment("seg_0001", 0, 1500, "君の声", kind="singing"),
+            make_segment("seg_0002", 240_000, 241_500, "が聞こえる", kind="singing"),
+        ],
+        source=SourceInfo(provider="test", model="unit", primary_language="ja"),
+    )
+    result = propose_matches(ir, ref)
+    assert len(result.proposals) == 1
+    assert result.proposals[0]["mapping_type"] == "N:1"
+    assert "wide_time_span" in result.proposals[0]["flags"]
+    assert result.summary["matched_ref_lines"] == 1
+    assert result.summary["unmatched_ref_lines"] == []
+
+    # Verify ref line dropped due to claimed_segs conflict is counted as unmatched
+    ref_conflict = "君の声が聞こえる\n君の声が聞こえる\n"
+    ir_single = make_ir(
+        segments=[make_segment("seg_0001", 0, 2000, "君の声が聞こえる", kind="singing")],
+        source=SourceInfo(provider="test", model="unit", primary_language="ja"),
+    )
+    res_conflict = propose_matches(ir_single, ref_conflict)
+    assert res_conflict.summary["matched_ref_lines"] == 1
+    assert len(res_conflict.summary["unmatched_ref_lines"]) == 1

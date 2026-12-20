@@ -734,8 +734,36 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
     local_filled: list[int] = []
     palette = load_palette(ctx.project_dir)
     known = known_speakers_from_palette(palette)
+    ordered_chunks = sorted(chunk_paths.values(), key=lambda c: int(c["index"]))
+    chunk_bounds: dict[int, tuple[int | None, int | None]] = {}
+    for pos, ch in enumerate(ordered_chunks):
+        c_idx = int(ch["index"])
+        c_start = int(ch["start_ms"])
+        c_end = int(ch["end_ms"])
+        prev_ch = ordered_chunks[pos - 1] if pos > 0 else None
+        next_ch = ordered_chunks[pos + 1] if pos + 1 < len(ordered_chunks) else None
+        keep_start = (c_start + int(prev_ch["end_ms"])) // 2 if prev_ch is not None and c_start < int(prev_ch["end_ms"]) else None
+        keep_end = (int(next_ch["start_ms"]) + c_end) // 2 if next_ch is not None and int(next_ch["start_ms"]) < c_end else None
+        chunk_bounds[c_idx] = (keep_start, keep_end)
+
+    def _in_chunk_window(seg_start: int, seg_end: int, c_idx: int) -> bool:
+        keep_start, keep_end = chunk_bounds.get(c_idx, (None, None))
+        mid = (seg_start + seg_end) // 2
+        if keep_start is not None and mid < keep_start:
+            return False
+        return keep_end is None or mid < keep_end
+
     if results:
-        segments, speakers, _, lang, _ = provider._stitch(ctx, results, known)
+        for res in results:
+            c_idx = int(res["chunk_index"])
+            segments_raw, speakers_chunk, _, res_lang, _ = provider._stitch(ctx, [res], known)
+            for sid, sp in speakers_chunk.items():
+                speakers.setdefault(sid, sp)
+            if not lang and res_lang:
+                lang = res_lang
+            for seg in segments_raw:
+                if _in_chunk_window(seg.start_ms, seg.end_ms, c_idx):
+                    segments.append(seg)
     from ..core.runner import run_worker
 
     for blocked in state.get("blocked_chunks", []):
@@ -762,8 +790,10 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
             if not text:
                 continue
             start = int(seg.get("start_ms", 0)) + offset
-            end = int(seg.get("end_ms", start)) + offset
-            if start >= end_limit and int(chunk["index"]) < max(chunk_paths):
+            end = max(start + 1, int(seg.get("end_ms", seg.get("start_ms", 0))) + offset)
+            if start >= end_limit and idx < max(chunk_paths):
+                continue
+            if not _in_chunk_window(start, end, idx):
                 continue
             words = [
                 {
@@ -777,7 +807,7 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
             segments.append(
                 ProviderSegment(
                     start_ms=start,
-                    end_ms=max(start + 1, end),
+                    end_ms=end,
                     text=text,
                     language=proc.get("language") or lang,
                     words=words,

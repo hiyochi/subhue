@@ -16,7 +16,9 @@ class WhisperProvider(Provider):
     }
 
     def transcribe(self, ctx: ProviderContext) -> ProviderOutput:
-        audio = ctx.workspace_dir / "chunks" / "analysis_16k.wav"
+        use_center = bool(ctx.extra.get("center_channel"))
+        wav_name = "analysis_16k_center.wav" if use_center else "analysis_16k.wav"
+        audio = ctx.workspace_dir / "chunks" / wav_name
         if not audio.is_file():
             extract_audio(
                 ctx.media_path,
@@ -26,6 +28,7 @@ class WhisperProvider(Provider):
                 mono=True,
                 audio_stream_index=ctx.media.get("audio_stream_index") or 0,
                 offset_ms=ctx.media.get("audio_start_offset_ms") or 0,
+                center=use_center,
                 dynaudnorm=True,
             )
         model = str(ctx.profile.get("model") or "small")

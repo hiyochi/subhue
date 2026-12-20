@@ -49,3 +49,11 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+# Intentional defensive exception boundaries and checked subprocess.run return codes.
+ignore = ["BLE001", "PLW1510", "S110", "S112"]

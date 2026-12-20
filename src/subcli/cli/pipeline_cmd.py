@@ -212,6 +212,23 @@ def _ensure_media(ws: Workspace, cfg: dict[str, Any]) -> dict[str, Any]:
     return media
 
 
+def _resolve_center_channel(media: dict[str, Any], profile: dict[str, Any], requested: bool | None) -> bool:
+    channels = int(media.get("audio_channels") or 0)
+    if requested is True:
+        if channels and channels < 3:
+            raise SubcliError(
+                "CENTER_CHANNEL_UNAVAILABLE",
+                f"--center-channel requires 3+ audio channels, got {channels}",
+                details={"audio_channels": channels},
+            )
+        return True
+    if requested is False:
+        return False
+    if profile.get("center_channel") is not None:
+        return bool(profile.get("center_channel")) and channels >= 3
+    return False
+
+
 def _impl_transcribe(
     video: str | None,
     work_dir: str | None,
@@ -222,6 +239,7 @@ def _impl_transcribe(
     resume: bool = False,
     vocal_sep: bool | None = None,
     fill_blocked_chunks: bool = False,
+    center_channel: bool | None = None,
     async_: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
@@ -239,12 +257,14 @@ def _impl_transcribe(
                 *(["--language", language] if language else []),
                 *(["--resume"] if resume else []),
                 *(["--fill-blocked-chunks"] if fill_blocked_chunks else []),
+                *(["--center-channel"] if center_channel is True else (["--no-center-channel"] if center_channel is False else [])),
             ],
             workspace=ws,
             description=f"transcribe {ws.manifest.get('video', {}).get('name')}",
         )
     media = _ensure_media(ws, cfg)
     profile_name, profile = _resolve_profile_cfg(cfg, profile_arg, provider, model)
+    use_center = _resolve_center_channel(media, profile, center_channel)
     video_path = Path(ws.manifest["video"]["path"])
     ctx = ProviderContext(
         cfg=cfg,
@@ -255,7 +275,7 @@ def _impl_transcribe(
         profile_name=profile_name,
         project_dir=ws.project_dir,
         resume=resume,
-        extra={"language": language},
+        extra={"language": language, "center_channel": use_center},
     )
     want_vocal_sep = vocal_sep if vocal_sep is not None else bool(profile.get("vocal_sep"))
     stems_info = None
@@ -341,6 +361,7 @@ def _prepare_align_audio(
     cfg: dict[str, Any],
     *,
     want_vocal_sep: bool,
+    center: bool = False,
 ) -> dict[str, Any]:
     video_path = Path(ws.manifest["video"]["path"])
     source = video_path
@@ -356,7 +377,9 @@ def _prepare_align_audio(
         )
         source = Path(stems_info["path"])
         offset_ms = 0
-    align_wav = ws.run_dir / "chunks" / "align_16k.wav"
+        center = False
+    wav_name = "align_16k_center.wav" if center else "align_16k.wav"
+    align_wav = ws.run_dir / "chunks" / wav_name
     if not align_wav.is_file():
         extract_audio(
             source,
@@ -366,10 +389,11 @@ def _prepare_align_audio(
             mono=True,
             audio_stream_index=media.get("audio_stream_index") if source == video_path else None,
             offset_ms=offset_ms,
+            center=center,
             dynaudnorm=not want_vocal_sep,
         )
     intervals = detect_speech_intervals(align_wav)
-    return {"wav": align_wav, "intervals": intervals, "stems": stems_info}
+    return {"wav": align_wav, "intervals": intervals, "stems": stems_info, "center_channel": center}
 
 
 def _impl_align(
@@ -380,6 +404,7 @@ def _impl_align(
     section: str | None = None,
     degrade: bool = False,
     vocal_sep: bool | None = None,
+    center_channel: bool | None = None,
     async_: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
@@ -395,6 +420,7 @@ def _impl_align(
                 *(["--scoped"] if scoped else []),
                 *(["--section", section] if section else []),
                 *(["--degrade"] if degrade else []),
+                *(["--center-channel"] if center_channel is True else (["--no-center-channel"] if center_channel is False else [])),
             ],
             workspace=ws,
             description=f"align {ws.manifest.get('video', {}).get('name')}",
@@ -412,15 +438,16 @@ def _impl_align(
     ir = ws.load_stage(base_stage)
     if aligner == "auto":
         aligner = cfg["defaults"].get("aligner", "auto")
+    _profile_name, profile = resolve_profile(cfg, "auto")
     if vocal_sep is None:
-        _profile_name, profile = resolve_profile(cfg, "auto")
         vocal_sep = bool(profile.get("vocal_sep")) and bool(media.get("has_video"))
+    use_center = _resolve_center_channel(media, profile, center_channel)
     prep = None
     wav_path: Path | None = None
     intervals: list[tuple[int, int]] = []
     if media.get("has_video") or media.get("audio_stream_index") is not None:
         try:
-            prep = _prepare_align_audio(ws, media, cfg, want_vocal_sep=bool(vocal_sep))
+            prep = _prepare_align_audio(ws, media, cfg, want_vocal_sep=bool(vocal_sep), center=use_center)
             wav_path = prep["wav"]
             intervals = prep["intervals"]
         except SubcliError as exc:
@@ -447,6 +474,10 @@ def _impl_align(
         "aligner": report.get("aligner"),
         "aligned": report.get("aligned"),
         "interpolated": report.get("interpolated"),
+        "tracks": report.get("tracks"),
+        "windows": report.get("windows"),
+        "overlapping_tracks": report.get("overlapping_tracks"),
+        "center_channel": bool(prep.get("center_channel")) if prep else False,
         "stems": prep.get("stems") if prep else None,
         "degraded": report.get("degraded", False),
         "next": "run `subcli refine-timing`",
@@ -472,6 +503,11 @@ def _impl_refine_timing(
     media = _ensure_media(ws, cfg)
     ir = ws.load_stage(base_stage)
     align_wav = ws.run_dir / "chunks" / "align_16k.wav"
+    align_center_wav = ws.run_dir / "chunks" / "align_16k_center.wav"
+    if align_center_wav.is_file() and (
+        not align_wav.is_file() or align_center_wav.stat().st_mtime >= align_wav.stat().st_mtime
+    ):
+        align_wav = align_center_wav
     intervals: list[tuple[int, int]] = []
     if align_wav.is_file():
         try:
@@ -577,6 +613,7 @@ def transcribe_cmd(
     resume: bool = typer.Option(False, "--resume"),
     vocal_sep: bool | None = typer.Option(None, "--vocal-sep/--no-vocal-sep"),
     fill_blocked_chunks: bool = typer.Option(False, "--fill-blocked-chunks"),
+    center_channel: bool | None = typer.Option(None, "--center-channel/--no-center-channel"),
     async_: bool = typer.Option(False, "--async"),
 ) -> None:
     return guarded(_impl_transcribe)(
@@ -589,6 +626,7 @@ def transcribe_cmd(
         resume,
         vocal_sep,
         fill_blocked_chunks,
+        center_channel,
         async_,
     )
 
@@ -612,10 +650,11 @@ def align_cmd(
     section: str | None = typer.Option(None, "--section"),
     degrade: bool = typer.Option(False, "--degrade"),
     vocal_sep: bool | None = typer.Option(None, "--vocal-sep/--no-vocal-sep"),
+    center_channel: bool | None = typer.Option(None, "--center-channel/--no-center-channel"),
     async_: bool = typer.Option(False, "--async"),
 ) -> None:
     return guarded(_impl_align)(
-        video, work_dir, aligner, scoped, section, degrade, vocal_sep, async_
+        video, work_dir, aligner, scoped, section, degrade, vocal_sep, center_channel, async_
     )
 
 
