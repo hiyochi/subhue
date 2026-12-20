@@ -38,6 +38,16 @@ DEFAULTS: dict[str, Any] = {
             "align_mode": "anchor",
             "aligner": "qwen3",
         },
+        "live_concert_agent": {
+            "provider": "host_agent",
+            "modality": "video",
+            "chunk_minutes": 4,
+            "max_chunk_mb": 12,
+            "vocal_sep": True,
+            "vocal_sep_stage": "pre_align",
+            "align_mode": "anchor",
+            "aligner": "qwen3",
+        },
         "live_concert_local": {
             "provider": "qwen3-asr",
             "modality": "audio",

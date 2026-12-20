@@ -1,0 +1,289 @@
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from subcli.cli.main import app
+from subcli.cli.workspace_cmd import _ws_brief
+from subcli.core.config import DEFAULTS
+from subcli.core.workspace import Workspace, write_json_atomic
+from subcli.media.ffmpeg import probe_media
+from subcli.providers.base import ProviderContext
+from subcli.providers.host_agent import (
+    assemble_host_agent,
+    host_agent_progress,
+    ingest_host_agent_chunk,
+    ingest_local_fallback_chunk,
+    parse_draft_timestamp_ms,
+    prepare_host_agent,
+)
+from subcli.schema.response import EXIT_USAGE, SubcliError
+
+runner = CliRunner()
+
+
+def _cfg(tmp_path: Path) -> dict:
+    cfg = copy.deepcopy(DEFAULTS)
+    cfg["models"]["env_root"] = str(tmp_path / "envs")
+    cfg["models"]["cache_dir"] = str(tmp_path / "models")
+    return cfg
+
+
+def _make_ctx(project: Path, ws: Workspace, cfg: dict, video: Path, media: dict) -> ProviderContext:
+    return ProviderContext(
+        cfg=cfg,
+        profile=dict(cfg["profiles"]["live_concert_agent"]),
+        workspace_dir=ws.run_dir,
+        media_path=video,
+        media=media,
+        profile_name="live_concert_agent",
+        project_dir=project,
+    )
+
+
+def test_parse_draft_timestamp_ms_variants():
+    assert parse_draft_timestamp_ms("00:01.250") == 1250
+    assert parse_draft_timestamp_ms("01:02:03.5") == 3_723_500
+    assert parse_draft_timestamp_ms(1.5) == 1500
+    assert parse_draft_timestamp_ms(2000) == 2000
+    assert parse_draft_timestamp_ms("12.34s") == 12340
+    for bad in ("99:99.000", "abc", -1, True):
+        with pytest.raises((ValueError, TypeError)):
+            parse_draft_timestamp_ms(bad)
+
+
+def test_live_concert_agent_profile_exists():
+    profile = DEFAULTS["profiles"]["live_concert_agent"]
+    assert profile["provider"] == "host_agent"
+    assert profile["max_chunk_mb"] == 12
+    assert profile["chunk_minutes"] == 4
+
+
+def test_host_agent_prepare_ingest_assemble_and_resume(tmp_path, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    video = project / "live.mp4"
+    video.write_bytes(b"VIDEO" + b"0" * 128)
+    ws = Workspace.create(project, video)
+    cfg = _cfg(tmp_path)
+    media = {
+        "file_name": video.name,
+        "coded_width": 1280,
+        "coded_height": 720,
+        "display_width": 1280,
+        "display_height": 720,
+        "duration_ms": 10_000,
+        "has_video": True,
+        "audio_stream_index": 0,
+        "audio_start_offset_ms": 0,
+        "fingerprint": ws.manifest["video"]["fingerprint"],
+    }
+    ws.set_media(media)
+    write_json_atomic(
+        project / "palette.json",
+        {"speakers": [{"id": "spk_a", "name": "Alice", "color": "#FFEE22", "visual_cue": "red"}]},
+    )
+
+    # Mock media helpers so this unit test runs fast without encoding
+    def fake_extract(src, dst, *_a, **_kw):
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"RIFF")
+        return Path(dst)
+
+    def fake_encode(src, dst, *_a, **_kw):
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"CHUNK")
+        return Path(dst)
+
+    monkeypatch.setattr("subcli.providers.host_agent.extract_audio", fake_extract)
+    monkeypatch.setattr("subcli.providers.host_agent.detect_speech_intervals_auto", lambda *_a, **_kw: [(0, 10_000)])
+    monkeypatch.setattr(
+        "subcli.providers.host_agent.chunk_ranges",
+        lambda *_a, **_kw: [
+            {"index": 0, "start_ms": 0, "end_ms": 6000},
+            {"index": 1, "start_ms": 4000, "end_ms": 10_000},
+        ],
+    )
+    monkeypatch.setattr("subcli.providers.host_agent.encode_proxy_chunk_capped", fake_encode)
+
+    ctx = _make_ctx(project, ws, cfg, video, media)
+    prep = prepare_host_agent(ctx, modality="video", max_chunk_mb=10)
+    assert prep["total_chunks"] == 2
+    assert prep["palette"][0]["id"] == "spk_a"
+    assert "segment_fields" in prep["draft_schema"]
+
+    # Reject incomplete assemble
+    with pytest.raises(SubcliError) as exc:
+        assemble_host_agent(ctx)
+    assert exc.value.error_code == "CHUNKS_INCOMPLETE"
+    assert exc.value.exit_code == EXIT_USAGE
+
+    # Ingest validation failures -> exit code 2
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_text("{invalid", encoding="utf-8")
+    with pytest.raises(SubcliError) as exc_json:
+        ingest_host_agent_chunk(ctx, chunk_index=0, input_path=bad_json)
+    assert exc_json.value.error_code == "DRAFT_INVALID_JSON"
+    assert exc_json.value.exit_code == EXIT_USAGE
+    assert exc_json.value.details["line"] == 1
+
+    bad_ts = tmp_path / "bad_ts.json"
+    bad_ts.write_text(json.dumps([{"start": "00:05.000", "end": "00:02.000", "text": "oops"}]), encoding="utf-8")
+    with pytest.raises(SubcliError) as exc_ts:
+        ingest_host_agent_chunk(ctx, chunk_index=0, input_path=bad_ts)
+    assert exc_ts.value.error_code == "DRAFT_TIMESTAMP_INVALID"
+    assert exc_ts.value.exit_code == EXIT_USAGE
+
+    # Valid flat-array draft for chunk 0 (known speaker + overlapping duplicate)
+    d0 = tmp_path / "d0.json"
+    d0.write_text(
+        json.dumps(
+            [
+                {"start": "00:01.000", "end": "00:02.500", "spk": "spk_a", "track": 0, "text": "hello world"},
+                {"start": "00:04.500", "end": "00:05.500", "spk": "spk_a", "track": 0, "text": "overlap line"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    ing0 = ingest_host_agent_chunk(ctx, chunk_index=0, input_path=d0)
+    assert ing0["segments_ingested"] == 2
+    assert ing0["progress"]["ingested_chunks"] == [0]
+    assert ing0["progress"]["pending_chunks"] == [1]
+
+    # Resume prepare skips chunk 0
+    prep2 = prepare_host_agent(ctx, modality="video", max_chunk_mb=10)
+    assert prep2["skipped_ingested"] == [0]
+
+    # Valid object draft for chunk 1 with new local speaker
+    d1 = tmp_path / "d1.json"
+    d1.write_text(
+        json.dumps(
+            {
+                "language": "en",
+                "speakers": [{"id": "guest", "name": "Guest", "visual_cue": "blue jacket"}],
+                "segments": [
+                    {"start": "00:00.500", "end": "00:01.500", "spk": "guest", "track": 0, "text": "overlap line"},
+                    {"start": "00:02.000", "end": "00:03.500", "spk": "guest", "track": 1, "text": "second part"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    ing1 = ingest_host_agent_chunk(ctx, chunk_index=1, input_path=d1)
+    assert ing1["progress"]["complete"] is True
+
+    out = assemble_host_agent(ctx)
+    assert out.provider == "host_agent"
+    assert out.capabilities["has_word_timestamps"] is False
+    assert "c1_guest" in out.speakers
+    texts = [s.text for s in out.segments]
+    assert texts.count("overlap line") == 1
+    assert "hello world" in texts and "second part" in texts
+
+    # Verify resume-brief includes host_agent progress
+    brief = _ws_brief(ws)
+    assert brief["host_agent"]["complete"] is True
+    assert brief["host_agent"]["ingested_chunks"] == [0, 1]
+
+
+def test_host_agent_local_fallback_ingest(tmp_path, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    video = project / "v.mp4"
+    video.write_bytes(b"v" * 64)
+    ws = Workspace.create(project, video)
+    cfg = _cfg(tmp_path)
+    media = {"duration_ms": 5000, "has_video": False, "fingerprint": ws.manifest["video"]["fingerprint"]}
+    ws.set_media(media)
+    chunk_audio = ws.run_dir / "chunks" / "host_agent" / "chunk_000.m4a"
+    chunk_audio.parent.mkdir(parents=True, exist_ok=True)
+    chunk_audio.write_bytes(b"m4a")
+    write_json_atomic(
+        ws.run_dir / "chunks" / "host_agent" / "plan.json",
+        {
+            "provider": "host_agent",
+            "modality": "audio",
+            "language": "en",
+            "chunks": [{"index": 0, "start_ms": 0, "end_ms": 5000, "audio_path": str(chunk_audio)}],
+        },
+    )
+    monkeypatch.setattr(
+        "subcli.core.runner.run_worker",
+        lambda *_a, **_kw: {
+            "language": "en",
+            "segments": [{"start_ms": 200, "end_ms": 1500, "text": "fallback line"}],
+        },
+    )
+    ctx = _make_ctx(project, ws, cfg, video, media)
+    res = ingest_local_fallback_chunk(ctx, chunk_index=0)
+    assert res["source"] == "local_fallback"
+    prog = host_agent_progress(ws.run_dir)
+    assert prog is not None and prog["complete"] is True
+    out = assemble_host_agent(ctx)
+    assert out.report["local_filled_chunks"] == [0]
+    assert [s.text for s in out.segments] == ["fallback line"]
+
+
+def test_host_agent_cli_audio_keyframes_real_ffmpeg(tmp_path, monkeypatch, sample_video):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg not installed")
+    project = tmp_path / "proj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+
+    p_res = runner.invoke(app, ["probe", str(sample_video)])
+    assert p_res.exit_code == 0, p_res.output
+
+    # Backward-compat help works for transcribe and subcommands
+    h_res = runner.invoke(app, ["transcribe", "--help"])
+    assert h_res.exit_code == 0
+    assert "prepare" in h_res.output and "ingest" in h_res.output and "assemble" in h_res.output
+
+    prep = runner.invoke(
+        app,
+        [
+            "transcribe",
+            "prepare",
+            "--for",
+            str(sample_video),
+            "--provider",
+            "host_agent",
+            "--modality",
+            "audio+keyframes",
+            "--max-chunk-mb",
+            "2",
+        ],
+    )
+    assert prep.exit_code == 0, prep.output
+    prep_json = json.loads(prep.stdout)
+    assert prep_json["ok"] is True
+    assert prep_json["modality"] == "audio+keyframes"
+    chunk0 = prep_json["chunks"][0]
+    assert Path(chunk0["audio_path"]).is_file()
+    assert Path(chunk0["keyframes_path"]).is_file()
+    assert Path(chunk0["audio_path"]).stat().st_size <= 2 * 1024 * 1024
+    # Verify real media duration sanity
+    assert probe_media(sample_video, _cfg(tmp_path))["duration_ms"] > 0
+
+    draft = project / "draft_0.json"
+    draft.write_text(
+        json.dumps([{"start": "00:00.200", "end": "00:01.800", "spk": "spk_0", "track": 0, "text": "host line"}]),
+        encoding="utf-8",
+    )
+    ing = runner.invoke(
+        app,
+        ["transcribe", "ingest", "--for", str(sample_video), "--chunk", "0", "--input", str(draft)],
+    )
+    assert ing.exit_code == 0, ing.output
+
+    asm = runner.invoke(app, ["transcribe", "assemble", "--for", str(sample_video)])
+    assert asm.exit_code == 0, asm.output
+    asm_json = json.loads(asm.stdout)
+    assert asm_json["ok"] is True
+    assert asm_json["provider"] == "host_agent"
+    assert asm_json["segments"] == 1

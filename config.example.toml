@@ -33,6 +33,16 @@ vocal_sep_stage = "pre_align"
 align_mode = "anchor"
 aligner = "qwen3"
 
+[profiles.live_concert_agent]
+provider = "host_agent"
+modality = "video"
+chunk_minutes = 4
+max_chunk_mb = 12
+vocal_sep = true
+vocal_sep_stage = "pre_align"
+align_mode = "anchor"
+aligner = "qwen3"
+
 [profiles.live_concert_local]
 provider = "qwen3-asr"
 modality = "audio"

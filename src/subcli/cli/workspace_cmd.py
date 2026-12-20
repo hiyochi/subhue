@@ -53,6 +53,8 @@ def _ws_brief(ws: Workspace) -> dict:
         for j in list_jobs(ws.project_dir)
         if j.get("workspace") == str(ws.run_dir)
     ]
+    from ..providers.host_agent import host_agent_progress
+
     return {
         "workspace": str(ws.run_dir),
         "video": manifest.get("video"),
@@ -62,6 +64,7 @@ def _ws_brief(ws: Workspace) -> dict:
         "latest_stage": latest,
         "segments": len(ir.segments) if ir else 0,
         "proposals": len(ir.reconcile_proposals) if ir else 0,
+        "host_agent": host_agent_progress(ws.run_dir),
         "stages": {
             stage: {
                 "exists": stage in stages and ws.has_stage(stage),

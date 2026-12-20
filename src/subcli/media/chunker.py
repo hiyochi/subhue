@@ -268,3 +268,184 @@ def extract_compressed_audio(
         ],
     )
     return out
+
+
+def _target_bitrates(duration_ms: int, max_chunk_mb: float, *, include_video: bool) -> tuple[int, int]:
+    duration_s = max(duration_ms / 1000.0, 1.0)
+    target_bytes = max(max_chunk_mb, 0.5) * 1024 * 1024 * 0.90
+    total_bps = int(target_bytes * 8 / duration_s)
+    if not include_video:
+        audio_bps = max(24_000, min(96_000, total_bps))
+        return 0, audio_bps
+    audio_bps = min(64_000, max(24_000, total_bps // 6))
+    video_bps = max(80_000, min(1_500_000, total_bps - audio_bps))
+    return video_bps, audio_bps
+
+
+def encode_proxy_chunk_capped(
+    src: str | Path,
+    dst: str | Path,
+    cfg: dict[str, Any],
+    *,
+    start_ms: int,
+    end_ms: int,
+    max_chunk_mb: float = 12.0,
+    fps: float = 1.0,
+) -> Path:
+    out = Path(dst)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    duration_ms = max(end_ms - start_ms, 1000)
+    video_bps, audio_bps = _target_bitrates(duration_ms, max_chunk_mb, include_video=True)
+    height = 360 if video_bps < 220_000 else 480
+    v_kbps = max(64, video_bps // 1000)
+    a_kbps = max(24, audio_bps // 1000)
+    vf = f"scale=-2:{height}:force_original_aspect_ratio=decrease,fps={fps}"
+    run_binary(
+        cfg,
+        "ffmpeg",
+        [
+            "-y",
+            "-v",
+            "error",
+            "-ss",
+            f"{start_ms / 1000:.3f}",
+            "-t",
+            f"{duration_ms / 1000:.3f}",
+            "-i",
+            str(src),
+            "-vf",
+            vf,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-b:v",
+            f"{v_kbps}k",
+            "-maxrate",
+            f"{int(v_kbps * 1.2)}k",
+            "-bufsize",
+            f"{v_kbps * 2}k",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            f"{a_kbps}k",
+            "-ac",
+            "1",
+            "-movflags",
+            "+faststart",
+            str(out),
+        ],
+        timeout=3600,
+    )
+    return out
+
+
+def encode_audio_chunk_capped(
+    src: str | Path,
+    dst: str | Path,
+    cfg: dict[str, Any],
+    *,
+    start_ms: int,
+    end_ms: int,
+    max_chunk_mb: float = 12.0,
+    center: bool = False,
+) -> Path:
+    out = Path(dst)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    duration_ms = max(end_ms - start_ms, 1000)
+    _, audio_bps = _target_bitrates(duration_ms, max_chunk_mb, include_video=False)
+    a_kbps = max(24, audio_bps // 1000)
+    args = [
+        "-y",
+        "-v",
+        "error",
+        "-ss",
+        f"{start_ms / 1000:.3f}",
+        "-t",
+        f"{duration_ms / 1000:.3f}",
+        "-i",
+        str(src),
+        "-vn",
+    ]
+    if center:
+        args += ["-af", "pan=mono|c0=c2,aformat=channel_layouts=mono"]
+    else:
+        args += ["-ac", "1"]
+    args += ["-ar", "16000", "-c:a", "aac", "-b:a", f"{a_kbps}k", str(out)]
+    run_binary(cfg, "ffmpeg", args, timeout=1800)
+    return out
+
+
+def _fmt_mmss(ms: int) -> str:
+    total_s = max(0, ms // 1000)
+    return f"{total_s // 60:02d}:{total_s % 60:02d}"
+
+
+def make_keyframe_sheet(
+    src: str | Path,
+    dst: str | Path,
+    cfg: dict[str, Any],
+    *,
+    start_ms: int,
+    end_ms: int,
+    cols: int = 4,
+    rows: int = 2,
+    tile_width: int = 320,
+) -> Path:
+    """Extract evenly spaced keyframes in [start_ms, end_ms] into a labeled contact sheet PNG."""
+    from PIL import Image, ImageDraw
+
+    out = Path(dst)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    count = max(1, cols * rows)
+    duration_ms = max(end_ms - start_ms, 1000)
+    tmp_dir = out.parent / f".kf_{out.stem}"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tiles: list[tuple[Image.Image, str]] = []
+    try:
+        for i in range(count):
+            rel_ms = int(duration_ms * (i + 0.5) / count)
+            abs_ms = start_ms + rel_ms
+            frame_path = tmp_dir / f"f_{i:02d}.png"
+            run_binary(
+                cfg,
+                "ffmpeg",
+                [
+                    "-y",
+                    "-v",
+                    "error",
+                    "-ss",
+                    f"{abs_ms / 1000:.3f}",
+                    "-i",
+                    str(src),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    f"scale={tile_width}:-2",
+                    str(frame_path),
+                ],
+                timeout=120,
+            )
+            if frame_path.is_file():
+                with Image.open(frame_path) as im:
+                    tiles.append((im.convert("RGB").copy(), _fmt_mmss(rel_ms)))
+        if not tiles:
+            raise RuntimeError("no keyframes extracted")
+        tile_w = max(im.width for im, _ in tiles)
+        tile_h = max(im.height for im, _ in tiles)
+        sheet = Image.new("RGB", (cols * tile_w, rows * tile_h), (16, 16, 16))
+        draw = ImageDraw.Draw(sheet)
+        for idx, (im, label) in enumerate(tiles):
+            cx = (idx % cols) * tile_w
+            cy = (idx // cols) * tile_h
+            sheet.paste(im, (cx, cy))
+            draw.rectangle([cx + 4, cy + 4, cx + 64, cy + 24], fill=(0, 0, 0))
+            draw.text((cx + 8, cy + 8), label, fill=(255, 255, 255))
+        sheet.save(out, format="PNG")
+    finally:
+        import shutil
+
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    return out

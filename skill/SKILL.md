@@ -19,14 +19,19 @@ and visual/telemetry acceptance. Never hand-write ASS color codes or `\clip` coo
    - Dependency gate: never run `pip`/`uv pip`/`conda`/`sudo` yourself. When exit code 10 reports
      `BINARY_MISSING`/`DEPENDENCY_MISSING`/`FONT_MISSING`, show size and offer managed async install
      vs the documented degrade option, then wait for the user's choice.
-   - Transcription gate: before paid cloud calls or long local inference, report a 4–5 line plan card
-     (provider/profile, chunk count, estimated tokens/time). With no multimodal key or
-     `allow_cloud_upload = false`, route to `live_concert_local` (offline).
+   - Transcription gate: before paid cloud calls, host-agent multimodal chunks, or long local inference,
+     report a 4–5 line plan card (provider/profile, chunk count, estimated tokens/time). With no cloud key,
+     propose `live_concert_agent` if the host agent has native multimodal input, otherwise route to
+     `live_concert_local` (offline).
    - Burn gate: before full burn, report effective display resolution, fps, HDR/VFR/audio-only status,
      encoder and quality preset. For HDR, ask `--hdr-tonemap` vs `--preserve-hdr`. For complex fx,
      recommend a `--range` trial burn first, then full `--async`.
-   - Cloud policy block (exit 25): never bypass. Fill only blocked chunks with
-     `subcli transcribe --fill-blocked-chunks` using the local engine.
+   - Host-agent multimodal guardrails (`host_agent`): pick `video`, `audio`, or `audio+keyframes` based
+     on the host's supported attachments. Never write `01_raw.json` directly — every chunk draft must pass
+     `subcli transcribe ingest` before `subcli transcribe assemble`. For long videos, prefer one stateless
+     sub-agent per chunk to avoid context blowup; resume via `subcli resume-brief`.
+   - Cloud or host policy block (exit 25): never bypass. Fill only blocked chunks locally with
+     `subcli transcribe --fill-blocked-chunks` (cloud) or `subcli transcribe ingest --chunk N --local-fallback` (host_agent).
 3. **Reference lyrics and freeze order.**
    When reference lyrics/script (plain or `[color=#HEX,...]`) are provided, never skip transcription.
    Follow: `transcribe` (merge local cross-chunk speakers in `proofread`) →
@@ -59,6 +64,10 @@ and visual/telemetry acceptance. Never hand-write ASS color codes or `\clip` coo
 subcli doctor
 subcli probe ./song.mp4
 subcli transcribe --for song.mp4 --profile auto          # gate: confirm cloud/long run first
+# OR host-agent native multimodal (no API key needed):
+subcli transcribe prepare --for song.mp4 --provider host_agent --modality video --max-chunk-mb 12
+subcli transcribe ingest --for song.mp4 --chunk 0 --input draft_000.json
+subcli transcribe assemble --for song.mp4
 subcli reconcile --for song.mp4 --ref lyrics.txt --propose
 subcli view --for song.mp4 --with-ref
 # write patch.json, then:

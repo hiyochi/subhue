@@ -5,6 +5,7 @@
 | Profile | Provider | Modality | Vocal sep | Align | Use when |
 | --- | --- | --- | --- | --- | --- |
 | `live_concert` | gemini | video 1 FPS | pre_align | anchor | Cloud multimodal available, need visual cues/speakers |
+| `live_concert_agent` | host_agent | video / audio / audio+keyframes | pre_align | anchor | Host agent has native multimodal input, no API key needed |
 | `live_concert_local` | qwen3-asr | audio | pre_transcribe | direct | Offline, no multimodal key, or `allow_cloud_upload=false` |
 | `podcast` | qwen3-asr | audio | off | direct | Pure speech talk |
 | `fast_draft` | faster-whisper small | audio | off | dtw | Quick rough draft |
@@ -21,6 +22,14 @@
 - `qwen3-asr` / `faster-whisper` / `funasr`: isolated envs (`align-qwen`, `local-asr`).
 - `deepgram` / `assemblyai`: cloud ASR via `DEEPGRAM_API_KEY` / `ASSEMBLYAI_API_KEY`; respect
   `allow_cloud_upload` and budget caps (`max_retries_per_chunk`, `max_cloud_tokens_per_run`).
+- `host_agent` three-step inversion-of-control protocol (no cloud API key):
+  1. `subcli transcribe prepare --for <video> --provider host_agent --modality video|audio|audio+keyframes --max-chunk-mb 12`
+     cuts silence-valley chunks with bitrate caps and optional labeled keyframe contact sheets, skips already
+     ingested chunks for resume, and returns `palette` plus the 5-field flat draft schema (`start`, `end`, `spk`, `track`, `text`).
+  2. `subcli transcribe ingest --for <video> --chunk N --input draft.json` validates strictly (exit 2 on bad JSON
+     or timestamps) and stores chunk draft; use `--local-fallback` to backfill a blocked chunk locally.
+  3. `subcli transcribe assemble --for <video>` stitches with the same midpoint overlap dedupe and local speaker
+     collection as `gemini`, producing `01_raw.json` with `provider="host_agent"` and `has_word_timestamps=false`.
 - Surround 5.1/7.1 sources: pass `--center-channel` on `transcribe` / `align` to extract center channel `c2`
   into a separate `*_center.wav` analysis cache (rejected on mono/stereo audio).
 - Alignment runs grouped by `track` with chunked windows (`qwen3` 240s / `ctc` 60s) and flags

@@ -21,6 +21,12 @@ from ..providers.cloud_asr import CloudAsrProvider
 from ..providers.funasr import FunAsrProvider
 from ..providers.gemini import GeminiProvider
 from ..providers.gemini import fill_blocked_chunks as _fill_blocked_chunks
+from ..providers.host_agent import (
+    assemble_host_agent,
+    ingest_host_agent_chunk,
+    ingest_local_fallback_chunk,
+    prepare_host_agent,
+)
 from ..providers.qwen_asr import QwenAsrProvider
 from ..providers.whisper import WhisperProvider
 from ..schema.ir import (
@@ -48,6 +54,12 @@ from .common import (
 
 
 def _provider_for(name: str, cfg: dict[str, Any]):
+    if name == "host_agent":
+        raise SubcliError(
+            "HOST_AGENT_REQUIRES_SUBCOMMANDS",
+            "host_agent uses the three-step protocol: prepare, ingest, assemble",
+            hint="run `subcli transcribe prepare --for <video> --provider host_agent`",
+        )
     if name == "gemini":
         return GeminiProvider()
     if name == "qwen3-asr":
@@ -686,8 +698,193 @@ def shift_cmd(
     return guarded(_impl_shift)(video, work_dir, offset_ms, section)
 
 
+def _impl_transcribe_prepare(
+    video: str | None,
+    work_dir: str | None,
+    provider: str = "host_agent",
+    modality: str | None = None,
+    chunk_minutes: int | None = None,
+    max_chunk_mb: float | None = None,
+    fps: float = 1.0,
+    language: str | None = None,
+    center_channel: bool | None = None,
+) -> dict[str, Any]:
+    if provider != "host_agent":
+        raise SubcliError(
+            "UNSUPPORTED_PREPARE_PROVIDER",
+            f"transcribe prepare currently supports host_agent, got {provider!r}",
+        )
+    ws = workspace_required(video, work_dir)
+    cfg = load_config(project_dir())
+    media = _ensure_media(ws, cfg)
+    profile_name, profile = _resolve_profile_cfg(cfg, "live_concert_agent", provider, None)
+    use_center = _resolve_center_channel(media, profile, center_channel)
+    ctx = ProviderContext(
+        cfg=cfg,
+        profile=profile,
+        workspace_dir=ws.run_dir,
+        media_path=Path(ws.manifest["video"]["path"]),
+        media=media,
+        profile_name=profile_name,
+        project_dir=ws.project_dir,
+        extra={"language": language, "center_channel": use_center},
+    )
+    res = prepare_host_agent(
+        ctx,
+        modality=modality,
+        chunk_minutes=chunk_minutes,
+        max_chunk_mb=max_chunk_mb,
+        fps=fps,
+    )
+    return {"ok": True, "workspace": str(ws.run_dir), **res}
+
+
+def _impl_transcribe_ingest(
+    video: str | None,
+    work_dir: str | None,
+    chunk: int,
+    input_file: str | None = None,
+    local_fallback: bool = False,
+    language: str | None = None,
+) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    cfg = load_config(project_dir())
+    media = _ensure_media(ws, cfg)
+    profile_name, profile = _resolve_profile_cfg(cfg, "live_concert_agent", "host_agent", None)
+    ctx = ProviderContext(
+        cfg=cfg,
+        profile=profile,
+        workspace_dir=ws.run_dir,
+        media_path=Path(ws.manifest["video"]["path"]),
+        media=media,
+        profile_name=profile_name,
+        project_dir=ws.project_dir,
+        extra={"language": language},
+    )
+    if local_fallback:
+        res = ingest_local_fallback_chunk(ctx, chunk_index=chunk)
+    else:
+        if not input_file:
+            raise SubcliError("INPUT_REQUIRED", "--input is required unless --local-fallback is set")
+        res = ingest_host_agent_chunk(ctx, chunk_index=chunk, input_path=input_file)
+    return {"ok": True, "workspace": str(ws.run_dir), **res}
+
+
+def _impl_transcribe_assemble(
+    video: str | None,
+    work_dir: str | None,
+    allow_partial: bool = False,
+) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    cfg = load_config(project_dir())
+    media = _ensure_media(ws, cfg)
+    profile_name, profile = _resolve_profile_cfg(cfg, "live_concert_agent", "host_agent", None)
+    ctx = ProviderContext(
+        cfg=cfg,
+        profile=profile,
+        workspace_dir=ws.run_dir,
+        media_path=Path(ws.manifest["video"]["path"]),
+        media=media,
+        profile_name=profile_name,
+        project_dir=ws.project_dir,
+    )
+    output = assemble_host_agent(ctx, allow_partial=allow_partial)
+    with ws.lock():
+        ws.load_manifest()
+        ir = _build_ir_from_output(ws, media, output)
+        ws.write_stage("01_raw", ir)
+        ws.manifest["transcribe_report"] = output.report
+        ws.save_manifest()
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "stage": "01_raw",
+        "provider": output.provider,
+        "model": output.model,
+        "segments": len(ir.segments),
+        "speakers": list(ir.speakers),
+        "report": output.report,
+        "next": "optionally run `subcli reconcile --ref <lyrics> --propose` or `subcli align`",
+    }
+
+
+def _transcribe_prepare_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    provider: str = typer.Option("host_agent", "--provider"),
+    modality: str | None = typer.Option(None, "--modality", help="video | audio | audio+keyframes"),
+    chunk_minutes: int | None = typer.Option(None, "--chunk-minutes"),
+    max_chunk_mb: float | None = typer.Option(None, "--max-chunk-mb"),
+    fps: float = typer.Option(1.0, "--fps"),
+    language: str | None = typer.Option(None, "--language"),
+    center_channel: bool | None = typer.Option(None, "--center-channel/--no-center-channel"),
+) -> None:
+    return guarded(_impl_transcribe_prepare)(
+        video, work_dir, provider, modality, chunk_minutes, max_chunk_mb, fps, language, center_channel
+    )
+
+
+def _transcribe_ingest_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    chunk: int = typer.Option(..., "--chunk"),
+    input_file: str | None = typer.Option(None, "--input"),
+    local_fallback: bool = typer.Option(False, "--local-fallback"),
+    language: str | None = typer.Option(None, "--language"),
+) -> None:
+    return guarded(_impl_transcribe_ingest)(video, work_dir, chunk, input_file, local_fallback, language)
+
+
+def _transcribe_assemble_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    allow_partial: bool = typer.Option(False, "--allow-partial"),
+) -> None:
+    return guarded(_impl_transcribe_assemble)(video, work_dir, allow_partial)
+
+
+def _build_transcribe_app() -> typer.Typer:
+    sub = typer.Typer(add_completion=False, pretty_exceptions_enable=False)
+
+    @sub.callback(invoke_without_command=True)
+    def _callback(
+        ctx: typer.Context,
+        video: str | None = typer.Option(None, "--for"),
+        work_dir: str | None = typer.Option(None, "-w"),
+        profile_arg: str = typer.Option("auto", "--profile"),
+        provider: str | None = typer.Option(None, "--provider"),
+        model: str | None = typer.Option(None, "--model"),
+        language: str | None = typer.Option(None, "--language"),
+        resume: bool = typer.Option(False, "--resume"),
+        vocal_sep: bool | None = typer.Option(None, "--vocal-sep/--no-vocal-sep"),
+        fill_blocked_chunks: bool = typer.Option(False, "--fill-blocked-chunks"),
+        center_channel: bool | None = typer.Option(None, "--center-channel/--no-center-channel"),
+        async_: bool = typer.Option(False, "--async"),
+    ) -> None:
+        if ctx.invoked_subcommand is not None:
+            return
+        guarded(_impl_transcribe)(
+            video,
+            work_dir,
+            profile_arg,
+            provider,
+            model,
+            language,
+            resume,
+            vocal_sep,
+            fill_blocked_chunks,
+            center_channel,
+            async_,
+        )
+
+    sub.command("prepare")(_transcribe_prepare_cmd)
+    sub.command("ingest")(_transcribe_ingest_cmd)
+    sub.command("assemble")(_transcribe_assemble_cmd)
+    return sub
+
+
 def register(app: typer.Typer) -> None:
-    app.command("transcribe")(transcribe_cmd)
+    app.add_typer(_build_transcribe_app(), name="transcribe")
     app.command("reconcile")(reconcile_cmd)
     app.command("align")(align_cmd)
     app.command("refine-timing")(refine_timing_cmd)
