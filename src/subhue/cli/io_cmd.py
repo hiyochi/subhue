@@ -300,6 +300,7 @@ def _impl_preview_frame(
     scale: str | None = None,
     contact_sheet: str | None = None,
     out: str | None = None,
+    detect_safe_zones: bool | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -479,6 +480,26 @@ def _impl_preview_frame(
         ),
     }
     result.update(out_json)
+    should_detect_sz = detect_safe_zones
+    if should_detect_sz is None:
+        manifest_profile = ws.load_manifest().get("profile")
+        if manifest_profile:
+            from ..core.config import resolve_profile
+
+            _, resolved_prof = resolve_profile(cfg, str(manifest_profile))
+            should_detect_sz = bool(resolved_prof.get("safe_zone_detect"))
+    if should_detect_sz:
+        try:
+            from ..media.safe_zone import detect_safe_zones as run_safe_zone_detect
+
+            result["safe_zone_recommendation"] = run_safe_zone_detect(
+                src,
+                ir.media.model_dump(),
+                cfg,
+                ws.run_dir,
+            )
+        except Exception as exc:
+            result.setdefault("warnings", []).append(f"safe_zone_detect skipped: {exc}")
     return result
 
 
@@ -748,8 +769,11 @@ def preview_frame_cmd(
     scale: str | None = typer.Option(None, "--scale"),
     contact_sheet: str | None = typer.Option(None, "--contact-sheet"),
     out: str | None = typer.Option(None, "--out"),
+    detect_safe_zones: bool | None = typer.Option(None, "--detect-safe-zones/--no-detect-safe-zones"),
 ) -> None:
-    return guarded(_impl_preview_frame)(video, work_dir, fx_plan, at, times, scale, contact_sheet, out)
+    return guarded(_impl_preview_frame)(
+        video, work_dir, fx_plan, at, times, scale, contact_sheet, out, detect_safe_zones
+    )
 
 
 def burn_cmd(

@@ -16,6 +16,7 @@ the repository stays small and contains no copyrighted material.
 | 6. Aegisub round-trip (editable export -> import-sub) | `tests/unit/test_export_render.py::test_import_time_text_split_new_delete_contract`, `tests/unit/test_cli.py::test_cli_probe_view_patch_export_lint_roundtrip` |
 | 7. Concurrency, locking, async jobs, sanitization, cloud caps | `tests/unit/test_improvements.py`, `tests/unit/test_infra.py`, `tests/golden/test_golden_media.py::test_async_burn_job_cli` |
 | 8. Evaluation metrics (WER / CER / boundary MAE), shot-cut chunking, DTW | `tests/golden/test_golden_metrics.py` |
+| 9. E2E `host_agent` three-stage flow, `studio_mv` `--skip-transcribe --ref` color markup flow, `safe_zone_detect` | `tests/golden/test_end_to_end_flows.py` |
 
 Run only the golden checks:
 

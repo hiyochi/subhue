@@ -241,3 +241,16 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
     assert captured["aligner"] == "qwen3"
     assert captured["center"] is True
     assert captured["dynaudnorm"] is True
+
+    # Custom profile with align_mode="anchor" and no explicit aligner -> routes to anchor
+    monkeypatch.setitem(
+        cfg_mod.DEFAULTS["profiles"],
+        "_tmp_anchor_only",
+        {"provider_chain": ["host_agent"], "align_mode": "anchor"},
+    )
+    ws.manifest["profile"] = "_tmp_anchor_only"
+    ws.manifest["align_mode"] = "anchor"
+    ws.save_manifest()
+    res_anchor = pipeline_cmd._impl_align(str(video), None)
+    assert captured["aligner"] == "anchor"
+    assert res_anchor["align_mode"] == "anchor"

@@ -610,11 +610,20 @@ def _impl_align(
     require_fresh(ws, base_stage)
     media = _ensure_media(ws, cfg)
     ir = ws.load_stage(base_stage)
-    manifest_profile = ws.load_manifest().get("profile") or "auto"
+    manifest = ws.load_manifest()
+    manifest_profile = manifest.get("profile") or "auto"
+    manifest_align_mode = manifest.get("align_mode")
     _profile_name, profile = resolve_profile(cfg, str(manifest_profile))
     if aligner == "auto":
         default_aligner = cfg["defaults"].get("aligner", "auto")
-        aligner = default_aligner if default_aligner != "auto" else str(profile.get("aligner") or "auto")
+        if default_aligner != "auto":
+            aligner = default_aligner
+        elif profile.get("aligner"):
+            aligner = str(profile["aligner"])
+        elif manifest_align_mode == "anchor":
+            aligner = "anchor"
+        else:
+            aligner = "auto"
     if vocal_sep is None:
         vocal_sep = bool(profile.get("vocal_sep")) and bool(media.get("has_video"))
     use_center = _resolve_center_channel(media, profile, center_channel)
@@ -656,6 +665,7 @@ def _impl_align(
         "base_stage": base_stage,
         "stage": "04_aligned",
         "aligner": report.get("aligner"),
+        "align_mode": manifest_align_mode,
         "aligned": report.get("aligned"),
         "interpolated": report.get("interpolated"),
         "tracks": report.get("tracks"),
@@ -974,6 +984,9 @@ def _impl_transcribe_assemble(
         ws.load_manifest()
         ir = _build_ir_from_output(ws, media, output)
         ws.write_stage("01_raw", ir)
+        ws.manifest["profile"] = profile_name
+        ws.manifest["provider"] = output.provider
+        ws.manifest["align_mode"] = resolve_align_mode(profile, output.provider)
         ws.manifest["transcribe_report"] = output.report
         ws.save_manifest()
     return {
