@@ -15,12 +15,68 @@ def _fail(code: str, message: str) -> NoReturn:
     raise SystemExit(0)
 
 
+_FASTER_WHISPER_REPOS = {
+    "tiny": "Systran/faster-whisper-tiny",
+    "tiny.en": "Systran/faster-whisper-tiny.en",
+    "base": "Systran/faster-whisper-base",
+    "base.en": "Systran/faster-whisper-base.en",
+    "small": "Systran/faster-whisper-small",
+    "small.en": "Systran/faster-whisper-small.en",
+    "medium": "Systran/faster-whisper-medium",
+    "medium.en": "Systran/faster-whisper-medium.en",
+    "large-v2": "Systran/faster-whisper-large-v2",
+    "large-v3": "Systran/faster-whisper-large-v3",
+    "distil-large-v3": "Systran/faster-distil-whisper-large-v3",
+}
+
+_MODEL_PULL_NAMES = {
+    "Qwen/Qwen3-ForcedAligner-0.6B": "qwen3-aligner",
+    "Qwen/Qwen3-ASR-0.6B": "qwen3-asr",
+    "Systran/faster-whisper-small": "faster-whisper-small",
+    "Systran/faster-whisper-large-v3": "faster-whisper-large-v3",
+    "onnx-community/silero-vad": "silero-vad",
+}
+
+
+def _resolve_hf_model_path(repo_or_path: str, *, required: bool = False) -> str:
+    import os
+
+    if Path(repo_or_path).exists():
+        return repo_or_path
+    for env_name in ("SUBHUE_MODEL_CACHE", "HF_HUB_CACHE", "HF_HOME"):
+        base = os.environ.get(env_name)
+        if not base:
+            continue
+        snaps = Path(base) / ("models--" + repo_or_path.replace("/", "--")) / "snapshots"
+        if snaps.is_dir():
+            candidates = sorted(
+                (p for p in snaps.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True
+            )
+            if candidates:
+                return str(candidates[0])
+    if required:
+        pull_name = _MODEL_PULL_NAMES.get(repo_or_path)
+        hint = (
+            f"run `subhue models pull {pull_name}`"
+            if pull_name
+            else "download the model into the cache or pass a local model path"
+        )
+        _fail("MODEL_NOT_CACHED", f"model {repo_or_path} is not cached; {hint}")
+    return repo_or_path
+
+
+def _resolve_faster_whisper_model(name: str) -> str:
+    repo_id = _FASTER_WHISPER_REPOS.get(name, name)
+    return _resolve_hf_model_path(repo_id, required=True)
+
+
 def _task_transcribe_faster_whisper(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         from faster_whisper import WhisperModel  # ty: ignore[import-not-found]
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"faster-whisper unavailable: {exc}")
-    model = WhisperModel(payload.get("model", "small"), device="auto", compute_type="auto")
+    model_name = str(payload.get("model") or "small")
+    model = WhisperModel(_resolve_faster_whisper_model(model_name), device="auto", compute_type="auto")
     segments, info = model.transcribe(
         payload["audio_path"],
         word_timestamps=True,
@@ -87,23 +143,6 @@ def _qwen_language_name(code: str | None) -> str | None:
     return str(code).strip().title()
 
 
-def _resolve_hf_model_path(repo_id: str) -> str:
-    import os
-
-    for env_name in ("SUBHUE_MODEL_CACHE", "HF_HUB_CACHE", "HF_HOME"):
-        base = os.environ.get(env_name)
-        if not base:
-            continue
-        snaps = Path(base) / ("models--" + repo_id.replace("/", "--")) / "snapshots"
-        if snaps.is_dir():
-            candidates = sorted(
-                (p for p in snaps.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True
-            )
-            if candidates:
-                return str(candidates[0])
-    return repo_id
-
-
 def _align_items_to_dicts(aligned_result: Any, *, offset_ms: int = 0) -> list[dict[str, Any]]:
     words: list[dict[str, Any]] = []
     raw_items = getattr(aligned_result, "items", aligned_result) or []
@@ -131,7 +170,7 @@ def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
     repo_or_path = payload.get("model_path") or "Qwen/Qwen3-ForcedAligner-0.6B"
-    model_path = _resolve_hf_model_path(repo_or_path)
+    model_path = _resolve_hf_model_path(repo_or_path, required=True)
     load_kwargs: dict[str, Any] = (
         {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
     )
@@ -452,7 +491,7 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
     repo_or_path = payload.get("model_path") or "Qwen/Qwen3-ASR-0.6B"
-    model_path = _resolve_hf_model_path(repo_or_path)
+    model_path = _resolve_hf_model_path(repo_or_path, required=True)
     load_kwargs: dict[str, Any] = (
         {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
     )
@@ -562,7 +601,7 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
     repo_or_path = payload.get("model_path") or "Qwen/Qwen3-ASR-0.6B"
-    model_path = _resolve_hf_model_path(repo_or_path)
+    model_path = _resolve_hf_model_path(repo_or_path, required=True)
     load_kwargs: dict[str, Any] = (
         {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
     )

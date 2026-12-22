@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from subhue.cli import pipeline_cmd, workspace_cmd
 from subhue.core.config import DEFAULTS
@@ -15,6 +16,7 @@ from subhue.providers.base import ProviderContext, ProviderOutput, ProviderSegme
 from subhue.providers.funasr import FunAsrProvider
 from subhue.providers.gemini import GeminiProvider
 from subhue.providers.qwen_asr import QwenAsrProvider
+from subhue.providers.whisper import WhisperProvider
 from subhue.schema.response import SubhueError
 
 
@@ -212,6 +214,79 @@ def test_funasr_nested_timestamps_and_qwen_seconds_conversion(tmp_path, monkeypa
         (1250, 2500, "one"),
         (3000, 4200, "two"),
     ]
+
+
+def test_local_asr_providers_reuse_vocal_stems(tmp_path, monkeypatch):
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"a")
+    ctx = _make_ctx(tmp_path, video)
+    ctx.profile = {**ctx.profile, "vocal_sep": True}
+    ctx.media = {**ctx.media, "audio_start_offset_ms": 500, "audio_stream_index": 0}
+    stems = ctx.workspace_dir / "stems" / "vocals_stereo.wav"
+    stems.parent.mkdir(parents=True, exist_ok=True)
+    stems.write_bytes(b"RIFF")
+    extracted: list[dict[str, Any]] = []
+
+    def fake_extract(source, out, cfg, **kwargs):
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"RIFF")
+        extracted.append({"source": str(source), **kwargs})
+        return out
+
+    monkeypatch.setattr("subhue.providers.base.extract_audio", fake_extract)
+    payloads: list[dict[str, Any]] = []
+
+    def fake_worker(extra, task, payload, cfg, *, timeout=3600.0):
+        payloads.append(payload)
+        if task == "asr_funasr":
+            return {"raw": []}
+        return {"segments": [{"start_ms": 600, "end_ms": 1200, "text": "hi"}], "language": "en"}
+
+    monkeypatch.setattr("subhue.providers.whisper.run_worker", fake_worker)
+    monkeypatch.setattr("subhue.providers.funasr.run_worker", fake_worker)
+
+    out_whisper = WhisperProvider().transcribe(ctx)
+    assert payloads[0]["audio_path"].endswith("analysis_16k_vocals.wav")
+    assert extracted[0]["source"] == str(stems)
+    assert extracted[0]["offset_ms"] == 0
+    assert extracted[0]["center"] is False
+    assert out_whisper.segments[0].start_ms == 600
+
+    (ctx.workspace_dir / "chunks" / "analysis_16k_vocals.wav").unlink()
+    extracted.clear()
+    FunAsrProvider().transcribe(ctx)
+    assert payloads[1]["audio_path"].endswith("analysis_16k_vocals.wav")
+    assert extracted[0]["source"] == str(stems)
+
+    # Without vocal_sep the providers keep using the mixed analysis track.
+    ctx.profile = {**ctx.profile, "vocal_sep": False}
+    extracted.clear()
+    out_mixed = WhisperProvider().transcribe(ctx)
+    assert payloads[2]["audio_path"].endswith("analysis_16k.wav")
+    assert extracted[0]["source"] == str(video)
+    assert extracted[0]["offset_ms"] == 500
+    # Offset is aligned during extraction, so timestamps are kept as-is.
+    assert out_mixed.segments[0].start_ms == 600
+
+
+def test_faster_whisper_model_resolves_cache_and_blocks_silent_download(tmp_path, monkeypatch, capsys):
+    from subhue.core import worker
+
+    cache = tmp_path / "cache"
+    snap = cache / "models--Systran--faster-whisper-small" / "snapshots" / "rev1"
+    snap.mkdir(parents=True)
+    monkeypatch.setenv("SUBHUE_MODEL_CACHE", str(cache))
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.delenv("HF_HOME", raising=False)
+
+    assert worker._resolve_faster_whisper_model("small") == str(snap)
+    assert worker._resolve_faster_whisper_model(str(snap)) == str(snap)
+
+    with pytest.raises(SystemExit):
+        worker._resolve_faster_whisper_model("large-v3")
+    out = capsys.readouterr().out
+    assert "MODEL_NOT_CACHED" in out
+    assert "subhue models pull faster-whisper-large-v3" in out
 
 
 def test_torch_index_numeric_version_comparison():

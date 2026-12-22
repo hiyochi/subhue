@@ -6,6 +6,8 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..media.ffmpeg import extract_audio
+
 
 class ProviderSegment(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -52,6 +54,38 @@ class ProviderContext:
     project_dir: Path
     resume: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+def prepare_analysis_audio(ctx: ProviderContext) -> tuple[Path, bool]:
+    stems = ctx.workspace_dir / "stems" / "vocals_stereo.wav"
+    use_center = bool(ctx.extra.get("center_channel"))
+    using_stems = bool(ctx.profile.get("vocal_sep") and stems.is_file())
+    source_path = ctx.media_path
+    offset_ms = int(ctx.media.get("audio_start_offset_ms") or 0)
+    if using_stems:
+        source_path = stems
+        use_center = False
+        offset_ms = 0
+    if using_stems:
+        wav_name = "analysis_16k_vocals.wav"
+    elif use_center:
+        wav_name = "analysis_16k_center.wav"
+    else:
+        wav_name = "analysis_16k.wav"
+    audio = ctx.workspace_dir / "chunks" / wav_name
+    if not audio.is_file() or (using_stems and audio.stat().st_mtime < source_path.stat().st_mtime):
+        extract_audio(
+            source_path,
+            audio,
+            ctx.cfg,
+            sample_rate=16000,
+            mono=True,
+            audio_stream_index=ctx.media.get("audio_stream_index") or 0,
+            offset_ms=offset_ms,
+            center=use_center,
+            dynaudnorm=True,
+        )
+    return audio, using_stems
 
 
 class Provider:

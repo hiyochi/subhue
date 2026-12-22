@@ -1,8 +1,8 @@
 # `subhue` 开发进度总结
 
-> 更新时间：2026-12-21  
-> 当前分支：`master`（与 `origin/master` 同步，最新提交 `7d7fe7f`）  
-> 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`（**119 passed**）
+> 更新时间：2026-12-22  
+> 当前分支：`master`（与 `origin/master` 同步，最新提交 `c7abffd`）  
+> 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`（**121 passed**）
 
 ---
 
@@ -44,7 +44,7 @@
 - `deepgram` / `assemblyai`：云端音频 ASR（词时间戳、说话人分离、置信度）。
 - `host_agent`：免 Key 三段式协议（`prepare` → `ingest` → `assemble`，支持 `video` / `audio` / `audio+keyframes` 与 `--local-fallback`）。
 - `qwen3-asr`：本地离线，已真机验证（16s 完成 48.7s 日语 Live 干声转写），复用 `stems/vocals_stereo.wav`。
-- `faster-whisper` / `funasr`：本地隔离子进程入口已实现，待装 `local-asr` 后真机实测。
+- `faster-whisper` / `funasr`：本地隔离子进程入口已实现，统一经 `prepare_analysis_audio()` 复用 `stems/vocals_stereo.wav`（`mtime` 失效重建）；模型权重优先命中 `models pull` 本地缓存并阻断静默下载（`MODEL_NOT_CACHED`），待装 `local-asr` 后真机实测。
 - `reference`（`--skip-transcribe --ref`）：纯录音室 + 完整歌词场景直跳对齐，非 `skip_transcribe_if_ref` Profile 会返回非阻断 `warnings`。
 
 ### 3.2 对齐后端与默认路由（`src/subhue/align/`）
@@ -99,7 +99,6 @@
 - `msyh.ttc` 缺少 `♪` 字形，正式成品建议放入完整支持日文/音符的 CJK 字体到 `./fonts/`。
 - `local-asr`（`faster-whisper` / `funasr` / `anchor` / `dtw`）及云端 API（`gemini` / `deepgram` / `assemblyai`）尚未做真机/真实 Key 回归。
 - `dtw` 当前为「`faster-whisper` 词锚点 + 字符级加权 DTW」，并非直接读取 Whisper Cross-Attention 权重矩阵。
-- `faster-whisper` / `funasr` 在 `transcribe` 阶段尚未像 `qwen3-asr` 一样直接复用 `stems/vocals_stereo.wav`。
 - `audio-separator` 在 Windows Python 3.14 下受 `diffq-fixed 0.2.4` 阻塞。
 - 仓库 `.commandcode/` 按约定保持未跟踪、不提交、不加入 `.gitignore`。
 
@@ -108,4 +107,4 @@
 1. **多形态真实素材回归**：补充竖屏短视频（测 `safe_zone_detect` + `short_clip`）、5.1 声道综艺/访谈（测 `center_channel=auto` + `variety_drama` / `podcast` + `qwen3` 语音对齐）、以及纯 `host_agent` 三段式流程。
 2. **用 `MMS_FA` CTC 验证第二首 Live / 长歌**：重点观察长音切分（类似 `seg_0009`）与 `60s` 多窗拼接表现。
 3. **补齐本地模型与云端链路实测**：按需安装 `local-asr` 验证 `faster-whisper` / `dtw` / `anchor`，或在有 `GEMINI_API_KEY` 时做云端多模态回归。
-4. **字体与体验细节**：在 `live.mp4` 上换用含 `♪` 的字体重烧无告警版本；让 `faster-whisper` / `funasr` 也支持复用 `stems/vocals_stereo.wav`；视需要清理或保留 `samples/` 中间试烧产物。
+4. **字体与体验细节**：在 `live.mp4` 上换用含 `♪` 的字体重烧无告警版本；视需要清理或保留 `samples/` 中间试烧产物。

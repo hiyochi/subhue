@@ -3,8 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from ..core.runner import run_worker
-from ..media.ffmpeg import extract_audio
-from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
+from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment, prepare_analysis_audio
 
 
 class FunAsrProvider(Provider):
@@ -16,21 +15,7 @@ class FunAsrProvider(Provider):
     }
 
     def transcribe(self, ctx: ProviderContext) -> ProviderOutput:
-        use_center = bool(ctx.extra.get("center_channel"))
-        wav_name = "analysis_16k_center.wav" if use_center else "analysis_16k.wav"
-        audio = ctx.workspace_dir / "chunks" / wav_name
-        if not audio.is_file():
-            extract_audio(
-                ctx.media_path,
-                audio,
-                ctx.cfg,
-                sample_rate=16000,
-                mono=True,
-                audio_stream_index=ctx.media.get("audio_stream_index") or 0,
-                offset_ms=ctx.media.get("audio_start_offset_ms") or 0,
-                center=use_center,
-                dynaudnorm=True,
-            )
+        audio, _using_stems = prepare_analysis_audio(ctx)
         result = run_worker(
             "local-asr",
             "asr_funasr",

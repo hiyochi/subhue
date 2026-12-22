@@ -3,8 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from ..core.runner import run_worker
-from ..media.ffmpeg import extract_audio
-from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
+from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment, prepare_analysis_audio
 
 
 class QwenAsrProvider(Provider):
@@ -16,32 +15,7 @@ class QwenAsrProvider(Provider):
     }
 
     def transcribe(self, ctx: ProviderContext) -> ProviderOutput:
-        source_path = ctx.media_path
-        stems = ctx.workspace_dir / "stems" / "vocals_stereo.wav"
-        use_center = bool(ctx.extra.get("center_channel"))
-        using_stems = bool(ctx.profile.get("vocal_sep") and stems.is_file())
-        if using_stems:
-            source_path = stems
-            use_center = False
-        if using_stems:
-            wav_name = "analysis_16k_vocals.wav"
-        elif use_center:
-            wav_name = "analysis_16k_center.wav"
-        else:
-            wav_name = "analysis_16k.wav"
-        audio = ctx.workspace_dir / "chunks" / wav_name
-        if not audio.is_file() or (using_stems and audio.stat().st_mtime < source_path.stat().st_mtime):
-            extract_audio(
-                source_path,
-                audio,
-                ctx.cfg,
-                sample_rate=16000,
-                mono=True,
-                audio_stream_index=ctx.media.get("audio_stream_index") or 0,
-                offset_ms=ctx.media.get("audio_start_offset_ms") or 0,
-                center=use_center,
-                dynaudnorm=True,
-            )
+        audio, _using_stems = prepare_analysis_audio(ctx)
         result = run_worker(
             "align-qwen",
             "transcribe_qwen_asr",
