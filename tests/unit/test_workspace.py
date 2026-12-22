@@ -48,6 +48,24 @@ def test_two_videos_isolated(tmp_path):
     assert ws3.run_dir != ws1.run_dir
 
 
+def test_write_json_atomic_retries_windows_permission_error(tmp_path, monkeypatch):
+    target = tmp_path / "manifest.json"
+    calls = {"n": 0}
+    real_replace = __import__("os").replace
+
+    def flaky_replace(src, dst):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise PermissionError("sharing violation")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr("subhue.core.workspace.os.replace", flaky_replace)
+    monkeypatch.setattr("subhue.core.workspace.time.sleep", lambda _s: None)
+    write_json_atomic(target, {"ok": True})
+    assert calls["n"] == 3
+    assert json.loads(target.read_text(encoding="utf-8")) == {"ok": True}
+
+
 def test_manifest_stale_propagation(tmp_path):
     video = _fake_video(tmp_path / "v.mp4", b"x")
     ws = Workspace.create(tmp_path, video)

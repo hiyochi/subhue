@@ -1,8 +1,8 @@
 # `subhue` 开发进度总结
 
 > 更新时间：2026-12-22  
-> 当前分支：`master`（与 `origin/master` 同步，最新提交 `c7abffd`）  
-> 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`（**121 passed**）
+> 当前分支：`master`（与 `origin/master` 同步，最新提交 `c84d895`）  
+> 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`（**126 passed**）
 
 ---
 
@@ -13,7 +13,7 @@
 | 模块 / 阶段 | 状态 | 说明 |
 | --- | --- | --- |
 | **Phase 1：骨架、隔离区、宿主多模态与云端闭环** | ✅ 已完成 | 多视频隔离区、`manifest` 脏检测、IR v1、追加式 `patches/` + 乐观锁 + `rollback`、脱敏与硬熔断、`doctor`/`probe`/`view`/`lint`/`shift`/`export`、`host_agent` 三段式协议、Gemini 适配器 |
-| **Phase 2：托管环境、离线 Live 与分轨对齐** | ✅ 主力链路已真机跑通 | `align-qwen`、`align-ctc`、`vocal-sep`（Demucs `htdemucs`）均已在 RTX 3060 Ti 真机实测；`local-asr`（`faster-whisper` / `funasr`）已实现待按需安装 |
+| **Phase 2：托管环境、离线 Live 与分轨对齐** | ✅ 主力链路已真机跑通 | `align-qwen`、`align-ctc`、`vocal-sep`（Demucs `htdemucs`）、`local-asr`（`faster-whisper` / `funasr`）均已在 RTX 3060 Ti 真机实测与合成语音端到端回归 |
 | **Phase 3：应援色对账与特效闭环** | ✅ 已完成并经真片验收 | `[color=...]` 字素级解析、显式 `--ref-format`、`phonetic.py` 跨脚本归一与迭代 Smith-Waterman 对账、非破坏性 `format-layout`、Oklab 渐变引擎、`preview-frame` 拼图与遥测、`--editable` 导出与 `import-sub` 回导 |
 | **Phase 4：烧录封装、任务治理与 Skill** | ✅ 主力链路已真机跑通 | `h264_nvenc` / `libx264` 烧录、HDR10 叠加、VFR/5.1 适配、`safe_zone_detect`、`.ttc` 字体子集 MKV 封装、`--async` / `status` / `wait` / `cancel`、`SKILL.md` 及 references |
 
@@ -26,13 +26,14 @@
   - `align-qwen`：✅ `torch 2.14.1+cu130` + `qwen-asr 0.0.6` + `onnxruntime`
   - `align-ctc`：✅ `torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `soundfile` + `numpy`
   - `vocal-sep`：✅ `torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `demucs` + `numpy` + `soundfile`
-  - `local-asr`：⏳ 未安装（`faster-whisper` / `funasr` / `anchor` / `dtw` 用到时再装）
+  - `local-asr`：✅ `torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `faster-whisper 1.2.1` + `funasr 1.4.30`
 - **已缓存模型**（`C:\Users\mikoto\.cache\subhue\models`）：
   - ✅ `Qwen/Qwen3-ForcedAligner-0.6B`、`Qwen/Qwen3-ASR-0.6B`、`onnx-community/silero-vad`
+  - ✅ `Systran/faster-whisper-small`、`funasr/paraformer-zh`、`funasr/fsmn-vad`
   - ✅ PyTorch Hub 已缓存 `torchaudio.pipelines.MMS_FA`
-  - ⏳ 未缓存：`faster-whisper-small`、`faster-whisper-large-v3`
+  - ⏳ 未缓存：`faster-whisper-large-v3`
 - **云端密钥**：`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY` 当前未配置。
-- **兼容性备忘**：`audio-separator` 的传递依赖 `diffq-fixed 0.2.4` 在 Windows Python 3.14 下源码构建失败，且 `worker.py` 目前只使用 `demucs`，已从 `ENV_GROUPS["vocal-sep"]` 移除。
+- **兼容性备忘**：`audio-separator` 的传递依赖 `diffq-fixed 0.2.4` 在 Windows Python 3.14 下源码构建失败，且 `worker.py` 目前只使用 `demucs`，已从 `ENV_GROUPS["vocal-sep"]` 移除；`faster-whisper 1.2.1` 与 `av 19.1.0` 存在 `av.open(metadata_errors=...)` 不兼容，worker 改为经 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕开 PyAV 解码；FunASR 模型统一走 HF 缓存并在 `models pull` 中默认禁用 Xet（兼容 `hf-mirror`）。
 
 ---
 
@@ -43,8 +44,9 @@
 - `gemini`：云端多模态视频/音频分片、谷底缝合、`palette.json` 提示、策略拦截本地补片（`--fill-blocked-chunks`）。
 - `deepgram` / `assemblyai`：云端音频 ASR（词时间戳、说话人分离、置信度）。
 - `host_agent`：免 Key 三段式协议（`prepare` → `ingest` → `assemble`，支持 `video` / `audio` / `audio+keyframes` 与 `--local-fallback`）。
-- `qwen3-asr`：本地离线，已真机验证（16s 完成 48.7s 日语 Live 干声转写），复用 `stems/vocals_stereo.wav`。
-- `faster-whisper` / `funasr`：本地隔离子进程入口已实现，统一经 `prepare_analysis_audio()` 复用 `stems/vocals_stereo.wav`（`mtime` 失效重建）；模型权重优先命中 `models pull` 本地缓存并阻断静默下载（`MODEL_NOT_CACHED`），待装 `local-asr` 后真机实测。
+- `qwen3-asr`：本地离线，复用 `stems/vocals_stereo.wav`；短音频整段转写（48.7s 日语 Live 实测），超过 60s 自动切换 `transcribe_qwen_asr_chunks`（默认 30s 分块，可用 Profile `asr_chunk_ms` 调整），5 分 12 秒 `live2.mp4` 实测 11 个分块可识别歌词与 MC。
+- `faster-whisper`：已真机验证（合成中文语音 4.69s 正确识别），统一经 `prepare_analysis_audio()` 复用 `stems/vocals_stereo.wav`（`mtime` 失效重建）；模型权重命中 `models pull` 本地缓存并阻断静默下载（`MODEL_NOT_CACHED`）；绕过 `av 19` 解码不兼容后把 16k PCM16 WAV 直接转 `float32` 送入模型。
+- `funasr`：已真机验证（`paraformer-zh` + `fsmn-vad`，合成中文语音识别正确并返回字级时间戳）；统一走 HF 缓存（`funasr-paraformer-zh` / `funasr-fsmn-vad`），`AutoModel(..., hub="hf", disable_update=True)` + `pred_timestamp=True`，provider 自动还原空格化中文文本并输出 `words`；同样复用 `stems/vocals_stereo.wav`。
 - `reference`（`--skip-transcribe --ref`）：纯录音室 + 完整歌词场景直跳对齐，非 `skip_transcribe_if_ref` Profile 会返回非阻断 `warnings`。
 
 ### 3.2 对齐后端与默认路由（`src/subhue/align/`）
@@ -52,7 +54,7 @@
 - **`ctc`（`torchaudio.pipelines.MMS_FA`，20ms 帧）**：**`live_concert` / `studio_mv`（含 `live_concert_agent` / `live_concert_local`）默认首选**；通过 `phonetic_tokens()` 自动将日/中/英转写为小写罗马音，走 `soundfile` + 整窗联合对齐，避免 Windows `torchcodec` 依赖。
 - **`qwen3`（`Qwen3-ForcedAligner-0.6B`，80ms 帧）**：**`podcast` / `variety_drama` / `screencast` / `short_clip` 默认首选**；支持 12s/16s ASR 分窗粗锚点 + `phonetic` 单调 DP + 单次 GPU 加载多窗联合对齐 + 塌缩区间邻居借时修复。
 - **`auto` 路由规则**（`resolve_aligner`）：演唱段数量 `> 0` 且 `>=` 语音段数量时优先 `ctc`；语音为主且在 `qwen3` 11 语种内优先 `qwen3`；其余回退 `ctc`。
-- **`anchor` / `dtw`**：基于 `faster-whisper` 词锚点做嫁接或字符级加权 DTW（`fast_draft` 默认 `dtw`）。
+- **`anchor` / `dtw`**：基于 `faster-whisper` 词锚点做嫁接或字符级加权 DTW（`fast_draft` 默认 `dtw`），锚点模型可通过 Profile 的 `model` 字段配置（默认 `small`），两者均已在合成语音上端到端验证。
 - **通用保护措施**：
   - 干声 WAV 缓存隔离（`align_16k_vocals.wav` / `analysis_16k_vocals.wav` + `mtime` 失效重建）。
   - `singing` 段禁用语音向 Silero VAD 钳位，避免漏检与误切拖音；`speech` 钳位后同步段首/段尾。
@@ -66,6 +68,7 @@
 
 | Commit | 摘要 |
 | --- | --- |
+| `c84d895` | 统一本地 ASR 复用 `stems/vocals_stereo.wav`，模型权重强制命中 `models pull` 本地缓存并阻断静默下载 |
 | `7d7fe7f` | 将 `live_concert` / `studio_mv` 默认对齐器切换为 `ctc`，`auto` 下演唱段优先 `ctc`、语音段优先 `qwen3` |
 | `23c862c` | 固化尾声裁尾 `trim_singing_tail()`、对齐体检告警、Live 精修 SOP 与罗马音化 `MMS_FA` CTC |
 | `3883b9f` | `subhue patch`（`proofread` 模式）新增 `set_timing` 操作 |
@@ -90,6 +93,21 @@
   - 唯一较大偏差为 `seg_0009 同じなんだ！` 长音提前切至 `17.53s`。
 - **成片交付**：`samples/live/live_final.mp4`（91.64 MB，`h264_nvenc` `high` 档，48,683 ms），拼图验收 `telemetry_ok: true`、`lint` `error: 0`。
 
+### 5.2 合成中文语音本地链路回归
+
+- **素材**：Windows TTS（Huihui zh-CN）生成 "今天天气很好，我们一起去公园散步。"，转 16 kHz 单声道 PCM16（4.693s）。
+- **`faster-whisper`（`small`）**：识别 "今天天氣很好,我們一起去公園散步"，`01_raw` 0–3860ms；`--provider faster-whisper` 与 `fast_draft` Profile（`offline` + 默认 `dtw`）均跑通。
+- **`funasr`（`paraformer-zh` + `fsmn-vad`）**：识别 "今天天气很好我们一起去公园散步"，句段 150–4350ms，返回 15 个字符级时间戳并转成 `words`。
+- **对齐**：`anchor`、`dtw`、`ctc` 在该语音上均 1/1 `aligned`、0 插值；`lint` 仅提示默认字体缺失（测试工程未放字体）。
+
+### 5.3 长歌 Live 实测（`samples/live2/live2.mp4` + `live2.txt`，已 gitignore）
+
+- **素材规格**：312.661s（5:12）、1920x1080、23.976 fps、立体声 48 kHz；参考歌词 52 句交替双语，含单色 / 2 色 / 3 色 Oklab 渐变与重复副歌。
+- **本地离线 Live 链路（`live_concert_local`）**：Demucs 干声缓存命中 → Qwen3-ASR 自动 30s 分块转写 11 段（修前整段 5 分钟转写为乱码，修后可识别 "それでは聞いてください…"、"ありがとう…" 等歌词与 MC）→ `reconcile --ref-format interleaved --propose` 生成 8 个提案（2 个 `1:1` + 6 个 `1:N`），匹配 33/52 参考句 → `patch --mode reconcile_resolve` 采纳 8 个提案得到 36 段 → `align --aligner ctc` 36/36 `aligned`、0 插值、6 窗口。
+- **完整 52 句参考直通对齐（`--skip-transcribe --ref --ref-format interleaved`）**：`MMS_FA` CTC 52/52 `aligned`、0 插值、6 窗口；`refine-timing` 消掉 2 处同轨重叠并冻结 52 段；`format-layout` 2 处折行 / 1 处间隙吸附；`export` 52 原文 + 52 译文 + 52 FX；`preview-frame --contact-sheet 2x2` 遥测 `telemetry_ok: true`，抽帧 25s / 40s / 58s 歌词与渐变应援色渲染正确（31s 处于真实句间间隙）。
+- **遗留观察**：部分演唱长句仍触发 `ALIGN_LONG_CUE`（最长约 22s），对应 Live 长音/重复互动段；`lint` 在 `refine-timing` 后 `error: 0`，但长句建议按 SOP 人工复核；`reconcile` 的 6 个低分提案需按 Adjudication Rules 裁决，不能盲目全采纳。
+- **并发健壮性**：并行 `view` + `reconcile` 暴露 Windows `os.replace(manifest.json)` 短暂 `PermissionError`，`write_json_atomic` 已加 5 次退避重试。
+
 ---
 
 ## 6. 已知限制与待办事项
@@ -97,7 +115,8 @@
 ### 已知限制
 
 - `msyh.ttc` 缺少 `♪` 字形，正式成品建议放入完整支持日文/音符的 CJK 字体到 `./fonts/`。
-- `local-asr`（`faster-whisper` / `funasr` / `anchor` / `dtw`）及云端 API（`gemini` / `deepgram` / `assemblyai`）尚未做真机/真实 Key 回归。
+- 云端 API（`gemini` / `deepgram` / `assemblyai`）尚未做真实 Key 回归；`faster-whisper` / `funasr` 目前仅在合成中文语音上验证，尚未跑真实 Live / 多语种素材。
+- 长歌 `live2` 的 CTC 对齐在 Live 长音/互动段会出现 15–23s 的长句告警，且 Qwen3-ASR 30s 固定分块可能切断边界词；后续可按需引入静音谷底切分与更精细的间奏约束。
 - `dtw` 当前为「`faster-whisper` 词锚点 + 字符级加权 DTW」，并非直接读取 Whisper Cross-Attention 权重矩阵。
 - `audio-separator` 在 Windows Python 3.14 下受 `diffq-fixed 0.2.4` 阻塞。
 - 仓库 `.commandcode/` 按约定保持未跟踪、不提交、不加入 `.gitignore`。
@@ -106,5 +125,5 @@
 
 1. **多形态真实素材回归**：补充竖屏短视频（测 `safe_zone_detect` + `short_clip`）、5.1 声道综艺/访谈（测 `center_channel=auto` + `variety_drama` / `podcast` + `qwen3` 语音对齐）、以及纯 `host_agent` 三段式流程。
 2. **用 `MMS_FA` CTC 验证第二首 Live / 长歌**：重点观察长音切分（类似 `seg_0009`）与 `60s` 多窗拼接表现。
-3. **补齐本地模型与云端链路实测**：按需安装 `local-asr` 验证 `faster-whisper` / `dtw` / `anchor`，或在有 `GEMINI_API_KEY` 时做云端多模态回归。
+3. **补齐云端链路实测**：在有 `GEMINI_API_KEY` / `DEEPGRAM_API_KEY` / `ASSEMBLYAI_API_KEY` 时做云端多模态/音频回归；顺带用真实 Live 素材验证 `faster-whisper` / `funasr` 的多语种与演唱表现。
 4. **字体与体验细节**：在 `live.mp4` 上换用含 `♪` 的字体重烧无告警版本；视需要清理或保留 `samples/` 中间试烧产物。

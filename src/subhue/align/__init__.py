@@ -32,6 +32,7 @@ def run_alignment(
     scoped: bool = False,
     section: str | None = None,
     degrade: bool = False,
+    model: str | None = None,
 ) -> dict[str, Any]:
     chosen = resolve_aligner(ir, aligner)
     try:
@@ -59,11 +60,11 @@ def run_alignment(
         if chosen == "anchor":
             from .anchor import align_with_anchor
 
-            return align_with_anchor(ir, cfg, audio_path=audio_path, section=section)
+            return align_with_anchor(ir, cfg, audio_path=audio_path, section=section, model=model)
         if chosen == "dtw":
             from .anchor import align_with_dtw
 
-            return align_with_dtw(ir, cfg, audio_path=audio_path, section=section)
+            return align_with_dtw(ir, cfg, audio_path=audio_path, section=section, model=model)
     except SubhueError as exc:
         if degrade and exc.error_code == "DEPENDENCY_MISSING":
             from .qwen3 import degrade_align

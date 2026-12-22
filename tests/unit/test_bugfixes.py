@@ -269,6 +269,60 @@ def test_local_asr_providers_reuse_vocal_stems(tmp_path, monkeypatch):
     assert out_mixed.segments[0].start_ms == 600
 
 
+def test_funasr_spaced_text_normalization_and_char_words(tmp_path, monkeypatch):
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"a")
+    ctx = _make_ctx(tmp_path, video)
+    (ctx.workspace_dir / "chunks").mkdir(parents=True, exist_ok=True)
+    (ctx.workspace_dir / "chunks" / "analysis_16k.wav").write_bytes(b"RIFF")
+    monkeypatch.setattr(
+        "subhue.providers.funasr.run_worker",
+        lambda *_a, **_kw: {
+            "raw": [
+                {
+                    "text": "今 天 天 气 很 好",
+                    "timestamp": [[150, 210], [210, 750], [750, 809], [809, 1170], [1170, 1230], [1230, 1950]],
+                }
+            ]
+        },
+    )
+    out = FunAsrProvider().transcribe(ctx)
+    seg = out.segments[0]
+    assert seg.text == "今天天气很好"
+    assert (seg.start_ms, seg.end_ms) == (150, 1950)
+    assert "".join(w["text"] for w in seg.words) == "今天天气很好"
+    assert out.capabilities["has_word_timestamps"] is True
+
+
+def test_qwen_asr_long_audio_uses_chunked_task(tmp_path, monkeypatch):
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"a")
+    ctx = _make_ctx(tmp_path, video)
+    ctx.media = {**ctx.media, "duration_ms": 120_000}
+    (ctx.workspace_dir / "chunks").mkdir(parents=True, exist_ok=True)
+    (ctx.workspace_dir / "chunks" / "analysis_16k.wav").write_bytes(b"RIFF")
+    calls: list[dict[str, Any]] = []
+
+    def fake_worker(extra, task, payload, cfg, *, timeout=3600.0):
+        calls.append({"extra": extra, "task": task, "payload": payload})
+        return {
+            "chunks": [
+                {"start_ms": 0, "end_ms": 30_000, "text": "一行目"},
+                {"start_ms": 30_000, "end_ms": 60_000, "text": "二行目"},
+            ]
+        }
+
+    monkeypatch.setattr("subhue.providers.qwen_asr.run_worker", fake_worker)
+    out = QwenAsrProvider().transcribe(ctx)
+    assert calls[0]["task"] == "transcribe_qwen_asr_chunks"
+    assert calls[0]["payload"]["chunk_ms"] == 30_000
+    assert [(s.start_ms, s.end_ms, s.text) for s in out.segments] == [
+        (0, 30_000, "一行目"),
+        (30_000, 60_000, "二行目"),
+    ]
+    assert out.report["chunked"] is True
+
+
 def test_faster_whisper_model_resolves_cache_and_blocks_silent_download(tmp_path, monkeypatch, capsys):
     from subhue.core import worker
 
@@ -287,6 +341,44 @@ def test_faster_whisper_model_resolves_cache_and_blocks_silent_download(tmp_path
     out = capsys.readouterr().out
     assert "MODEL_NOT_CACHED" in out
     assert "subhue models pull faster-whisper-large-v3" in out
+
+
+def test_funasr_model_aliases_resolve_hf_cache(tmp_path, monkeypatch, capsys):
+    from subhue.core import worker
+
+    cache = tmp_path / "cache"
+    asr_snap = cache / "models--funasr--paraformer-zh" / "snapshots" / "rev1"
+    vad_snap = cache / "models--funasr--fsmn-vad" / "snapshots" / "rev1"
+    asr_snap.mkdir(parents=True)
+    vad_snap.mkdir(parents=True)
+    monkeypatch.setenv("SUBHUE_MODEL_CACHE", str(cache))
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.delenv("HF_HOME", raising=False)
+
+    assert worker._resolve_funasr_model("paraformer-zh") == str(asr_snap)
+    assert worker._resolve_funasr_model("fsmn-vad") == str(vad_snap)
+    with pytest.raises(SystemExit):
+        worker._resolve_funasr_model("ct-punc")
+    out = capsys.readouterr().out
+    assert "MODEL_NOT_CACHED" in out
+
+
+def test_models_status_requires_complete_snapshot(tmp_path):
+    from subhue.core.env_manager import models_status
+
+    cfg = copy.deepcopy(DEFAULTS)
+    cache = tmp_path / "cache"
+    cfg["models"]["cache_dir"] = str(cache)
+    repo_dir = cache / "models--Systran--faster-whisper-small"
+    (repo_dir / "blobs").mkdir(parents=True)
+    status = models_status(cfg)
+    assert status["models"]["faster-whisper-small"]["cached"] is False
+
+    snap = repo_dir / "snapshots" / "rev1"
+    snap.mkdir(parents=True)
+    assert models_status(cfg)["models"]["faster-whisper-small"]["cached"] is False
+    (snap / "model.bin").write_bytes(b"weights")
+    assert models_status(cfg)["models"]["faster-whisper-small"]["cached"] is True
 
 
 def test_torch_index_numeric_version_comparison():

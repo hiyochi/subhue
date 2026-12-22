@@ -221,6 +221,7 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
 
     def fake_run_alignment(ir, cfg, **kwargs):
         captured["aligner"] = kwargs["aligner"]
+        captured["model"] = kwargs.get("model")
         return {"aligner": kwargs["aligner"], "aligned": 1, "interpolated": 0}
 
     def fake_prepare_align_audio(ws, media, cfg, **kwargs):
@@ -233,6 +234,7 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
     res = pipeline_cmd._impl_align(str(video), None)
     assert res["ok"] is True
     assert captured["aligner"] == "dtw"
+    assert captured["model"] == "small"
 
     # Manifest profile variety_drama -> center_channel=True (6ch) and dynaudnorm=True
     ws.manifest["profile"] = "variety_drama"
@@ -246,13 +248,14 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
     monkeypatch.setitem(
         cfg_mod.DEFAULTS["profiles"],
         "_tmp_anchor_only",
-        {"provider_chain": ["host_agent"], "align_mode": "anchor"},
+        {"provider_chain": ["host_agent"], "align_mode": "anchor", "model": "large-v3"},
     )
     ws.manifest["profile"] = "_tmp_anchor_only"
     ws.manifest["align_mode"] = "anchor"
     ws.save_manifest()
     res_anchor = pipeline_cmd._impl_align(str(video), None)
     assert captured["aligner"] == "anchor"
+    assert captured["model"] == "large-v3"
     assert res_anchor["align_mode"] == "anchor"
 
 

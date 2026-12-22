@@ -32,9 +32,9 @@ ENV_GROUPS: dict[str, dict[str, Any]] = {
         "degrade": "linear interpolation with coarse timestamps",
     },
     "local-asr": {
-        "packages": ["faster-whisper", "funasr"],
-        "size_mb": "1500",
-        "extra_index": None,
+        "packages": ["torch", "torchaudio", "faster-whisper", "funasr"],
+        "size_mb": "4000",
+        "extra_index": "torch",
         "degrade": "cloud provider requiring an API key",
     },
     "vocal-sep": {
@@ -61,6 +61,16 @@ MODEL_REGISTRY: dict[str, dict[str, str]] = {
         "repo_id": "Systran/faster-whisper-large-v3",
         "env": "local-asr",
         "kind": "asr",
+    },
+    "funasr-paraformer-zh": {
+        "repo_id": "funasr/paraformer-zh",
+        "env": "local-asr",
+        "kind": "asr",
+    },
+    "funasr-fsmn-vad": {
+        "repo_id": "funasr/fsmn-vad",
+        "env": "local-asr",
+        "kind": "vad",
     },
     "silero-vad": {
         "repo_id": "onnx-community/silero-vad",

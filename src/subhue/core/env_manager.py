@@ -341,11 +341,13 @@ def models_status(cfg: dict[str, Any]) -> dict[str, Any]:
     out = {}
     for name, spec in MODEL_REGISTRY.items():
         repo_dir = cache / ("models--" + spec["repo_id"].replace("/", "--"))
+        snaps = repo_dir / "snapshots"
+        has_snapshot = snaps.is_dir() and any(p.is_dir() and any(p.iterdir()) for p in snaps.iterdir())
         out[name] = {
             "repo_id": spec["repo_id"],
             "env": spec["env"],
             "kind": spec["kind"],
-            "cached": repo_dir.is_dir() and any(repo_dir.iterdir()),
+            "cached": has_snapshot,
             "path": str(repo_dir),
         }
     return {"cache_dir": str(cache), "hf_endpoint": cfg["models"].get("hf_endpoint"), "models": out}
@@ -376,6 +378,7 @@ def pull_model(cfg: dict[str, Any], name: str) -> dict[str, Any]:
     cache.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env.setdefault("HF_ENDPOINT", cfg["models"].get("hf_endpoint", "https://hf-mirror.com"))
+    env.setdefault("HF_HUB_DISABLE_XET", "1")
     env["HF_HOME"] = str(cache)
     env["HF_HUB_CACHE"] = str(cache)
     proc = subprocess.run(

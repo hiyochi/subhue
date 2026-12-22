@@ -70,14 +70,20 @@ def anchor_words_for_segment(
     return out
 
 
-def _run_local_asr(ir: TranscriptIR, cfg: dict[str, Any], audio_path: str | Path | None) -> list[dict[str, Any]]:
+def _run_local_asr(
+    ir: TranscriptIR,
+    cfg: dict[str, Any],
+    audio_path: str | Path | None,
+    *,
+    model: str = "small",
+) -> list[dict[str, Any]]:
     result = run_worker(
         "local-asr",
         "transcribe_faster_whisper",
         {
             "audio_path": str(audio_path) if audio_path else None,
             "language": ir.source.primary_language,
-            "model": "small",
+            "model": model,
         },
         cfg,
         timeout=3600,
@@ -104,8 +110,9 @@ def align_with_anchor(
     *,
     audio_path: str | Path | None,
     section: str | None = None,
+    model: str | None = None,
 ) -> dict[str, Any]:
-    anchor_words = _run_local_asr(ir, cfg, audio_path)
+    anchor_words = _run_local_asr(ir, cfg, audio_path, model=model or "small")
     aligned = 0
     for seg in ir.segments:
         if not seg.text.strip() or (section and seg.chapter_id != section):
@@ -199,10 +206,11 @@ def align_with_dtw(
     *,
     audio_path: str | Path | None,
     section: str | None = None,
+    model: str | None = None,
 ) -> dict[str, Any]:
     from .qwen3 import group_by_track, mark_overlapping_tracks
 
-    anchor_words = _run_local_asr(ir, cfg, audio_path)
+    anchor_words = _run_local_asr(ir, cfg, audio_path, model=model or "small")
     targets = [seg for seg in ir.segments if seg.text.strip() and (not section or seg.chapter_id == section)]
     tracks = group_by_track(targets)
     aligned = 0

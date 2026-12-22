@@ -29,11 +29,23 @@ _FASTER_WHISPER_REPOS = {
     "distil-large-v3": "Systran/faster-distil-whisper-large-v3",
 }
 
+_FUNASR_HF_REPOS = {
+    "paraformer-zh": "funasr/paraformer-zh",
+    "paraformer-en": "funasr/paraformer-en",
+    "paraformer-zh-streaming": "funasr/paraformer-zh-streaming",
+    "fsmn-vad": "funasr/fsmn-vad",
+    "ct-punc": "funasr/ct-punc",
+    "fa-zh": "funasr/fa-zh",
+    "cam++": "funasr/campplus",
+}
+
 _MODEL_PULL_NAMES = {
     "Qwen/Qwen3-ForcedAligner-0.6B": "qwen3-aligner",
     "Qwen/Qwen3-ASR-0.6B": "qwen3-asr",
     "Systran/faster-whisper-small": "faster-whisper-small",
     "Systran/faster-whisper-large-v3": "faster-whisper-large-v3",
+    "funasr/paraformer-zh": "funasr-paraformer-zh",
+    "funasr/fsmn-vad": "funasr-fsmn-vad",
     "onnx-community/silero-vad": "silero-vad",
 }
 
@@ -70,6 +82,24 @@ def _resolve_faster_whisper_model(name: str) -> str:
     return _resolve_hf_model_path(repo_id, required=True)
 
 
+def _load_wav_mono16(path: str) -> Any:
+    import wave
+
+    import numpy as np  # ty: ignore[import-not-found]
+
+    with wave.open(path, "rb") as wf:
+        rate = wf.getframerate()
+        channels = wf.getnchannels()
+        width = wf.getsampwidth()
+        frames = wf.readframes(wf.getnframes())
+    if rate != 16000 or width != 2:
+        raise RuntimeError(f"expected 16 kHz mono PCM16 WAV, got {rate} Hz / {width * 8}-bit")
+    samples = np.frombuffer(frames, dtype="<i2").astype("float32") / 32768.0
+    if channels > 1:
+        samples = samples.reshape(-1, channels).mean(axis=1)
+    return samples
+
+
 def _task_transcribe_faster_whisper(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         from faster_whisper import WhisperModel  # ty: ignore[import-not-found]
@@ -78,7 +108,7 @@ def _task_transcribe_faster_whisper(payload: dict[str, Any]) -> dict[str, Any]:
     model_name = str(payload.get("model") or "small")
     model = WhisperModel(_resolve_faster_whisper_model(model_name), device="auto", compute_type="auto")
     segments, info = model.transcribe(
-        payload["audio_path"],
+        _load_wav_mono16(str(payload["audio_path"])),
         word_timestamps=True,
         language=payload.get("language"),
         vad_filter=True,
@@ -288,13 +318,19 @@ def _task_vocal_sep(payload: dict[str, Any]) -> dict[str, Any]:
     return {"output_path": payload["output_path"]}
 
 
+def _resolve_funasr_model(name: str) -> str:
+    return _resolve_hf_model_path(_FUNASR_HF_REPOS.get(name, name), required=True)
+
+
 def _task_asr_funasr(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         from funasr import AutoModel  # ty: ignore[import-not-found]
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"funasr unavailable: {exc}")
-    model = AutoModel(model=payload.get("model", "paraformer-zh"), vad_model="fsmn-vad")
-    res = model.generate(input=payload["audio_path"])
+    model_path = _resolve_funasr_model(str(payload.get("model") or "paraformer-zh"))
+    vad_path = _resolve_funasr_model(str(payload.get("vad_model") or "fsmn-vad"))
+    model = AutoModel(model=model_path, vad_model=vad_path, hub="hf", disable_update=True)
+    res = model.generate(input=payload["audio_path"], pred_timestamp=True)
     return {"raw": res}
 
 

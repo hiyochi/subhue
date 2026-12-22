@@ -684,6 +684,7 @@ def _impl_align(
         scoped=scoped,
         section=section,
         degrade=degrade,
+        model=str(profile["model"]) if profile.get("model") else None,
     )
     with ws.lock():
         ws.load_manifest()
