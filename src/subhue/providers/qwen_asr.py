@@ -1,10 +1,45 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from ..core.runner import run_worker
 from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment, prepare_analysis_audio
+
+DEFAULT_QWEN_ASR_MODEL = "Qwen/Qwen3-ASR-0.6B"
+QWEN_ASR_MODELS = {
+    "qwen3-asr": "Qwen/Qwen3-ASR-0.6B",
+    "qwen3-asr-0.6b": "Qwen/Qwen3-ASR-0.6B",
+    "qwen3-asr-1.7b": "Qwen/Qwen3-ASR-1.7B",
+    "0.6b": "Qwen/Qwen3-ASR-0.6B",
+    "1.7b": "Qwen/Qwen3-ASR-1.7B",
+    "qwen/qwen3-asr-0.6b": "Qwen/Qwen3-ASR-0.6B",
+    "qwen/qwen3-asr-1.7b": "Qwen/Qwen3-ASR-1.7B",
+}
+
+
+def resolve_qwen_asr_model(value: str | None) -> str | None:
+    if not value:
+        return None
+    raw = str(value).strip()
+    low = raw.lower()
+    if low in QWEN_ASR_MODELS:
+        return QWEN_ASR_MODELS[low]
+    if Path(raw).exists():
+        return raw
+    if low.startswith("qwen/"):
+        return raw
+    return None
+
+
+def select_qwen_asr_model(profile: dict[str, Any]) -> str:
+    explicit = profile.get("qwen_asr_model")
+    if explicit:
+        resolved = resolve_qwen_asr_model(str(explicit))
+        return resolved or str(explicit).strip()
+    raw_model = profile.get("model")
+    from_model = resolve_qwen_asr_model(str(raw_model) if isinstance(raw_model, str) else None)
+    return from_model or DEFAULT_QWEN_ASR_MODEL
 
 
 class QwenAsrProvider(Provider):
@@ -17,16 +52,17 @@ class QwenAsrProvider(Provider):
 
     def transcribe(self, ctx: ProviderContext) -> ProviderOutput:
         audio, _using_stems = prepare_analysis_audio(ctx)
+        model = select_qwen_asr_model(ctx.profile)
         duration_ms = int(ctx.media.get("duration_ms") or 0)
         if duration_ms > 60_000:
-            return self._transcribe_chunked(ctx, audio, duration_ms)
+            return self._transcribe_chunked(ctx, audio, duration_ms, model)
         result = run_worker(
             "align-qwen",
             "transcribe_qwen_asr",
             {
                 "audio_path": str(audio),
                 "language": ctx.extra.get("language"),
-                "model_path": None,
+                "model_path": model,
             },
             ctx.cfg,
             timeout=7200,
@@ -73,7 +109,7 @@ class QwenAsrProvider(Provider):
             )
         return ProviderOutput(
             provider="qwen3-asr",
-            model="Qwen/Qwen3-ASR-0.6B",
+            model=model,
             modality="audio",
             primary_language=ctx.extra.get("language") or (raw.get("language") if isinstance(raw, dict) else None),
             segments=[s for s in segments if s.text],
@@ -81,7 +117,9 @@ class QwenAsrProvider(Provider):
             report={"raw_segments": len(raw_segments)},
         )
 
-    def _transcribe_chunked(self, ctx: ProviderContext, audio: Path, duration_ms: int) -> ProviderOutput:
+    def _transcribe_chunked(
+        self, ctx: ProviderContext, audio: Path, duration_ms: int, model: str
+    ) -> ProviderOutput:
         chunk_ms = max(4_000, int(ctx.profile.get("asr_chunk_ms") or 30_000))
         result = run_worker(
             "align-qwen",
@@ -89,7 +127,7 @@ class QwenAsrProvider(Provider):
             {
                 "audio_path": str(audio),
                 "language": ctx.extra.get("language"),
-                "model_path": None,
+                "model_path": model,
                 "chunk_ms": chunk_ms,
             },
             ctx.cfg,
@@ -108,7 +146,7 @@ class QwenAsrProvider(Provider):
         ]
         return ProviderOutput(
             provider="qwen3-asr",
-            model="Qwen/Qwen3-ASR-0.6B",
+            model=model,
             modality="audio",
             primary_language=ctx.extra.get("language"),
             segments=[s for s in segments if s.text],

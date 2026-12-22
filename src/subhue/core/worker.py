@@ -39,9 +39,20 @@ _FUNASR_HF_REPOS = {
     "cam++": "funasr/campplus",
 }
 
+_QWEN_ASR_REPOS = {
+    "qwen3-asr": "Qwen/Qwen3-ASR-0.6B",
+    "qwen3-asr-0.6b": "Qwen/Qwen3-ASR-0.6B",
+    "qwen3-asr-1.7b": "Qwen/Qwen3-ASR-1.7B",
+    "0.6b": "Qwen/Qwen3-ASR-0.6B",
+    "1.7b": "Qwen/Qwen3-ASR-1.7B",
+    "qwen/qwen3-asr-0.6b": "Qwen/Qwen3-ASR-0.6B",
+    "qwen/qwen3-asr-1.7b": "Qwen/Qwen3-ASR-1.7B",
+}
+
 _MODEL_PULL_NAMES = {
     "Qwen/Qwen3-ForcedAligner-0.6B": "qwen3-aligner",
-    "Qwen/Qwen3-ASR-0.6B": "qwen3-asr",
+    "Qwen/Qwen3-ASR-0.6B": "qwen3-asr-0.6b",
+    "Qwen/Qwen3-ASR-1.7B": "qwen3-asr-1.7b",
     "Systran/faster-whisper-small": "faster-whisper-small",
     "Systran/faster-whisper-large-v3": "faster-whisper-large-v3",
     "funasr/paraformer-zh": "funasr-paraformer-zh",
@@ -80,6 +91,15 @@ def _resolve_hf_model_path(repo_or_path: str, *, required: bool = False) -> str:
 def _resolve_faster_whisper_model(name: str) -> str:
     repo_id = _FASTER_WHISPER_REPOS.get(name, name)
     return _resolve_hf_model_path(repo_id, required=True)
+
+
+def _resolve_qwen_asr_repo(value: Any) -> str:
+    raw = "" if value is None else str(value).strip()
+    if not raw:
+        return "Qwen/Qwen3-ASR-0.6B"
+    if Path(raw).exists():
+        return raw
+    return _QWEN_ASR_REPOS.get(raw.lower(), raw)
 
 
 def _load_wav_mono16(path: str) -> Any:
@@ -526,7 +546,7 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
         from qwen_asr import Qwen3ASRModel  # type: ignore
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
-    repo_or_path = payload.get("model_path") or "Qwen/Qwen3-ASR-0.6B"
+    repo_or_path = _resolve_qwen_asr_repo(payload.get("model_path"))
     model_path = _resolve_hf_model_path(repo_or_path, required=True)
     load_kwargs: dict[str, Any] = (
         {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
@@ -636,7 +656,7 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
         from qwen_asr import Qwen3ASRModel  # type: ignore
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
-    repo_or_path = payload.get("model_path") or "Qwen/Qwen3-ASR-0.6B"
+    repo_or_path = _resolve_qwen_asr_repo(payload.get("model_path"))
     model_path = _resolve_hf_model_path(repo_or_path, required=True)
     load_kwargs: dict[str, Any] = (
         {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}

@@ -33,6 +33,7 @@ def run_alignment(
     section: str | None = None,
     degrade: bool = False,
     model: str | None = None,
+    qwen_asr_model: str | None = None,
 ) -> dict[str, Any]:
     chosen = resolve_aligner(ir, aligner)
     try:
@@ -46,6 +47,7 @@ def run_alignment(
                 speech_intervals=speech_intervals,
                 scoped=scoped,
                 section=section,
+                asr_model=qwen_asr_model,
             )
         if chosen == "ctc":
             from .ctc import align_with_ctc

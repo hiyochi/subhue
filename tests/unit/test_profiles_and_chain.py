@@ -222,6 +222,7 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
     def fake_run_alignment(ir, cfg, **kwargs):
         captured["aligner"] = kwargs["aligner"]
         captured["model"] = kwargs.get("model")
+        captured["qwen_asr_model"] = kwargs.get("qwen_asr_model")
         return {"aligner": kwargs["aligner"], "aligned": 1, "interpolated": 0}
 
     def fake_prepare_align_audio(ws, media, cfg, **kwargs):
@@ -235,6 +236,7 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
     assert res["ok"] is True
     assert captured["aligner"] == "dtw"
     assert captured["model"] == "small"
+    assert captured["qwen_asr_model"] == "Qwen/Qwen3-ASR-0.6B"
 
     # Manifest profile variety_drama -> center_channel=True (6ch) and dynaudnorm=True
     ws.manifest["profile"] = "variety_drama"
@@ -256,7 +258,21 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
     res_anchor = pipeline_cmd._impl_align(str(video), None)
     assert captured["aligner"] == "anchor"
     assert captured["model"] == "large-v3"
+    assert captured["qwen_asr_model"] == "Qwen/Qwen3-ASR-0.6B"
     assert res_anchor["align_mode"] == "anchor"
+
+    monkeypatch.setitem(
+        cfg_mod.DEFAULTS["profiles"],
+        "_tmp_anchor_only",
+        {
+            "provider_chain": ["host_agent"],
+            "align_mode": "anchor",
+            "model": "large-v3",
+            "qwen_asr_model": "qwen3-asr-1.7b",
+        },
+    )
+    pipeline_cmd._impl_align(str(video), None)
+    assert captured["qwen_asr_model"] == "Qwen/Qwen3-ASR-1.7B"
 
 
 def test_auto_aligner_and_singing_profile_defaults():

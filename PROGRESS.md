@@ -1,8 +1,8 @@
 # `subhue` 开发进度总结
 
 > 更新时间：2026-12-22  
-> 当前分支：`master`（与 `origin/master` 同步，最新提交 `c84d895`）  
-> 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`（**126 passed**）
+> 当前分支：`master`（与 `origin/master` 同步，最新提交 `17603fa`）  
+> 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`（**127 passed**）
 
 ---
 
@@ -31,7 +31,7 @@
   - ✅ `Qwen/Qwen3-ForcedAligner-0.6B`、`Qwen/Qwen3-ASR-0.6B`、`onnx-community/silero-vad`
   - ✅ `Systran/faster-whisper-small`、`funasr/paraformer-zh`、`funasr/fsmn-vad`
   - ✅ PyTorch Hub 已缓存 `torchaudio.pipelines.MMS_FA`
-  - ⏳ 未缓存：`faster-whisper-large-v3`
+  - ⏳ 未缓存：`Qwen/Qwen3-ASR-1.7B`、`faster-whisper-large-v3`
 - **云端密钥**：`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY` 当前未配置。
 - **兼容性备忘**：`audio-separator` 的传递依赖 `diffq-fixed 0.2.4` 在 Windows Python 3.14 下源码构建失败，且 `worker.py` 目前只使用 `demucs`，已从 `ENV_GROUPS["vocal-sep"]` 移除；`faster-whisper 1.2.1` 与 `av 19.1.0` 存在 `av.open(metadata_errors=...)` 不兼容，worker 改为经 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕开 PyAV 解码；FunASR 模型统一走 HF 缓存并在 `models pull` 中默认禁用 Xet（兼容 `hf-mirror`）。
 
@@ -44,7 +44,7 @@
 - `gemini`：云端多模态视频/音频分片、谷底缝合、`palette.json` 提示、策略拦截本地补片（`--fill-blocked-chunks`）。
 - `deepgram` / `assemblyai`：云端音频 ASR（词时间戳、说话人分离、置信度）。
 - `host_agent`：免 Key 三段式协议（`prepare` → `ingest` → `assemble`，支持 `video` / `audio` / `audio+keyframes` 与 `--local-fallback`）。
-- `qwen3-asr`：本地离线，复用 `stems/vocals_stereo.wav`；短音频整段转写（48.7s 日语 Live 实测），超过 60s 自动切换 `transcribe_qwen_asr_chunks`（默认 30s 分块，可用 Profile `asr_chunk_ms` 调整），5 分 12 秒 `live2.mp4` 实测 11 个分块可识别歌词与 MC。
+- `qwen3-asr`：本地离线，复用 `stems/vocals_stereo.wav`；支持 `qwen3-asr-0.6b`（默认，`Qwen/Qwen3-ASR-0.6B`）与 `qwen3-asr-1.7b`（`Qwen/Qwen3-ASR-1.7B`，需先 `models pull`），可通过 `--provider qwen3-asr --model qwen3-asr-1.7b`、Profile `qwen_asr_model` 或 `defaults.qwen_asr_model` 选择；用户未指定时默认 0.6B，由 Agent 在转录方案卡片中声明所选模型。短音频整段转写（48.7s 日语 Live 实测），超过 60s 自动切换 `transcribe_qwen_asr_chunks`（默认 30s 分块，可用 Profile `asr_chunk_ms` 调整），5 分 12 秒 `live2.mp4` 实测 11 个分块可识别歌词与 MC。
 - `faster-whisper`：已真机验证（合成中文语音 4.69s 正确识别），统一经 `prepare_analysis_audio()` 复用 `stems/vocals_stereo.wav`（`mtime` 失效重建）；模型权重命中 `models pull` 本地缓存并阻断静默下载（`MODEL_NOT_CACHED`）；绕过 `av 19` 解码不兼容后把 16k PCM16 WAV 直接转 `float32` 送入模型。
 - `funasr`：已真机验证（`paraformer-zh` + `fsmn-vad`，合成中文语音识别正确并返回字级时间戳）；统一走 HF 缓存（`funasr-paraformer-zh` / `funasr-fsmn-vad`），`AutoModel(..., hub="hf", disable_update=True)` + `pred_timestamp=True`，provider 自动还原空格化中文文本并输出 `words`；同样复用 `stems/vocals_stereo.wav`。
 - `reference`（`--skip-transcribe --ref`）：纯录音室 + 完整歌词场景直跳对齐，非 `skip_transcribe_if_ref` Profile 会返回非阻断 `warnings`。

@@ -10,6 +10,7 @@ max_cloud_tokens_per_run = 2000000
 [defaults]
 profile = "auto"                   # auto 或锁死为具体 profile 名
 aligner = "auto"                   # auto: 演唱段优先 ctc (MMS_FA)，语音段 11 语种内优先 qwen3，否则回退 ctc
+# qwen_asr_model = "qwen3-asr-0.6b" # 可选 qwen3-asr-1.7b（需先 models pull）；留空时由 Agent 按素材决定
 fonts_dir = "./fonts"
 audio_only_canvas = "1920x1080"
 

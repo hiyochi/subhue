@@ -425,6 +425,7 @@ def align_with_qwen(
     speech_intervals: list[tuple[int, int]] | None = None,
     scoped: bool = False,
     section: str | None = None,
+    asr_model: str | None = None,
 ) -> dict[str, Any]:
     targets = [
         seg
@@ -474,6 +475,7 @@ def align_with_qwen(
                         {
                             "audio_path": str(audio_path),
                             "language": ir.source.primary_language or win_segs[0].language,
+                            "model_path": asr_model,
                             "chunk_ms": 16_000,
                         },
                         cfg,

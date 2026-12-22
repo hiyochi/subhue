@@ -52,6 +52,8 @@ MODEL_REGISTRY: dict[str, dict[str, str]] = {
         "kind": "aligner",
     },
     "qwen3-asr": {"repo_id": "Qwen/Qwen3-ASR-0.6B", "env": "align-qwen", "kind": "asr"},
+    "qwen3-asr-0.6b": {"repo_id": "Qwen/Qwen3-ASR-0.6B", "env": "align-qwen", "kind": "asr"},
+    "qwen3-asr-1.7b": {"repo_id": "Qwen/Qwen3-ASR-1.7B", "env": "align-qwen", "kind": "asr"},
     "faster-whisper-small": {
         "repo_id": "Systran/faster-whisper-small",
         "env": "local-asr",

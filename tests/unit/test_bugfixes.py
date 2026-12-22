@@ -316,11 +316,51 @@ def test_qwen_asr_long_audio_uses_chunked_task(tmp_path, monkeypatch):
     out = QwenAsrProvider().transcribe(ctx)
     assert calls[0]["task"] == "transcribe_qwen_asr_chunks"
     assert calls[0]["payload"]["chunk_ms"] == 30_000
+    assert calls[0]["payload"]["model_path"] == "Qwen/Qwen3-ASR-0.6B"
     assert [(s.start_ms, s.end_ms, s.text) for s in out.segments] == [
         (0, 30_000, "一行目"),
         (30_000, 60_000, "二行目"),
     ]
     assert out.report["chunked"] is True
+    assert out.model == "Qwen/Qwen3-ASR-0.6B"
+
+
+def test_qwen_asr_model_selection_and_worker_alias(tmp_path, monkeypatch):
+    from subhue.core import worker
+    from subhue.providers.qwen_asr import resolve_qwen_asr_model, select_qwen_asr_model
+
+    assert select_qwen_asr_model({}) == "Qwen/Qwen3-ASR-0.6B"
+    assert select_qwen_asr_model({"model": "small"}) == "Qwen/Qwen3-ASR-0.6B"
+    assert select_qwen_asr_model({"model": "qwen3-asr-1.7b"}) == "Qwen/Qwen3-ASR-1.7B"
+    assert select_qwen_asr_model({"qwen_asr_model": "1.7b"}) == "Qwen/Qwen3-ASR-1.7B"
+    assert resolve_qwen_asr_model("qwen3-asr-0.6b") == "Qwen/Qwen3-ASR-0.6B"
+    assert worker._resolve_qwen_asr_repo("qwen3-asr-1.7b") == "Qwen/Qwen3-ASR-1.7B"
+    assert worker._resolve_qwen_asr_repo(None) == "Qwen/Qwen3-ASR-0.6B"
+
+    cfg = copy.deepcopy(DEFAULTS)
+    cfg["defaults"]["qwen_asr_model"] = "qwen3-asr-1.7b"
+    _pname, profile, _skipped = pipeline_cmd._resolve_profile_cfg(
+        cfg, "podcast", "qwen3-asr", None, offline=True
+    )
+    assert profile["qwen_asr_model"] == "qwen3-asr-1.7b"
+    assert select_qwen_asr_model(profile) == "Qwen/Qwen3-ASR-1.7B"
+
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"a")
+    ctx = _make_ctx(tmp_path, video)
+    ctx.profile = {**ctx.profile, "model": "qwen3-asr-1.7b"}
+    (ctx.workspace_dir / "chunks").mkdir(parents=True, exist_ok=True)
+    (ctx.workspace_dir / "chunks" / "analysis_16k.wav").write_bytes(b"RIFF")
+    payloads: list[dict[str, Any]] = []
+
+    def fake_worker(extra, task, payload, cfg, *, timeout=3600.0):
+        payloads.append(payload)
+        return {"raw": {"segments": [{"text": "ok", "start": 0, "end": 1}]}}
+
+    monkeypatch.setattr("subhue.providers.qwen_asr.run_worker", fake_worker)
+    out = QwenAsrProvider().transcribe(ctx)
+    assert payloads[0]["model_path"] == "Qwen/Qwen3-ASR-1.7B"
+    assert out.model == "Qwen/Qwen3-ASR-1.7B"
 
 
 def test_faster_whisper_model_resolves_cache_and_blocks_silent_download(tmp_path, monkeypatch, capsys):

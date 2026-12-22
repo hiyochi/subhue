@@ -45,7 +45,8 @@ uv run subhue models pull qwen3-aligner --async
 ```
 
 可用环境组：`align-qwen`、`align-ctc`、`local-asr`、`vocal-sep`、`ffmpeg`。
-可用模型名：`qwen3-aligner`、`qwen3-asr`、`faster-whisper-small`、`faster-whisper-large-v3`、`funasr-paraformer-zh`、`funasr-fsmn-vad`、`silero-vad`。
+可用模型名：`qwen3-aligner`、`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`funasr-paraformer-zh`、`funasr-fsmn-vad`、`silero-vad`。
+Qwen3-ASR 模型可用 `--model qwen3-asr-1.7b`（配合 `--provider qwen3-asr`）或 Profile 的 `qwen_asr_model` 切换；未指定时默认 0.6B，由 Agent 按素材难度选择。
 
 ## 跑通一条视频
 

@@ -35,7 +35,7 @@ from ..providers.host_agent import (
     ingest_local_fallback_chunk,
     prepare_host_agent,
 )
-from ..providers.qwen_asr import QwenAsrProvider
+from ..providers.qwen_asr import QwenAsrProvider, select_qwen_asr_model
 from ..providers.whisper import WhisperProvider
 from ..schema.ir import (
     Chapter,
@@ -101,6 +101,10 @@ def _resolve_profile_cfg(
         name = name or "live_concert"
     if model:
         profile["model"] = model
+    if "qwen_asr_model" not in profile:
+        default_qwen = cfg.get("defaults", {}).get("qwen_asr_model")
+        if default_qwen:
+            profile["qwen_asr_model"] = default_qwen
     if offline and provider and (provider in CLOUD_PROVIDERS or provider == "host_agent"):
         raise SubhueError(
             "OFFLINE_CONFLICT",
@@ -685,6 +689,7 @@ def _impl_align(
         section=section,
         degrade=degrade,
         model=str(profile["model"]) if profile.get("model") else None,
+        qwen_asr_model=select_qwen_asr_model(profile),
     )
     with ws.lock():
         ws.load_manifest()
