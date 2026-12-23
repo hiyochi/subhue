@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-24
+
 ### Added
 - 零依赖韩语 Hangul（Revised Romanization）与常见西里尔字母（俄/乌字母）罗马化转写，配合重音拉丁 NFKD 折叠，扩展 `reconcile` 与 `MMS_FA` CTC 多语种支持。
 - CI（`.github/workflows/ci.yml`）新增 `ruff format --check .` 格式门禁，并统一格式化全仓代码。
@@ -47,6 +49,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/hiyochi/subhue/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/hiyochi/subhue/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/hiyochi/subhue/releases/tag/v0.1.0
