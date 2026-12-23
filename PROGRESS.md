@@ -102,7 +102,8 @@
 - **MOSS 云端 ASR 直连实测（2026-12-23，`moss-transcribe-diarize-pro`，`ja`）**：
   - **原始混音（未分离，`live_concert`）**：耗时 **`15.43s`**，`usage`: `prompt_tokens=712`、`completion_tokens=396`、`total_tokens=1108`；输出 **`17` 段**（`S01` / `S02` / `S03`，`0.12–41.98s`）；`reconcile` 命中 **`15/18`** 句（`1:1: 7`、`1:N: 4`、`N:1: 0`，漏 `ref_011` / `ref_013` / `ref_014`）。
   - **Demucs 干声（复用 `stems/vocals_stereo.wav`，`studio_mv` + `--vocal-sep`）**：耗时 **`13.89s`**，`usage`: `prompt_tokens=712`、`completion_tokens=491`、`total_tokens=1203`；输出 **`23` 段**（自动把几乎全部伴唱/呼喊拆到 `S02`），主歌与副歌明显更准（如 `せーのでできた`、`つないだ手を`、`つないでこう`、`ハイハイ`、`僕らで作りなそうよ`）；`reconcile` 命中 **`18/18`** 句（**100%**，`unmatched_ref_lines: []`，`1:1: 13`、`1:N: 1`、`N:1: 3`）。
-  - **实测结论**：`moss` 作为免本地显存的带说话人转录后端已完全跑通；在 Live 演唱场景下强烈建议先做人声分离（`vocal_sep_stage="pre_transcribe"`）再送 MOSS，并继续配合 `reconcile` + `align` 与短音频复核。`live2`（`5:12`）Demucs 干声已生成（`cloud_16k_vocals.wav`，10.0 MB），本轮提交时因 `api.mosi.cn` 直连超时/代理 TLS 中断返回 `MOSS_NETWORK_ERROR`（exit `20`），待网络恢复后可直接复用缓存重跑。
+  - **实测结论**：`moss` 作为免本地显存的带说话人转录后端已完全跑通；在 Live 演唱场景下强烈建议先做人声分离（`vocal_sep_stage="pre_transcribe"`）再送 MOSS，并继续配合 `reconcile` + `align` 与短音频复核。
+  - **长歌 `live2`（`5:12`，Demucs 干声，复用 `cloud_16k_vocals.wav` 10.0 MB，`ja`）**：耗时 **`34.05s`**（略快于 `qwen3-asr-1.7b` 的 `35.77s`），`usage`: `prompt_tokens=4161`、`completion_tokens=1349`、`total_tokens=5510`；输出 **`44` 段**、`20` 个说话人标签（`S01`–`S20`），主歌独唱/副歌合唱/`ララララ` 段**零塌缩**，且开场（`0.03s`）、中段喊麦（`106.41s`、`223.01s`）与结尾（`306.80s`）MC **全部干净归到 `S01`**（注意人名/专有名词如 `阿部美樹か` 仍需短音频复核）；`reconcile` 命中 **`49/52`** 句（`30` 提案：`1:1: 11`、`1:N: 19`、`N:1: 0`，仅漏 `ref_021` / `ref_042` / `ref_052`），优于 `qwen3-asr-0.6b`/`1.7b` 的 `48/52`。
 
 ### 5.2 合成中文语音本地链路回归
 
