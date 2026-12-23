@@ -398,3 +398,30 @@ def test_check_plan_fonts_separates_orig_and_translation_fonts(tmp_path, monkeyp
     assert res["ok"] is True
     assert res["missing_glyphs"] == []
     assert calls == [(["FontJP"], "かな"), (["FontCN"], "简体")]
+
+
+def test_karaoke_rejects_collapsed_or_gapped_word_timings():
+    import re
+
+    # Regression for live seg_0015: 0ms collapsed 'つ' + 2669ms gap before 'に' stalled \kf on 'に' for 278cs
+    seg = make_segment(
+        "seg_0015",
+        31100,
+        34700,
+        "世界はひとつになる",
+        kind="singing",
+        words=[
+            {"text": "世界", "start_ms": 31100, "end_ms": 31224},
+            {"text": "は", "start_ms": 31224, "end_ms": 31721},
+            {"text": "ひと", "start_ms": 31721, "end_ms": 31845},
+            {"text": "つ", "start_ms": 31845, "end_ms": 31845},
+            {"text": "に", "start_ms": 34514, "end_ms": 34638},
+            {"text": "なる", "start_ms": 34638, "end_ms": 34700},
+        ],
+    )
+    out = render_ass(make_ir(segments=[seg]), FxPlan(font="TestFont", karaoke=True, glow_fx=False))
+    orig = next(ln for ln in out["ass_text"].splitlines() if "seg_0015#orig" in ln)
+    kfs = [int(v) for v in re.findall(r"\\kf(\d+)", orig)]
+    assert len(kfs) == 9
+    assert sum(kfs) == 360
+    assert max(kfs) <= 45  # smooth proportional fallback instead of 278cs stall on に

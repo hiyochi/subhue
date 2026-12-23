@@ -82,6 +82,20 @@ def _color_map_for_spans(
     return primary, outline
 
 
+def _words_timing_healthy(seg: Segment) -> bool:
+    words = seg.words or []
+    seg_dur = max(1, seg.end_ms - seg.start_ms)
+    max_gap_ms = max(350, int(seg_dur * 0.25))
+    prev_end = seg.start_ms
+    for w in words:
+        if w.end_ms - w.start_ms < 20:
+            return False
+        if w.start_ms - prev_end > max_gap_ms:
+            return False
+        prev_end = max(prev_end, w.end_ms)
+    return True
+
+
 def _grapheme_kf_durations(seg: Segment) -> list[int]:
     """Allocate karaoke \\kf centiseconds across graphemes using aligned words when matching."""
     graphemes = split_graphemes(seg.text)
@@ -89,7 +103,7 @@ def _grapheme_kf_durations(seg: Segment) -> list[int]:
         return []
     total_cs = max(len(graphemes), (seg.end_ms - seg.start_ms) // 10)
     words = seg.words or []
-    if words:
+    if words and _words_timing_healthy(seg):
         norm_text = "".join(g for g in graphemes if not g.isspace()).lower()
         norm_words = "".join(
             ch for w in words for ch in w.text if not ch.isspace()
