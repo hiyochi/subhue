@@ -114,7 +114,7 @@ def _impl_install_skill(dest: str | None = None) -> dict:
             "skill directory not found in this installation",
             exit_code=EXIT_DEPENDENCY,
         )
-    target = Path(dest).expanduser() if dest else Path.home() / ".commandcode" / "skills" / "subhue"
+    target = Path(dest).expanduser() if dest else Path.home() / ".agents" / "skills" / "subhue"
     target.mkdir(parents=True, exist_ok=True)
     shutil.copytree(source, target, dirs_exist_ok=True)
     files = [str(p.relative_to(target)) for p in target.rglob("*") if p.is_file()]

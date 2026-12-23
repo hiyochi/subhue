@@ -54,11 +54,11 @@ uv run subhue doctor
 
 ## 3. 安装 Agent Skill
 
-- **默认目录**（`~/.commandcode/skills/subhue`）：
+- **默认目录**（`~/.agents/skills/subhue`，跨 Agent 通用约定）：
   ```powershell
   uv run subhue install-skill
   ```
-- **自定义目录**（按你所在宿主 Agent 的 Skill 目录替换 `<DEST>`，例如 `~/.agents/skills/subhue` 或工作区 `.agents/skills/subhue`）：
+- **自定义目录**（按你所在宿主 Agent 的 Skill 目录替换 `<DEST>`，例如 `~/.claude/skills/subhue`、`~/.commandcode/skills/subhue`、`~/.gemini/config/skills/subhue` 或项目级 `.agents/skills/subhue`）：
   ```powershell
   uv run subhue install-skill --dest <DEST>
   ```
