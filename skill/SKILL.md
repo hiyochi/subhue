@@ -53,7 +53,8 @@ subhue view      --for song.mp4 --with-ref
 subhue patch     --for song.mp4 --file resolve_patch.json --dry-run
 subhue patch     --for song.mp4 --file resolve_patch.json
 
-# 4. Align & freeze structure (add --center-channel for 5.1/7.1 sources)
+# 4. Align & freeze structure (add --center-channel for 5.1/7.1 sources;
+#    optional vocal sep engine: --vocal-sep-engine demucs|audio-separator [--vocal-sep-model <file>])
 subhue align         --for song.mp4 --aligner auto
 subhue refine-timing --for song.mp4
 
@@ -61,7 +62,7 @@ subhue refine-timing --for song.mp4
 subhue view  --for song.mp4 --compact --window 0:40
 subhue patch --for song.mp4 --file tr_patch.json
 
-# 6. Non-destructive layout & strict lint
+# 6. Non-destructive layout (override width cap with --max-units) & strict lint
 subhue format-layout --for song.mp4
 subhue lint          --for song.mp4 --strict
 

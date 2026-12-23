@@ -91,7 +91,7 @@
   - 零人工微调即达成 **18/18 `aligned`、0 插值**。
   - 绝大多数句子起止误差在 **±50~300ms** 内（如 `seg_0004` `+43/-36ms`、`seg_0006` `-36/+85ms`、`seg_0007` `+85/+46ms`、`seg_0018` 自动收在 `40.84s` 无拖尾）。
   - 唯一较大偏差为 `seg_0009 同じなんだ！` 长音提前切至 `17.53s`。
-- **成片交付**：`samples/live/live_final.mp4`（91.64 MB，`h264_nvenc` `high` 档，48,683 ms），拼图验收 `telemetry_ok: true`、`lint` `error: 0`。
+- **成片交付**：`samples/live/live_final.mp4`（91.51 MB，`h264_nvenc` `high` 档，48,683 ms，`warnings: []`，已换用本地 `./fonts/SourceHanSansCN-Bold.otf` 消除 `♪` 缺字，`lint` `error: 0 / warning: 0 / info: 0`）。
 - **`audio-separator` vs `demucs` 同源实测（2026-12-23，RTX 3060 Ti，`MMS_FA` CTC + `qwen3-asr-1.7b`）**：
   - **耗时与干声规格**（`transcribe --skip-transcribe` + 分离 + CTC 对齐）：
     - `audio-separator`（`UVR-MDX-NET-Voc_FT.onnx`）：冷缓存首跑（含下载 ONNX 权重）**`53.56s`**，热缓存（权重已命中，`stems.cached=false`）**`37.52s`**；干声 `8,587,698` B、`44100 Hz` / 2ch / 16-bit / `48.683s`、`rms=0.1319`、`peak=0.8689`；`18/18 aligned`、`0` 插值。
@@ -134,15 +134,14 @@
 
 ### 已知限制
 
-- `msyh.ttc` 缺少 `♪` 字形，正式成品建议放入完整支持日文/音符的 CJK 字体到 `./fonts/`。
-- 云端 API（`gemini` / `deepgram` / `assemblyai`）尚未做真实 Key 回归；`faster-whisper` / `funasr` 目前仅在合成中文语音上验证，尚未跑真实 Live / 多语种素材。
-- 长歌 `live2` 的 CTC 对齐在 Live 长音/互动段会出现 15–23s 的长句告警，且 Qwen3-ASR 30s 固定分块可能切断边界词；后续可按需引入静音谷底切分与更精细的间奏约束。
+- 系统默认 `msyh.ttc` 缺少 `♪` 字形；本机已将完整 CJK+`♪` 字体放入 `./fonts/SourceHanSansCN-Bold.otf`（已 gitignore），`live_final.mp4` 与 `live2_final.mp4` 均已零告警烧录完成。
+- 云端 API（`gemini` / `deepgram` / `assemblyai`）尚未做真实 Key 回归；`faster-whisper` / `funasr` 目前仅在合成中文语音与局部对照上验证，尚未跑真实复杂 Live / 多语种全流程。
+- 长歌 `live2` 的 CTC 对齐在个别 Live 长音/互动段会出现 `ALIGN_LONG_CUE` 告警（Qwen3-ASR 已升级为默认 15s `energy_valley` 谷底切分 + 塌缩二分重试）；追求逐句完美时可按需用 `set_timing` 手修。
 - `dtw` 当前为「`faster-whisper` 词锚点 + 字符级加权 DTW」，并非直接读取 Whisper Cross-Attention 权重矩阵。
 - 仓库 `.commandcode/` 按约定保持未跟踪、不提交、不加入 `.gitignore`。
 
 ### 建议下一步
 
-1. **多形态真实素材回归**：补充竖屏短视频（测 `safe_zone_detect` + `short_clip`）、5.1 声道综艺/访谈（测 `center_channel=auto` + `variety_drama` / `podcast` + `qwen3` 语音对齐）、以及纯 `host_agent` 三段式流程。
-2. **用 `MMS_FA` CTC 验证第二首 Live / 长歌**：重点观察长音切分（类似 `seg_0009`）与 `60s` 多窗拼接表现。
-3. **补齐云端链路实测**：在有 `GEMINI_API_KEY` / `DEEPGRAM_API_KEY` / `ASSEMBLYAI_API_KEY` 时做云端多模态/音频回归；顺带用真实 Live 素材验证 `faster-whisper` / `funasr` 的多语种与演唱表现。
-4. **字体与体验细节**：在 `live.mp4` 上换用含 `♪` 的字体重烧无告警版本；视需要清理或保留 `samples/` 中间试烧产物。
+1. **多形态真实素材回归**：补充真实竖屏短视频（测 `safe_zone_detect` + `short_clip`）、5.1 声道综艺/访谈（测 `center_channel=auto` + `variety_drama` / `podcast` + `qwen3` 语音对齐）、以及纯 `host_agent` 三段式多模态流程。
+2. **补齐云端链路与模型实测**：在有 `GEMINI_API_KEY` / `DEEPGRAM_API_KEY` / `ASSEMBLYAI_API_KEY` 时做云端多模态/音频回归；按需缓存并实测 `faster-whisper-large-v3`，以及用真实 Live 素材验证 `faster-whisper` / `funasr` 的多语种与演唱表现。
+3. **可选精修与重构**：按需对 `live2` 个别 `ALIGN_LONG_CUE` 做 `set_timing` 手修；或继续拆分体量较大的模块（`gemini.py`、`io_cmd.py`、`pipeline_cmd.py`）。

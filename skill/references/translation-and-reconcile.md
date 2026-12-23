@@ -81,7 +81,7 @@ The response includes current `revision`, up to 5 prior translated context lines
 
 ## Non-Destructive Layout & Lint
 
-`subhue format-layout --for <video> [--aspect landscape|portrait|square]` writes **only** `layout.orig_breaks` / `layout.tr_breaks` (aspect-aware line limits, CJK kinsoku rules, no split Latin words/numbers), absorbs flicker gaps < 200ms, and pads ultra-short cues to 600ms. It never alters `text` or `translations`.
+`subhue format-layout --for <video> [--aspect landscape|portrait|square] [--max-units <float>]` writes **only** `layout.orig_breaks` / `layout.tr_breaks` (aspect-aware line limits: `18` / `12` / `15` for singing and `26` / `16` / `20` balanced two-line caps for long `speech` cues such as MC talk; CJK kinsoku rules, no split Latin/katakana words or numbers), absorbs flicker gaps < 200ms, and pads ultra-short cues to 600ms. It never alters `text` or `translations`.
 
 ## Timing Refinement SOP (Fast Singing / Live Choruses)
 

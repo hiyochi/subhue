@@ -44,7 +44,7 @@ uv run subhue env install local-asr --async                # Faster-Whisper / Fu
 uv run subhue models pull qwen3-aligner --async
 ```
 
-可用环境组：`align-qwen`、`align-ctc`、`local-asr`、`vocal-sep`、`ffmpeg`。
+可用环境组：`align-qwen`、`align-ctc`、`local-asr`、`vocal-sep`（Python 3.13，含 `demucs` 与可选 `audio-separator`）、`ffmpeg`。
 可用模型名：`qwen3-aligner`、`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`funasr-paraformer-zh`、`funasr-fsmn-vad`、`silero-vad`。
 Qwen3-ASR 模型可用 `--model qwen3-asr-1.7b`（配合 `--provider qwen3-asr`）或 Profile 的 `qwen_asr_model` 切换；未指定时默认 0.6B，由 Agent 按素材难度选择。
 
@@ -66,6 +66,7 @@ uv run subhue patch --for .\song.mp4 --file .\resolve_patch.json --dry-run
 uv run subhue patch --for .\song.mp4 --file .\resolve_patch.json
 
 # 4. 分轨对齐（qwen3 240s / ctc 60s 切窗，自动标记跨轨重叠）并冻结结构
+# 可选人声分离引擎：--vocal-sep-engine demucs（默认）| audio-separator（配合 --vocal-sep-model）
 uv run subhue align --for .\song.mp4 --aligner auto
 uv run subhue refine-timing --for .\song.mp4
 
@@ -73,7 +74,7 @@ uv run subhue refine-timing --for .\song.mp4
 uv run subhue view --for .\song.mp4 --compact --window 0:40
 uv run subhue patch --for .\song.mp4 --file .\tr_patch.json
 
-# 6. 非破坏性折行、严格体检与预览遥测
+# 6. 非破坏性折行（可加 --max-units 覆盖单行宽度上限）、严格体检与预览遥测
 uv run subhue format-layout --for .\song.mp4
 uv run subhue lint --for .\song.mp4 --strict
 uv run subhue preview-frame --for .\song.mp4 --fx-plan .\fx_plan.json --scale 720p --contact-sheet 2x2

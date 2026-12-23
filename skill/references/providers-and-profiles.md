@@ -18,7 +18,7 @@ Profiles support `extends` inheritance and an ordered `provider_chain` fallback 
 | `live_concert_agent` | `extends = live_concert` (`host_agent`) | `video` | `auto` | `auto` / `ctc` | `chunk_minutes = 4`, `max_chunk_mb = 12` |
 | `live_concert_local` | `extends = live_concert` (`qwen3-asr → faster-whisper`) | `audio` | `pre_transcribe` | `auto` / `ctc` | Offline / `allow_cloud_upload = false` |
 
-`vocal_sep_stage = "auto"` runs Demucs before `transcribe` when a local ASR is selected (reusing `stems/` in `align`), or defers to `align` when a cloud/multimodal provider is selected.
+`vocal_sep_stage = "auto"` runs vocal separation before `transcribe` when a local ASR is selected (reusing `stems/` in `align`), or defers to `align` when a cloud/multimodal provider is selected.
 `align_mode = "auto"` selects `anchor` for multimodal (`gemini`/`host_agent`) and `direct` otherwise.
 `--skip-transcribe --ref <lyrics>` is allowed only for pure studio audio with complete lyrics (e.g. `studio_mv`).
 
@@ -63,7 +63,7 @@ No API key required; reuses the exact same stitching math as `gemini`.
 ## Audio Preprocessing & Alignment Routing
 
 - **5.1 / 7.1 Center channel**: pass `--center-channel` on `transcribe` or `align` to extract channel `c2` into a separate `*_center.wav` cache (rejected with `CENTER_CHANNEL_UNAVAILABLE` if fewer than 3 channels).
-- **Vocal separation**: `--vocal-sep` runs Demucs on stereo audio first, caches `stems/vocals_stereo.wav`, and shares it between `transcribe` and `align`.
+- **Vocal separation**: `--vocal-sep` caches `stems/vocals_stereo.wav` and shares it between `transcribe` and `align`. Choose engine via `--vocal-sep-engine demucs|audio-separator` (aliases: `htdemucs`, `audio_separator`, `mdx`, `mdx-net`) and optional `--vocal-sep-model <filename>` (also supported via Profile / `defaults.vocal_sep_engine` and `vocal_sep_model`). Default is `demucs` (`htdemucs`, faster); `audio-separator` defaults to `UVR-MDX-NET-Voc_FT.onnx` cached under `SUBHUE_MODEL_CACHE/audio-separator/`. On Windows, `vocal-sep` is pinned to Python `3.13` to satisfy `diffq-fixed`.
 - **VAD**: `align` and `refine-timing` prefer cached Silero VAD ONNX (`align-qwen`) and transparently fall back to RMS VAD.
 - **Track-grouped alignment**: `align` processes each `track` independently and chunks windows (`qwen3`: 240s max; `ctc`: 60s max), flagging cross-track overlap with `ext.overlapping_tracks = true`.
   - `ctc` (default for `singing` segments and `live_concert` / `studio_mv`, plus fallback outside `qwen3`'s 11 languages; 20ms frame `MMS_FA` with automatic romanization via `phonetic_tokens`).
