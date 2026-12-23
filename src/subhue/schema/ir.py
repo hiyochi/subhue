@@ -234,14 +234,14 @@ class TranscriptIR(BaseModel):
     @model_validator(mode="after")
     def _check_invariants(self) -> TranscriptIR:
         ids = [s.id for s in self.segments]
-        if len(ids) != len(set(ids)):
+        id_set = set(ids)
+        if len(ids) != len(id_set):
             raise ValueError("duplicate segment ids")
         limit = self.media.duration_ms + 500
+        check_duration = self.media.duration_ms > 0
         for seg in self.segments:
-            if seg.end_ms > limit:
-                raise ValueError(
-                    f"segment {seg.id}: end_ms {seg.end_ms} exceeds duration limit {limit}"
-                )
+            if check_duration and seg.end_ms > limit:
+                raise ValueError(f"segment {seg.id}: end_ms {seg.end_ms} exceeds duration limit {limit}")
             for sid in seg.speaker_ids:
                 if sid not in self.speakers:
                     raise ValueError(f"segment {seg.id}: unknown speaker {sid!r}")
@@ -250,7 +250,7 @@ class TranscriptIR(BaseModel):
             _check_spans_bounds(seg.color_spans, seg.text, seg.id, "orig")
         for sp in self.reconcile_proposals:
             for sid in sp.source_segment_ids:
-                if sid not in ids:
+                if sid not in id_set:
                     raise ValueError(f"proposal {sp.proposal_id}: unknown segment {sid!r}")
         return self
 
@@ -284,8 +284,10 @@ def migrate_ir(raw: dict[str, Any]) -> TranscriptIR:
         if not isinstance(layout, dict):
             seg["layout"] = {"orig_breaks": [], "tr_breaks": {}}
         else:
+            layout = dict(layout)
             layout.setdefault("orig_breaks", [])
             layout.setdefault("tr_breaks", {})
+            seg["layout"] = layout
         seg.setdefault("color_spans", [])
         seg.setdefault("words", [])
         seg.setdefault("translations", {})

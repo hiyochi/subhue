@@ -47,9 +47,7 @@ class SubhueError(Exception):
         }
 
 
-def dependency_missing(
-    what: str, *, size_mb: str, install_cmd: list[str], degrade: str
-) -> SubhueError:
+def dependency_missing(what: str, *, size_mb: str, install_cmd: list[str], degrade: str) -> SubhueError:
     return SubhueError(
         "DEPENDENCY_MISSING",
         f"missing optional dependency: {what}",
@@ -70,7 +68,11 @@ def binary_missing(what: str, hint: str) -> SubhueError:
         exit_code=EXIT_DEPENDENCY,
         hint=hint,
         options=[
-            {"id": "managed_install", "label": "install managed portable ffmpeg", "command": ["subhue", "env", "install", "ffmpeg", "--async"]},
+            {
+                "id": "managed_install",
+                "label": "install managed portable ffmpeg",
+                "command": ["subhue", "env", "install", "ffmpeg", "--async"],
+            },
             {"id": "manual", "label": hint, "command": None},
         ],
     )

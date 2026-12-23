@@ -156,7 +156,10 @@ def _adopt_proposal(ir: TranscriptIR, op: PatchOperation, accept_fields: list[st
             remove_ids = {s.id for s in sources[1:]}
             ir.segments = [s for s in ir.segments if s.id not in remove_ids]
             if line.start_ms is not None and line.end_ms is not None:
-                target.start_ms, target.end_ms = line.start_ms, line.end_ms
+                s_ms = max(0, int(line.start_ms))
+                e_ms = max(s_ms, int(line.end_ms))
+                target.start_ms, target.end_ms = s_ms, e_ms
+                target.words = []
         apply_line(target, line)
         target.ext["alignment_status"] = target.ext.get("alignment_status") or "coarse"
         if proposal.mapping_type == "N:1":
@@ -164,9 +167,13 @@ def _adopt_proposal(ir: TranscriptIR, op: PatchOperation, accept_fields: list[st
     else:
         if len(sources) >= len(lines):
             for idx, line in enumerate(lines):
-                seg = sources[min(idx, len(sources) - 1)]
+                seg = sources[idx]
+                seg.words = []
                 apply_line(seg, line)
-                seg.ext.setdefault("alignment_status", "coarse")
+                seg.ext["alignment_status"] = "coarse"
+            if len(sources) > len(lines):
+                remove_ids = {s.id for s in sources[len(lines) :]}
+                ir.segments = [s for s in ir.segments if s.id not in remove_ids]
         else:
             src = sources[0]
             weights = [max(grapheme_len(line.text), 1) for line in lines]
@@ -202,9 +209,10 @@ def _adopt_proposal(ir: TranscriptIR, op: PatchOperation, accept_fields: list[st
 
 
 def _merge_segments(ir: TranscriptIR, op: PatchOperation) -> str:
-    if not op.seg_ids or len(op.seg_ids) < 2:
-        raise SubhueError("PATCH_INVALID", "merge_segments requires at least two seg_ids")
-    segs = [_find_segment(ir, sid) for sid in op.seg_ids]
+    unique_ids = list(dict.fromkeys(op.seg_ids or []))
+    if len(unique_ids) < 2:
+        raise SubhueError("PATCH_INVALID", "merge_segments requires at least two distinct seg_ids")
+    segs = [_find_segment(ir, sid) for sid in unique_ids]
     order = {s.id: i for i, s in enumerate(ir.segments)}
     segs.sort(key=lambda s: order[s.id])
     target = segs[0]
@@ -328,6 +336,11 @@ def apply_patch(
                 )
             structural = True
         if op.op == "adopt_proposal":
+            if structure_frozen:
+                raise SubhueError(
+                    "STRUCTURE_FROZEN",
+                    "segments are frozen after refine-timing; adopt_proposal is not allowed",
+                )
             summaries.append(_adopt_proposal(new_ir, op, op.fields))
             structural = True
         elif op.op == "reject_proposal":
@@ -371,6 +384,21 @@ def apply_patch(
             old_text = seg.text
             seg.text = op.text
             if op.text != old_text and op.color_spans is None and seg.color_spans:
+                new_len = grapheme_len(op.text)
+                clipped: list[ColorSpan] = []
+                for sp in seg.color_spans:
+                    if sp.start_grapheme >= new_len:
+                        continue
+                    end_g = min(sp.end_grapheme, new_len)
+                    if end_g > sp.start_grapheme:
+                        clipped.append(
+                            ColorSpan(
+                                start_grapheme=sp.start_grapheme,
+                                end_grapheme=end_g,
+                                colors=list(sp.colors),
+                            )
+                        )
+                seg.color_spans = clipped
                 seg.ext["color_spans_dirty"] = True
             if op.color_spans is not None:
                 _validate_spans(op.color_spans, op.text, seg.id)

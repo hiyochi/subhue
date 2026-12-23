@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .ir import validate_hex_color
 
 SegmentRole = Literal["lyric", "chorus", "hook", "call", "mc"]
 
@@ -19,6 +21,17 @@ class TitleCard(BaseModel):
     outline_color: str = "#AA6618"
     text_outline_color: str = "#663618"
 
+    @field_validator("accent_color", "star_color", "sub_color", "outline_color", "text_outline_color")
+    @classmethod
+    def _validate_color(cls, v: str) -> str:
+        return validate_hex_color(v)
+
+    @model_validator(mode="after")
+    def _check_times(self) -> TitleCard:
+        if self.end_ms <= self.start_ms:
+            raise ValueError("title_card end_ms must be greater than start_ms")
+        return self
+
 
 class CallBadge(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -26,6 +39,12 @@ class CallBadge(BaseModel):
     end_ms: int = Field(gt=0)
     text: str
     accent: bool = True
+
+    @model_validator(mode="after")
+    def _check_times(self) -> CallBadge:
+        if self.end_ms <= self.start_ms:
+            raise ValueError("call badge end_ms must be greater than start_ms")
+        return self
 
 
 class SafeZones(BaseModel):
@@ -82,9 +101,7 @@ class FxPlan(BaseModel):
     orig_style: OrigStyle = Field(default_factory=OrigStyle)
     translation_style: TranslationStyle = Field(default_factory=TranslationStyle)
     translation_language: str = "zh-CN"
-    layers: dict[str, int] = Field(
-        default_factory=lambda: {"fx": 0, "tr": 1, "orig": 2, "harmony": 3}
-    )
+    layers: dict[str, int] = Field(default_factory=lambda: {"fx": 0, "tr": 1, "orig": 2, "harmony": 3})
     collision_avoidance: bool = True
     glow_fx: bool = True
     glow_blur: float = Field(default=6.0, ge=0.0)
@@ -108,6 +125,16 @@ class FxPlan(BaseModel):
     @classmethod
     def _safe_zones(cls, v: Any) -> Any:
         return v if v is not None else {}
+
+    @field_validator("accent_color", "accent_outline_color", "karaoke_pre_color")
+    @classmethod
+    def _validate_fx_color(cls, v: str) -> str:
+        return validate_hex_color(v)
+
+    @field_validator("chorus_outline_color", "mc_outline_color")
+    @classmethod
+    def _validate_opt_fx_color(cls, v: str | None) -> str | None:
+        return validate_hex_color(v) if v is not None else None
 
     def layer(self, name: str) -> int:
         return int(self.layers.get(name, 0))
