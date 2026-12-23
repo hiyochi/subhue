@@ -7,10 +7,9 @@ from typing import Any
 import typer
 
 from ..core.config import load_config
-from ..core.workspace import read_json, write_json_atomic
+from ..core.workspace import write_json_atomic
 from ..export.ass_renderer import render_ass
 from ..export.fonts import (
-    check_fonts,
     font_search_dirs,
     resolve_font_files,
     subset_font,
@@ -24,88 +23,25 @@ from ..media.ffmpeg import probe_media, run_binary
 from ..schema.fx_plan import FxPlan
 from ..schema.response import EXIT_DEPENDENCY, SubhueError
 from .common import (
+    all_ir_text as _all_text,
+)
+from .common import (
+    check_plan_fonts as _check_plan_fonts,
+)
+from .common import (
     guarded,
     load_latest,
     parse_range_ms,
+    plan_font_families,
     project_dir,
     require_fresh,
     start_background,
     workspace_required,
 )
+from .common import (
+    load_fx_plan as _load_plan,
+)
 from .io_preview import run_preview_frame
-
-
-def _load_plan(file: str | None) -> FxPlan:
-    if not file:
-        return FxPlan()
-    path = Path(file).expanduser()
-    if not path.is_file():
-        raise SubhueError("FX_PLAN_NOT_FOUND", f"fx plan not found: {path}")
-    try:
-        return FxPlan.model_validate(read_json(path))
-    except Exception as exc:
-        raise SubhueError("FX_PLAN_INVALID", f"invalid fx plan: {exc}") from exc
-
-
-def _all_text(ir) -> str:
-    parts = []
-    for seg in ir.segments:
-        parts.append(seg.text)
-        parts.extend(seg.translations.values())
-    return "".join(parts)
-
-
-def _check_plan_fonts(ir, plan: FxPlan, families: list[str], dirs: list[Path]) -> dict[str, Any]:
-    if not plan.translation_font and not plan.accent_font:
-        return check_fonts(families, _all_text(ir), dirs)
-    lang = plan.translation_language
-    orig_parts: list[str] = []
-    accent_parts: list[str] = []
-    if plan.title_card and plan.accent_font:
-        accent_parts.append(plan.title_card.title)
-        if plan.title_card.subtitle:
-            orig_parts.append(plan.title_card.subtitle)
-    for badge in plan.calls:
-        if plan.accent_font:
-            accent_parts.append(badge.text)
-        else:
-            orig_parts.append(badge.text)
-    for seg in ir.segments:
-        role = plan.segment_roles.get(seg.id) or (seg.fx.get("role") if isinstance(seg.fx, dict) else None)
-        if plan.accent_font and role in {"hook", "call"}:
-            accent_parts.append(seg.text)
-        else:
-            orig_parts.append(seg.text)
-    orig_text = "".join(orig_parts)
-    tr_text = "".join(seg.translations.get(lang, "") for seg in ir.segments)
-    accent_text = "".join(accent_parts)
-    checks: list[dict[str, Any]] = []
-    if plan.display_mode in {"bilingual", "original_only"} and orig_text:
-        checks.append(check_fonts([plan.font], orig_text, dirs))
-    tr_font = plan.translation_font or plan.font
-    if plan.display_mode in {"bilingual", "translated_only"} and tr_text:
-        checks.append(check_fonts([tr_font], tr_text, dirs))
-    if plan.accent_font and accent_text:
-        checks.append(check_fonts([plan.accent_font], accent_text, dirs))
-    if not checks:
-        return check_fonts(families, _all_text(ir), dirs)
-    resolved: dict[str, Any] = {}
-    missing_fonts: list[str] = []
-    missing_glyphs: list[str] = []
-    for chk in checks:
-        resolved.update(chk.get("resolved") or {})
-        for mf in chk.get("missing_fonts") or []:
-            if mf not in missing_fonts:
-                missing_fonts.append(mf)
-        for mg in chk.get("missing_glyphs") or []:
-            if mg not in missing_glyphs:
-                missing_glyphs.append(mg)
-    return {
-        "ok": not missing_fonts and not missing_glyphs,
-        "resolved": resolved,
-        "missing_fonts": missing_fonts,
-        "missing_glyphs": missing_glyphs,
-    }
 
 
 def _render_with_font_check(
@@ -636,12 +572,7 @@ def _impl_suggest_fx(
     )
     plan = FxPlan.model_validate(result["fx_plan"])
     dirs = font_search_dirs(cfg, ws.project_dir)
-    families = [plan.font]
-    if plan.translation_font and plan.translation_font not in families:
-        families.append(plan.translation_font)
-    if plan.accent_font and plan.accent_font not in families:
-        families.append(plan.accent_font)
-    font_check = _check_plan_fonts(ir, plan, families, dirs)
+    font_check = _check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
     warnings = list(result["warnings"])
     if font_check.get("missing_fonts") or font_check.get("missing_glyphs"):
         warnings.append("recommended preset has missing fonts/glyphs; update font fields before burn")

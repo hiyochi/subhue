@@ -419,15 +419,10 @@ def _impl_lint(
     font_check = None
     try:
         if fx_plan:
-            from .io_cmd import _check_plan_fonts, _load_plan
+            from .common import check_plan_fonts, load_fx_plan, plan_font_families
 
-            plan = _load_plan(fx_plan)
-            families = [plan.font]
-            if plan.translation_font and plan.translation_font not in families:
-                families.append(plan.translation_font)
-            if plan.accent_font and plan.accent_font not in families:
-                families.append(plan.accent_font)
-            font_check = _check_plan_fonts(ir, plan, families, dirs)
+            plan = load_fx_plan(fx_plan)
+            font_check = check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
         else:
             font_name = font or "Noto Sans CJK SC"
             font_check = check_fonts([font_name], all_text, dirs)

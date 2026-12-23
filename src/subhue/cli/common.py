@@ -158,3 +158,93 @@ def ensure_cfg() -> dict[str, Any]:
 def stale_summary(ws: Workspace) -> list[str]:
     ws.refresh_stale()
     return [stage for stage, info in ws.manifest.get("stages", {}).items() if info.get("stale")]
+
+
+def load_fx_plan(file: str | None):
+    from ..core.workspace import read_json
+    from ..schema.fx_plan import FxPlan
+
+    if not file:
+        return FxPlan()
+    path = Path(file).expanduser()
+    if not path.is_file():
+        raise SubhueError("FX_PLAN_NOT_FOUND", f"fx plan not found: {path}")
+    try:
+        return FxPlan.model_validate(read_json(path))
+    except Exception as exc:
+        raise SubhueError("FX_PLAN_INVALID", f"invalid fx plan: {exc}") from exc
+
+
+def all_ir_text(ir) -> str:
+    parts: list[str] = []
+    for seg in ir.segments:
+        parts.append(seg.text)
+        parts.extend(seg.translations.values())
+    return "".join(parts)
+
+
+def plan_font_families(plan) -> list[str]:
+    families = [plan.font]
+    if plan.translation_font and plan.translation_font not in families:
+        families.append(plan.translation_font)
+    if plan.accent_font and plan.accent_font not in families:
+        families.append(plan.accent_font)
+    return families
+
+
+def check_plan_fonts(ir, plan, families: list[str], dirs: list[Path]) -> dict[str, Any]:
+    from ..export.fonts import check_fonts
+
+    if not plan.translation_font and not plan.accent_font:
+        return check_fonts(families, all_ir_text(ir), dirs)
+    lang = plan.translation_language
+    orig_parts: list[str] = []
+    accent_parts: list[str] = []
+    if plan.title_card:
+        if plan.accent_font:
+            accent_parts.append(plan.title_card.title)
+        else:
+            orig_parts.append(plan.title_card.title)
+        if plan.title_card.subtitle:
+            orig_parts.append(plan.title_card.subtitle)
+    for badge in plan.calls:
+        if plan.accent_font:
+            accent_parts.append(badge.text)
+        else:
+            orig_parts.append(badge.text)
+    for seg in ir.segments:
+        role = plan.segment_roles.get(seg.id) or (seg.fx.get("role") if isinstance(seg.fx, dict) else None)
+        if plan.accent_font and role in {"hook", "call"}:
+            accent_parts.append(seg.text)
+        else:
+            orig_parts.append(seg.text)
+    orig_text = "".join(orig_parts)
+    tr_text = "".join(seg.translations.get(lang, "") for seg in ir.segments)
+    accent_text = "".join(accent_parts)
+    checks: list[dict[str, Any]] = []
+    if plan.display_mode in {"bilingual", "original_only"} and orig_text:
+        checks.append(check_fonts([plan.font], orig_text, dirs))
+    tr_font = plan.translation_font or plan.font
+    if plan.display_mode in {"bilingual", "translated_only"} and tr_text:
+        checks.append(check_fonts([tr_font], tr_text, dirs))
+    if plan.accent_font and accent_text:
+        checks.append(check_fonts([plan.accent_font], accent_text, dirs))
+    if not checks:
+        return check_fonts(families, all_ir_text(ir), dirs)
+    resolved: dict[str, Any] = {}
+    missing_fonts: list[str] = []
+    missing_glyphs: list[str] = []
+    for chk in checks:
+        resolved.update(chk.get("resolved") or {})
+        for mf in chk.get("missing_fonts") or []:
+            if mf not in missing_fonts:
+                missing_fonts.append(mf)
+        for mg in chk.get("missing_glyphs") or []:
+            if mg not in missing_glyphs:
+                missing_glyphs.append(mg)
+    return {
+        "ok": not missing_fonts and not missing_glyphs,
+        "resolved": resolved,
+        "missing_fonts": missing_fonts,
+        "missing_glyphs": missing_glyphs,
+    }

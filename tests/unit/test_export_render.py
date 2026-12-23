@@ -397,7 +397,7 @@ def test_check_plan_fonts_separates_orig_and_translation_fonts(tmp_path, monkeyp
             return {"ok": False, "resolved": {}, "missing_fonts": [], "missing_glyphs": ["简"]}
         return {"ok": True, "resolved": {families[0]: {"path": "x.otf"}}, "missing_fonts": [], "missing_glyphs": []}
 
-    monkeypatch.setattr(io_cmd, "check_fonts", fake_check)
+    monkeypatch.setattr("subhue.export.fonts.check_fonts", fake_check)
     ir = make_ir(segments=[make_segment("seg_0001", 0, 1000, "かな", translations={"zh-CN": "简体"})])
     plan = FxPlan(font="FontJP", translation_font="FontCN", display_mode="bilingual")
     res = io_cmd._check_plan_fonts(ir, plan, ["FontJP", "FontCN"], [tmp_path])
@@ -511,7 +511,7 @@ def test_check_plan_fonts_routes_accent_font_separately(tmp_path, monkeypatch):
         seen.append((list(families), text))
         return {"ok": True, "resolved": {}, "missing_fonts": [], "missing_glyphs": []}
 
-    monkeypatch.setattr(io_cmd, "check_fonts", fake_check)
+    monkeypatch.setattr("subhue.export.fonts.check_fonts", fake_check)
     ir = make_ir(
         segments=[
             make_segment("seg_0001", 0, 1000, "通常", translations={"zh-CN": "译文"}),

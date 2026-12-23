@@ -6,7 +6,7 @@ from typing import Literal
 
 import pytest
 
-from subhue.cli import edit_cmd, io_cmd, pipeline_cmd
+from subhue.cli import edit_cmd, pipeline_cmd
 from subhue.cli.pipeline_stages import parse_keyterms, workspace_for_transcribe
 from subhue.core.workspace import Workspace
 from subhue.export.fx_suggest import analyze_palette, build_fx_suggestion, collect_review_items
@@ -115,7 +115,7 @@ def test_lint_with_fx_plan_checks_split_fonts(tmp_path: Path, monkeypatch):
         seen_families.extend(families)
         return {"ok": True, "resolved": {f: f for f in families}, "missing_fonts": [], "missing_glyphs": []}
 
-    monkeypatch.setattr(io_cmd, "check_fonts", fake_check_fonts)
+    monkeypatch.setattr("subhue.export.fonts.check_fonts", fake_check_fonts)
     res = edit_cmd._impl_lint(str(video), str(ws.run_dir), fx_plan=str(fx_path))
     assert res["ok"] is True
     assert "AccentFont" in seen_families
