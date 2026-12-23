@@ -1,5 +1,8 @@
 # `subhue`：多引擎 ASR 字幕制作与烧录工具全面设计方案（Python CLI + Agent Skill）
 
+> [!NOTE]
+> 本文档为初始架构设计方案；最新 CLI 用法、实测指标、样式预设与近期演进请以 [README.md](./README.md)、[PROGRESS.md](./PROGRESS.md) 及 [skill/SKILL.md](./skill/SKILL.md) 为准。
+
 本文档定义一套面向 AI Agent 编排、兼顾人工精修与成品视频压制的字幕制作工具 **`subhue`** 完整架构。核心架构原则为：**以标准中间表示层（Canonical IR）彻底解耦上游识别引擎与下游加工链路；将媒体探测、多视频隔离、推理子进程调度、声学对齐、色彩渐变数学与视频烧录等确定性重活下沉至 Python CLI；将意图路由、参考歌词与应援色裁决、严格 1:1 顺译与特效审美决策沉淀至 Agent Skill。** 全链路原生兼容三种运行形态：**云端多模态 API**、**宿主 Agent 原生多模态（反转控制）** 以及 **纯本地离线音频 ASR + 纯文本 Agent**。
 
 ## 1. 总体架构与治理原则

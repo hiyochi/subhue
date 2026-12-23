@@ -53,11 +53,11 @@ Qwen3-ASR 模型可用 `--model qwen3-asr-1.7b`（配合 `--provider qwen3-asr`�
 ### 云端或离线一键链路
 
 ```powershell
-# 1. 探测并初始化隔离工作区
+# 1. 探测并初始化隔离工作区（也可直接跳过，transcribe --for 会自动初始化）
 uv run subhue probe .\song.mp4
 
-# 2. 转写（5.1/7.1 环绕声可加 --center-channel 提取中置声道）
-uv run subhue transcribe --for .\song.mp4 --profile auto
+# 2. 转写（5.1/7.1 环绕声可加 --center-channel；MOSS 等可加 --keyterms 或配合 --ref 自动提取热词）
+uv run subhue transcribe --for .\song.mp4 --profile auto [--keyterms "MyGO!!!!!,Ave Mujica"] [--ref .\lyrics.txt]
 
 # 3. 可选：带 [color=#HEX,...] 应援色的参考歌词对账（不跳过转写，只提议不覆盖）
 uv run subhue reconcile --for .\song.mp4 --ref .\lyrics.txt --propose
@@ -67,6 +67,7 @@ uv run subhue patch --for .\song.mp4 --file .\resolve_patch.json
 
 # 4. 分轨对齐（qwen3 240s / ctc 60s 切窗，自动标记跨轨重叠）并冻结结构
 # 可选人声分离引擎：--vocal-sep-engine demucs（默认）| audio-separator（配合 --vocal-sep-model）
+# 若上游为 MOSS / Gemini 等无词时间戳后端，演唱类建议显式使用 --aligner ctc 以精准对齐 \kf
 uv run subhue align --for .\song.mp4 --aligner auto
 uv run subhue refine-timing --for .\song.mp4
 
@@ -74,10 +75,10 @@ uv run subhue refine-timing --for .\song.mp4
 uv run subhue view --for .\song.mp4 --compact --window 0:40
 uv run subhue patch --for .\song.mp4 --file .\tr_patch.json
 
-# 6. 非破坏性折行（可加 --max-units 覆盖单行宽度上限）、严格体检、样式推荐与预览遥测
+# 6. 非破坏性折行（可加 --max-units）、样式推荐（含亮度自适应 / review_items / --title）、分字段字体体检与预览
 uv run subhue format-layout --for .\song.mp4
-uv run subhue lint --for .\song.mp4 --strict
-uv run subhue suggest-fx --for .\song.mp4 --out .\fx_plan.json
+uv run subhue suggest-fx --for .\song.mp4 --out .\fx_plan.json [--title "Song Title" --subtitle "Artist"]
+uv run subhue lint --for .\song.mp4 --fx-plan .\fx_plan.json --strict
 uv run subhue preview-frame --for .\song.mp4 --fx-plan .\fx_plan.json --scale 720p --contact-sheet 2x2
 
 # 7. 试烧验收 -> 全片烧录 / 无损 MKV 封装
