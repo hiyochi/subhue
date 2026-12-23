@@ -34,14 +34,14 @@
   },
   "layers": {"fx": 0, "tr": 1, "orig": 2, "harmony": 3},
   "collision_avoidance": true,
-  "glow_fx": true,
+  "glow_fx": false,
   "glow_blur": 6.0,
   "glow_outline_add": 4.3,
   "text_blur": 0.8,
   "fade_in_ms": 160,
   "fade_out_ms": 160,
   "karaoke": true,
-  "karaoke_pre_color": "#FFE8B8",
+  "karaoke_pre_color": "#FFFFFF",
   "mc_outline_color": "#144068",
   "translation_language": "zh-CN"
 }

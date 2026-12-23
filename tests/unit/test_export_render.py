@@ -371,11 +371,10 @@ def test_amber_concert_preset_spacing_blur_solid_tr_and_pre_color():
     assert "Style: Glow,Source Han Sans JP,46," in text
     assert ",7.5,0.0,2," in text
     orig_line = next(ln for ln in text.splitlines() if "seg_0001#orig" in ln)
-    fx_line = next(ln for ln in text.splitlines() if "seg_0001#fx" in ln)
     tr_line = next(ln for ln in text.splitlines() if "seg_0001#tr:zh-CN" in ln)
+    assert "seg_0001#fx" not in text
     assert "\\blur0.8" in orig_line
-    assert "\\2c&H00B8E8FF&" in orig_line
-    assert "\\bord7.5" in fx_line
+    assert "\\2c&H00FFFFFF&" in orig_line
     assert "\\blur0.8" in tr_line
     assert "\\c&HFFFFFF&" in tr_line
     assert "\\3c&H183666&" in tr_line
