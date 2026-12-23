@@ -93,4 +93,4 @@ subhue mux           --for song.mp4 --fx-plan fx_plan.json
 - `references/ir-and-patch.md` — Workspace layout, IR v1.0.0 invariants, patch modes and all operations, rollback, stale ledger.
 - `references/translation-and-reconcile.md` — Color markup syntax, Smith-Waterman reconcile flags, adjudication, 1:1 translation, layout & lint codes.
 - `references/fx-and-burn.md` — `fx_plan.json` schema, Oklab gradients, preview telemetry, HDR10 203-nit burn, `.ttc` mux, Aegisub round-trip.
-- `templates/styles/` — Ready-to-use `FxPlan` presets: `landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`.
+- `templates/styles/` — Ready-to-use `FxPlan` presets: `landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`.

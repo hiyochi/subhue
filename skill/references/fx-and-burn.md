@@ -2,7 +2,7 @@
 
 ## Declarative `fx_plan.json`
 
-Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset from `templates/styles/` (`landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`):
+Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset from `templates/styles/` (`landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`):
 
 ```json
 {

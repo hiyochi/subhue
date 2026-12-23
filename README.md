@@ -131,7 +131,7 @@ uv run subhue transcribe assemble --for .\song.mp4
 
 ## Agent Skill
 
-内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 5 套 `templates/styles/` 预设，含清爽演唱会琥珀金 `live_concert_amber.json`）：
+内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 6 套 `templates/styles/` 预设，含 `live_concert_amber.json` 与 `live_concert_starry.json`）：
 
 ```powershell
 uv run subhue install-skill
