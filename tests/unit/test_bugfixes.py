@@ -842,3 +842,45 @@ def test_install_env_uses_pinned_python_and_recreates_mismatch(tmp_path, monkeyp
     monkeypatch.setattr(env_manager, "detect_gpu", lambda: {"kind": "cuda", "cuda_version": "13.0", "mps": False})
     env_manager.install_env(cfg, "vocal-sep", cuda="auto")
     assert any(cmd[-1] == "audio-separator[gpu]" for cmd in cmds)
+
+
+def test_vocal_sep_engine_normalization_and_forwarding(tmp_path, monkeypatch):
+    from subhue.core import worker
+    from subhue.media import vocal_sep
+
+    assert vocal_sep.normalize_vocal_sep_engine(None) == "demucs"
+    assert vocal_sep.normalize_vocal_sep_engine("mdx") == "audio-separator"
+    assert vocal_sep.normalize_vocal_sep_engine("audio-separator") == "audio-separator"
+    assert worker._normalize_vocal_sep_engine("mdx-net") == "audio-separator"
+
+    with pytest.raises(SubhueError) as exc:
+        vocal_sep.normalize_vocal_sep_engine("invalid-engine")
+    assert exc.value.error_code == "UNKNOWN_VOCAL_SEP_ENGINE"
+
+    captured: dict[str, Any] = {}
+
+    def fake_extract(*_a, **_kw):
+        return tmp_path / "in.wav"
+
+    def fake_worker(extra, task, payload, cfg, *, timeout=3600.0):
+        captured["extra"] = extra
+        captured["task"] = task
+        captured["payload"] = payload
+        Path(payload["output_path"]).write_bytes(b"RIFF")
+        return {"output_path": payload["output_path"], "engine": payload["engine"], "model": "custom.onnx"}
+
+    monkeypatch.setattr(vocal_sep, "extract_stereo_source", fake_extract)
+    monkeypatch.setattr(vocal_sep, "run_worker", fake_worker)
+    res = vocal_sep.separate_vocals(
+        tmp_path,
+        tmp_path / "v.mp4",
+        copy.deepcopy(DEFAULTS),
+        reuse=False,
+        engine="mdx",
+        model_filename="custom.onnx",
+    )
+    assert captured["extra"] == "vocal-sep"
+    assert captured["payload"]["engine"] == "audio-separator"
+    assert captured["payload"]["model_filename"] == "custom.onnx"
+    assert res["engine"] == "audio-separator"
+    assert res["model"] == "custom.onnx"

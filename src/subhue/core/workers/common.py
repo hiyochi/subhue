@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any, NoReturn
+
+
+def _fail(code: str, message: str) -> NoReturn:
+    print(json.dumps({"error": {"code": code, "message": message}}, ensure_ascii=False))
+    raise SystemExit(0)
+
+
+_FASTER_WHISPER_REPOS = {
+    "tiny": "Systran/faster-whisper-tiny",
+    "tiny.en": "Systran/faster-whisper-tiny.en",
+    "base": "Systran/faster-whisper-base",
+    "base.en": "Systran/faster-whisper-base.en",
+    "small": "Systran/faster-whisper-small",
+    "small.en": "Systran/faster-whisper-small.en",
+    "medium": "Systran/faster-whisper-medium",
+    "medium.en": "Systran/faster-whisper-medium.en",
+    "large-v2": "Systran/faster-whisper-large-v2",
+    "large-v3": "Systran/faster-whisper-large-v3",
+    "distil-large-v3": "Systran/faster-distil-whisper-large-v3",
+}
+
+_FUNASR_HF_REPOS = {
+    "paraformer-zh": "funasr/paraformer-zh",
+    "paraformer-en": "funasr/paraformer-en",
+    "paraformer-zh-streaming": "funasr/paraformer-zh-streaming",
+    "fsmn-vad": "funasr/fsmn-vad",
+    "ct-punc": "funasr/ct-punc",
+    "fa-zh": "funasr/fa-zh",
+    "cam++": "funasr/campplus",
+}
+
+_QWEN_ASR_REPOS = {
+    "qwen3-asr": "Qwen/Qwen3-ASR-0.6B",
+    "qwen3-asr-0.6b": "Qwen/Qwen3-ASR-0.6B",
+    "qwen3-asr-1.7b": "Qwen/Qwen3-ASR-1.7B",
+    "0.6b": "Qwen/Qwen3-ASR-0.6B",
+    "1.7b": "Qwen/Qwen3-ASR-1.7B",
+    "qwen/qwen3-asr-0.6b": "Qwen/Qwen3-ASR-0.6B",
+    "qwen/qwen3-asr-1.7b": "Qwen/Qwen3-ASR-1.7B",
+}
+
+_MODEL_PULL_NAMES = {
+    "Qwen/Qwen3-ForcedAligner-0.6B": "qwen3-aligner",
+    "Qwen/Qwen3-ASR-0.6B": "qwen3-asr-0.6b",
+    "Qwen/Qwen3-ASR-1.7B": "qwen3-asr-1.7b",
+    "Systran/faster-whisper-small": "faster-whisper-small",
+    "Systran/faster-whisper-large-v3": "faster-whisper-large-v3",
+    "funasr/paraformer-zh": "funasr-paraformer-zh",
+    "funasr/fsmn-vad": "funasr-fsmn-vad",
+    "onnx-community/silero-vad": "silero-vad",
+}
+
+_QWEN_LANG_MAP = {
+    "zh": "Chinese",
+    "zh-cn": "Chinese",
+    "zh-tw": "Chinese",
+    "en": "English",
+    "yue": "Cantonese",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "fr": "French",
+    "de": "German",
+    "es": "Spanish",
+    "ru": "Russian",
+    "ar": "Arabic",
+    "pt": "Portuguese",
+    "it": "Italian",
+    "vi": "Vietnamese",
+    "th": "Thai",
+    "id": "Indonesian",
+    "tr": "Turkish",
+    "hi": "Hindi",
+    "ms": "Malay",
+    "nl": "Dutch",
+}
+
+
+def _snapshot_complete(snap: Path) -> bool:
+    if not snap.is_dir() or not any(snap.iterdir()):
+        return False
+    for index_file in snap.glob("*.safetensors.index.json"):
+        try:
+            data = json.loads(index_file.read_text(encoding="utf-8"))
+        except Exception:
+            return False
+        weight_map = data.get("weight_map") if isinstance(data, dict) else None
+        if isinstance(weight_map, dict):
+            shards = {str(name) for name in weight_map.values() if name}
+            if any(not (snap / shard).is_file() for shard in shards):
+                return False
+    return True
+
+
+def _resolve_hf_model_path(repo_or_path: str, *, required: bool = False) -> str:
+    if Path(repo_or_path).exists():
+        return repo_or_path
+    for env_name in ("SUBHUE_MODEL_CACHE", "HF_HUB_CACHE", "HF_HOME"):
+        base = os.environ.get(env_name)
+        if not base:
+            continue
+        snaps = Path(base) / ("models--" + repo_or_path.replace("/", "--")) / "snapshots"
+        if snaps.is_dir():
+            candidates = sorted(
+                (p for p in snaps.iterdir() if _snapshot_complete(p)),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            if candidates:
+                return str(candidates[0])
+    if required:
+        pull_name = _MODEL_PULL_NAMES.get(repo_or_path)
+        hint = (
+            f"run `subhue models pull {pull_name}`"
+            if pull_name
+            else "download the model into the cache or pass a local model path"
+        )
+        _fail("MODEL_NOT_CACHED", f"model {repo_or_path} is not cached; {hint}")
+    return repo_or_path
+
+
+def _resolve_faster_whisper_model(name: str) -> str:
+    return _resolve_hf_model_path(_FASTER_WHISPER_REPOS.get(name, name), required=True)
+
+
+def _resolve_funasr_model(name: str) -> str:
+    return _resolve_hf_model_path(_FUNASR_HF_REPOS.get(name, name), required=True)
+
+
+def _resolve_qwen_asr_repo(value: Any) -> str:
+    raw = "" if value is None else str(value).strip()
+    if not raw:
+        return "Qwen/Qwen3-ASR-0.6B"
+    if Path(raw).exists():
+        return raw
+    return _QWEN_ASR_REPOS.get(raw.lower(), raw)
+
+
+def _qwen_language_name(code: str | None) -> str | None:
+    if not code:
+        return None
+    low = str(code).strip().lower()
+    if low in _QWEN_LANG_MAP:
+        return _QWEN_LANG_MAP[low]
+    base = low.split("-")[0]
+    if base in _QWEN_LANG_MAP:
+        return _QWEN_LANG_MAP[base]
+    return str(code).strip().title()
+
+
+def _load_wav_mono16(path: str) -> Any:
+    import wave
+
+    import numpy as np  # ty: ignore[import-not-found]
+
+    with wave.open(path, "rb") as wf:
+        rate = wf.getframerate()
+        channels = wf.getnchannels()
+        width = wf.getsampwidth()
+        frames = wf.readframes(wf.getnframes())
+    if rate != 16000 or width != 2:
+        raise RuntimeError(f"expected 16 kHz PCM16 WAV, got {rate} Hz / {width * 8}-bit")
+    samples = np.frombuffer(frames, dtype="<i2").astype("float32") / 32768.0
+    if channels > 1:
+        samples = samples.reshape(-1, channels).mean(axis=1)
+    return samples
