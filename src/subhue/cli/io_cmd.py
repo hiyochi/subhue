@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Any
 
 import typer
-from PIL import Image, ImageChops, ImageDraw
 
 from ..core.config import load_config
 from ..core.workspace import read_json, write_json_atomic
@@ -19,7 +18,7 @@ from ..export.fonts import (
 from ..export.fx_suggest import build_fx_suggestion
 from ..export.importer import import_events, parse_subtitle_file
 from ..export.srt_vtt import render_srt, render_vtt
-from ..media.burner import QUALITY_CRF, stage_subtitle_files
+from ..media.burner import QUALITY_CRF
 from ..media.burner import burn as run_burn
 from ..media.ffmpeg import probe_media, run_binary
 from ..schema.fx_plan import FxPlan
@@ -28,12 +27,12 @@ from .common import (
     guarded,
     load_latest,
     parse_range_ms,
-    parse_time_ms,
     project_dir,
     require_fresh,
     start_background,
     workspace_required,
 )
+from .io_preview import run_preview_frame
 
 
 def _load_plan(file: str | None) -> FxPlan:
@@ -244,107 +243,6 @@ def _impl_import_sub(
     }
 
 
-def _parse_scale(scale: str | None) -> int | None:
-    if not scale or scale.lower() in {"none", "native", "original"}:
-        return None
-    text = scale.lower().rstrip("p")
-    try:
-        return int(text)
-    except ValueError as exc:
-        raise SubhueError("BAD_SCALE", f"invalid scale: {scale}") from exc
-
-
-def _parse_sheet(sheet: str | None) -> tuple[int, int] | None:
-    if not sheet:
-        return None
-    m = sheet.lower().split("x")
-    if len(m) != 2:
-        raise SubhueError("BAD_CONTACT_SHEET", f"expected COLSxROWS, got {sheet}")
-    try:
-        cols, rows = int(m[0]), int(m[1])
-    except ValueError as exc:
-        raise SubhueError("BAD_CONTACT_SHEET", f"expected COLSxROWS, got {sheet}") from exc
-    if cols < 1 or rows < 1 or cols * rows > 12:
-        raise SubhueError("BAD_CONTACT_SHEET", f"invalid contact sheet layout: {sheet}")
-    return cols, rows
-
-
-def _segment_at(ir, at_ms: int):
-    for seg in ir.segments:
-        if seg.track == 0 and seg.start_ms <= at_ms < seg.end_ms:
-            return seg
-    for seg in ir.segments:
-        if seg.start_ms <= at_ms < seg.end_ms:
-            return seg
-    return None
-
-
-def _bbox_telemetry(
-    with_png: Path,
-    base_png: Path,
-    plan: FxPlan,
-    scale_factor: float,
-    *,
-    orig_lines: int | None = None,
-    tr_lines: int | None = None,
-) -> dict[str, Any]:
-    with_img = Image.open(with_png).convert("RGB")
-    base_img = Image.open(base_png).convert("RGB")
-    width, height = with_img.size
-    diff = ImageChops.difference(with_img, base_img)
-    mask = diff.convert("L").point(lambda v: 255 if v > 12 else 0)
-    bbox = mask.getbbox()
-    if bbox is None:
-        return {
-            "subtitle_present": False,
-            "x_min": None,
-            "x_max": None,
-            "y_min": None,
-            "y_max": None,
-            "overflow_lines": False,
-            "lines": 0,
-            "orig_lines": 0,
-            "translation_lines": 0,
-            "min_margin_px": None,
-            "safe_zone_violation": False,
-            "font_fallback": False,
-        }
-    x1, y1, x2, y2 = bbox
-    scaled_font = max(plan.orig_style.font_size * scale_factor, 1.0)
-    if orig_lines is not None:
-        lines = orig_lines + (tr_lines or 0)
-    else:
-        lines = max(1, round((y2 - y1) / (scaled_font * 1.1)))
-    overflow = False
-    if orig_lines is not None:
-        overflow = orig_lines > plan.orig_style.max_lines or (tr_lines or 0) > 2
-    else:
-        overflow = lines > 2
-    margins = {
-        "left": x1,
-        "right": width - x2,
-        "top": y1,
-        "bottom": height - y2,
-    }
-    safe_bottom = int(plan.safe_zones.bottom * scale_factor)
-    safe_top = int(plan.safe_zones.top * scale_factor)
-    return {
-        "subtitle_present": True,
-        "x_min": x1,
-        "x_max": x2,
-        "y_min": y1,
-        "y_max": y2,
-        "lines": lines,
-        "orig_lines": orig_lines if orig_lines is not None else None,
-        "translation_lines": tr_lines,
-        "overflow_lines": overflow,
-        "min_margin_px": min(margins.values()),
-        "margins": margins,
-        "safe_zone_violation": margins["bottom"] < safe_bottom or margins["top"] < safe_top,
-        "canvas": {"width": width, "height": height},
-    }
-
-
 def _impl_preview_frame(
     video: str | None,
     work_dir: str | None,
@@ -367,194 +265,19 @@ def _impl_preview_frame(
         )
     plan = _load_plan(fx_plan)
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir)
-    rendered = rendered_info["rendered"]
-    plan = rendered_info["plan"]
-    height = _parse_scale(scale)
-    sheet = _parse_sheet(contact_sheet)
-    explicit_times: list[int] = []
-    if times:
-        explicit_times = [parse_time_ms(t) for t in times.split(",") if t.strip()]
-    elif at:
-        explicit_times = [parse_time_ms(at)]
-    if explicit_times:
-        sample_times = explicit_times
-    else:
-        cell_count = (sheet[0] * sheet[1]) if sheet else (1 if at else 4)
-        candidates = [s for s in sorted(ir.segments, key=lambda s: s.start_ms) if s.text.strip()]
-        if candidates:
-            if len(candidates) <= cell_count:
-                sample_times = [(s.start_ms + s.end_ms) // 2 for s in candidates]
-            else:
-                step = (len(candidates) - 1) / max(cell_count - 1, 1)
-                sample_times = [
-                    (candidates[round(i * step)].start_ms + candidates[round(i * step)].end_ms) // 2
-                    for i in range(cell_count)
-                ]
-        else:
-            duration = ir.media.duration_ms or 1000
-            sample_times = [int(duration * (i + 1) / (cell_count + 1)) for i in range(cell_count)]
-    if sheet:
-        cell_count = sheet[0] * sheet[1]
-        if len(sample_times) < cell_count:
-            extra = sample_times[-1] if sample_times else 0
-            sample_times = sample_times + [extra] * (cell_count - len(sample_times))
-        sample_times = sample_times[:cell_count]
-    preview_dir = ws.run_dir / "preview"
-    preview_dir.mkdir(parents=True, exist_ok=True)
-    stage_info = stage_subtitle_files(
-        ws.run_dir / "burn_stage_preview", rendered["ass_text"], rendered_info["font_files"]
+    return run_preview_frame(
+        ws,
+        cfg,
+        stage,
+        ir,
+        rendered_info,
+        at=at,
+        times=times,
+        scale=scale,
+        contact_sheet=contact_sheet,
+        out=out,
+        detect_safe_zones=detect_safe_zones,
     )
-    src = str(Path(ws.manifest["video"]["path"]).resolve())
-    frames: list[dict[str, Any]] = []
-    cell_images: list[tuple[Path, int, str | None]] = []
-    scale_filter = f"scale=-2:{height}" if height else None
-    for idx, at_ms in enumerate(sample_times):
-        with_png = preview_dir / f"frame_{idx:02d}.png"
-        base_png = preview_dir / f"base_{idx:02d}.png"
-        filters_with = ",".join(x for x in [scale_filter, "ass=sub.ass:fontsdir=fonts", "setpts=PTS-STARTPTS"] if x)
-        run_binary(
-            cfg,
-            "ffmpeg",
-            [
-                "-y",
-                "-v",
-                "error",
-                "-copyts",
-                "-ss",
-                f"{at_ms / 1000:.3f}",
-                "-i",
-                src,
-                "-frames:v",
-                "1",
-                "-vf",
-                filters_with,
-                str(with_png),
-            ],
-            cwd=stage_info["stage_dir"],
-        )
-        base_filters = ",".join(x for x in [scale_filter, "setpts=PTS-STARTPTS"] if x)
-        run_binary(
-            cfg,
-            "ffmpeg",
-            [
-                "-y",
-                "-v",
-                "error",
-                "-copyts",
-                "-ss",
-                f"{at_ms / 1000:.3f}",
-                "-i",
-                src,
-                "-frames:v",
-                "1",
-                "-vf",
-                base_filters,
-                str(base_png),
-            ],
-            cwd=stage_info["stage_dir"],
-        )
-        seg = _segment_at(ir, at_ms)
-        with Image.open(with_png) as img:
-            _width, h = img.size
-        scale_factor = h / max(int(rendered["play_res"]["y"]), 1)
-        orig_line_count = None
-        tr_line_count = 0
-        if seg is not None:
-            orig_line_count = 1 + len([b for b in seg.layout.orig_breaks if b > 0])
-            if plan.display_mode in {"bilingual", "translated_only"}:
-                tr_text = seg.translations.get(plan.translation_language)
-                if tr_text:
-                    tr_line_count = 1 + len(
-                        [b for b in seg.layout.tr_breaks.get(plan.translation_language, []) if b > 0]
-                    )
-            if plan.display_mode == "translated_only":
-                orig_line_count = 0
-        telemetry = _bbox_telemetry(
-            with_png,
-            base_png,
-            plan,
-            scale_factor,
-            orig_lines=orig_line_count,
-            tr_lines=tr_line_count,
-        )
-        telemetry["font_fallback"] = bool(
-            rendered_info["font_check"].get("missing_fonts") or rendered_info["font_check"].get("missing_glyphs")
-        )
-        frames.append(
-            {
-                "at_ms": at_ms,
-                "seg_id": seg.id if seg else None,
-                "image_path": str(with_png),
-                "telemetry": telemetry,
-            }
-        )
-        cell_images.append((with_png, at_ms, seg.id if seg else None))
-    result: dict[str, Any] = {
-        "ok": True,
-        "workspace": str(ws.run_dir),
-        "stage": stage,
-        "play_res": rendered["play_res"],
-        "frames": frames,
-        "font_check": rendered_info["font_check"],
-        "warnings": rendered_info["warnings"],
-        "degraded": rendered_info["degraded"],
-    }
-    if sheet:
-        cols, rows = sheet
-        cells = [Image.open(item[0]).convert("RGB") for item in cell_images]
-        cell_w = max(im.size[0] for im in cells)
-        cell_h = max(im.size[1] for im in cells)
-        pad = 8
-        sheet_img = Image.new(
-            "RGB",
-            (cols * cell_w + (cols + 1) * pad, rows * cell_h + (rows + 1) * pad),
-            (16, 16, 16),
-        )
-        draw = ImageDraw.Draw(sheet_img)
-        for idx, (img, (_, at_ms, seg_id)) in enumerate(zip(cells, cell_images)):
-            col = idx % cols
-            row = idx // cols
-            x = pad + col * (cell_w + pad)
-            y = pad + row * (cell_h + pad)
-            sheet_img.paste(img, (x, y))
-            label = f"{at_ms / 1000:07.3f}s {seg_id or ''}".strip()
-            draw.rectangle([x, y, x + len(label) * 7 + 8, y + 16], fill=(0, 0, 0))
-            draw.text((x + 4, y + 3), label, fill=(255, 255, 255))
-        sheet_path = Path(out).expanduser() if out else preview_dir / "contact_sheet.png"
-        sheet_path.parent.mkdir(parents=True, exist_ok=True)
-        sheet_img.save(sheet_path)
-        result["contact_sheet"] = str(sheet_path)
-        result["contact_sheet_layout"] = {"cols": cols, "rows": rows}
-    out_json = {
-        "single": [f["image_path"] for f in frames],
-        "telemetry_ok": all(
-            not f["telemetry"].get("overflow_lines") and not f["telemetry"].get("safe_zone_violation")
-            for f in frames
-            if f["telemetry"].get("subtitle_present")
-        ),
-    }
-    result.update(out_json)
-    should_detect_sz = detect_safe_zones
-    if should_detect_sz is None:
-        manifest_profile = ws.load_manifest().get("profile")
-        if manifest_profile:
-            from ..core.config import resolve_profile
-
-            _, resolved_prof = resolve_profile(cfg, str(manifest_profile))
-            should_detect_sz = bool(resolved_prof.get("safe_zone_detect"))
-    if should_detect_sz:
-        try:
-            from ..media.safe_zone import detect_safe_zones as run_safe_zone_detect
-
-            result["safe_zone_recommendation"] = run_safe_zone_detect(
-                src,
-                ir.media.model_dump(),
-                cfg,
-                ws.run_dir,
-            )
-        except Exception as exc:
-            result.setdefault("warnings", []).append(f"safe_zone_detect skipped: {exc}")
-    return result
 
 
 def _impl_burn(

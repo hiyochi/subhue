@@ -74,9 +74,10 @@ uv run subhue refine-timing --for .\song.mp4
 uv run subhue view --for .\song.mp4 --compact --window 0:40
 uv run subhue patch --for .\song.mp4 --file .\tr_patch.json
 
-# 6. 非破坏性折行（可加 --max-units 覆盖单行宽度上限）、严格体检与预览遥测
+# 6. 非破坏性折行（可加 --max-units 覆盖单行宽度上限）、严格体检、样式推荐与预览遥测
 uv run subhue format-layout --for .\song.mp4
 uv run subhue lint --for .\song.mp4 --strict
+uv run subhue suggest-fx --for .\song.mp4 --out .\fx_plan.json
 uv run subhue preview-frame --for .\song.mp4 --fx-plan .\fx_plan.json --scale 720p --contact-sheet 2x2
 
 # 7. 试烧验收 -> 全片烧录 / 无损 MKV 封装
@@ -117,7 +118,7 @@ uv run subhue transcribe assemble --for .\song.mp4
 | 工作区与运维 | `probe`、`resume-brief`、`status`、`wait`、`cancel`、`cleanup [--include-remote]` |
 | 流水线 | `transcribe [prepare\|ingest\|assemble]`、`reconcile`、`align`、`refine-timing`、`format-layout`、`shift` |
 | 交互与体检 | `view`、`inspect`、`patch`、`rollback`、`diff`、`lint` |
-| 交付 | `export`、`import-sub`、`preview-frame`、`burn`、`mux` |
+| 交付 | `suggest-fx`、`export`、`import-sub`、`preview-frame`、`burn`、`mux` |
 
 | 退出码 | 含义 | 处理建议 |
 | --- | --- | --- |

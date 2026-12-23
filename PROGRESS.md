@@ -1,7 +1,7 @@
 # `subhue` 开发进度总结
 
 > 更新时间：2026-12-24  
-> 当前分支：`master`（与 `origin/master` 同步至 `80b2fd5`，本轮补充 `ass_fx.py` 拆分、`faster-whisper-large-v3` 实测与 `live2_amber.mp4`）  
+> 当前分支：`master`（与 `origin/master` 同步至 `73ff97c`，本轮补充 `io_preview.py` 拆分、文档同步与 `samples/live/` 清理）  
 > 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`
 
 ---
@@ -31,8 +31,7 @@
   - ✅ `Qwen/Qwen3-ForcedAligner-0.6B`、`Qwen/Qwen3-ASR-0.6B`、`Qwen/Qwen3-ASR-1.7B`、`onnx-community/silero-vad`
   - ✅ `Systran/faster-whisper-small`、`Systran/faster-whisper-large-v3`、`funasr/paraformer-zh`、`funasr/fsmn-vad`
   - ✅ PyTorch Hub 已缓存 `torchaudio.pipelines.MMS_FA`；`audio-separator` 已缓存 `UVR-MDX-NET-Voc_FT.onnx`
-  - ⏳ 未缓存：`faster-whisper-large-v3`
-- **云端密钥**：`MOSS_API_KEY` 已配置并完成 `samples/live/live.mp4` 真机直连实测（见第 5 节）；`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY` 当前未配置。
+- **云端密钥**：`MOSS_API_KEY` 已配置并完成 `samples/live/live.mp4` 与 `samples/live2/live2.mp4` 真机直连实测（见第 5 节）；`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY` 当前未配置。
 - **兼容性备忘**：`audio-separator 0.49.1` 在 Windows 上依赖 `diffq-fixed 0.2.4`（仅提供 `cp310–cp313` 轮子）、`onnxruntime-gpu`/`onnxruntime` extra 与上游漏声明的 `audioread`；现已将 `ENV_GROUPS["vocal-sep"]` 固定为 Python `3.13`（版本不匹配时自动重建），按 CUDA 自动选择 `[gpu]`/`[cpu]` extra 并显式安装 `audioread`，`Separator` 与 `demucs` 均已真机验证可用。`faster-whisper 1.2.1` 与 `av 19.1.0` 存在 `av.open(metadata_errors=...)` 不兼容，worker 改为经 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕开 PyAV 解码；FunASR 模型统一走 HF 缓存并在 `models pull` 中默认禁用 Xet（兼容 `hf-mirror`）。
 
 ---
@@ -127,7 +126,13 @@
     - `0.6B`（`29.70s`）：24 段、自动救回 `206.6–222.2s`，`reconcile` 16 提案（**48/52，48/49 非拟声歌词**，MC 零误吞）；
     - **`1.7B`（`35.77s`，推荐）**：24 段、自动救回 `206.6–222.2s`，**开场（`0–11s`）/ 中段（`222–238s`）/ 结尾（`306–313s`）MC 全部干净保留零误吞**；`reconcile` 16 提案（**48/52，48/49 非拟声歌词**，含 `prop_002=0.91`、`prop_006=1.00`、`prop_010=1.00`、`prop_011=0.83`、`prop_016=0.97`）。
   - **`faster-whisper-small` / `large-v3` 对照（`ja`，Demucs 干声）**：主歌 A/B 段与开场 MC 准确率极佳，其中 `large-v3` 仅 **`17.60s`** 跑完 `5:12`、`25` 段、`reconcile 27/52`；但两者在高能副歌与中后段均大面积漏识/吞段（`large-v3` 在 `70–126s`、`172–198s`、`198–265s` 塌缩，`265–312s` 全丢），印证长歌 Live 仍应优先用 `qwen3-asr`（`48/52`）或 `moss` 干声（`49/52`）。
-- **完整 52 句参考直通对齐（`--skip-transcribe --ref --ref-format interleaved`）**：`MMS_FA` CTC 52/52 `aligned`、0 插值、6 窗口；`refine-timing` 消掉 2 处同轨重叠并冻结 52 段；`format-layout` 2 处折行 / 1 处间隙吸附；已交付静态版 `live2_final.mp4`（`585.11 MB`）与清爽琥珀金预设版 `samples/live2/live2_amber.mp4`（`584.89 MB`、`312,661 ms`、`h264_nvenc` `high`、`warnings: []`）。
+- **近期修复与新功能（`718e15c` ~ `73ff97c`）**：
+  - 新增星空粉紫演唱会预设 [live_concert_starry.json](skill/templates/styles/live_concert_starry.json)（`#480634` 主描边、`#901466` 副歌柔光、`#144672` MC 描边、`FOT-Yuruka Std UB` + `hook_stars: true`）。
+  - 修复 `ass_renderer.py` 原文与译文间距异常：`seg_orig_margin_v` 改为按单句译文行数计算（1 行歌词保持 `97px` 紧凑间距，仅 2 行 MC 抬升至 `162px`）。
+  - 统一 `cloud_asr.py`、`ir_builders.py`、`gemini.py` 未指定说话人默认颜色由 `#CCCCCC` 改回纯白 `#FFFFFF`。
+  - 新增 `subhue suggest-fx` 命令（[fx_suggest.py](src/subhue/export/fx_suggest.py)）及选型规范：等权像素面积采样推荐 `amber` / `starry` / `multi`，自动识别重复 `chorus` / `mc` / 收尾短句 `hook`，并补齐 `pyproject.toml` 模板打包清单。
+  - 拆分 `src/subhue/cli/io_cmd.py` 预览遥测逻辑至 `src/subhue/cli/io_preview.py`。
+- **最新成片交付 `samples/live2/live2_starry_v3.mp4`（已取代旧版 `live2_final.mp4` / `live2_amber.mp4` / `live2_starry*.mp4`）**：`584.31 MB`（`584,311,917` B）、`312,661 ms`、`h264_nvenc` `high`、`warnings: []`；全流程 Demucs → MOSS（`41s`、`63` 段、`S01`/`S02` 均纯白 `#FFFFFF`、`49/52` 对齐）→ `proofread`（补回 5 段 MC 与 8 句 `Lalala......`）→ `refine-timing`（`160` 切镜、`0` 重叠）→ `format-layout` → `live_concert_starry.json` + 副歌/hook 舞台特效烧录；导出 ASS 中 `CCCCCC` 计数为 `0`，4 关键帧抽检通过。
 - **`host_agent` + `--local-fallback` 与多形态合成端到端验证（2026-12-23）**：
   - **竖屏 `short_clip`（`1080x1920` 中文 TTS）**：`probe` (`portrait`) → `faster-whisper` → `qwen3` 对齐 (`1/1 aligned`) → `refine-timing` → `format-layout` (`portrait`, `line_limits=12.0`) → `burn --quality web --allow-font-fallback`（`h264_nvenc`, `128 KB`, `8,081 ms`）全链路跑通（无 `--allow-font-fallback` 时正确触发 `FONT_MISSING` 门禁）。
   - **5.1 环绕声 `variety_drama`（标准 `FC/c2` 放中文 TTS，其余 5 声道 220Hz 正弦波）**：`probe` (`audio_channels=6`) → `center_channel=auto` 准确提取 `c2` → `FunASR` (`paraformer-zh`) 一字不差识别出「你好欢迎收看今天的测试视频这是一个竖屏和多声道端到端验证」→ `qwen3` 对齐 (`1/1 aligned, center_channel=true`)。
@@ -141,8 +146,8 @@
 
 ### 已知限制
 
-- 系统默认 `msyh.ttc` 缺少 `♪` 字形；本机已将完整 CJK+`♪` 字体放入 `./fonts/SourceHanSansCN-Bold.otf`（已 gitignore），`live_final.mp4` 与 `live2_final.mp4` 均已零告警烧录完成。
-- 云端 API 中的 `gemini` / `deepgram` / `assemblyai` 尚未做真实 Key 回归（`moss` 已完成 `live.mp4` 真机直连实测）；`faster-whisper` / `funasr` 目前仅在合成中文语音与局部对照上验证，尚未跑真实复杂 Live / 多语种全流程。
+- 系统默认 `msyh.ttc` 缺少 `♪` 字形；本机已将完整 CJK+`♪` 字体放入 `./fonts/SourceHanSansCN-Bold.otf`（已 gitignore），`live_final.mp4`、`live_fx_stage.mp4` 与 `live2_starry_v3.mp4` 均已零告警烧录完成。
+- 云端 API 中的 `gemini` / `deepgram` / `assemblyai` 尚未做真实 Key 回归（`moss` 已完成 `live.mp4` 与 `live2.mp4` 真机直连实测）；`faster-whisper` / `funasr` 目前仅在合成中文语音与局部对照上验证，尚未跑真实复杂 Live / 多语种全流程。
 - 长歌 `live2` 的 CTC 对齐在个别 Live 长音/互动段会出现 `ALIGN_LONG_CUE` 告警（Qwen3-ASR 已升级为默认 15s `energy_valley` 谷底切分 + 塌缩二分重试）；追求逐句完美时可按需用 `set_timing` 手修。
 - `dtw` 当前为「`faster-whisper` 词锚点 + 字符级加权 DTW」，并非直接读取 Whisper Cross-Attention 权重矩阵。
 - 仓库 `.commandcode/` 按约定保持未跟踪、不提交、不加入 `.gitignore`。
@@ -151,4 +156,4 @@
 
 1. **多形态真实素材回归**：补充真实竖屏短视频（测 `safe_zone_detect` + `short_clip`）、5.1 声道综艺/访谈（测 `center_channel=auto` + `variety_drama` / `podcast` + `qwen3` 语音对齐）、以及纯 `host_agent` 三段式多模态流程。
 2. **补齐云端链路实测**：在有 `GEMINI_API_KEY` / `DEEPGRAM_API_KEY` / `ASSEMBLYAI_API_KEY` 时做云端多模态/音频回归；以及用真实 Live / 多语种素材进一步验证 `funasr`。
-3. **可选精修与重构**：按需对 `live2` 个别 `ALIGN_LONG_CUE` 做 `set_timing` 手修；或继续拆分体量较大的模块（`io_cmd.py`、`gemini.py`、`pipeline_cmd.py`）。
+3. **可选精修与重构**：按需对 `live2` 个别 `ALIGN_LONG_CUE` 做 `set_timing` 手修或补加 `title_card` / `calls`；或继续拆分体量较大的模块（`gemini.py`、`pipeline_cmd.py`）。
