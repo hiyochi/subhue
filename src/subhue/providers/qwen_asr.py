@@ -120,7 +120,7 @@ class QwenAsrProvider(Provider):
     def _transcribe_chunked(
         self, ctx: ProviderContext, audio: Path, duration_ms: int, model: str
     ) -> ProviderOutput:
-        chunk_ms = max(4_000, int(ctx.profile.get("asr_chunk_ms") or 30_000))
+        chunk_ms = max(4_000, int(ctx.profile.get("asr_chunk_ms") or 15_000))
         result = run_worker(
             "align-qwen",
             "transcribe_qwen_asr_chunks",
@@ -144,6 +144,24 @@ class QwenAsrProvider(Provider):
             for chunk in chunks
             if isinstance(chunk, dict)
         ]
+        warnings = list(result.get("warnings") or [])
+        if not ctx.extra.get("language"):
+            warnings.append(
+                "long-audio qwen3-asr ran without explicit --language; pass --language <code> to avoid cross-language drift"
+            )
+        report: dict[str, Any] = {
+            "chunks": len(chunks),
+            "chunk_ms": chunk_ms,
+            "duration_ms": duration_ms,
+            "chunked": True,
+            "chunk_strategy": result.get("chunk_strategy") or "fixed",
+        }
+        if result.get("retried_chunks"):
+            report["retried_chunks"] = result["retried_chunks"]
+        if result.get("collapsed_chunks"):
+            report["collapsed_chunks"] = result["collapsed_chunks"]
+        if warnings:
+            report["warnings"] = warnings
         return ProviderOutput(
             provider="qwen3-asr",
             model=model,
@@ -151,5 +169,5 @@ class QwenAsrProvider(Provider):
             primary_language=ctx.extra.get("language"),
             segments=[s for s in segments if s.text],
             capabilities=self.capabilities,
-            report={"chunks": len(chunks), "chunk_ms": chunk_ms, "duration_ms": duration_ms, "chunked": True},
+            report=report,
         )

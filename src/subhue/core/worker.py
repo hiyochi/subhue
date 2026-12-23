@@ -61,6 +61,22 @@ _MODEL_PULL_NAMES = {
 }
 
 
+def _snapshot_complete(snap: Path) -> bool:
+    if not snap.is_dir() or not any(snap.iterdir()):
+        return False
+    for index_file in snap.glob("*.safetensors.index.json"):
+        try:
+            data = json.loads(index_file.read_text(encoding="utf-8"))
+        except Exception:
+            return False
+        weight_map = data.get("weight_map") if isinstance(data, dict) else None
+        if isinstance(weight_map, dict):
+            shards = {str(name) for name in weight_map.values() if name}
+            if any(not (snap / shard).is_file() for shard in shards):
+                return False
+    return True
+
+
 def _resolve_hf_model_path(repo_or_path: str, *, required: bool = False) -> str:
     import os
 
@@ -73,7 +89,7 @@ def _resolve_hf_model_path(repo_or_path: str, *, required: bool = False) -> str:
         snaps = Path(base) / ("models--" + repo_or_path.replace("/", "--")) / "snapshots"
         if snaps.is_dir():
             candidates = sorted(
-                (p for p in snaps.iterdir() if p.is_dir() and any(p.iterdir())),
+                (p for p in snaps.iterdir() if _snapshot_complete(p)),
                 key=lambda p: p.stat().st_mtime,
                 reverse=True,
             )
@@ -650,6 +666,131 @@ def _task_silero_vad(payload: dict[str, Any]) -> dict[str, Any]:
     return {"intervals": intervals}
 
 
+def _rms_frames(data: Any, lo_idx: int, hi_idx: int, frame_len: int) -> list[float]:
+    import math
+
+    seg = data[lo_idx:hi_idx]
+    n_frames = len(seg) // frame_len
+    if n_frames <= 0:
+        return []
+    out: list[float] = []
+    for i in range(n_frames):
+        chunk = seg[i * frame_len : (i + 1) * frame_len]
+        mean_sq = sum(float(x) * float(x) for x in chunk) / float(frame_len)
+        out.append(math.sqrt(mean_sq))
+    return out
+
+
+def _find_energy_valley_ms(
+    data: Any,
+    sr: int,
+    low_ms: int,
+    high_ms: int,
+    fallback_ms: int,
+    *,
+    frame_ms: int = 50,
+    smooth_frames: int = 6,
+) -> int:
+    if sr <= 0 or high_ms <= low_ms:
+        return fallback_ms
+    lo_idx = max(0, min(len(data), int(low_ms / 1000.0 * sr)))
+    hi_idx = max(lo_idx, min(len(data), int(high_ms / 1000.0 * sr)))
+    frame_len = max(1, int(sr * frame_ms / 1000.0))
+    rms = _rms_frames(data, lo_idx, hi_idx, frame_len)
+    if not rms:
+        return fallback_ms
+    win = max(1, min(smooth_frames, len(rms)))
+    if win > 1:
+        half = win // 2
+        smooth = [
+            sum(rms[max(0, i - half) : min(len(rms), i - half + win)]) / float(win)
+            for i in range(len(rms))
+        ]
+    else:
+        smooth = rms
+    best_frame = min(range(len(smooth)), key=smooth.__getitem__)
+    return round((lo_idx + best_frame * frame_len + frame_len * 0.5) / sr * 1000.0)
+
+
+def _plan_energy_valley_spans(
+    data: Any,
+    sr: int,
+    chunk_ms: int,
+    *,
+    search_ms: int = 4_000,
+    min_chunk_ms: int | None = None,
+) -> list[tuple[int, int]]:
+    dur_ms = int(len(data) / sr * 1000) if sr > 0 else 0
+    if dur_ms <= 0:
+        return []
+    if dur_ms <= chunk_ms:
+        return [(0, dur_ms)]
+    min_ms = max(4_000, min_chunk_ms if min_chunk_ms is not None else chunk_ms // 2)
+    spans: list[tuple[int, int]] = []
+    start = 0
+    while start < dur_ms:
+        remaining = dur_ms - start
+        if remaining <= int(chunk_ms * 1.15):
+            if remaining < 2_000 and spans:
+                spans[-1] = (spans[-1][0], dur_ms)
+            else:
+                spans.append((start, dur_ms))
+            break
+        target = start + chunk_ms
+        low = max(start + min_ms, target - search_ms)
+        high = min(dur_ms - 2_000, target + search_ms)
+        cut = _find_energy_valley_ms(data, sr, low, high, target) if high > low else target
+        cut = max(start + 2_000, min(dur_ms - 2_000, cut))
+        spans.append((start, cut))
+        start = cut
+    return spans
+
+
+def _chunk_active_stats(
+    data: Any,
+    sr: int,
+    start_ms: int,
+    end_ms: int,
+    *,
+    frame_ms: int = 100,
+    active_rms: float = 0.03,
+) -> tuple[float, float]:
+    if sr <= 0 or end_ms <= start_ms:
+        return 0.0, 0.0
+    s_idx = max(0, min(len(data), int(start_ms / 1000.0 * sr)))
+    e_idx = max(s_idx, min(len(data), int(end_ms / 1000.0 * sr)))
+    frame_len = max(1, int(sr * frame_ms / 1000.0))
+    rms = _rms_frames(data, s_idx, e_idx, frame_len)
+    if not rms:
+        return 0.0, 0.0
+    active_count = sum(1 for v in rms if v > active_rms)
+    active_ratio = active_count / float(len(rms))
+    active_sec = active_count * (frame_ms / 1000.0)
+    return active_sec, active_ratio
+
+
+def _count_meaningful_chars(text: str) -> int:
+    return sum(1 for ch in text if ch.isalnum())
+
+
+def _is_collapsed_asr_chunk(
+    data: Any,
+    sr: int,
+    start_ms: int,
+    end_ms: int,
+    text: str,
+    *,
+    min_active_ratio: float = 0.35,
+    min_chars_per_active_sec: float = 0.8,
+) -> tuple[bool, float, int]:
+    active_sec, active_ratio = _chunk_active_stats(data, sr, start_ms, end_ms)
+    n_chars = _count_meaningful_chars(text)
+    if end_ms - start_ms < 6_000 or active_sec < 5.0 or active_ratio < min_active_ratio:
+        return False, active_sec, n_chars
+    threshold = max(4, int(active_sec * min_chars_per_active_sec))
+    return n_chars < threshold, active_sec, n_chars
+
+
 def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         import numpy as np  # ty: ignore[import-not-found]
@@ -671,23 +812,53 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
     if getattr(data, "ndim", 1) > 1:
         data = np.mean(data, axis=1)
     dur_ms = int(len(data) / sr * 1000) if sr > 0 else 0
-    spans: list[tuple[int, int]] = []
-    for s in range(0, max(dur_ms, 1), chunk_ms):
-        e = min(dur_ms, s + chunk_ms)
-        if e - s < 2_000 and spans:
-            spans[-1] = (spans[-1][0], e)
-            continue
-        if e > s:
-            spans.append((s, e))
+    if dur_ms <= 0:
+        return {"chunks": [], "duration_ms": 0, "chunk_strategy": "energy_valley"}
+    spans = _plan_energy_valley_spans(data, int(sr), chunk_ms)
     chunks: list[dict[str, Any]] = []
-    for s, e in spans:
+    retried_chunks: list[dict[str, Any]] = []
+    collapsed_chunks: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    def _run_span(s: int, e: int) -> str:
         s_idx = max(0, min(len(data), int(s / 1000.0 * sr)))
         e_idx = max(s_idx + 1, min(len(data), int(e / 1000.0 * sr)))
         res = model.transcribe(audio=(data[s_idx:e_idx], int(sr)), language=lang_name)
         first = res[0] if isinstance(res, list) and res else res
-        text = str(getattr(first, "text", "") if not isinstance(first, dict) else first.get("text", "")).strip()
+        return str(getattr(first, "text", "") if not isinstance(first, dict) else first.get("text", "")).strip()
+
+    def _transcribe_adaptive(s: int, e: int, depth: int = 0) -> None:
+        text = _run_span(s, e)
+        collapsed, active_sec, n_chars = _is_collapsed_asr_chunk(data, int(sr), s, e, text)
+        if collapsed and (e - s) >= 10_000 and depth < 2:
+            mid = (s + e) // 2
+            cut = _find_energy_valley_ms(data, int(sr), max(s + 4_000, mid - 3_000), min(e - 4_000, mid + 3_000), mid)
+            if cut - s >= 4_000 and e - cut >= 4_000:
+                retried_chunks.append(
+                    {"start_ms": s, "end_ms": e, "split_ms": cut, "prev_chars": n_chars, "active_sec": round(active_sec, 1)}
+                )
+                _transcribe_adaptive(s, cut, depth + 1)
+                _transcribe_adaptive(cut, e, depth + 1)
+                return
+        if collapsed:
+            collapsed_chunks.append(
+                {"start_ms": s, "end_ms": e, "chars": n_chars, "active_sec": round(active_sec, 1), "text": text}
+            )
+            warnings.append(
+                f"qwen3-asr chunk {s}-{e}ms remained short ({n_chars} chars over {active_sec:.1f}s active audio)"
+            )
         chunks.append({"start_ms": s, "end_ms": e, "text": text})
-    return {"chunks": chunks, "duration_ms": dur_ms}
+
+    for s, e in spans:
+        _transcribe_adaptive(s, e, 0)
+    return {
+        "chunks": chunks,
+        "duration_ms": dur_ms,
+        "chunk_strategy": "energy_valley",
+        "retried_chunks": retried_chunks,
+        "collapsed_chunks": collapsed_chunks,
+        "warnings": warnings,
+    }
 
 
 TASKS = {

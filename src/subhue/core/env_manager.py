@@ -336,13 +336,29 @@ def install_portable_ffmpeg(
     }
 
 
+def _snapshot_complete(snap: Path) -> bool:
+    if not snap.is_dir() or not any(snap.iterdir()):
+        return False
+    for index_file in snap.glob("*.safetensors.index.json"):
+        try:
+            data = json.loads(index_file.read_text(encoding="utf-8"))
+        except Exception:
+            return False
+        weight_map = data.get("weight_map") if isinstance(data, dict) else None
+        if isinstance(weight_map, dict):
+            shards = {str(name) for name in weight_map.values() if name}
+            if any(not (snap / shard).is_file() for shard in shards):
+                return False
+    return True
+
+
 def models_status(cfg: dict[str, Any]) -> dict[str, Any]:
     cache = model_cache_dir(cfg)
     out = {}
     for name, spec in MODEL_REGISTRY.items():
         repo_dir = cache / ("models--" + spec["repo_id"].replace("/", "--"))
         snaps = repo_dir / "snapshots"
-        has_snapshot = snaps.is_dir() and any(p.is_dir() and any(p.iterdir()) for p in snaps.iterdir())
+        has_snapshot = snaps.is_dir() and any(_snapshot_complete(p) for p in snaps.iterdir())
         out[name] = {
             "repo_id": spec["repo_id"],
             "env": spec["env"],

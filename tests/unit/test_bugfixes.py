@@ -315,7 +315,7 @@ def test_qwen_asr_long_audio_uses_chunked_task(tmp_path, monkeypatch):
     monkeypatch.setattr("subhue.providers.qwen_asr.run_worker", fake_worker)
     out = QwenAsrProvider().transcribe(ctx)
     assert calls[0]["task"] == "transcribe_qwen_asr_chunks"
-    assert calls[0]["payload"]["chunk_ms"] == 30_000
+    assert calls[0]["payload"]["chunk_ms"] == 15_000
     assert calls[0]["payload"]["model_path"] == "Qwen/Qwen3-ASR-0.6B"
     assert [(s.start_ms, s.end_ms, s.text) for s in out.segments] == [
         (0, 30_000, "一行目"),
@@ -431,6 +431,18 @@ def test_models_status_requires_complete_snapshot(tmp_path):
     assert models_status(cfg)["models"]["faster-whisper-small"]["cached"] is False
     (snap / "model.bin").write_bytes(b"weights")
     assert models_status(cfg)["models"]["faster-whisper-small"]["cached"] is True
+
+    # Sharded safetensors index with a missing shard must not report cached=True.
+    sharded = cache / "models--Qwen--Qwen3-ASR-1.7B" / "snapshots" / "rev1"
+    sharded.mkdir(parents=True)
+    (sharded / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {"a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors"}}),
+        encoding="utf-8",
+    )
+    (sharded / "model-00002-of-00002.safetensors").write_bytes(b"part2")
+    assert models_status(cfg)["models"]["qwen3-asr-1.7b"]["cached"] is False
+    (sharded / "model-00001-of-00002.safetensors").write_bytes(b"part1")
+    assert models_status(cfg)["models"]["qwen3-asr-1.7b"]["cached"] is True
 
 
 def test_torch_index_numeric_version_comparison():
@@ -729,3 +741,58 @@ def test_funasr_flat_timestamp_with_extra_field_and_ensure_wav_16k(tmp_path, mon
     # Up-to-date output is reused without re-extracting.
     assert ensure_wav_16k(src_m4a, out_wav, copy.deepcopy(DEFAULTS)) == out_wav
     assert len(calls) == 1
+
+
+def test_qwen_asr_energy_valley_spans_and_collapse_detection():
+    from array import array
+
+    from subhue.core import worker
+
+    sr = 16000
+    # 45s loud audio with a clear quiet valley around 29.0s.
+    data = array("f", [0.2] * (sr * 45))
+    for i in range(sr * 28, sr * 30):
+        data[i] = 0.001
+    spans = worker._plan_energy_valley_spans(data, sr, 30_000)
+    assert len(spans) == 2
+    assert 27_500 <= spans[0][1] <= 30_500
+    assert spans[0][1] == spans[1][0]
+    assert spans[1][1] == 45_000
+
+    collapsed, active_sec, n_chars = worker._is_collapsed_asr_chunk(data, sr, 0, 27_000, "ラ")
+    assert collapsed is True
+    assert active_sec >= 25.0
+    assert n_chars == 1
+
+    not_collapsed, _, _ = worker._is_collapsed_asr_chunk(data, sr, 0, 27_000, "これは十分な長さの歌詞テキストです" * 2)
+    assert not_collapsed is False
+
+    # Quiet audio must not be flagged as collapsed even with empty text.
+    quiet = array("f", [0.005] * (sr * 20))
+    quiet_collapsed, _, _ = worker._is_collapsed_asr_chunk(quiet, sr, 0, 20_000, "")
+    assert quiet_collapsed is False
+
+
+def test_qwen_asr_chunked_report_surfaces_warnings_and_missing_language(tmp_path, monkeypatch):
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"a")
+    ctx = _make_ctx(tmp_path, video)
+    ctx.media = {**ctx.media, "duration_ms": 120_000}
+    (ctx.workspace_dir / "chunks").mkdir(parents=True, exist_ok=True)
+    (ctx.workspace_dir / "chunks" / "analysis_16k.wav").write_bytes(b"RIFF")
+
+    monkeypatch.setattr(
+        "subhue.providers.qwen_asr.run_worker",
+        lambda *_a, **_kw: {
+            "chunks": [{"start_ms": 0, "end_ms": 30_000, "text": "一行目"}],
+            "chunk_strategy": "energy_valley",
+            "retried_chunks": [{"start_ms": 0, "end_ms": 30_000, "split_ms": 15_000, "prev_chars": 1, "active_sec": 28.0}],
+            "collapsed_chunks": [],
+            "warnings": ["worker note"],
+        },
+    )
+    out = QwenAsrProvider().transcribe(ctx)
+    assert out.report["chunk_strategy"] == "energy_valley"
+    assert len(out.report["retried_chunks"]) == 1
+    assert "worker note" in out.report["warnings"]
+    assert any("--language" in w for w in out.report["warnings"])

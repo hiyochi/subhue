@@ -57,7 +57,7 @@ No API key required; reuses the exact same stitching math as `gemini`.
 
 ### Local & Cloud Audio ASR
 - `qwen3-asr` (`align-qwen`), `faster-whisper` (`local-asr`), `funasr` (`local-asr`): run in short-lived isolated subprocesses so GPU VRAM is freed on exit.
-- `qwen3-asr` models: default `qwen3-asr-0.6b` (`Qwen/Qwen3-ASR-0.6B`); optional `qwen3-asr-1.7b` (`Qwen/Qwen3-ASR-1.7B`) for noisier/longer/multilingual material. Pull with `subhue models pull qwen3-asr-1.7b`, then choose via `subhue transcribe --for <video> --provider qwen3-asr --model qwen3-asr-1.7b`, Profile `qwen_asr_model`, or `defaults.qwen_asr_model`. If the user does not specify, choose per material and disclose it in the transcription gate plan card.
+- `qwen3-asr` models: default `qwen3-asr-0.6b` (`Qwen/Qwen3-ASR-0.6B`); optional `qwen3-asr-1.7b` (`Qwen/Qwen3-ASR-1.7B`, strongly recommended for long/noisy/live singing). Pull with `subhue models pull qwen3-asr-1.7b`, then choose via `subhue transcribe --for <video> --provider qwen3-asr --model qwen3-asr-1.7b`, Profile `qwen_asr_model`, or `defaults.qwen_asr_model`. Long audio (>60s) uses 15s `energy_valley` chunking with collapse-split retry; **always pass `--language <code>`** to prevent cross-language drift/translation. If the user does not specify a model, choose per material and disclose it in the transcription gate plan card.
 - `deepgram` (`DEEPGRAM_API_KEY`) / `assemblyai` (`ASSEMBLYAI_API_KEY`): honor `allow_cloud_upload`, `max_retries_per_chunk`, and `max_cloud_tokens_per_run`.
 
 ## Audio Preprocessing & Alignment Routing

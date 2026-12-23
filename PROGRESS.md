@@ -28,10 +28,10 @@
   - `vocal-sep`：✅ `torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `demucs` + `numpy` + `soundfile`
   - `local-asr`：✅ `torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `faster-whisper 1.2.1` + `funasr 1.4.30`
 - **已缓存模型**（`C:\Users\mikoto\.cache\subhue\models`）：
-  - ✅ `Qwen/Qwen3-ForcedAligner-0.6B`、`Qwen/Qwen3-ASR-0.6B`、`onnx-community/silero-vad`
+  - ✅ `Qwen/Qwen3-ForcedAligner-0.6B`、`Qwen/Qwen3-ASR-0.6B`、`Qwen/Qwen3-ASR-1.7B`、`onnx-community/silero-vad`
   - ✅ `Systran/faster-whisper-small`、`funasr/paraformer-zh`、`funasr/fsmn-vad`
   - ✅ PyTorch Hub 已缓存 `torchaudio.pipelines.MMS_FA`
-  - ⏳ 未缓存：`Qwen/Qwen3-ASR-1.7B`、`faster-whisper-large-v3`
+  - ⏳ 未缓存：`faster-whisper-large-v3`
 - **云端密钥**：`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY` 当前未配置。
 - **兼容性备忘**：`audio-separator` 的传递依赖 `diffq-fixed 0.2.4` 在 Windows Python 3.14 下源码构建失败，且 `worker.py` 目前只使用 `demucs`，已从 `ENV_GROUPS["vocal-sep"]` 移除；`faster-whisper 1.2.1` 与 `av 19.1.0` 存在 `av.open(metadata_errors=...)` 不兼容，worker 改为经 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕开 PyAV 解码；FunASR 模型统一走 HF 缓存并在 `models pull` 中默认禁用 Xet（兼容 `hf-mirror`）。
 
@@ -44,7 +44,7 @@
 - `gemini`：云端多模态视频/音频分片、谷底缝合、`palette.json` 提示、策略拦截本地补片（`--fill-blocked-chunks`）。
 - `deepgram` / `assemblyai`：云端音频 ASR（词时间戳、说话人分离、置信度）。
 - `host_agent`：免 Key 三段式协议（`prepare` → `ingest` → `assemble`，支持 `video` / `audio` / `audio+keyframes` 与 `--local-fallback`）。
-- `qwen3-asr`：本地离线，复用 `stems/vocals_stereo.wav`；支持 `qwen3-asr-0.6b`（默认，`Qwen/Qwen3-ASR-0.6B`）与 `qwen3-asr-1.7b`（`Qwen/Qwen3-ASR-1.7B`，需先 `models pull`），可通过 `--provider qwen3-asr --model qwen3-asr-1.7b`、Profile `qwen_asr_model` 或 `defaults.qwen_asr_model` 选择；用户未指定时默认 0.6B，由 Agent 在转录方案卡片中声明所选模型。短音频整段转写（48.7s 日语 Live 实测），超过 60s 自动切换 `transcribe_qwen_asr_chunks`（默认 30s 分块，可用 Profile `asr_chunk_ms` 调整），5 分 12 秒 `live2.mp4` 实测 11 个分块可识别歌词与 MC。
+- `qwen3-asr`：本地离线，复用 `stems/vocals_stereo.wav`；支持 `qwen3-asr-0.6b`（默认，`Qwen/Qwen3-ASR-0.6B`）与 `qwen3-asr-1.7b`（`Qwen/Qwen3-ASR-1.7B`，需先 `models pull`），可通过 `--provider qwen3-asr --model qwen3-asr-1.7b`、Profile `qwen_asr_model` 或 `defaults.qwen_asr_model` 选择；用户未指定时默认 0.6B，由 Agent 在转录方案卡片中声明所选模型。超过 60s 自动切换 `transcribe_qwen_asr_chunks`（默认 **15s** 目标窗，`energy_valley` 能量谷底切分 + 高活跃人声极短输出塌缩检测与谷底二分重试，残余塌缩或未传 `--language` 会写入 `report.warnings`）。实测整段 5 分钟无论 0.6B 还是 1.7B 都会早停塌缩成 2 字，且未传 `--language` 都会严重串语/英译。
 - `faster-whisper`：已真机验证（合成中文语音 4.69s 正确识别），统一经 `prepare_analysis_audio()` 复用 `stems/vocals_stereo.wav`（`mtime` 失效重建）；模型权重命中 `models pull` 本地缓存并阻断静默下载（`MODEL_NOT_CACHED`）；绕过 `av 19` 解码不兼容后把 16k PCM16 WAV 直接转 `float32` 送入模型。
 - `funasr`：已真机验证（`paraformer-zh` + `fsmn-vad`，合成中文语音识别正确并返回字级时间戳）；统一走 HF 缓存（`funasr-paraformer-zh` / `funasr-fsmn-vad`），`AutoModel(..., hub="hf", disable_update=True)` + `pred_timestamp=True`，provider 自动还原空格化中文文本并输出 `words`；同样复用 `stems/vocals_stereo.wav`。
 - `reference`（`--skip-transcribe --ref`）：纯录音室 + 完整歌词场景直跳对齐，非 `skip_transcribe_if_ref` Profile 会返回非阻断 `warnings`。
@@ -103,9 +103,19 @@
 ### 5.3 长歌 Live 实测（`samples/live2/live2.mp4` + `live2.txt`，已 gitignore）
 
 - **素材规格**：312.661s（5:12）、1920x1080、23.976 fps、立体声 48 kHz；参考歌词 52 句交替双语，含单色 / 2 色 / 3 色 Oklab 渐变与重复副歌。
-- **本地离线 Live 链路（`live_concert_local`）**：Demucs 干声缓存命中 → Qwen3-ASR 自动 30s 分块转写 11 段（修前整段 5 分钟转写为乱码，修后可识别 "それでは聞いてください…"、"ありがとう…" 等歌词与 MC）→ `reconcile --ref-format interleaved --propose` 生成 8 个提案（2 个 `1:1` + 6 个 `1:N`），匹配 33/52 参考句 → `patch --mode reconcile_resolve` 采纳 8 个提案得到 36 段 → `align --aligner ctc` 36/36 `aligned`、0 插值、6 窗口。
+- **本地离线 Live 链路（`live_concert_local`，2026-12-23 全量复测）**：
+  - **整段不分块（`ja`）**：`0.6B` 仅输出 `さく`（2 字），`1.7B` 仅输出 `サク`（2 字），长音频必须分块。
+  - **未传 `--language`（自动语种，30s）**：`0.6B` 把日语副歌串成中文/英文；`1.7B` 甚至将 MC 与副歌意译成英文或转写为罗马音。长歌**必须显式传入 `--language <code>`**。
+  - **固定 30s 硬切（`0.6B`, `ja`，改进前）**：`240–270s` 高活跃人声（`rms=0.1836`, `active_1s=30/30`）塌缩为 `ラ`（1 字）；`30.0s` 句中腰斩并重复 `で`；`reconcile` 39/52（旧记录 33/52）。
+  - **30s `energy_valley` + 塌缩二分重试（`ja`）**：
+    - `0.6B`（`45.59s`）：自动捕获 `237.85–265.725s` 塌缩块并在 `253.462s` 二分救回副歌，`reconcile` 44/52；
+    - `1.7B`（`31.55s`）：零塌缩、零中文串字，歌词准确率显著提升，`reconcile` 44/52。
+  - **默认 15s `energy_valley` + 塌缩二分重试（`ja`，当前默认）**：
+    - `0.6B`（`29.70s`）：24 段、自动救回 `206.6–222.2s`，`reconcile` 17 提案（45/52），但将中段 MC `seg_0018` 误配给 `ref_043`，仅 4 个提案 `score >= 0.60`；
+    - **`1.7B`（`35.77s`，推荐）**：24 段、自动救回 `206.6–222.2s`，**开场（`0–11s`）/ 中段（`222–238s`）/ 结尾（`306–313s`）MC 全部干净独立未误吞**；`reconcile` 16 提案（41/52），**8 个提案 `score >= 0.60`**（含 3 个 `1.0000`）。
+  - **`faster-whisper-small` 对照（`ja`）**：主歌 A/B 段准确率与时间戳优于 `0.6B`，但 `70–126s` 与 `172–312s` 高能副歌大面积漏识。
 - **完整 52 句参考直通对齐（`--skip-transcribe --ref --ref-format interleaved`）**：`MMS_FA` CTC 52/52 `aligned`、0 插值、6 窗口；`refine-timing` 消掉 2 处同轨重叠并冻结 52 段；`format-layout` 2 处折行 / 1 处间隙吸附；`export` 52 原文 + 52 译文 + 52 FX；`preview-frame --contact-sheet 2x2` 遥测 `telemetry_ok: true`，抽帧 25s / 40s / 58s 歌词与渐变应援色渲染正确（31s 处于真实句间间隙）。
-- **遗留观察**：部分演唱长句仍触发 `ALIGN_LONG_CUE`（最长约 22s），对应 Live 长音/重复互动段；`lint` 在 `refine-timing` 后 `error: 0`，但长句建议按 SOP 人工复核；`reconcile` 的 6 个低分提案需按 Adjudication Rules 裁决，不能盲目全采纳。
+- **遗留观察**：`qwen3-asr` 分片权重校验已修复（`*.safetensors.index.json` 缺分片时 `models status` 与 worker 均返回未缓存）。`Qwen3-ASR-0.6B` 对混唱英文/片假名仍多谐音错听；`1.7B` 将部分 `ハッピーメモリ` 识别成英文 `happy memory`，且粗粒度 `1:N` 提案仍需按 Adjudication Rules 裁决；部分演唱长句仍触发 `ALIGN_LONG_CUE`（最长约 22s）。
 - **并发健壮性**：并行 `view` + `reconcile` 暴露 Windows `os.replace(manifest.json)` 短暂 `PermissionError`，`write_json_atomic` 已加 5 次退避重试。
 
 ---
