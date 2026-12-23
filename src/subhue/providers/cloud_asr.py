@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any, ClassVar
 
@@ -18,6 +19,58 @@ MOSS_MAX_FILE_BYTES = 512 * 1024 * 1024
 MOSS_MAX_KEYTERMS = 20
 MOSS_MAX_KEYTERM_LEN = 30
 MOSS_MAX_NEW_TOKENS_LIMIT = 40000
+
+_COLOR_TAG_RE = re.compile(r"\[/?color[^\]]*\]")
+_KEYTERM_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9'!&+\-]{2,}")
+_KEYTERM_STOPWORDS = {
+    "the",
+    "and",
+    "for",
+    "you",
+    "are",
+    "was",
+    "were",
+    "with",
+    "that",
+    "this",
+    "from",
+    "your",
+    "have",
+    "has",
+    "had",
+    "not",
+    "but",
+    "all",
+    "can",
+    "will",
+    "lalala",
+}
+
+
+def extract_keyterms_from_ref(
+    text: str,
+    *,
+    limit: int = MOSS_MAX_KEYTERMS,
+    max_len: int = MOSS_MAX_KEYTERM_LEN,
+) -> list[str]:
+    """Extract distinctive ASCII/mixed terms from reference lyrics for ASR keyterms."""
+    cleaned = _COLOR_TAG_RE.sub(" ", text)
+    seen: set[str] = set()
+    terms: list[str] = []
+    for match in _KEYTERM_TOKEN_RE.finditer(cleaned):
+        token = match.group(0).strip("'-")
+        if len(token) < 3 or len(token) > max_len:
+            continue
+        low = token.lower()
+        if low in _KEYTERM_STOPWORDS or low.startswith("lala"):
+            continue
+        if low in seen:
+            continue
+        seen.add(low)
+        terms.append(token)
+        if len(terms) >= limit:
+            break
+    return terms
 
 _CAPABILITIES_BY_PROVIDER: dict[str, dict[str, bool]] = {
     "deepgram": {"has_word_timestamps": True, "has_diarization": True, "has_confidence": True},

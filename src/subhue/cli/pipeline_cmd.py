@@ -6,7 +6,6 @@ from typing import Any
 import typer
 
 from ..align import run_alignment
-from ..align.reconcile import propose_matches
 from ..core.config import (
     CLOUD_PROVIDERS,
     load_config,
@@ -17,11 +16,8 @@ from ..core.config import (
 )
 from ..core.workspace import Workspace
 from ..media.chunker import detect_speech_intervals_auto
-from ..media.ffmpeg import detect_shots, extract_audio
+from ..media.ffmpeg import extract_audio
 from ..media.vocal_sep import separate_vocals
-from ..postprocess.layout import format_layout
-from ..postprocess.shift import shift_timeline
-from ..postprocess.timing import refine_timing
 from ..providers.base import ProviderContext
 from ..providers.cloud_asr import CloudAsrProvider
 from ..providers.funasr import FunAsrProvider
@@ -29,14 +25,11 @@ from ..providers.gemini import GeminiProvider
 from ..providers.gemini import fill_blocked_chunks as _fill_blocked_chunks
 from ..providers.qwen_asr import QwenAsrProvider, resolve_qwen_asr_model, select_qwen_asr_model
 from ..providers.whisper import WhisperProvider
-from ..schema.ir import ReconcileProposal
 from ..schema.response import SubhueError
 from .common import (
     guarded,
-    load_latest,
     project_dir,
     require_fresh,
-    stale_summary,
     start_background,
     workspace_required,
 )
@@ -58,6 +51,24 @@ from .ir_builders import (
 )
 from .ir_builders import (
     resolve_vocal_sep_engine as _resolve_vocal_sep_engine,
+)
+from .pipeline_stages import (
+    impl_format_layout as _impl_format_layout,
+)
+from .pipeline_stages import (
+    impl_reconcile as _impl_reconcile,
+)
+from .pipeline_stages import (
+    impl_refine_timing as _impl_refine_timing,
+)
+from .pipeline_stages import (
+    impl_shift as _impl_shift,
+)
+from .pipeline_stages import (
+    parse_keyterms as _parse_keyterms,
+)
+from .pipeline_stages import (
+    workspace_for_transcribe as _workspace_for_transcribe,
 )
 
 
@@ -142,8 +153,9 @@ def _impl_transcribe(
     async_: bool = False,
     vocal_sep_engine: str | None = None,
     vocal_sep_model: str | None = None,
+    keyterms: str | None = None,
 ) -> dict[str, Any]:
-    ws = workspace_required(video, work_dir)
+    ws = _workspace_for_transcribe(video, work_dir)
     cfg = load_config(project_dir())
     if async_:
         return start_background(
@@ -169,6 +181,7 @@ def _impl_transcribe(
                 *(["--ref-format", ref_format] if ref and ref_format != "inline" else []),
                 *(["--vocal-sep-engine", vocal_sep_engine] if vocal_sep_engine else []),
                 *(["--vocal-sep-model", vocal_sep_model] if vocal_sep_model else []),
+                *(["--keyterms", keyterms] if keyterms else []),
             ],
             workspace=ws,
             description=f"transcribe {ws.manifest.get('video', {}).get('name')}",
@@ -231,6 +244,10 @@ def _impl_transcribe(
         if warnings:
             result["warnings"] = warnings
         return result
+    resolved_keyterms = _parse_keyterms(keyterms, ref)
+    ctx_extra: dict[str, Any] = {"language": language, "center_channel": use_center}
+    if resolved_keyterms:
+        ctx_extra["keyterms"] = resolved_keyterms
     ctx = ProviderContext(
         cfg=cfg,
         profile=profile,
@@ -240,7 +257,7 @@ def _impl_transcribe(
         profile_name=profile_name,
         project_dir=ws.project_dir,
         resume=resume,
-        extra={"language": language, "center_channel": use_center},
+        extra=ctx_extra,
     )
     want_vocal_sep = vocal_sep if vocal_sep is not None else bool(profile.get("vocal_sep"))
     ctx.profile["vocal_sep"] = bool(want_vocal_sep)
@@ -258,9 +275,11 @@ def _impl_transcribe(
         ctx.media = {**media, "audio_start_offset_ms": 0}
     if fill_blocked_chunks:
         output = _fill_blocked_chunks(ctx)
+        has_word_ts = bool(getattr(output, "capabilities", {}).get("has_word_timestamps", False))
     else:
         prov = _provider_for(prov_name, cfg)
         output = prov.transcribe(ctx)
+        has_word_ts = bool(getattr(prov, "capabilities", {}).get("has_word_timestamps", False))
     with ws.lock():
         ws.load_manifest()
         ir = _build_ir_from_output(ws, media, output)
@@ -294,46 +313,12 @@ def _impl_transcribe(
         "speakers": list(ir.speakers),
         "report": output.report,
         "stems": stems_info,
-        "next": "optionally run `subhue reconcile --ref <lyrics> --propose`",
-    }
-
-
-def _impl_reconcile(
-    video: str | None,
-    work_dir: str | None,
-    ref: str,
-    ref_format: str = "inline",
-) -> dict[str, Any]:
-    ws = workspace_required(video, work_dir)
-    if not ws.has_stage("01_raw"):
-        raise SubhueError("STAGE_MISSING", "01_raw not found; run transcribe first")
-    run_manifest = ws.load_manifest()
-    if run_manifest.get("frozen"):
-        raise SubhueError("STRUCTURE_FROZEN", "structure is frozen; reconcile must run before refine-timing")
-    ref_path = Path(ref).expanduser()
-    if not ref_path.is_file():
-        raise SubhueError("REFERENCE_NOT_FOUND", f"reference file not found: {ref_path}")
-    text = ref_path.read_text(encoding="utf-8", errors="replace")
-    ir = ws.load_stage("01_raw")
-    try:
-        result = propose_matches(ir, text, ref_format=ref_format)
-    except ValueError as exc:
-        raise SubhueError("REFERENCE_PARSE_ERROR", str(exc)) from exc
-    proposals = [ReconcileProposal.model_validate(p) for p in result.proposals]
-    ir.reconcile_proposals = proposals
-    with ws.lock():
-        ws.load_manifest()
-        ws.write_stage("02_proposed", ir)
-        ws.manifest["reconcile_summary"] = result.summary
-        ws.manifest["reference_file"] = str(ref_path)
-        ws.save_manifest()
-    return {
-        "ok": True,
-        "workspace": str(ws.run_dir),
-        "stage": "02_proposed",
-        "revision": ir.revision,
-        **result.summary,
-        "next": "run `subhue view --with-ref` then `subhue patch --mode reconcile_resolve`",
+        "keyterms_used": len(resolved_keyterms),
+        "next": (
+            "optionally run `subhue reconcile --ref <lyrics> --propose`, then `subhue align --aligner ctc` for accurate word/karaoke timings"
+            if not has_word_ts
+            else "optionally run `subhue reconcile --ref <lyrics> --propose`"
+        ),
     }
 
 
@@ -526,123 +511,6 @@ def _impl_align(
     return align_result
 
 
-def _impl_refine_timing(
-    video: str | None,
-    work_dir: str | None,
-    lock_singing: bool | None = None,
-    shots: bool = True,
-) -> dict[str, Any]:
-    ws = workspace_required(video, work_dir)
-    cfg = load_config(project_dir())
-    base_stage = None
-    for candidate in ("04_aligned", "03_resolved", "02_proposed", "01_raw"):
-        if ws.has_stage(candidate):
-            base_stage = candidate
-            break
-    if base_stage is None:
-        raise SubhueError("STAGE_MISSING", "no stage found for refine-timing")
-    require_fresh(ws, base_stage)
-    ir = ws.load_stage(base_stage)
-    media = _ensure_media(ws, cfg)
-    manifest_profile = ws.load_manifest().get("profile") or "auto"
-    _profile_name, profile = resolve_profile(cfg, str(manifest_profile))
-    effective_lock_singing = (
-        lock_singing if lock_singing is not None else bool(profile.get("lock_singing_boundaries", True))
-    )
-    shot_points: list[int] = []
-    if shots and media.get("has_video") and not media.get("is_vfr"):
-        try:
-            shot_points = detect_shots(ws.manifest["video"]["path"], cfg)
-        except SubhueError:
-            shot_points = []
-    intervals: list[tuple[int, int]] = []
-    wav_path = ws.run_dir / "chunks" / "align_16k.wav"
-    if wav_path.is_file():
-        intervals = detect_speech_intervals_auto(wav_path, cfg)
-    report = refine_timing(
-        ir,
-        speech_intervals=intervals,
-        shots=shot_points,
-        lock_singing=effective_lock_singing,
-    )
-    with ws.lock():
-        ws.load_manifest()
-        ws.write_stage("05_timed", ir)
-        ws.manifest["frozen"] = True
-        ws.save_manifest()
-    return {
-        "ok": True,
-        "workspace": str(ws.run_dir),
-        "base_stage": base_stage,
-        "stage": "05_timed",
-        "frozen": True,
-        "shot_cuts": len(shot_points),
-        **report,
-        "next": "run `subhue view --compact` then `subhue patch --mode translate_only`",
-    }
-
-
-def _impl_format_layout(
-    video: str | None,
-    work_dir: str | None,
-    aspect: str | None = None,
-    max_units: float | None = None,
-) -> dict[str, Any]:
-    ws = workspace_required(video, work_dir)
-    cfg = load_config(project_dir())
-    candidates = ["06_translated", "05_timed", "04_aligned", "03_resolved", "02_proposed", "01_raw"]
-    base_stage = None
-    for candidate in candidates:
-        if ws.has_stage(candidate):
-            base_stage = candidate
-            break
-    if base_stage is None:
-        raise SubhueError("STAGE_MISSING", "no stage found for format-layout")
-    require_fresh(ws, base_stage)
-    ir = ws.load_stage(base_stage)
-    overrides = cfg.get("layout", {})
-    report = format_layout(
-        ir,
-        aspect_profile=aspect,
-        max_units=max_units,
-        max_units_override=overrides if overrides else None,
-    )
-    with ws.lock():
-        ws.load_manifest()
-        ws.write_stage("07_formatted", ir)
-    return {
-        "ok": True,
-        "workspace": str(ws.run_dir),
-        "base_stage": base_stage,
-        "stage": "07_formatted",
-        **report,
-        "next": "run `subhue lint`, then `subhue preview-frame` and `subhue burn` / `subhue mux`",
-    }
-
-
-def _impl_shift(
-    video: str | None,
-    work_dir: str | None,
-    offset_ms: int,
-    section: str | None = None,
-) -> dict[str, Any]:
-    ws = workspace_required(video, work_dir)
-    stage, ir = load_latest(ws)
-    if stage is None or ir is None:
-        raise SubhueError("STAGE_MISSING", "no stage found to shift")
-    report = shift_timeline(ir, offset_ms=offset_ms, section=section)
-    with ws.lock():
-        ws.load_manifest()
-        ws.write_stage(stage, ir)
-    return {
-        "ok": True,
-        "workspace": str(ws.run_dir),
-        "stage": stage,
-        **report,
-        "stale": stale_summary(ws),
-    }
-
-
 def reconcile_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
@@ -735,6 +603,7 @@ def _build_transcribe_app() -> typer.Typer:
         async_: bool = typer.Option(False, "--async"),
         vocal_sep_engine: str | None = typer.Option(None, "--vocal-sep-engine", help="demucs | audio-separator"),
         vocal_sep_model: str | None = typer.Option(None, "--vocal-sep-model", help="model filename for audio-separator"),
+        keyterms: str | None = typer.Option(None, "--keyterms", help="comma-separated hotwords for ASR (e.g. MOSS)"),
     ) -> None:
         if ctx.invoked_subcommand is not None:
             return
@@ -756,6 +625,7 @@ def _build_transcribe_app() -> typer.Typer:
             async_,
             vocal_sep_engine,
             vocal_sep_model,
+            keyterms,
         )
 
     make_transcribe_subcommands(sub, _resolve_profile_cfg)

@@ -115,10 +115,12 @@ def analyze_palette(palette_rgb: list[tuple[int, int, int]]) -> dict[str, Any]:
     total_weight = 0.0
     warm_weight = 0.0
     starry_weight = 0.0
+    v_sum = 0.0
     hue_bins: Counter[int] = Counter()
     chromatic_pixels = 0
     for r, g, b in palette_rgb:
         h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        v_sum += v
         if v < 0.16 or s < 0.18:
             continue
         deg = h * 360.0
@@ -129,6 +131,15 @@ def analyze_palette(palette_rgb: list[tuple[int, int, int]]) -> dict[str, Any]:
             warm_weight += 1.0
         elif _STARRY_RANGE[0] <= deg <= _STARRY_RANGE[1]:
             starry_weight += 1.0
+    mean_v = round(v_sum / len(palette_rgb), 3) if palette_rgb else None
+    if mean_v is None:
+        brightness = "unknown"
+    elif mean_v >= 0.52:
+        brightness = "bright"
+    elif mean_v <= 0.30:
+        brightness = "dark"
+    else:
+        brightness = "balanced"
     if total_weight <= 0.0:
         return {
             "sampled_pixels": len(palette_rgb),
@@ -136,6 +147,8 @@ def analyze_palette(palette_rgb: list[tuple[int, int, int]]) -> dict[str, Any]:
             "warm_ratio": 0.0,
             "starry_ratio": 0.0,
             "dominant_hue_bin": None,
+            "mean_v": mean_v,
+            "stage_brightness": brightness,
         }
     dominant_bin = hue_bins.most_common(1)[0][0] if hue_bins else None
     return {
@@ -144,6 +157,8 @@ def analyze_palette(palette_rgb: list[tuple[int, int, int]]) -> dict[str, Any]:
         "warm_ratio": round(warm_weight / total_weight, 3),
         "starry_ratio": round(starry_weight / total_weight, 3),
         "dominant_hue_bin": dominant_bin,
+        "mean_v": mean_v,
+        "stage_brightness": brightness,
     }
 
 
@@ -273,6 +288,49 @@ def suggest_segment_roles(ir: TranscriptIR) -> tuple[dict[str, SegmentRole], dic
     return roles, stats
 
 
+def collect_review_items(ir: TranscriptIR, *, long_cue_ms: int = 7000) -> list[dict[str, Any]]:
+    """List segments that deserve quick human/agent verification before burning."""
+    items: list[dict[str, Any]] = []
+    for seg in ir.segments:
+        norm = _normalize_lyric(seg.text)
+        dur_ms = max(0, seg.end_ms - seg.start_ms)
+        if seg.kind == "speech":
+            items.append(
+                {
+                    "seg_id": seg.id,
+                    "reason": "mc_verify",
+                    "start_ms": seg.start_ms,
+                    "end_ms": seg.end_ms,
+                    "text": seg.text,
+                    "hint": "verify spoken MC wording, band/member names, and English titles",
+                }
+            )
+        elif seg.kind == "singing" and _is_vocalization(norm):
+            items.append(
+                {
+                    "seg_id": seg.id,
+                    "reason": "vocalization",
+                    "start_ms": seg.start_ms,
+                    "end_ms": seg.end_ms,
+                    "text": seg.text,
+                    "hint": "confirm vocalization cue (e.g. Lalala......) matches audio",
+                }
+            )
+        elif seg.kind == "singing" and dur_ms > long_cue_ms:
+            items.append(
+                {
+                    "seg_id": seg.id,
+                    "reason": "long_cue",
+                    "start_ms": seg.start_ms,
+                    "end_ms": seg.end_ms,
+                    "duration_ms": dur_ms,
+                    "text": seg.text,
+                    "hint": "consider splitting or trimming trailing drift with set_timing",
+                }
+            )
+    return items
+
+
 def build_fx_suggestion(
     ir: TranscriptIR,
     cfg: dict[str, Any],
@@ -280,8 +338,11 @@ def build_fx_suggestion(
     *,
     sample_frames: bool = True,
     sample_count: int = 6,
+    title: str | None = None,
+    subtitle: str = "",
 ) -> dict[str, Any]:
     warnings: list[str] = []
+    adjustments: list[str] = []
     has_singing = any(s.kind == "singing" for s in ir.segments)
     has_multi_color = any(bool(s.color_spans) for s in ir.segments)
     palette_rgb: list[tuple[int, int, int]] = []
@@ -301,9 +362,36 @@ def build_fx_suggestion(
     )
     preset_name = theme["preset"]
     plan_data, preset_path = load_style_preset(preset_name)
+    brightness = theme["palette"].get("stage_brightness")
+    if has_singing and preset_name.startswith("live_concert_"):
+        if brightness == "bright":
+            orig_style = dict(plan_data.get("orig_style") or {})
+            tr_style = dict(plan_data.get("translation_style") or {})
+            orig_style["outline_width"] = round(float(orig_style.get("outline_width", 3.0)) + 0.4, 2)
+            tr_style["outline_width"] = round(float(tr_style.get("outline_width", 2.0)) + 0.4, 2)
+            plan_data["orig_style"] = orig_style
+            plan_data["translation_style"] = tr_style
+            adjustments.append("bright stage detected: increased orig/translation outline_width by +0.4")
+        elif brightness == "dark" and float(plan_data.get("chorus_glow_blur", 6.0)) > 5.0:
+            plan_data["chorus_glow_blur"] = 5.0
+            adjustments.append("dark stage detected: capped chorus_glow_blur at 5.0 for crisp readability")
+
     roles, role_stats = suggest_segment_roles(ir)
     if roles:
         plan_data["segment_roles"] = roles
+
+    if title and title.strip():
+        first_sing = next((s.start_ms for s in ir.segments if s.kind == "singing"), None)
+        end_ms = 4500 if first_sing is None or first_sing >= 4800 else max(1800, first_sing - 300)
+        plan_data["title_card"] = {
+            "start_ms": 500,
+            "end_ms": end_ms,
+            "title": title.strip(),
+            "subtitle": subtitle.strip(),
+        }
+        adjustments.append(f"added title_card ({500}-{end_ms}ms)")
+
+    review_items = collect_review_items(ir)
 
     return {
         "recommended_preset": preset_name,
@@ -312,6 +400,8 @@ def build_fx_suggestion(
         "palette": theme["palette"],
         "segment_roles": roles,
         "role_stats": role_stats,
+        "review_items": review_items,
+        "adjustments": adjustments,
         "fx_plan": plan_data,
         "warnings": warnings,
     }

@@ -400,19 +400,34 @@ def _impl_lint(
     work_dir: str | None,
     strict: bool = False,
     font: str | None = None,
+    fx_plan: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     stage, ir = load_latest(ws)
     ws.refresh_stale()
     cfg = load_config(project_dir())
-    font_name = font or "Noto Sans CJK SC"
     dirs = font_search_dirs(cfg, ws.project_dir)
     all_text = "".join(
         [s.text for s in ir.segments]
         + [t for s in ir.segments for t in s.translations.values()]
     )
+    font_check = None
     try:
-        font_check = check_fonts([font_name], all_text, dirs)
+        if fx_plan:
+            from .io_cmd import _check_plan_fonts, _load_plan
+
+            plan = _load_plan(fx_plan)
+            families = [plan.font]
+            if plan.translation_font and plan.translation_font not in families:
+                families.append(plan.translation_font)
+            if plan.accent_font and plan.accent_font not in families:
+                families.append(plan.accent_font)
+            font_check = _check_plan_fonts(ir, plan, families, dirs)
+        else:
+            font_name = font or "Noto Sans CJK SC"
+            font_check = check_fonts([font_name], all_text, dirs)
+    except SubhueError:
+        raise
     except Exception:
         font_check = None
     result = lint_ir(
@@ -490,8 +505,9 @@ def lint_cmd(
     work_dir: str | None = typer.Option(None, "-w"),
     strict: bool = typer.Option(False, "--strict"),
     font: str | None = typer.Option(None, "--font"),
+    fx_plan: str | None = typer.Option(None, "--fx-plan", help="validate fonts/glyphs against an fx_plan.json"),
 ) -> None:
-    return guarded(_impl_lint)(video, work_dir, strict, font)
+    return guarded(_impl_lint)(video, work_dir, strict, font, fx_plan)
 
 
 def register(app: typer.Typer) -> None:

@@ -605,6 +605,8 @@ def _impl_suggest_fx(
     sample_frames: bool = True,
     samples: int = 6,
     out: str | None = None,
+    title: str | None = None,
+    subtitle: str = "",
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -618,6 +620,8 @@ def _impl_suggest_fx(
         video_path,
         sample_frames=sample_frames,
         sample_count=samples,
+        title=title,
+        subtitle=subtitle,
     )
     plan = FxPlan.model_validate(result["fx_plan"])
     dirs = font_search_dirs(cfg, ws.project_dir)
@@ -646,6 +650,8 @@ def _impl_suggest_fx(
         "palette": result["palette"],
         "segment_roles": result["segment_roles"],
         "role_stats": result["role_stats"],
+        "review_items": result["review_items"],
+        "adjustments": result["adjustments"],
         "font_check": font_check,
         "output": out_path_str,
         "fx_plan": result["fx_plan"],
@@ -659,8 +665,10 @@ def suggest_fx_cmd(
     sample_frames: bool = typer.Option(True, "--sample/--no-sample"),
     samples: int = typer.Option(6, "--samples", min=1, max=24),
     out: str | None = typer.Option(None, "--out"),
+    title: str | None = typer.Option(None, "--title", help="optional song title for title_card"),
+    subtitle: str = typer.Option("", "--subtitle", help="optional subtitle for title_card"),
 ) -> None:
-    return guarded(_impl_suggest_fx)(video, work_dir, sample_frames, samples, out)
+    return guarded(_impl_suggest_fx)(video, work_dir, sample_frames, samples, out, title, subtitle)
 
 
 def register(app: typer.Typer) -> None:
