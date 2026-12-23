@@ -86,6 +86,22 @@ def test_refine_timing_splits_speech_but_locks_singing():
     assert speech_segs[1].start_ms == 1500
 
 
+def test_refine_timing_preserves_text_when_words_are_romanized():
+    words = [
+        {"text": "sored", "start_ms": 60, "end_ms": 260},
+        {"text": "e", "start_ms": 820, "end_ms": 840},
+        {"text": "hakiite", "start_ms": 1640, "end_ms": 3260},
+    ]
+    segs = [
+        make_segment("seg_0001", 0, 11030, "それでは聞いてください", kind="speech", words=words),
+    ]
+    ir = make_ir(segments=segs)
+    report = refine_timing(ir, lock_singing=True, pause_ms=300)
+    assert report["split_segments"] == 0
+    assert len(ir.segments) == 1
+    assert ir.segments[0].text == "それでは聞いてください"
+
+
 def test_refine_timing_overlap_and_vad_closure():
     segs = [
         make_segment("seg_0001", 1000, 3200, "a", track=0),

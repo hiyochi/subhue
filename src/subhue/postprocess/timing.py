@@ -18,13 +18,20 @@ def _new_segment_id(existing: set[str], start: int) -> str:
     return f"seg_{num:04d}"
 
 
+def _words_match_text(seg: Segment) -> bool:
+    """Only split a speech segment by words when joining word texts preserves the original text."""
+    joined = re.sub(r"\s+", "", "".join(w.text for w in seg.words)).lower()
+    original = re.sub(r"\s+", "", seg.text).lower()
+    return bool(joined) and joined == original
+
+
 def _split_speech_segment(
     seg: Segment,
     *,
     pause_ms: int,
     existing_ids: set[str],
 ) -> list[Segment]:
-    if not seg.words:
+    if not seg.words or not _words_match_text(seg):
         return [seg]
     words = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms))
     groups: list[list[Word]] = [[words[0]]]
