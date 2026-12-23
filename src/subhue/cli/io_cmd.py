@@ -55,6 +55,38 @@ def _all_text(ir) -> str:
     return "".join(parts)
 
 
+def _check_plan_fonts(ir, plan: FxPlan, families: list[str], dirs: list[Path]) -> dict[str, Any]:
+    if not plan.translation_font:
+        return check_fonts(families, _all_text(ir), dirs)
+    lang = plan.translation_language
+    orig_text = "".join(seg.text for seg in ir.segments)
+    tr_text = "".join(seg.translations.get(lang, "") for seg in ir.segments)
+    checks: list[dict[str, Any]] = []
+    if plan.display_mode in {"bilingual", "original_only"}:
+        checks.append(check_fonts([plan.font], orig_text, dirs))
+    if plan.display_mode in {"bilingual", "translated_only"} and tr_text:
+        checks.append(check_fonts([plan.translation_font], tr_text, dirs))
+    if not checks:
+        return check_fonts(families, _all_text(ir), dirs)
+    resolved: dict[str, Any] = {}
+    missing_fonts: list[str] = []
+    missing_glyphs: list[str] = []
+    for chk in checks:
+        resolved.update(chk.get("resolved") or {})
+        for mf in chk.get("missing_fonts") or []:
+            if mf not in missing_fonts:
+                missing_fonts.append(mf)
+        for mg in chk.get("missing_glyphs") or []:
+            if mg not in missing_glyphs:
+                missing_glyphs.append(mg)
+    return {
+        "ok": not missing_fonts and not missing_glyphs,
+        "resolved": resolved,
+        "missing_fonts": missing_fonts,
+        "missing_glyphs": missing_glyphs,
+    }
+
+
 def _render_with_font_check(
     ir,
     plan: FxPlan,
@@ -66,7 +98,7 @@ def _render_with_font_check(
     families: list[str] = []
     rendered = render_ass(ir, plan, editable=editable, font_families_out=families)
     dirs = font_search_dirs(cfg, project)
-    font_check = check_fonts(rendered["font_families"], _all_text(ir), dirs)
+    font_check = _check_plan_fonts(ir, plan, rendered["font_families"], dirs)
     warnings: list[str] = []
     degraded = False
     if (

@@ -325,16 +325,18 @@ def render_ass(
             plan.orig_style.outline_width,
             plan.orig_style.shadow,
             bold=plan.bold,
+            spacing=plan.orig_style.spacing,
         ),
         _style_line(
             "Trans",
             plan.translation_font or plan.font,
             plan.translation_style.font_size,
-            "#FFFFFF",
+            plan.translation_style.fallback_color,
             plan.translation_style.outline_color,
             plan.translation_style.outline_width,
-            1.0,
+            plan.translation_style.shadow,
             bold=plan.translation_bold,
+            spacing=plan.translation_style.spacing,
         ),
         _style_line(
             "Top",
@@ -346,6 +348,7 @@ def render_ass(
             plan.orig_style.shadow,
             alignment=8,
             bold=plan.bold,
+            spacing=plan.orig_style.spacing,
         ),
         _style_line(
             "Glow",
@@ -353,9 +356,10 @@ def render_ass(
             plan.orig_style.font_size,
             "#FFFFFF",
             "#FFFFFF",
-            plan.orig_style.outline_width + 8,
+            plan.orig_style.outline_width + plan.glow_outline_add,
             0.0,
             bold=plan.bold,
+            spacing=plan.orig_style.spacing,
         ),
         "",
         "[Events]",
@@ -409,9 +413,10 @@ def render_ass(
             if (not editable and (plan.fade_in_ms > 0 or plan.fade_out_ms > 0))
             else ""
         )
+        blur_tag = f"{{\\blur{plan.text_blur:g}}}" if (not editable and plan.text_blur > 0) else ""
         use_karaoke = plan.karaoke and not editable and not is_spoken
         kf_centis = _grapheme_kf_durations(seg) if use_karaoke else None
-        kf_prefix = "{\\2c&H00FFFFFF&}" if use_karaoke else ""
+        kf_prefix = f"{{\\2c&H00{ass_bgr(plan.karaoke_pre_color)}&}}" if use_karaoke else ""
 
         if plan.display_mode in {"bilingual", "original_only"}:
             primary, outline = _color_map_for_spans(
@@ -457,6 +462,7 @@ def render_ass(
                     text = (
                         orig_pos_tag
                         + fad_tag
+                        + blur_tag
                         + kf_prefix
                         + _wrap_runs(
                             seg.text,
@@ -484,6 +490,7 @@ def render_ass(
                 text = (
                     orig_pos_tag
                     + fad_tag
+                    + blur_tag
                     + kf_prefix
                     + _wrap_runs(
                         seg.text,
@@ -517,10 +524,11 @@ def render_ass(
                     outline_field=3,
                     emit_primary=False,
                 )
+                glow_bord = plan.orig_style.outline_width + plan.glow_outline_add
                 text = (
                     orig_pos_tag
                     + fad_tag
-                    + f"{{\\1a&HFF&\\3a&H50&\\bord{plan.orig_style.outline_width + 8:g}\\blur{blur_str}}}{glow_body}"
+                    + f"{{\\1a&HFF&\\3a&H50&\\bord{glow_bord:g}\\blur{blur_str}}}{glow_body}"
                 )
                 lines.append(
                     _dialogue(
@@ -541,7 +549,15 @@ def render_ass(
         if plan.display_mode in {"bilingual", "translated_only"} and tr_text:
             tr_spans = seg.translation_color_spans.get(lang, [])
             tr_breaks = seg.layout.tr_breaks.get(lang, [])
-            if plan.translation_style.color_mode == "subtle_outline":
+            if plan.translation_style.color_mode == "solid":
+                tr_primary = [plan.translation_style.fallback_color] * len(split_graphemes(tr_text))
+                tr_outline_hex = (
+                    plan.mc_outline_color
+                    if (is_spoken and plan.mc_outline_color)
+                    else plan.translation_style.outline_color
+                )
+                tr_outline = [tr_outline_hex] * len(tr_primary)
+            elif plan.translation_style.color_mode == "subtle_outline":
                 primary = ["#FFFFFF"] * len(split_graphemes(tr_text))
                 outline, _ = _color_map_for_spans(
                     tr_text, tr_spans, fallback, fallback[0], outline_mode="outline"
@@ -570,13 +586,14 @@ def render_ass(
                 tr_margin = metrics["orig_margin_v"]
                 tr_tag = _pos_tag(play_x, play_y, tr_margin, top=False)
             include_tr_outline = (
-                plan.translation_style.color_mode == "subtle_outline"
+                plan.translation_style.color_mode in {"subtle_outline", "solid"}
                 or plan.orig_style.outline_mode == "fill"
                 or (is_spoken and plan.mc_outline_color is not None)
             )
             text = (
                 tr_tag
                 + fad_tag
+                + blur_tag
                 + _wrap_runs(
                     tr_text,
                     tr_primary,

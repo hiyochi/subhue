@@ -345,3 +345,57 @@ def test_stage_subtitle_files_writes_utf8_bom(tmp_path):
     staged = stage_subtitle_files(tmp_path / "stage", "[Script Info]\nTitle: 字幕テスト\n")
     raw = staged["sub"].read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf")
+
+
+def test_amber_concert_preset_spacing_blur_solid_tr_and_pre_color():
+    from pathlib import Path
+
+    preset_path = Path(__file__).resolve().parents[2] / "skill" / "templates" / "styles" / "live_concert_amber.json"
+    plan = FxPlan.model_validate_json(preset_path.read_text(encoding="utf-8"))
+    seg = make_segment(
+        "seg_0001",
+        0,
+        2000,
+        "まんまるスマイル♪",
+        kind="singing",
+        speaker_ids=["spk_0"],
+        color_spans=[{"start_grapheme": 0, "end_grapheme": 9, "colors": ["#FFEE22"]}],
+        translations={"zh-CN": "那形成圆圆弧线的笑容♪"},
+    )
+    out = render_ass(make_ir(segments=[seg]), plan)
+    text = out["ass_text"]
+    assert "Style: Orig,Source Han Sans JP,46," in text
+    assert ",1.2,0,1,3.2,1.2,2," in text
+    assert "Style: Trans,Source Han Sans CN,52," in text
+    assert ",1.5,0,1,3.4,1.2,2," in text
+    assert "Style: Glow,Source Han Sans JP,46," in text
+    assert ",7.5,0.0,2," in text
+    orig_line = next(ln for ln in text.splitlines() if "seg_0001#orig" in ln)
+    fx_line = next(ln for ln in text.splitlines() if "seg_0001#fx" in ln)
+    tr_line = next(ln for ln in text.splitlines() if "seg_0001#tr:zh-CN" in ln)
+    assert "\\blur0.8" in orig_line
+    assert "\\2c&H00B8E8FF&" in orig_line
+    assert "\\bord7.5" in fx_line
+    assert "\\blur0.8" in tr_line
+    assert "\\c&HFFFFFF&" in tr_line
+    assert "\\3c&H183666&" in tr_line
+
+
+def test_check_plan_fonts_separates_orig_and_translation_fonts(tmp_path, monkeypatch):
+    from subhue.cli import io_cmd
+
+    calls: list[tuple[list[str], str]] = []
+
+    def fake_check(families, text, _dirs):
+        calls.append((list(families), text))
+        if families == ["FontJP"] and "简" in text:
+            return {"ok": False, "resolved": {}, "missing_fonts": [], "missing_glyphs": ["简"]}
+        return {"ok": True, "resolved": {families[0]: {"path": "x.otf"}}, "missing_fonts": [], "missing_glyphs": []}
+
+    monkeypatch.setattr(io_cmd, "check_fonts", fake_check)
+    ir = make_ir(segments=[make_segment("seg_0001", 0, 1000, "かな", translations={"zh-CN": "简体"})])
+    plan = FxPlan(font="FontJP", translation_font="FontCN", display_mode="bilingual")
+    res = io_cmd._check_plan_fonts(ir, plan, ["FontJP", "FontCN"], [tmp_path])
+    assert res["ok"] is True
+    assert res["missing_glyphs"] == []
+    assert calls == [(["FontJP"], "かな"), (["FontCN"], "简体")]

@@ -2,7 +2,7 @@
 
 ## Declarative `fx_plan.json`
 
-Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset from `templates/styles/` (`landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`):
+Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset from `templates/styles/` (`landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`):
 
 ```json
 {
@@ -51,10 +51,13 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
 - **Oklab gradients**: multi-color spans interpolate in Oklab (no muddy gray midpoints).
   - `render_mode: "char"` (default): per-grapheme standard `\c` / `\3c` tags; renders reliably in `libass` (`mpv`, `VLC`, `ffmpeg`, `MPC-BE` / `XySubFilter with libass`), unlike VSFilterMod-only `\1vc` / `\3vc` which `libass` ignores.
   - `render_mode: "clip"`: fixed `clip_steps` vertical strips with outer edges clamped to `x = 0` and `x = PlayResX`. Missing fonts/glyphs degrade `clip` → `char` with a warning.
-- **Soft outer glow**: `glow_fx: true` renders a matching wrapped layer with transparent fill (`\1a&HFF&`), soft alpha (`\3a&H50&`), Gaussian blur (`\blur<glow_blur>`, default `6.0`), and per-grapheme `\3c` matching singer colors.
-- **Fade, Karaoke & MC distinction** (all opt-in, stripped in `--editable` exports):
+- **Soft outer glow**: `glow_fx: true` renders a matching wrapped layer with transparent fill (`\1a&HFF&`), soft alpha (`\3a&H50&`), border `orig_style.outline_width + glow_outline_add`, Gaussian blur (`\blur<glow_blur>`, default `6.0`), and per-grapheme `\3c` matching singer colors.
+- **Fade, Blur, Spacing, Karaoke & MC distinction** (special tags stripped in `--editable` exports):
+  - `orig_style.spacing` / `translation_style.spacing` / `translation_style.shadow`: direct ASS typography controls.
+  - `translation_style.color_mode: "solid"`: renders crisp single-color (`fallback_color`) translations for maximum readability on concerts.
+  - `text_blur`: adds soft anti-aliasing `\blur<val>` (e.g. `0.8`) on `orig` and `tr` lines.
   - `fade_in_ms` / `fade_out_ms`: prepends `\fad(in,out)` on `orig`, `fx`, and `tr` lines.
-  - `karaoke: true` (`char` mode, non-`speech`/`mc` lines): emits `\2c&H00FFFFFF&` and `\kf<cs>` sweeps using aligned `words` timestamps when matching `seg.text`, or proportional durations when `words` are romanized/absent.
+  - `karaoke: true` (`char` mode, non-`speech`/`mc` lines): emits `\2c&H00<karaoke_pre_color>&` (default `#FFFFFF`, e.g. `#FFE8B8` warm pre-sweep) and `\kf<cs>` sweeps using aligned `words` timestamps when matching `seg.text`, or proportional durations when `words` are romanized/absent.
   - `mc_outline_color`: tints `speech`/`mc` line outlines (both `orig` and `tr`) so spoken MC visually separates from sung lyrics.
 - **Encoding**: all exported/staged `.ass` files are written with **UTF-8 BOM (`utf-8-sig`)** for reliable CJK decoding in Windows players.
 - **Outline vs fill**: `outline` keeps crisp contrast for neon stage colors; `fill` uses colored fill with luminance-aware outline.

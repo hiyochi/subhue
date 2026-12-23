@@ -19,6 +19,7 @@ class OrigStyle(BaseModel):
     margin_v: int = 140
     margin_h: int = 80
     font_size: int = 64
+    spacing: float = 0.0
     outline_mode: Literal["outline", "fill"] = "outline"
     outline_color: str = "#101010"
     outline_width: float = 3.0
@@ -29,11 +30,13 @@ class OrigStyle(BaseModel):
 
 class TranslationStyle(BaseModel):
     model_config = ConfigDict(extra="allow")
-    color_mode: Literal["mirror", "subtle_outline"] = "mirror"
+    color_mode: Literal["mirror", "subtle_outline", "solid"] = "mirror"
     fallback_color: str = "#FFFFFF"
     font_size: int = 44
+    spacing: float = 0.0
     outline_color: str = "#101010"
     outline_width: float = 2.0
+    shadow: float = 1.0
     margin_v: int = 70
     gap: int = 12
 
@@ -59,9 +62,12 @@ class FxPlan(BaseModel):
     collision_avoidance: bool = True
     glow_fx: bool = True
     glow_blur: float = Field(default=6.0, ge=0.0)
+    glow_outline_add: float = Field(default=8.0, ge=0.0)
+    text_blur: float = Field(default=0.0, ge=0.0)
     fade_in_ms: int = Field(default=0, ge=0)
     fade_out_ms: int = Field(default=0, ge=0)
     karaoke: bool = False
+    karaoke_pre_color: str = "#FFFFFF"
     mc_outline_color: str | None = None
     editable: bool = False
     default_fx_preset: str | None = None
