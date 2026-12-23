@@ -190,12 +190,12 @@ subhue transcribe assemble --for ./song.mp4
 内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 6 套预设），发布包已自带无需克隆仓库：
 
 ```bash
-subhue install-skill
-# 或指定宿主目录
+subhue install-skill --detect               # 只读探测本机已有宿主 Skill 目录
+subhue install-skill                        # 默认装入 ~/.agents/skills/subhue
 subhue install-skill --dest /path/to/skills/subhue
 ```
 
-默认安装到通用目录 `~/.agents/skills/subhue`；常见宿主可显式指定（如 `~/.claude/skills/subhue`、`~/.commandcode/skills/subhue`、`~/.gemini/config/skills/subhue` 或项目级 `.agents/skills/subhue`）。
+默认安装到通用目录 `~/.agents/skills/subhue`；建议 Agent 先用 `--detect` 探测并向用户确认全局、项目级或自定义 `--dest`（常见宿主如 `~/.claude/skills/subhue`、`~/.codex/skills/subhue`、`~/.cursor/skills/subhue`、`~/.commandcode/skills/subhue`、`~/.gemini/config/skills/subhue` 或项目级 `.agents/skills/subhue`）。
 
 ---
 

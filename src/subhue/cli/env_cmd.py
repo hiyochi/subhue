@@ -98,7 +98,37 @@ def _impl_models_pull(name: str, async_: bool = False) -> dict:
     return {"ok": True, **pull_model(cfg, name)}
 
 
-def _impl_install_skill(dest: str | None = None) -> dict:
+def detect_skill_targets(home: Path | None = None, project: Path | None = None) -> list[dict]:
+    base_home = home or Path.home()
+    base_proj = project or project_dir()
+    specs = [
+        ("agents", "global", base_home / ".agents", base_home / ".agents" / "skills"),
+        ("claude", "global", base_home / ".claude", base_home / ".claude" / "skills"),
+        ("codex", "global", base_home / ".codex", base_home / ".codex" / "skills"),
+        ("cursor", "global", base_home / ".cursor", base_home / ".cursor" / "skills"),
+        ("commandcode", "global", base_home / ".commandcode", base_home / ".commandcode" / "skills"),
+        ("gemini", "global", base_home / ".gemini" / "config", base_home / ".gemini" / "config" / "skills"),
+        ("agents_project", "project", base_proj / ".agents", base_proj / ".agents" / "skills"),
+        ("claude_project", "project", base_proj / ".claude", base_proj / ".claude" / "skills"),
+    ]
+    candidates: list[dict] = []
+    for cid, scope, root, skills_dir in specs:
+        dest = skills_dir / "subhue"
+        candidates.append(
+            {
+                "id": cid,
+                "scope": scope,
+                "dest": str(dest),
+                "default": cid == "agents",
+                "root_exists": root.is_dir(),
+                "parent_exists": skills_dir.is_dir(),
+                "already_installed": (dest / "SKILL.md").is_file(),
+            }
+        )
+    return candidates
+
+
+def _impl_install_skill(dest: str | None = None, detect: bool = False) -> dict:
     here = Path(__file__).resolve()
     candidates = [
         here.parents[3] / "skill",
@@ -114,6 +144,17 @@ def _impl_install_skill(dest: str | None = None) -> dict:
             "skill directory not found in this installation",
             exit_code=EXIT_DEPENDENCY,
         )
+    if detect:
+        targets = detect_skill_targets()
+        detected = [t for t in targets if t["root_exists"] or t["parent_exists"] or t["already_installed"]]
+        return {
+            "ok": True,
+            "detect_only": True,
+            "source": str(source),
+            "default_dest": str(Path.home() / ".agents" / "skills" / "subhue"),
+            "detected": detected,
+            "candidates": targets,
+        }
     target = Path(dest).expanduser() if dest else Path.home() / ".agents" / "skills" / "subhue"
     target.mkdir(parents=True, exist_ok=True)
     shutil.copytree(source, target, dirs_exist_ok=True)
@@ -157,8 +198,11 @@ def doctor_cmd() -> None:
     return guarded(_impl_doctor)()
 
 
-def install_skill_cmd(dest: str | None = typer.Option(None, "--dest")) -> None:
-    return guarded(_impl_install_skill)(dest)
+def install_skill_cmd(
+    dest: str | None = typer.Option(None, "--dest"),
+    detect: bool = typer.Option(False, "--detect", help="list detected host skill directories without copying"),
+) -> None:
+    return guarded(_impl_install_skill)(dest, detect)
 
 
 def register(app: typer.Typer) -> None:

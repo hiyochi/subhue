@@ -52,17 +52,25 @@ subhue doctor
 
 ---
 
-## 3. 安装 Agent Skill
+## 3. 安装 Agent Skill（先探测、再询问）
 
-- **默认目录**（`~/.agents/skills/subhue`，跨 Agent 通用约定）：
-  ```powershell
-  subhue install-skill
-  ```
-- **自定义目录**（按你所在宿主 Agent 的 Skill 目录替换 `<DEST>`，例如 `~/.claude/skills/subhue`、`~/.commandcode/skills/subhue`、`~/.gemini/config/skills/subhue` 或项目级 `.agents/skills/subhue`）：
-  ```powershell
-  subhue install-skill --dest <DEST>
-  ```
-- 若用户不想复制文件，也可直接使用仓库内的 [skill/SKILL.md](./skill/SKILL.md)。
+1. 先运行只读探测（不会创建目录或复制文件）：
+   ```powershell
+   subhue install-skill --detect
+   ```
+2. 结合返回 JSON 中的 `detected` / `candidates` 与你自身的宿主环境，**先简短询问用户希望怎么安装**（不要盲装，也不要同时往多个宿主目录重复复制）：
+   - **全局安装**（默认推荐 `~/.agents/skills/subhue`，或已检测到的宿主用户级目录）
+   - **项目级安装**（如 `./.agents/skills/subhue` 或 `./.claude/skills/subhue`）
+   - **自定义路径**（`subhue install-skill --dest <DEST>`）
+   - **暂不复制**（仅在仓库/包内直接读取 `SKILL.md`）
+3. 确认后执行：
+   ```powershell
+   # 使用默认目录 ~/.agents/skills/subhue
+   subhue install-skill
+
+   # 或安装到确认的目标目录
+   subhue install-skill --dest <DEST>
+   ```
 
 ---
 
