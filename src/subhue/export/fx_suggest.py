@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+import colorsys
+import itertools
+import re
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from rapidfuzz import fuzz
+
+from ..core.workspace import read_json
+from ..media.ffmpeg import find_binary
+from ..schema.fx_plan import SegmentRole
+from ..schema.ir import Segment, TranscriptIR, grapheme_len
+from ..schema.response import SubhueError
+
+_STRIP_PARENS_RE = re.compile(r"\([^)]*\)|（[^）]*）")
+_PUNCT_RE = re.compile(r"[\s♪♫★☆!！?？.,。、・「」『』【】〜～…—\-_:：;；\"'`]")
+_VOCALIZE_RE = re.compile(r"^(?:la|ra|na|oh|wo+|yeah|hey|ら|ラ|な|ナ|わ|ワ|おー|おお)+$", re.IGNORECASE)
+
+_WARM_RANGE = (12.0, 72.0)
+_STARRY_RANGE = (240.0, 355.0)
+_DOMINANCE_MIN_RATIO = 0.25
+_DOMINANCE_LEAD_FACTOR = 1.25
+
+
+def find_styles_dir() -> Path | None:
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parents[3] / "skill" / "templates" / "styles",
+        here.parents[2] / "skill" / "templates" / "styles",
+        Path(sys.prefix) / "share" / "subhue" / "skill" / "templates" / "styles",
+        Path(sys.executable).resolve().parent.parent / "share" / "subhue" / "skill" / "templates" / "styles",
+    ]
+    return next((p for p in candidates if p.is_dir()), None)
+
+
+def load_style_preset(preset_name: str) -> tuple[dict[str, Any], Path]:
+    styles_dir = find_styles_dir()
+    if styles_dir is None:
+        raise SubhueError("STYLES_DIR_NOT_FOUND", "templates/styles directory not found")
+    path = styles_dir / f"{preset_name}.json"
+    if not path.is_file():
+        raise SubhueError("STYLE_PRESET_NOT_FOUND", f"style preset not found: {preset_name}")
+    return read_json(path), path
+
+
+def _normalize_lyric(text: str) -> str:
+    cleaned = _STRIP_PARENS_RE.sub("", text)
+    cleaned = _PUNCT_RE.sub("", cleaned).lower()
+    return cleaned
+
+
+def _is_vocalization(norm_text: str) -> bool:
+    if not norm_text:
+        return True
+    return bool(_VOCALIZE_RE.fullmatch(norm_text))
+
+
+def sample_video_palette(
+    cfg: dict[str, Any],
+    video_path: Path,
+    duration_ms: int,
+    count: int = 6,
+    *,
+    width: int = 64,
+    height: int = 36,
+) -> list[tuple[int, int, int]]:
+    if not video_path.is_file() or duration_ms <= 0 or count <= 0:
+        return []
+    ffmpeg = find_binary(cfg, "ffmpeg")
+    dur_s = duration_ms / 1000.0
+    pixels: list[tuple[int, int, int]] = []
+    for idx in range(count):
+        frac = 0.5 if count == 1 else 0.15 + 0.70 * (idx / (count - 1))
+        ts = max(0.0, dur_s * frac)
+        try:
+            proc = subprocess.run(
+                [
+                    str(ffmpeg),
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    f"{ts:.3f}",
+                    "-i",
+                    str(video_path),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    f"scale={width}:{height}",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-",
+                ],
+                capture_output=True,
+                timeout=15.0,
+            )
+        except Exception:
+            continue
+        if proc.returncode != 0 or not proc.stdout:
+            continue
+        raw = proc.stdout
+        usable = (len(raw) // 3) * 3
+        for off in range(0, usable, 3):
+            pixels.append((raw[off], raw[off + 1], raw[off + 2]))
+    return pixels
+
+
+def analyze_palette(palette_rgb: list[tuple[int, int, int]]) -> dict[str, Any]:
+    total_weight = 0.0
+    warm_weight = 0.0
+    starry_weight = 0.0
+    hue_bins: Counter[int] = Counter()
+    chromatic_pixels = 0
+    for r, g, b in palette_rgb:
+        h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        if v < 0.16 or s < 0.18:
+            continue
+        deg = h * 360.0
+        total_weight += 1.0
+        chromatic_pixels += 1
+        hue_bins[int(deg // 15) * 15] += 1
+        if _WARM_RANGE[0] <= deg < _WARM_RANGE[1]:
+            warm_weight += 1.0
+        elif _STARRY_RANGE[0] <= deg <= _STARRY_RANGE[1]:
+            starry_weight += 1.0
+    if total_weight <= 0.0:
+        return {
+            "sampled_pixels": len(palette_rgb),
+            "chromatic_pixels": 0,
+            "warm_ratio": 0.0,
+            "starry_ratio": 0.0,
+            "dominant_hue_bin": None,
+        }
+    dominant_bin = hue_bins.most_common(1)[0][0] if hue_bins else None
+    return {
+        "sampled_pixels": len(palette_rgb),
+        "chromatic_pixels": chromatic_pixels,
+        "warm_ratio": round(warm_weight / total_weight, 3),
+        "starry_ratio": round(starry_weight / total_weight, 3),
+        "dominant_hue_bin": dominant_bin,
+    }
+
+
+def classify_theme(
+    aspect_profile: str,
+    *,
+    has_singing: bool,
+    has_multi_color: bool,
+    palette_rgb: list[tuple[int, int, int]],
+) -> dict[str, Any]:
+    palette = analyze_palette(palette_rgb)
+    aspect = (aspect_profile or "landscape").lower()
+    if aspect == "portrait":
+        return {
+            "preset": "portrait",
+            "reason": "portrait aspect ratio detected",
+            "palette": palette,
+        }
+    if aspect == "square":
+        return {
+            "preset": "square",
+            "reason": "square aspect ratio detected",
+            "palette": palette,
+        }
+    if not has_singing:
+        return {
+            "preset": "landscape",
+            "reason": "landscape non-singing content (no singing segments in IR)",
+            "palette": palette,
+        }
+    if palette["chromatic_pixels"] == 0:
+        return {
+            "preset": "live_concert_multi",
+            "reason": "no chromatic frame sample available; defaulting to neutral multi-singer concert preset",
+            "palette": palette,
+        }
+    warm = palette["warm_ratio"]
+    starry = palette["starry_ratio"]
+    if starry >= _DOMINANCE_MIN_RATIO and starry >= warm * _DOMINANCE_LEAD_FACTOR:
+        return {
+            "preset": "live_concert_starry",
+            "reason": f"cool pink/purple/magenta stage palette dominates (starry_ratio={starry}, warm_ratio={warm})",
+            "palette": palette,
+        }
+    if warm >= _DOMINANCE_MIN_RATIO and warm >= starry * _DOMINANCE_LEAD_FACTOR:
+        return {
+            "preset": "live_concert_amber",
+            "reason": f"warm amber/gold stage palette dominates (warm_ratio={warm}, starry_ratio={starry})",
+            "palette": palette,
+        }
+    note = "with multi-color spans" if has_multi_color else "with mixed stage palette"
+    return {
+        "preset": "live_concert_multi",
+        "reason": f"balanced/mixed hues {note} (warm_ratio={warm}, starry_ratio={starry})",
+        "palette": palette,
+    }
+
+
+def _group_repeated_indices(norm_texts: list[str], candidates: list[int]) -> set[int]:
+    repeated: set[int] = set()
+    for i_pos, i in enumerate(candidates):
+        ti = norm_texts[i]
+        if len(ti) < 4:
+            continue
+        for j in candidates[i_pos + 1 :]:
+            tj = norm_texts[j]
+            if len(tj) < 4:
+                continue
+            if ti == tj or fuzz.ratio(ti, tj) >= 88.0:
+                repeated.add(i)
+                repeated.add(j)
+    return repeated
+
+
+def suggest_segment_roles(ir: TranscriptIR) -> tuple[dict[str, SegmentRole], dict[str, Any]]:
+    segs: list[Segment] = ir.segments
+    norm_texts = [_normalize_lyric(s.text) for s in segs]
+    is_vocal = [_is_vocalization(t) for t in norm_texts]
+    singing_indices = [
+        idx for idx, s in enumerate(segs) if s.kind == "singing" and not is_vocal[idx]
+    ]
+    chorus_set = _group_repeated_indices(norm_texts, singing_indices)
+
+    # Bridge short 1-2 line gaps between repeated chorus anchors within a continuous singing block.
+    sorted_chorus = sorted(chorus_set)
+    for a, b in itertools.pairwise(sorted_chorus):
+        if 1 < b - a <= 3 and all(segs[k].kind == "singing" and not is_vocal[k] for k in range(a + 1, b)):
+            for k in range(a + 1, b):
+                chorus_set.add(k)
+
+    # Conservative final hook candidate: short singing line immediately after the last chorus block
+    # and before outro vocalizations/speech (or end of track).
+    hook_idx: int | None = None
+    if singing_indices and chorus_set:
+        last_chorus = max(chorus_set)
+        after_indices = [idx for idx in singing_indices if idx > last_chorus]
+        if after_indices:
+            cand = after_indices[0]
+            cand_seg = segs[cand]
+            total_dur = max(segs[-1].end_ms, 1)
+            if (
+                cand == last_chorus + 1
+                and grapheme_len(cand_seg.text) <= 12
+                and cand_seg.start_ms >= total_dur * 0.72
+                and (len(after_indices) == 1)
+            ):
+                hook_idx = cand
+
+    roles: dict[str, SegmentRole] = {}
+    for idx, seg in enumerate(segs):
+        if seg.kind == "speech":
+            roles[seg.id] = "mc"
+        elif idx == hook_idx:
+            roles[seg.id] = "hook"
+        elif idx in chorus_set:
+            roles[seg.id] = "chorus"
+
+    counts = Counter(roles.values())
+    stats = {
+        "total_segments": len(segs),
+        "singing_segments": sum(1 for s in segs if s.kind == "singing"),
+        "chorus": counts.get("chorus", 0),
+        "hook": counts.get("hook", 0),
+        "mc": counts.get("mc", 0),
+        "hook_seg_id": segs[hook_idx].id if hook_idx is not None else None,
+    }
+    return roles, stats
+
+
+def build_fx_suggestion(
+    ir: TranscriptIR,
+    cfg: dict[str, Any],
+    video_path: Path | None = None,
+    *,
+    sample_frames: bool = True,
+    sample_count: int = 6,
+) -> dict[str, Any]:
+    warnings: list[str] = []
+    has_singing = any(s.kind == "singing" for s in ir.segments)
+    has_multi_color = any(bool(s.color_spans) for s in ir.segments)
+    palette_rgb: list[tuple[int, int, int]] = []
+    if sample_frames and has_singing and video_path is not None and (ir.media.aspect_profile or "landscape") == "landscape":
+        try:
+            palette_rgb = sample_video_palette(cfg, video_path, ir.media.duration_ms, count=sample_count)
+            if not palette_rgb:
+                warnings.append("no frames sampled from video; theme fell back to non-color heuristic")
+        except SubhueError as exc:
+            warnings.append(f"frame sampling skipped: {exc.message}")
+
+    theme = classify_theme(
+        ir.media.aspect_profile or "landscape",
+        has_singing=has_singing,
+        has_multi_color=has_multi_color,
+        palette_rgb=palette_rgb,
+    )
+    preset_name = theme["preset"]
+    plan_data, preset_path = load_style_preset(preset_name)
+    roles, role_stats = suggest_segment_roles(ir)
+    if roles:
+        plan_data["segment_roles"] = roles
+
+    return {
+        "recommended_preset": preset_name,
+        "preset_path": str(preset_path),
+        "reason": theme["reason"],
+        "palette": theme["palette"],
+        "segment_roles": roles,
+        "role_stats": role_stats,
+        "fx_plan": plan_data,
+        "warnings": warnings,
+    }

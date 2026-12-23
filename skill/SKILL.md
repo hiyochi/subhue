@@ -30,6 +30,7 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
    - Never reorder, merge, or spoil translations across segments.
 5. **Declarative FX & dual-mode acceptance.**
    - Never write `&HBBGGRR&`, `\clip`, `\1vc`/`\3vc`, or soft `\n` into IR or `fx_plan.json`. Multi-color spans preserve declaration order and render via `libass`-compatible per-grapheme Oklab gradients (`.ass` writes include UTF-8 BOM). Optional `fx_plan.json` polish & stage fields: `accent_font`, `text_blur`, `glow_blur`, `glow_outline_add`, `fade_in_ms` / `fade_out_ms`, `karaoke` (`\kf` with collapsed-word fallback), `karaoke_pre_color`, `mc_outline_color`, `title_card`, `calls`, and `segment_roles` (`lyric` / `chorus` / `hook` / `call` / `mc`).
+   - **Theme & stage FX selection**: Run `subhue suggest-fx --for <video> --out fx_plan.json` to get a draft preset + `segment_roles` (or choose manually: `portrait`/`square`/`landscape` for non-singing; `live_concert_amber` for warm amber/gold stages, `live_concert_starry` for pink/purple/magenta stages, `live_concert_multi` for mixed/neutral multi-singer stages). Enable `glow_fx` only selectively on `chorus`/`hook` (keep normal `lyric` crisp); keep `karaoke: true` for sung lines with healthy word timing; assign `mc` (`kind: "speech"`) to spoken talk so `mc_outline_color` separates it from lyrics; add `title_card`, `calls`, and `hook` only when you know the exact song title/call/climax line.
    - For ambiguous live MC, English hooks, or crowd calls, never trust raw ASR blindly—clip short audio snippets to verify before finalizing subtitles.
    - Run `subhue preview-frame --contact-sheet 2x2` before burning. Vision agents inspect the image; **text-only agents** require `telemetry_ok: true` (`overflow_lines: false`, `safe_zone_violation: false`) and hand the sheet path to the user for visual sign-off.
    - Stale downstream snapshots block `export`/`burn`/`mux`/`patch` (exit 2, `STALE_SNAPSHOT`). Re-run the affected stage rather than editing `manifest.json`.
@@ -67,7 +68,8 @@ subhue patch --for song.mp4 --file tr_patch.json
 subhue format-layout --for song.mp4
 subhue lint          --for song.mp4 --strict
 
-# 7. Export, preview, trial burn, deliver
+# 7. Suggest FX draft (optional), export, preview, trial burn, deliver
+subhue suggest-fx    --for song.mp4 --out fx_plan.json
 subhue export        --for song.mp4 --format ass --fx-plan fx_plan.json
 subhue preview-frame --for song.mp4 --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
 subhue burn          --for song.mp4 --fx-plan fx_plan.json --range 00:40-00:55

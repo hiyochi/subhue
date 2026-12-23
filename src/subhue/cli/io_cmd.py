@@ -8,7 +8,7 @@ import typer
 from PIL import Image, ImageChops, ImageDraw
 
 from ..core.config import load_config
-from ..core.workspace import read_json
+from ..core.workspace import read_json, write_json_atomic
 from ..export.ass_renderer import render_ass
 from ..export.fonts import (
     check_fonts,
@@ -16,6 +16,7 @@ from ..export.fonts import (
     resolve_font_files,
     subset_font,
 )
+from ..export.fx_suggest import build_fx_suggestion
 from ..export.importer import import_events, parse_subtitle_file
 from ..export.srt_vtt import render_srt, render_vtt
 from ..media.burner import QUALITY_CRF, stage_subtitle_files
@@ -875,9 +876,74 @@ def mux_cmd(
     return guarded(_impl_mux)(video, work_dir, fx_plan, editable, out)
 
 
+def _impl_suggest_fx(
+    video: str | None,
+    work_dir: str | None,
+    sample_frames: bool = True,
+    samples: int = 6,
+    out: str | None = None,
+) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    cfg = load_config(project_dir())
+    stage, ir = load_latest(ws)
+    require_fresh(ws, stage)
+    raw_vpath = (ws.manifest.get("video") or {}).get("path")
+    video_path = Path(raw_vpath) if raw_vpath else None
+    result = build_fx_suggestion(
+        ir,
+        cfg,
+        video_path,
+        sample_frames=sample_frames,
+        sample_count=samples,
+    )
+    plan = FxPlan.model_validate(result["fx_plan"])
+    dirs = font_search_dirs(cfg, ws.project_dir)
+    families = [plan.font]
+    if plan.translation_font and plan.translation_font not in families:
+        families.append(plan.translation_font)
+    if plan.accent_font and plan.accent_font not in families:
+        families.append(plan.accent_font)
+    font_check = _check_plan_fonts(ir, plan, families, dirs)
+    warnings = list(result["warnings"])
+    if font_check.get("missing_fonts") or font_check.get("missing_glyphs"):
+        warnings.append("recommended preset has missing fonts/glyphs; update font fields before burn")
+    out_path_str: str | None = None
+    if out:
+        out_path = Path(out).expanduser()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        write_json_atomic(out_path, result["fx_plan"])
+        out_path_str = str(out_path)
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "stage": stage,
+        "recommended_preset": result["recommended_preset"],
+        "preset_path": result["preset_path"],
+        "reason": result["reason"],
+        "palette": result["palette"],
+        "segment_roles": result["segment_roles"],
+        "role_stats": result["role_stats"],
+        "font_check": font_check,
+        "output": out_path_str,
+        "fx_plan": result["fx_plan"],
+        "warnings": warnings,
+    }
+
+
+def suggest_fx_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    sample_frames: bool = typer.Option(True, "--sample/--no-sample"),
+    samples: int = typer.Option(6, "--samples", min=1, max=24),
+    out: str | None = typer.Option(None, "--out"),
+) -> None:
+    return guarded(_impl_suggest_fx)(video, work_dir, sample_frames, samples, out)
+
+
 def register(app: typer.Typer) -> None:
     app.command("export")(export_cmd)
     app.command("import-sub")(import_sub_cmd)
     app.command("preview-frame")(preview_frame_cmd)
     app.command("burn")(burn_cmd)
     app.command("mux")(mux_cmd)
+    app.command("suggest-fx")(suggest_fx_cmd)

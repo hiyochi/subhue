@@ -64,6 +64,8 @@ where = ["src"]
     "skill/templates/styles/portrait.json",
     "skill/templates/styles/square.json",
     "skill/templates/styles/live_concert_multi.json",
+    "skill/templates/styles/live_concert_amber.json",
+    "skill/templates/styles/live_concert_starry.json",
 ]
 
 [tool.pytest.ini_options]

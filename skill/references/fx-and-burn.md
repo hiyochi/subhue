@@ -2,7 +2,18 @@
 
 ## Declarative `fx_plan.json`
 
-Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset from `templates/styles/` (`landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`):
+Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset from `templates/styles/` (`landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`), or generate a draft with `subhue suggest-fx --for <video> --out fx_plan.json` (samples keyframe hues to recommend `amber` / `starry` / `multi`, detects repeated `chorus` lines, flags `speech` as `mc`, and optionally marks a short final peak line as `hook`; pass `--no-sample` for IR-only mode):
+
+### Preset & Stage FX Selection Guide
+- **Non-singing content**: choose by `aspect_profile` (`portrait` / `square` / `landscape`).
+- **Singing / live concert (landscape)**:
+  - Warm amber/gold stage palette (or clean warm style) → `live_concert_amber.json`.
+  - Cool pink/purple/magenta stage palette → `live_concert_starry.json`.
+  - Mixed/neutral palette or heavy multi-singer switching → `live_concert_multi.json`.
+- **Stage FX opt-in**:
+  - Keep normal `lyric` lines crisp (`glow_fx: false`, or `segment_roles[id] = "lyric"`).
+  - Reserve soft glow + slight size bump for `chorus` and `hook`.
+  - Leave `title_card` and `calls` off unless you have verified timestamps and text (do not guess crowd calls).
 
 ```json
 {

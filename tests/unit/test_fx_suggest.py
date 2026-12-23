@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Literal
+
+from subhue.cli import io_cmd
+from subhue.core.workspace import Workspace
+from subhue.export.fx_suggest import (
+    build_fx_suggestion,
+    classify_theme,
+    load_style_preset,
+    suggest_segment_roles,
+)
+from subhue.schema.fx_plan import FxPlan
+from subhue.schema.ir import MediaInfo, Segment, SourceInfo, TranscriptIR
+
+
+def _make_ir(
+    segments: list[Segment],
+    *,
+    aspect: Literal["landscape", "portrait", "square"] = "landscape",
+    duration_ms: int = 120000,
+) -> TranscriptIR:
+    return TranscriptIR(
+        media=MediaInfo(
+            file_name="demo.mp4",
+            duration_ms=duration_ms,
+            coded_width=1920 if aspect == "landscape" else 1080,
+            coded_height=1080 if aspect == "landscape" else (1920 if aspect == "portrait" else 1080),
+            display_width=1920 if aspect == "landscape" else 1080,
+            display_height=1080 if aspect == "landscape" else (1920 if aspect == "portrait" else 1080),
+            aspect_profile=aspect,
+        ),
+        source=SourceInfo(provider="moss", model="test", modality="audio"),
+        segments=segments,
+    )
+
+
+def _seg(
+    idx: int,
+    start_ms: int,
+    end_ms: int,
+    text: str,
+    kind: Literal["speech", "singing", "sound_event", "music"] = "singing",
+) -> Segment:
+    return Segment(
+        id=f"seg_{idx:04d}",
+        start_ms=start_ms,
+        end_ms=end_ms,
+        text=text,
+        kind=kind,
+    )
+
+
+def test_classify_theme_aspect_and_non_singing():
+    assert classify_theme("portrait", has_singing=True, has_multi_color=False, palette_rgb=[])["preset"] == "portrait"
+    assert classify_theme("square", has_singing=True, has_multi_color=False, palette_rgb=[])["preset"] == "square"
+    assert classify_theme("landscape", has_singing=False, has_multi_color=False, palette_rgb=[])["preset"] == "landscape"
+    assert (
+        classify_theme("landscape", has_singing=True, has_multi_color=False, palette_rgb=[])["preset"]
+        == "live_concert_multi"
+    )
+
+
+def test_classify_theme_stage_palettes():
+    amber = [(230, 160, 50)] * 40 + [(20, 20, 20)] * 10
+    assert (
+        classify_theme("landscape", has_singing=True, has_multi_color=True, palette_rgb=amber)["preset"]
+        == "live_concert_amber"
+    )
+
+    starry = [(190, 70, 175)] * 35 + [(90, 50, 180)] * 15
+    assert (
+        classify_theme("landscape", has_singing=True, has_multi_color=True, palette_rgb=starry)["preset"]
+        == "live_concert_starry"
+    )
+
+    mixed = [(230, 160, 50)] * 25 + [(190, 70, 175)] * 25
+    assert (
+        classify_theme("landscape", has_singing=True, has_multi_color=True, palette_rgb=mixed)["preset"]
+        == "live_concert_multi"
+    )
+
+    neutral = [(20, 20, 20)] * 30 + [(240, 240, 240)] * 20
+    assert (
+        classify_theme("landscape", has_singing=True, has_multi_color=False, palette_rgb=neutral)["preset"]
+        == "live_concert_multi"
+    )
+
+
+def test_all_presets_load_and_validate():
+    for name in (
+        "landscape",
+        "portrait",
+        "square",
+        "live_concert_multi",
+        "live_concert_amber",
+        "live_concert_starry",
+    ):
+        data, path = load_style_preset(name)
+        assert path.is_file()
+        FxPlan.model_validate(data)
+
+
+def test_suggest_segment_roles_chorus_mc_hook_and_vocalize():
+    segs = [
+        _seg(1, 0, 3000, "それでは聴いてください！", kind="speech"),
+        _seg(2, 10000, 14000, "毎日世界中がキラキラドキドキで"),
+        _seg(3, 20000, 24000, "ありがとうMUSiC♪ 永遠に(永遠に)"),
+        _seg(4, 24000, 28000, "喜怒哀楽どんな瞬間も"),
+        _seg(5, 28000, 32000, "君さえいれば"),
+        _seg(6, 32000, 40000, "Lalala......"),
+        _seg(7, 45000, 49000, "一人じゃ知り得なかった景色"),
+        _seg(8, 60000, 64000, "ありがとうMUSiC♪ 永遠に"),
+        _seg(9, 64000, 68000, "特別な夜を越えて"),
+        _seg(10, 68000, 72000, "君さえいれば"),
+        _seg(11, 72000, 78000, "世界はひとつ"),
+        _seg(12, 78000, 86000, "ララララ"),
+        _seg(13, 86000, 89000, "ありがとう！", kind="speech"),
+    ]
+    ir = _make_ir(segs, duration_ms=90000)
+    roles, stats = suggest_segment_roles(ir)
+
+    assert roles["seg_0001"] == "mc"
+    assert roles["seg_0013"] == "mc"
+    assert roles["seg_0003"] == "chorus"
+    assert roles["seg_0004"] == "chorus"  # bridged gap between chorus anchors
+    assert roles["seg_0005"] == "chorus"
+    assert roles["seg_0008"] == "chorus"
+    assert roles["seg_0009"] == "chorus"  # bridged gap
+    assert roles["seg_0010"] == "chorus"
+    assert roles["seg_0011"] == "hook"
+    assert "seg_0002" not in roles
+    assert "seg_0006" not in roles
+    assert "seg_0007" not in roles
+    assert "seg_0012" not in roles
+    assert stats["mc"] == 2
+    assert stats["chorus"] == 6
+    assert stats["hook"] == 1
+    assert stats["hook_seg_id"] == "seg_0011"
+
+
+def test_build_fx_suggestion_and_cli_impl(tmp_path: Path, monkeypatch):
+    video = tmp_path / "song.mp4"
+    video.write_bytes(b"fake")
+    ws = Workspace.create(tmp_path, video)
+    ir = _make_ir(
+        [
+            _seg(1, 0, 3000, "こんにちは！", kind="speech"),
+            _seg(2, 10000, 14000, "ありがとうミュージック永遠に"),
+            _seg(3, 50000, 54000, "ありがとうミュージック永遠に"),
+            _seg(4, 54000, 58000, "世界はひとつ"),
+        ],
+        duration_ms=60000,
+    )
+    ws.write_stage("03_resolved", ir)
+
+    res_pure = build_fx_suggestion(ir, {}, video, sample_frames=False)
+    assert res_pure["recommended_preset"] == "live_concert_multi"
+    assert res_pure["segment_roles"]["seg_0001"] == "mc"
+    assert res_pure["segment_roles"]["seg_0002"] == "chorus"
+    assert res_pure["segment_roles"]["seg_0003"] == "chorus"
+    assert res_pure["segment_roles"]["seg_0004"] == "hook"
+
+    monkeypatch.chdir(tmp_path)
+    out_file = tmp_path / "fx_draft.json"
+    cli_res = io_cmd._impl_suggest_fx(
+        str(video),
+        str(ws.run_dir),
+        sample_frames=False,
+        samples=4,
+        out=str(out_file),
+    )
+    assert cli_res["ok"] is True
+    assert cli_res["output"] == str(out_file)
+    assert out_file.is_file()
+    parsed = FxPlan.model_validate(json.loads(out_file.read_text(encoding="utf-8")))
+    assert parsed.segment_roles["seg_0004"] == "hook"
