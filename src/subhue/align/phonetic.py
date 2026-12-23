@@ -141,6 +141,120 @@ def _emit_japanese_segment(graphemes: list[str], start: int, end: int, out: list
         _emit_japanese_run(text[buf_start:], start + len(rex.findall(r"\X", text[:buf_start])), out)
 
 
+_HANGUL_INITIALS = ("g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h")
+_HANGUL_MEDIALS = (
+    "a",
+    "ae",
+    "ya",
+    "yae",
+    "eo",
+    "e",
+    "yeo",
+    "ye",
+    "o",
+    "wa",
+    "wae",
+    "oe",
+    "yo",
+    "u",
+    "wo",
+    "we",
+    "wi",
+    "yu",
+    "eu",
+    "ui",
+    "i",
+)
+_HANGUL_FINALS = (
+    "",
+    "k",
+    "k",
+    "k",
+    "n",
+    "n",
+    "n",
+    "t",
+    "l",
+    "k",
+    "m",
+    "l",
+    "l",
+    "l",
+    "p",
+    "l",
+    "m",
+    "p",
+    "p",
+    "t",
+    "t",
+    "ng",
+    "t",
+    "t",
+    "k",
+    "t",
+    "p",
+    "t",
+)
+_CYRILLIC_MAP: dict[str, str] = {
+    "а": "a",
+    "б": "b",
+    "в": "v",
+    "г": "g",
+    "д": "d",
+    "е": "e",
+    "ё": "yo",
+    "ж": "zh",
+    "з": "z",
+    "и": "i",
+    "й": "y",
+    "к": "k",
+    "л": "l",
+    "м": "m",
+    "н": "n",
+    "о": "o",
+    "п": "p",
+    "р": "r",
+    "с": "s",
+    "т": "t",
+    "у": "u",
+    "ф": "f",
+    "х": "kh",
+    "ц": "ts",
+    "ч": "ch",
+    "ш": "sh",
+    "щ": "shch",
+    "ъ": "",
+    "ы": "y",
+    "ь": "",
+    "э": "e",
+    "ю": "yu",
+    "я": "ya",
+    "і": "i",
+    "ї": "yi",
+    "є": "ye",
+    "ґ": "g",
+}
+
+
+def _is_hangul_syllable(ch: str) -> bool:
+    if len(ch) != 1:
+        return False
+    code = ord(ch)
+    return 0xAC00 <= code <= 0xD7A3
+
+
+def _hangul_to_romaji(ch: str) -> str:
+    idx = ord(ch) - 0xAC00
+    initial = idx // 588
+    medial = (idx % 588) // 28
+    final = idx % 28
+    return f"{_HANGUL_INITIALS[initial]}{_HANGUL_MEDIALS[medial]}{_HANGUL_FINALS[final]}"
+
+
+def _is_cyrillic(ch: str) -> bool:
+    return len(ch) == 1 and ch.lower() in _CYRILLIC_MAP
+
+
 def _latin_ascii_fold(ch: str) -> str:
     decomposed = unicodedata.normalize("NFKD", ch)
     return "".join(c for c in decomposed if ord(c) < 128 and c.isalnum())
@@ -168,6 +282,19 @@ def phonetic_tokens(text: str, language: str | None = None) -> list[PhoneticToke
             if ph:
                 tokens.append(PhoneticToken(i, i + 1, ph))
             i += 1
+        elif _is_hangul_syllable(g):
+            ph = normalize_phonetic(_hangul_to_romaji(g))
+            if ph:
+                tokens.append(PhoneticToken(i, i + 1, ph))
+            i += 1
+        elif _is_cyrillic(g):
+            j = i
+            while j < n and _is_cyrillic(graphemes[j]):
+                j += 1
+            word = "".join(_CYRILLIC_MAP.get(ch.lower(), "") for ch in graphemes[i:j])
+            if word:
+                tokens.append(PhoneticToken(i, j, normalize_phonetic(word)))
+            i = j
         elif _ASCII_ALNUM_RE.match(g) or _latin_ascii_fold(g):
             j = i
             while j < n and (_ASCII_ALNUM_RE.match(graphemes[j]) or _latin_ascii_fold(graphemes[j])):
