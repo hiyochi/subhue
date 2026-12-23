@@ -72,7 +72,7 @@ def known_speakers_from_palette(palette: list[dict[str, Any]]) -> dict[str, Any]
         known[raw_id] = {
             "name": entry.get("name") or raw_id,
             "visual_cue": entry.get("visual_cue") or entry.get("visual"),
-            "style": {"color": entry.get("color") or "#CCCCCC"},
+            "style": {"color": entry.get("color") or "#FFFFFF"},
         }
     return known
 
@@ -549,7 +549,7 @@ class GeminiProvider(Provider):
                     speakers[local_id] = {
                         "name": sp.get("name") or f"Speaker (chunk {idx})",
                         "visual_cue": sp.get("visual_cue"),
-                        "style": {"color": "#CCCCCC"},
+                        "style": {"color": "#FFFFFF"},
                         "local": True,
                         "chunk_index": idx,
                     }
@@ -578,7 +578,7 @@ class GeminiProvider(Provider):
                             speakers[mapped] = {
                                 "name": f"Speaker (chunk {idx})",
                                 "visual_cue": None,
-                                "style": {"color": "#CCCCCC"},
+                                "style": {"color": "#FFFFFF"},
                                 "local": True,
                                 "chunk_index": idx,
                             }

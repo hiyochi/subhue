@@ -118,6 +118,8 @@ def test_moss_diarized_transcribe_success(tmp_path, monkeypatch):
     assert out.segments[0].speaker_ids == ["S01"]
     assert out.segments[1].speaker_ids == ["S02"]
     assert set(out.speakers) == {"S01", "S02"}
+    assert out.speakers["S01"]["style"]["color"] == "#FFFFFF"
+    assert out.speakers["S02"]["style"]["color"] == "#FFFFFF"
     assert out.report["usage"]["total_tokens"] == 181
     assert "warnings" not in out.report
 

@@ -80,7 +80,7 @@ def test_transcribe_fill_blocked_chunks_calls_function(tmp_path, monkeypatch):
     assert len(called) == 1
     assert not state_path.exists()
     ir = ws.load_stage("01_raw")
-    assert ir.speakers["spk_0"].style.color == "#CCCCCC"
+    assert ir.speakers["spk_0"].style.color == "#FFFFFF"
 
 
 def test_gemini_overlap_ms_is_positive(tmp_path, monkeypatch):

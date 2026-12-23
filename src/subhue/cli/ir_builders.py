@@ -156,7 +156,7 @@ def build_ir_from_output(
         name = str(sp.get("name") or sid)
         raw_style = sp.get("style")
         style_color = raw_style.get("color") if isinstance(raw_style, dict) else None
-        color = palette_colors.get(name.lower()) or style_color or "#CCCCCC"
+        color = palette_colors.get(name.lower()) or style_color or "#FFFFFF"
         speakers[sid] = Speaker(
             name=name,
             visual_cue=sp.get("visual_cue"),
@@ -171,7 +171,7 @@ def build_ir_from_output(
         speaker_ids = [sid for sid in ps.speaker_ids if sid]
         for sid in speaker_ids:
             if sid not in speakers:
-                speakers[sid] = Speaker(name=sid, style=SpeakerStyle(color="#CCCCCC"))
+                speakers[sid] = Speaker(name=sid, style=SpeakerStyle(color="#FFFFFF"))
         words: list[Word] = []
         for w in ps.words:
             try:

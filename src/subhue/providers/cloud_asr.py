@@ -137,7 +137,7 @@ class CloudAsrProvider(Provider):
                 start_ms = round(float(utt.get("start", 0)) * 1000)
                 end_ms = round(float(utt.get("end", 0)) * 1000)
                 if spk_id:
-                    speakers.setdefault(spk_id, {"name": f"Speaker {spk}", "style": {"color": "#CCCCCC"}})
+                    speakers.setdefault(spk_id, {"name": f"Speaker {spk}", "style": {"color": "#FFFFFF"}})
                 segments.append(
                     ProviderSegment(
                         start_ms=start_ms,
@@ -235,7 +235,7 @@ class CloudAsrProvider(Provider):
             spk = utt.get("speaker")
             spk_id = f"spk_{spk}" if spk is not None else None
             if spk_id:
-                speakers.setdefault(spk_id, {"name": f"Speaker {spk}", "style": {"color": "#CCCCCC"}})
+                speakers.setdefault(spk_id, {"name": f"Speaker {spk}", "style": {"color": "#FFFFFF"}})
             words = [
                 {
                     "text": w.get("text", ""),
@@ -374,7 +374,7 @@ class CloudAsrProvider(Provider):
             spk = seg.get("speaker")
             spk_id = str(spk).strip() if spk is not None and str(spk).strip() else None
             if spk_id:
-                speakers.setdefault(spk_id, {"name": f"Speaker {spk_id}", "style": {"color": "#CCCCCC"}})
+                speakers.setdefault(spk_id, {"name": f"Speaker {spk_id}", "style": {"color": "#FFFFFF"}})
             segments.append(
                 ProviderSegment(
                     start_ms=start_ms,
