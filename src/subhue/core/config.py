@@ -40,7 +40,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "binaries": {"ffmpeg_path": "", "ffprobe_path": "", "ffmpeg_sha256": ""},
     "models": {
-        "hf_endpoint": "https://hf-mirror.com",
+        "hf_endpoint": "",
         "cache_dir": "~/.cache/subhue/models",
         "env_root": "~/.local/share/subhue/envs",
     },

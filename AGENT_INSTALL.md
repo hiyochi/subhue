@@ -104,7 +104,7 @@ uv run subhue models pull funasr-fsmn-vad --async       # FunASR VAD
 ## 5. 可选配置与字体检查
 
 1. **配置文件**：需要自定义策略时，复制 `config.example.toml` 为 `config.toml`（不要往里写密钥）。
-2. **中/日文 + `♪` 字体**：Windows 默认 `msyh.ttc` 缺少 `♪` 字形；制作中日混排或 Live 歌词时，提示用户准备完整字形字体放入 `./fonts/`（如 `SourceHanSansCN-Bold.otf`），或在系统安装 `Source Han Sans JP` / `Source Han Sans CN`（使用 `live_concert_starry.json` 时如要标题卡/强调句效果可额外安装 `FOT-Yuruka Std UB`）。
+2. **中/日文 + `♪` 字体**：Windows 默认 `msyh.ttc` 缺少 `♪` 字形；制作中日混排或 Live 歌词时，提示用户准备完整字形字体放入 `./fonts/`（如 `SourceHanSansCN-Bold.otf`），或在系统安装 `Source Han Sans JP` / `Source Han Sans CN`。`live_concert_starry.json` 默认引用商用字体 `FOT-Yuruka Std UB` 作为强调字体；未安装时请替换为本机粗圆体或设 `accent_font: null`（否则触发 `FONT_MISSING`）。
 3. **云端密钥**：如用户要走云端后端，仅提示其自行配置环境变量或项目根目录 `.env`（如 `MOSS_API_KEY=...`、`GEMINI_API_KEY=...`），不要索要明文密钥。
 
 ---

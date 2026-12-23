@@ -121,7 +121,9 @@ def run_worker(
         )
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
-    env.setdefault("HF_ENDPOINT", cfg["models"].get("hf_endpoint", "https://hf-mirror.com"))
+    hf_endpoint = str(cfg.get("models", {}).get("hf_endpoint") or "").strip()
+    if hf_endpoint:
+        env.setdefault("HF_ENDPOINT", hf_endpoint)
     cache_dir = str(model_cache_dir(cfg))
     env["HF_HOME"] = cache_dir
     env["HF_HUB_CACHE"] = cache_dir

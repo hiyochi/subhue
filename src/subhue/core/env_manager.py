@@ -419,7 +419,9 @@ def pull_model(cfg: dict[str, Any], name: str) -> dict[str, Any]:
     cache = model_cache_dir(cfg)
     cache.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env.setdefault("HF_ENDPOINT", cfg["models"].get("hf_endpoint", "https://hf-mirror.com"))
+    hf_endpoint = str(cfg.get("models", {}).get("hf_endpoint") or "").strip()
+    if hf_endpoint:
+        env.setdefault("HF_ENDPOINT", hf_endpoint)
     env.setdefault("HF_HUB_DISABLE_XET", "1")
     env["HF_HOME"] = str(cache)
     env["HF_HUB_CACHE"] = str(cache)

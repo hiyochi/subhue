@@ -22,12 +22,12 @@
 ## 2. 本机环境与模型状态（实测）
 
 - **硬件 / FFmpeg**：`NVIDIA GeForce RTX 3060 Ti`（CUDA 13.5）；系统 FFmpeg 9.1 full_build（`libass` / `zscale` / `scdet` / `dynaudnorm` / `nvenc` 可用）。
-- **已安装托管环境**（`C:\Users\mikoto\.local\share\subhue\envs`）：
+- **已安装托管环境**（`~/.local/share/subhue/envs`）：
   - `align-qwen`：✅ `torch 2.14.1+cu130` + `qwen-asr 0.0.6` + `onnxruntime`
   - `align-ctc`：✅ `torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `soundfile` + `numpy`
   - `vocal-sep`：✅ Python `3.13.11`，`torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `demucs 4.1.0` + `audio-separator 0.49.1`（`diffq-fixed 0.2.4` + `onnxruntime-gpu 1.32.0` + `audioread 3.1.0`）+ `numpy` + `soundfile`
   - `local-asr`：✅ `torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `faster-whisper 1.2.1` + `funasr 1.4.30`
-- **已缓存模型**（`C:\Users\mikoto\.cache\subhue\models`）：
+- **已缓存模型**（`~/.cache/subhue/models`）：
   - ✅ `Qwen/Qwen3-ForcedAligner-0.6B`、`Qwen/Qwen3-ASR-0.6B`、`Qwen/Qwen3-ASR-1.7B`、`onnx-community/silero-vad`
   - ✅ `Systran/faster-whisper-small`、`Systran/faster-whisper-large-v3`、`funasr/paraformer-zh`、`funasr/fsmn-vad`
   - ✅ PyTorch Hub 已缓存 `torchaudio.pipelines.MMS_FA`；`audio-separator` 已缓存 `UVR-MDX-NET-Voc_FT.onnx`

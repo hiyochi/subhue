@@ -23,7 +23,7 @@ ffprobe_path = ""
 ffmpeg_sha256 = ""
 
 [models]
-hf_endpoint = "https://hf-mirror.com"
+hf_endpoint = ""                   # 默认走 Hugging Face 官方；国内网络可设为 "https://hf-mirror.com"
 cache_dir = "~/.cache/subhue/models"
 env_root = "~/.local/share/subhue/envs"
 

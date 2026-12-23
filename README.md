@@ -148,7 +148,7 @@ uv run subhue transcribe assemble --for .\song.mp4
 ```powershell
 uv run subhue install-skill
 # 或指定目录
-uv run subhue install-skill --dest D:\path\to\skills\subhue
+uv run subhue install-skill --dest /path/to/skills/subhue
 ```
 
 默认安装到通用目录 `~/.agents/skills/subhue`；常见宿主也可通过 `--dest` 指定（如 `~/.claude/skills/subhue`、`~/.commandcode/skills/subhue` 或项目级 `.agents/skills/subhue`）。

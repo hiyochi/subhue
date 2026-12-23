@@ -17,7 +17,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
   - Keep normal `lyric` lines crisp (`glow_fx: false`, or `segment_roles[id] = "lyric"`).
   - Reserve soft glow + slight size bump for `chorus` and `hook`.
   - Leave `title_card` and `calls` off unless you have verified timestamps and text (do not guess crowd calls).
-- **CJK + `♪` font check**: `msyh.ttc` lacks `♪`; prefer full-coverage fonts such as `Source Han Sans JP` + `Source Han Sans CN` (or `./fonts/SourceHanSansCN-Bold.otf`). `accent_font` (e.g. `FOT-Yuruka Std UB`) is validated only against `title_card`, `hook`, and `call` texts.
+- **CJK + `♪` font check**: `msyh.ttc` lacks `♪`; prefer full-coverage fonts such as `Source Han Sans JP` + `Source Han Sans CN` (or `./fonts/SourceHanSansCN-Bold.otf`). `accent_font` (e.g. commercial `FOT-Yuruka Std UB` in `live_concert_starry.json`) is validated only against `title_card`, `hook`, and `call` texts; if not installed, substitute a local rounded bold font or set `accent_font: null`.
 
 ```json
 {
