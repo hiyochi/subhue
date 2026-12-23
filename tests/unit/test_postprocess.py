@@ -45,6 +45,39 @@ def test_layout_avoids_splitting_katakana_words():
     assert "".join(graphemes[breaks[0] :]) == "サークルサンクスミュージック。"
 
 
+def test_format_layout_relaxes_long_speech_mc_to_two_lines():
+    orig = "この最高の景色をここにいる全員で一緒に見たい。マイゴ、アベムチカ、無限大ミュータタイプのみんな。"
+    tr = "我想和在场的所有人一起看到这最棒的景色。MyGO!!!!!、Ave Mujica、梦限大 MewType 的大家！"
+    ir = make_ir(
+        segments=[
+            make_segment("seg_0001", 0, 15000, orig, kind="speech", translations={"zh-CN": tr}),
+            make_segment("seg_0002", 16000, 30000, orig, kind="singing"),
+        ]
+    )
+    report = format_layout(ir, aspect_profile="landscape")
+    assert report["relaxed_speech_lines"] == 2
+    assert report["speech_max_units"] == 26.0
+    orig_g = split_graphemes(orig)
+    orig_breaks = ir.segments[0].layout.orig_breaks
+    assert len(orig_breaks) == 1
+    assert "".join(orig_g[: orig_breaks[0]]) == "この最高の景色をここにいる全員で一緒に見たい。"
+    assert "".join(orig_g[orig_breaks[0] :]) == "マイゴ、アベムチカ、無限大ミュータタイプのみんな。"
+
+    tr_g = split_graphemes(tr)
+    tr_breaks = ir.segments[0].layout.tr_breaks["zh-CN"]
+    assert len(tr_breaks) == 1
+    assert "".join(tr_g[: tr_breaks[0]]) == "我想和在场的所有人一起看到这最棒的景色。"
+    assert "".join(tr_g[tr_breaks[0] :]) == "MyGO!!!!!、Ave Mujica、梦限大 MewType 的大家！"
+
+    # Singing segments keep the standard 18-unit wrapping limit.
+    assert len(ir.segments[1].layout.orig_breaks) >= 2
+
+    # Explicit max_units disables automatic speech relaxation.
+    report_explicit = format_layout(ir, aspect_profile="landscape", max_units=18.0)
+    assert report_explicit["relaxed_speech_lines"] == 0
+    assert len(ir.segments[0].layout.orig_breaks) >= 2
+
+
 def test_format_layout_is_non_destructive_and_timing_polish():
     segs = [
         make_segment("seg_0001", 1000, 1500, "短", translations={"zh-CN": "短"}, layout={"orig_breaks": [9], "tr_breaks": {}}),

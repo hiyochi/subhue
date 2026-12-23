@@ -803,6 +803,7 @@ def _impl_format_layout(
     video: str | None,
     work_dir: str | None,
     aspect: str | None = None,
+    max_units: float | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -820,6 +821,7 @@ def _impl_format_layout(
     report = format_layout(
         ir,
         aspect_profile=aspect,
+        max_units=max_units,
         max_units_override=overrides if overrides else None,
     )
     with ws.lock():
@@ -934,8 +936,9 @@ def format_layout_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
     aspect: str | None = typer.Option(None, "--aspect", help="landscape | portrait | square"),
+    max_units: float | None = typer.Option(None, "--max-units", help="override max line width units"),
 ) -> None:
-    return guarded(_impl_format_layout)(video, work_dir, aspect)
+    return guarded(_impl_format_layout)(video, work_dir, aspect, max_units)
 
 
 def shift_cmd(

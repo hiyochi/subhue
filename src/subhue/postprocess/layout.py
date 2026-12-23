@@ -14,6 +14,13 @@ LINE_LIMITS = {
     "square": 15.0,
 }
 
+SPEECH_MAX_UNITS = {
+    "landscape": 26.0,
+    "portrait": 16.0,
+    "square": 20.0,
+}
+
+SENTENCE_BREAK = set("。！？!?；;")
 NO_LINE_START = set("、。，．！？：；」』）】〉》…‥・，.!?:;)]},%％")
 NO_LINE_END = set("（「『【〈《([{“‘")
 _CJK_RE = rex.compile(r"[\p{Han}\p{Hiragana}\p{Katakana}\u3000-\u303f\uff00-\uffef]")
@@ -97,6 +104,69 @@ def layout_text(text: str, aspect_profile: str, *, max_units: float | None = Non
     return compute_breaks(text, limit)
 
 
+def _balanced_two_line_break(text: str, max_units: float) -> list[int] | None:
+    graphemes = split_graphemes(text)
+    n = len(graphemes)
+    if n < 2:
+        return None
+    widths = [char_width(g) for g in graphemes]
+    total = sum(widths)
+    if total <= max_units or total > max_units * 2.0:
+        return None
+    prefix: list[float] = [0.0]
+    for w in widths:
+        prefix.append(prefix[-1] + w)
+    mid = total / 2.0
+    best_idx: int | None = None
+    best_score: tuple[int, float] | None = None
+    for idx in range(1, n):
+        left_w = prefix[idx]
+        right_w = total - left_w
+        if left_w > max_units or right_w > max_units:
+            continue
+        prev_g = graphemes[idx - 1]
+        cur_g = graphemes[idx]
+        if cur_g in NO_LINE_START or prev_g in NO_LINE_END:
+            continue
+        if _is_word_char(prev_g) and _is_word_char(cur_g):
+            continue
+        if _is_katakana_char(prev_g) and _is_katakana_char(cur_g):
+            continue
+        # Strongly prefer sentence-ending punctuation, then comma/space, then closest to midpoint.
+        if prev_g in SENTENCE_BREAK:
+            tier = 0
+        elif prev_g in "、，," or _SPACE_RE.match(prev_g) or _SPACE_RE.match(cur_g):
+            tier = 1
+        else:
+            tier = 2
+        cand = (tier, abs(left_w - mid))
+        if best_score is None or cand < best_score:
+            best_score = cand
+            best_idx = idx
+    return [best_idx] if best_idx is not None else None
+
+
+def _layout_for_segment(
+    text: str,
+    profile: str,
+    *,
+    kind: str,
+    explicit_limit: float | None,
+) -> tuple[list[int], bool]:
+    base_limit = explicit_limit if explicit_limit is not None else LINE_LIMITS.get(profile, 18.0)
+    breaks = compute_breaks(text, base_limit)
+    if explicit_limit is None and kind == "speech" and len(breaks) >= 2:
+        speech_cap = SPEECH_MAX_UNITS.get(profile, base_limit)
+        if speech_cap > base_limit:
+            two_line = _balanced_two_line_break(text, speech_cap)
+            if two_line is not None:
+                return two_line, True
+            relaxed = compute_breaks(text, speech_cap)
+            if len(relaxed) < len(breaks):
+                return relaxed, True
+    return breaks, False
+
+
 def format_layout(
     ir: TranscriptIR,
     *,
@@ -109,17 +179,29 @@ def format_layout(
     profile = aspect_profile or ir.media.aspect_profile
     if profile not in LINE_LIMITS:
         raise SubhueError("BAD_ASPECT", f"unknown aspect profile: {profile}", exit_code=EXIT_USAGE)
+    if max_units is not None and max_units <= 0:
+        raise SubhueError("BAD_MAX_UNITS", "--max-units must be positive", exit_code=EXIT_USAGE)
     orig_limit = max_units if max_units is not None else (max_units_override or {}).get("orig")
     tr_limit = max_units if max_units is not None else (max_units_override or {}).get("translation")
     total_breaks = 0
+    relaxed_speech_lines = 0
     for seg in ir.segments:
         before_text = seg.text
         before_translations = dict(seg.translations)
-        orig_breaks = layout_text(seg.text, profile, max_units=orig_limit)
+        orig_breaks, relaxed_orig = _layout_for_segment(
+            seg.text, profile, kind=seg.kind, explicit_limit=orig_limit
+        )
+        if relaxed_orig:
+            relaxed_speech_lines += 1
         seg.layout.orig_breaks = orig_breaks
         tr_breaks: dict[str, list[int]] = {}
         for lang, text in seg.translations.items():
-            tr_breaks[lang] = layout_text(text, profile, max_units=tr_limit)
+            tb, relaxed_tr = _layout_for_segment(
+                text, profile, kind=seg.kind, explicit_limit=tr_limit
+            )
+            if relaxed_tr:
+                relaxed_speech_lines += 1
+            tr_breaks[lang] = tb
         seg.layout.tr_breaks = tr_breaks
         if seg.text != before_text or seg.translations != before_translations:
             raise SubhueError("LAYOUT_MUTATED_TEXT", "format-layout must not modify text")
@@ -147,6 +229,8 @@ def format_layout(
     return {
         "aspect_profile": profile,
         "line_limits": {"orig": orig_limit or LINE_LIMITS[profile], "translation": tr_limit or LINE_LIMITS[profile]},
+        "speech_max_units": SPEECH_MAX_UNITS[profile] if orig_limit is None and tr_limit is None else None,
+        "relaxed_speech_lines": relaxed_speech_lines,
         "breaks": total_breaks,
         "absorbed_gaps": absorbed,
         "padded_min_duration": padded,
