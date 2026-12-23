@@ -1,7 +1,7 @@
 # `subhue` 开发进度总结
 
 > 更新时间：2026-12-23  
-> 当前分支：`master`（与 `origin/master` 同步至 `6ef25fb`，另有一批收尾优化待提交）  
+> 当前分支：`master`（与 `origin/master` 同步至 `baa4165`，本轮补充 `audio-separator` vs `demucs` 实测记录）  
 > 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`
 
 ---
@@ -30,7 +30,7 @@
 - **已缓存模型**（`C:\Users\mikoto\.cache\subhue\models`）：
   - ✅ `Qwen/Qwen3-ForcedAligner-0.6B`、`Qwen/Qwen3-ASR-0.6B`、`Qwen/Qwen3-ASR-1.7B`、`onnx-community/silero-vad`
   - ✅ `Systran/faster-whisper-small`、`funasr/paraformer-zh`、`funasr/fsmn-vad`
-  - ✅ PyTorch Hub 已缓存 `torchaudio.pipelines.MMS_FA`
+  - ✅ PyTorch Hub 已缓存 `torchaudio.pipelines.MMS_FA`；`audio-separator` 已缓存 `UVR-MDX-NET-Voc_FT.onnx`
   - ⏳ 未缓存：`faster-whisper-large-v3`
 - **云端密钥**：`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY` 当前未配置。
 - **兼容性备忘**：`audio-separator 0.49.1` 在 Windows 上依赖 `diffq-fixed 0.2.4`（仅提供 `cp310–cp313` 轮子）、`onnxruntime-gpu`/`onnxruntime` extra 与上游漏声明的 `audioread`；现已将 `ENV_GROUPS["vocal-sep"]` 固定为 Python `3.13`（版本不匹配时自动重建），按 CUDA 自动选择 `[gpu]`/`[cpu]` extra 并显式安装 `audioread`，`Separator` 与 `demucs` 均已真机验证可用。`faster-whisper 1.2.1` 与 `av 19.1.0` 存在 `av.open(metadata_errors=...)` 不兼容，worker 改为经 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕开 PyAV 解码；FunASR 模型统一走 HF 缓存并在 `models pull` 中默认禁用 Xet（兼容 `hf-mirror`）。
@@ -92,6 +92,12 @@
   - 绝大多数句子起止误差在 **±50~300ms** 内（如 `seg_0004` `+43/-36ms`、`seg_0006` `-36/+85ms`、`seg_0007` `+85/+46ms`、`seg_0018` 自动收在 `40.84s` 无拖尾）。
   - 唯一较大偏差为 `seg_0009 同じなんだ！` 长音提前切至 `17.53s`。
 - **成片交付**：`samples/live/live_final.mp4`（91.64 MB，`h264_nvenc` `high` 档，48,683 ms），拼图验收 `telemetry_ok: true`、`lint` `error: 0`。
+- **`audio-separator` vs `demucs` 同源实测（2026-12-23，RTX 3060 Ti，`MMS_FA` CTC + `qwen3-asr-1.7b`）**：
+  - **耗时与干声规格**（`transcribe --skip-transcribe` + 分离 + CTC 对齐）：
+    - `audio-separator`（`UVR-MDX-NET-Voc_FT.onnx`）：冷缓存首跑（含下载 ONNX 权重）**`53.56s`**，热缓存（权重已命中，`stems.cached=false`）**`37.52s`**；干声 `8,587,698` B、`44100 Hz` / 2ch / 16-bit / `48.683s`、`rms=0.1319`、`peak=0.8689`；`18/18 aligned`、`0` 插值。
+    - `demucs`（`htdemucs`）：**`20.63s`**；干声 `8,587,664` B、`44100 Hz` / 2ch / 16-bit / `48.683s`、`rms=0.1522`、`peak=0.9901`；`18/18 aligned`、`0` 插值。
+  - **CTC 时间戳差异（`audio-separator - demucs`）**：平均绝对偏差 `start = 51.2ms`、`end = 131.2ms`；多行边界完全一致（`0ms`）。显著差异：`seg_0001` end `-340ms`（`1.52s` vs `1.86s`）、`seg_0002` end `-320ms`（`3.52s` vs `3.84s`）、`seg_0003` end `+360ms`（`5.80s` vs `5.44s`）、`seg_0007` end `+320ms`（`12.73s` vs `12.41s`）、`seg_0009` end `+260ms`（`17.79s` vs `17.53s`）、`seg_0012` end `+440ms`（`27.75s` vs `27.31s`，连锁 `seg_0013` start `+440ms`）。
+  - **`qwen3-asr-1.7b`（`ja`）整段对比**：两者互有胜负——`demucs` 电平更高，对 `絆の色、地球の色同じなんだ` 与 `大きな羽になって` 识别更完整；`audio-separator` 干声更干，保留了 `星のリズム`、`世界は一つになる`，但在密集和声处仍有失真（如 `絆のイラチキョのイラオリジナル`）。默认引擎保持 `demucs`（速度更快约 1.8x），`audio-separator` 作为 `--vocal-sep-engine audio-separator` 可选切换已验证可用。
 
 ### 5.2 合成中文语音本地链路回归
 
