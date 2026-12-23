@@ -9,3 +9,4 @@ build/
 .env
 *.part
 samples/
+fonts/
