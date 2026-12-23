@@ -87,3 +87,65 @@ def test_reconcile_low_score_flag():
     result = propose_matches(_ir_with_segments(segments), ref)
     if result.proposals:
         assert "low_phonetic_score" in result.proposals[0]["flags"]
+
+
+def test_japanese_phonetic_word_level_and_embedded_loanwords():
+    from subhue.align.phonetic import phonetic_tokens
+
+    mimamo = [t.phonetic for t in phonetic_tokens("見守っていてくれたね", language="ja")]
+    assert mimamo[0].startswith("mimamo")
+    kotoba = [t.phonetic for t in phonetic_tokens("言葉なんて", language="ja")]
+    assert "kotoba" in kotoba[0]
+    sekai = [t.phonetic for t in phonetic_tokens("世界はひとつ", language="ja")]
+    assert "sekai" in sekai[0]
+    embedded = [t.phonetic for t in phonetic_tokens("ありがとうミュージック永遠に", language="ja")]
+    assert embedded == ["arigatou", "music", "eien", "ni"]
+    happy = [t.phonetic for t in phonetic_tokens("あったかハッピーメモリ！", language="ja")]
+    assert happy == ["attaka", "happy", "memory"]
+
+
+def test_reconcile_ignores_single_token_noise_rounds():
+    ref = """
+君の声が聞こえる
+ありがとうミュージック永遠に
+"""
+    segments = [
+        make_segment("seg_0001", 0, 5000, "君の声が聞こえる ありがとうミュージック永遠に", kind="singing"),
+        make_segment("seg_0002", 20000, 23000, "ありがとう", kind="speech"),
+    ]
+    result = propose_matches(_ir_with_segments(segments), ref)
+    matched_segs = {sid for p in result.proposals for sid in p["source_segment_ids"]}
+    assert "seg_0001" in matched_segs
+    assert "seg_0002" not in matched_segs
+    assert result.summary["matched_ref_lines"] == 2
+
+
+def test_reconcile_shared_ref_does_not_drop_other_lines_in_1n():
+    ref = """
+夢を熱烈に追い続けてこう
+仲間がいればピンチもなんのその
+言葉なんていらないんだ
+君さえいれば
+"""
+    segments = [
+        make_segment(
+            "seg_0001",
+            0,
+            10000,
+            "夢を熱烈に追い続けてこう 仲間がいればピンチもなんのその",
+            kind="singing",
+        ),
+        make_segment(
+            "seg_0002",
+            10000,
+            20000,
+            "ピンチもなんのその 言葉なんていらないんだ 君さえいれば",
+            kind="singing",
+        ),
+    ]
+    result = propose_matches(_ir_with_segments(segments), ref)
+    assert result.summary["matched_ref_lines"] == 4
+    assert result.summary["unmatched_ref_lines"] == []
+    by_seg = {p["source_segment_ids"][0]: p for p in result.proposals}
+    assert by_seg["seg_0002"]["mapping_type"] == "1:N"
+    assert {"ref_003", "ref_004"}.issubset({ln["ref_line_id"] for ln in by_seg["seg_0002"]["proposed_lines"]})

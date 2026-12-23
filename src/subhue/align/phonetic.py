@@ -28,6 +28,10 @@ LOANWORD_ALIASES = {
     "ダンス": "dance",
     "ミュージック": "music",
     "メロディ": "melody",
+    "ハッピー": "happy",
+    "メモリー": "memory",
+    "メモリ": "memory",
+    "ソング": "song",
 }
 
 _ROMAJI_ALIASES = {
@@ -87,13 +91,53 @@ def _han_phonetic(ch: str, japanese: bool) -> str:
     return "".join(parts)
 
 
-def _kana_phonetic(run: str) -> str:
-    if run in LOANWORD_ALIASES:
-        return LOANWORD_ALIASES[run]
-    for kana, alias in sorted(LOANWORD_ALIASES.items(), key=lambda kv: -len(kv[0])):
-        if run.startswith(kana):
-            return alias
-    return _kakasi_romaji(run)
+_SORTED_LOANWORDS = sorted(LOANWORD_ALIASES.items(), key=lambda kv: -len(kv[0]))
+
+
+def _emit_japanese_run(run: str, base_idx: int, out: list[PhoneticToken]) -> None:
+    if not run:
+        return
+    offset = 0
+    for item in _kakasi.convert(run):
+        orig = str(item.get("orig") or "")
+        span = len(rex.findall(r"\X", orig)) if orig else 0
+        raw_ph = (
+            item.get("hepburn")
+            or item.get("romaji")
+            or item.get("kunrei")
+            or item.get("hira")
+            or ""
+        )
+        ph = normalize_phonetic(raw_ph)
+        if ph:
+            out.append(PhoneticToken(base_idx + offset, base_idx + offset + max(span, 1), ph))
+        offset += span
+
+
+def _emit_japanese_segment(graphemes: list[str], start: int, end: int, out: list[PhoneticToken]) -> None:
+    text = "".join(graphemes[start:end])
+    pos = 0
+    buf_start = 0
+    while pos < len(text):
+        matched = None
+        for kana, alias in _SORTED_LOANWORDS:
+            if text.startswith(kana, pos):
+                matched = (kana, alias)
+                break
+        if matched is not None:
+            kana, alias = matched
+            if pos > buf_start:
+                pre = text[buf_start:pos]
+                _emit_japanese_run(pre, start + len(rex.findall(r"\X", text[:buf_start])), out)
+            g_start = start + len(rex.findall(r"\X", text[:pos]))
+            g_len = len(rex.findall(r"\X", kana))
+            out.append(PhoneticToken(g_start, g_start + g_len, alias))
+            pos += len(kana)
+            buf_start = pos
+        else:
+            pos += 1
+    if buf_start < len(text):
+        _emit_japanese_run(text[buf_start:], start + len(rex.findall(r"\X", text[:buf_start])), out)
 
 
 def phonetic_tokens(text: str, language: str | None = None) -> list[PhoneticToken]:
@@ -107,29 +151,17 @@ def phonetic_tokens(text: str, language: str | None = None) -> list[PhoneticToke
     n = len(graphemes)
     while i < n:
         g = graphemes[i]
-        if _is_han(g):
-            ph = normalize_phonetic(_han_phonetic(g, japanese))
+        if japanese and (_is_han(g) or _is_kana(g)):
+            j = i
+            while j < n and (_is_han(graphemes[j]) or _is_kana(graphemes[j])):
+                j += 1
+            _emit_japanese_segment(graphemes, i, j, tokens)
+            i = j
+        elif _is_han(g):
+            ph = normalize_phonetic(_han_phonetic(g, False))
             if ph:
                 tokens.append(PhoneticToken(i, i + 1, ph))
             i += 1
-        elif _is_kana(g):
-            j = i
-            while j < n and _is_kana(graphemes[j]):
-                j += 1
-            run = "".join(graphemes[i:j])
-            matched = False
-            for kana, alias in sorted(LOANWORD_ALIASES.items(), key=lambda kv: -len(kv[0])):
-                if run.startswith(kana):
-                    tokens.append(PhoneticToken(i, i + len(kana), alias))
-                    i += len(kana)
-                    matched = True
-                    break
-            if matched:
-                continue
-            ph = normalize_phonetic(_kana_phonetic(run))
-            if ph:
-                tokens.append(PhoneticToken(i, j, ph))
-            i = j
         elif _ASCII_ALNUM_RE.match(g):
             j = i
             while j < n and _ASCII_ALNUM_RE.match(graphemes[j]):

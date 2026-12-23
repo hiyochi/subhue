@@ -10,7 +10,7 @@ from .color_markup import parse_reference
 from .phonetic import PhoneticToken, phonetic_tokens
 
 MATCH_THRESHOLD = 0.58
-MAX_ROUNDS = 3
+MAX_ROUNDS = 8
 MAX_SPAN_MS = 180_000
 
 
@@ -206,9 +206,9 @@ def propose_matches(
     masked_ref: set[int] = set()
     masked_seg: set[int] = set()
     matches: list[MatchRecord] = []
-    for _round in range(MAX_ROUNDS):
+    for rnd in range(MAX_ROUNDS):
         path = smith_waterman(ref_stream, seg_stream, masked_ref=masked_ref, masked_seg=masked_seg)
-        if not path:
+        if not path or (rnd >= 1 and len(path) < 2):
             break
         for ri, si, sim in path:
             rt = ref_stream[ri]
@@ -305,11 +305,7 @@ def propose_matches(
         )
         proposal_index += 1
 
-    for seg_idx in sorted(seg_to_refs):
-        refs = sorted(seg_to_refs[seg_idx])
-        if len(refs) > 1 and seg_idx not in claimed_segs and all(r not in claimed_refs for r in refs):
-            add_proposal("1:N", [seg_idx], refs)
-
+    # Keep N:1 merges only when every contributing segment maps solely to that ref line.
     for ref_idx in sorted(ref_to_segs):
         segs = sorted(ref_to_segs[ref_idx])
         if (
@@ -320,13 +316,32 @@ def propose_matches(
         ):
             add_proposal("N:1", segs, [ref_idx])
 
-    for ref_idx in sorted(ref_to_segs):
+    # For a ref spanning multiple multi-ref segments, assign it to its strongest segment so
+    # adjacent segments can still emit clean 1:N proposals instead of collapsing to 1:1.
+    effective_seg_to_refs: dict[int, list[int]] = {}
+    for ref_idx, seg_scores in ref_to_segs.items():
         if ref_idx in claimed_refs:
             continue
-        segs = sorted(s for s in ref_to_segs[ref_idx] if s not in claimed_segs)
-        if not segs:
+        candidates = [(s, scores) for s, scores in seg_scores.items() if s not in claimed_segs]
+        if not candidates:
             continue
-        add_proposal("1:1", [segs[0]], [ref_idx])
+        if len(candidates) == 1:
+            best_seg = candidates[0][0]
+        else:
+            best_seg = max(candidates, key=lambda kv: (len(kv[1]), sum(kv[1]), -kv[0]))[0]
+        effective_seg_to_refs.setdefault(best_seg, []).append(ref_idx)
+
+    for seg_idx in sorted(effective_seg_to_refs):
+        refs = sorted(r for r in effective_seg_to_refs[seg_idx] if r not in claimed_refs)
+        if len(refs) > 1 and seg_idx not in claimed_segs:
+            add_proposal("1:N", [seg_idx], refs)
+
+    for seg_idx in sorted(effective_seg_to_refs):
+        if seg_idx in claimed_segs:
+            continue
+        refs = sorted(r for r in effective_seg_to_refs[seg_idx] if r not in claimed_refs)
+        if len(refs) == 1:
+            add_proposal("1:1", [seg_idx], refs)
 
     unmatched = [i for i in range(len(entries)) if i not in claimed_refs]
     seg_start_by_id = {s.id: s.start_ms for s in ir.segments}

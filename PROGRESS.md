@@ -110,12 +110,12 @@
   - **30s `energy_valley` + 塌缩二分重试（`ja`）**：
     - `0.6B`（`45.59s`）：自动捕获 `237.85–265.725s` 塌缩块并在 `253.462s` 二分救回副歌，`reconcile` 44/52；
     - `1.7B`（`31.55s`）：零塌缩、零中文串字，歌词准确率显著提升，`reconcile` 44/52。
-  - **默认 15s `energy_valley` + 塌缩二分重试（`ja`，当前默认）**：
-    - `0.6B`（`29.70s`）：24 段、自动救回 `206.6–222.2s`，`reconcile` 17 提案（45/52），但将中段 MC `seg_0018` 误配给 `ref_043`，仅 4 个提案 `score >= 0.60`；
-    - **`1.7B`（`35.77s`，推荐）**：24 段、自动救回 `206.6–222.2s`，**开场（`0–11s`）/ 中段（`222–238s`）/ 结尾（`306–313s`）MC 全部干净独立未误吞**；`reconcile` 16 提案（41/52），**8 个提案 `score >= 0.60`**（含 3 个 `1.0000`）。
+  - **默认 15s `energy_valley` + 塌缩二分重试 + `phonetic`/`reconcile` 优化（`ja`，当前默认）**：
+    - `0.6B`（`29.70s`）：24 段、自动救回 `206.6–222.2s`，`reconcile` 16 提案（**48/52，48/49 非拟声歌词**，MC 零误吞）；
+    - **`1.7B`（`35.77s`，推荐）**：24 段、自动救回 `206.6–222.2s`，**开场（`0–11s`）/ 中段（`222–238s`）/ 结尾（`306–313s`）MC 全部干净保留零误吞**；`reconcile` 16 提案（**48/52，48/49 非拟声歌词**，含 `prop_002=0.91`、`prop_006=1.00`、`prop_010=1.00`、`prop_011=0.83`、`prop_016=0.97`）。
   - **`faster-whisper-small` 对照（`ja`）**：主歌 A/B 段准确率与时间戳优于 `0.6B`，但 `70–126s` 与 `172–312s` 高能副歌大面积漏识。
 - **完整 52 句参考直通对齐（`--skip-transcribe --ref --ref-format interleaved`）**：`MMS_FA` CTC 52/52 `aligned`、0 插值、6 窗口；`refine-timing` 消掉 2 处同轨重叠并冻结 52 段；`format-layout` 2 处折行 / 1 处间隙吸附；`export` 52 原文 + 52 译文 + 52 FX；`preview-frame --contact-sheet 2x2` 遥测 `telemetry_ok: true`，抽帧 25s / 40s / 58s 歌词与渐变应援色渲染正确（31s 处于真实句间间隙）。
-- **遗留观察**：`qwen3-asr` 分片权重校验已修复（`*.safetensors.index.json` 缺分片时 `models status` 与 worker 均返回未缓存）。`Qwen3-ASR-0.6B` 对混唱英文/片假名仍多谐音错听；`1.7B` 将部分 `ハッピーメモリ` 识别成英文 `happy memory`，且粗粒度 `1:N` 提案仍需按 Adjudication Rules 裁决；部分演唱长句仍触发 `ALIGN_LONG_CUE`（最长约 22s）。
+- **遗留观察**：`qwen3-asr` 分片权重校验已修复（`*.safetensors.index.json` 缺分片时 `models status` 与 worker 均返回未缓存）。`Qwen3-ASR-0.6B` 对混唱英文/片假名仍多谐音错听；`1.7B` 虽偶将外来词识别为英文，但 `phonetic` 借词子串拆分与词级 `kakasi` 读音已可准确对账，粗粒度 `1:N` 提案仍需按 Adjudication Rules 复核；部分演唱长句仍触发 `ALIGN_LONG_CUE`（最长约 22s）。
 - **并发健壮性**：并行 `view` + `reconcile` 暴露 Windows `os.replace(manifest.json)` 短暂 `PermissionError`，`write_json_atomic` 已加 5 次退避重试。
 
 ---
