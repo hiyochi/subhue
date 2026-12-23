@@ -1,0 +1,139 @@
+# `subhue` Agent 安装说明
+
+本文件专为 AI Coding Agent 编写，用于指导完成 `subhue` CLI、Agent Skill 及可选推理环境的安全安装与验收。
+
+> **通用协议**：`subhue` 每条命令在 `stdout` 输出单个 JSON 对象，日志输出到 `stderr`。执行下一步前务必先检查退出码与返回 JSON。
+
+---
+
+## 0. 硬性约束（Agent 必读）
+
+1. **禁止污染主环境**：严禁运行 `pip`、`uv pip`、`conda` 或 `sudo` 安装 `torch`、`demucs`、`faster-whisper` 等重型依赖。所有重型推理环境与模型一律通过 `subhue env install` 与 `subhue models pull` 托管安装。
+2. **重型下载前先确认**：在安装 GB 级托管环境（`align-qwen`、`align-ctc`、`local-asr`、`vocal-sep`）或拉取大模型权重前，先向用户汇报目标组件与预估体积并等待确认（除非用户指令已明确允许全自动安装）。
+3. **凭据安全**：严禁把任何 API Key 写入 `config.toml` 或提交到 Git；检查密钥时只汇报存在与否（`true` / `false`），绝不读取或回显密钥值。
+4. **不要手改隔离目录**：不要手动编辑 `.subwork/` 内任何文件。
+
+---
+
+## 1. 前置检查
+
+依次检查以下工具是否可用：
+
+1. `git --version`
+2. `uv --version`（推荐用于安装与运行；若缺失，先征得用户同意再按 [uv 官方文档](https://docs.astral.sh/uv/getting-started/installation/) 安装）
+3. Python `>= 3.11`（`uv sync` 会自动解析，无需手动折腾虚拟环境）
+
+---
+
+## 2. 安装主 CLI（Core，轻量）
+
+若当前目录尚无 `subhue` 仓库，先克隆（或使用用户指定的目录）：
+
+```powershell
+# Linux / macOS 与 PowerShell 均适用
+git clone https://github.com/hiyochi/subhue.git
+cd subhue
+uv sync
+```
+
+若已在仓库内，跳过克隆，直接执行 `uv sync`。
+
+完成后立即执行体检：
+
+```powershell
+uv run subhue doctor
+```
+
+重点记录 JSON 返回中的以下字段：
+- `ffmpeg`（含 `ffmpeg` / `ffprobe` 及滤镜能力 `libass`、`zscale`、`scdet`、`dynaudnorm`）
+- `gpu`（GPU / CUDA / 可用硬编码器）
+- `api_keys_present`（仅看布尔状态：`GEMINI_API_KEY`、`MOSS_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY`）
+- `envs`、`models` 与 `fonts`
+
+---
+
+## 3. 安装 Agent Skill
+
+- **默认目录**（`~/.commandcode/skills/subhue`）：
+  ```powershell
+  uv run subhue install-skill
+  ```
+- **自定义目录**（按你所在宿主 Agent 的 Skill 目录替换 `<DEST>`，例如 `~/.agents/skills/subhue` 或工作区 `.agents/skills/subhue`）：
+  ```powershell
+  uv run subhue install-skill --dest <DEST>
+  ```
+- 若用户不想复制文件，也可直接使用仓库内的 [skill/SKILL.md](./skill/SKILL.md)。
+
+---
+
+## 4. 按场景安装可选组件（先向用户确认）
+
+根据用户的使用场景与 `doctor` 体检结果，推荐以下套餐之一，征得确认后执行：
+
+| 方案 | 适用场景 | 执行命令 |
+| --- | --- | --- |
+| **A. 轻装模式** | 云端 API（Gemini / MOSS / Deepgram / AssemblyAI）或宿主 Agent 多模态（`host_agent`） | 若 `ffmpeg` 缺失或无 `libass`：`uv run subhue env install ffmpeg --async` |
+| **B. 现场 Live / MV** | 演唱会、多人合唱、需要干声分离与 20ms 级歌词对齐 | `uv run subhue env install vocal-sep --cuda auto --async` + `uv run subhue env install align-ctc --cuda auto --async`（如要本地转写再加 `align-qwen` 与 `qwen3-asr-1.7b`） |
+| **C. 全本地离线** | 语音访谈 / 播客 / 综艺 / 快草稿，无云端 Key | `uv run subhue env install align-qwen --cuda auto --async` + `uv run subhue env install local-asr --cuda auto --async` |
+
+### 常用模型拉取（按需）
+
+```powershell
+# 对齐与 VAD
+uv run subhue models pull qwen3-aligner --async
+uv run subhue models pull silero-vad --async
+
+# 本地 ASR（按需选择）
+uv run subhue models pull qwen3-asr-0.6b --async        # 默认轻量，低显存
+uv run subhue models pull qwen3-asr-1.7b --async        # 推荐：嘈杂 / 长歌 / 多语种
+uv run subhue models pull faster-whisper-small --async  # fast_draft / 英文与通用
+uv run subhue models pull funasr-paraformer-zh --async  # 中文语音
+uv run subhue models pull funasr-fsmn-vad --async       # FunASR VAD
+```
+
+- **可选镜像**：下载 Hugging Face 模型慢时，可设置环境变量 `HF_ENDPOINT=https://hf-mirror.com`（或在 `config.toml` 的 `[models]` 中配置）。
+- **异步跟踪**：带 `--async` 的命令返回 `job_id`，使用以下指令跟踪直到完成：
+  ```powershell
+  uv run subhue status --job <job_id>
+  uv run subhue wait --job <job_id> --timeout 600
+  ```
+- **仅当不需要 GPU** 时传 `--cuda cpu`；否则保持 `--cuda auto`（可选 `cu124` / `cu126` / `cu130`）。
+
+---
+
+## 5. 可选配置与字体检查
+
+1. **配置文件**：需要自定义策略时，复制 `config.example.toml` 为 `config.toml`（不要往里写密钥）。
+2. **中/日文 + `♪` 字体**：Windows 默认 `msyh.ttc` 缺少 `♪` 字形；制作中日混排或 Live 歌词时，提示用户准备完整字形字体放入 `./fonts/`（如 `SourceHanSansCN-Bold.otf`），或在系统安装 `Source Han Sans JP` / `Source Han Sans CN`（使用 `live_concert_starry.json` 时如要标题卡/强调句效果可额外安装 `FOT-Yuruka Std UB`）。
+3. **云端密钥**：如用户要走云端后端，仅提示其自行配置环境变量或项目根目录 `.env`（如 `MOSS_API_KEY=...`、`GEMINI_API_KEY=...`），不要索要明文密钥。
+
+---
+
+## 6. 最终验收与汇报格式
+
+安装完成后依次运行：
+
+```powershell
+uv run subhue doctor
+uv run subhue env status
+uv run subhue models status
+```
+
+向用户简洁汇报以下 6 项：
+1. **仓库与 CLI 路径**（`uv run subhue` 是否正常返回 JSON）
+2. **FFmpeg 能力**（是否具备 `ffprobe`、`libass`、`zscale`）
+3. **硬件环境**（GPU / CUDA / 可用硬编码器）
+4. **已安装托管环境与已缓存模型**
+5. **Skill 安装路径**（以及提醒如何同步更新）
+6. **API Key 检测状态**（仅报已配置 / 未配置，绝不输出密钥值）与推荐的第一条测试命令
+
+---
+
+## 7. 常见故障速查
+
+| 现象 / 退出码 | 原因与处理 |
+| --- | --- |
+| `exit 10`（`DEPENDENCY_MISSING` / `BINARY_MISSING`） | 缺 `ffmpeg`、托管环境、模型权重或字体；按返回 JSON 的 `options` 安装或降级。 |
+| `exit 20`（网络 / 限流 / TLS 超时） | 重试或检查代理；Hugging Face 可切 `HF_ENDPOINT=https://hf-mirror.com`；**MOSS API（`api.mosi.cn`）建议直连不走代理**。 |
+| Windows 下 `vocal-sep` 安装失败 | `audio-separator` 依赖的 `diffq-fixed` 仅提供 `cp310–cp313` 轮子；请直接使用 `subhue env install vocal-sep`（内部已自动固定 Python `3.13`）。 |
+| `ffmpeg` 缺 `libass` / `zscale` | 运行 `uv run subhue env install ffmpeg --async` 安装托管完整静态版，无需管理员权限。 |

@@ -28,6 +28,16 @@ probe ──▶ transcribe ──▶ [reconcile --propose ──▶ view --with-
 
 ## 安装
 
+### 让 AI Agent 自动安装（一键复制）
+
+直接复制下面整段指令发给你的 AI Coding Agent（Claude Code、Cursor、Codex、Antigravity 等）即可；详细规范见 [AGENT_INSTALL.md](./AGENT_INSTALL.md)：
+
+```text
+请帮我安装并配置 subhue。先完整阅读 https://raw.githubusercontent.com/hiyochi/subhue/master/AGENT_INSTALL.md（如果仓库已在本地，直接阅读 AGENT_INSTALL.md），严格遵守其中的安全规则：不要用 pip / uv pip / conda / sudo 往主环境装重型依赖，只使用 subhue env install 与 subhue models pull，并在下载 GB 级环境或模型前先征求我的确认。完成后安装 Agent Skill（如需指定宿主目录请先问我），并运行 doctor / env status / models status 向我汇报结果。
+```
+
+### 手动安装
+
 需要 Python `>= 3.11`、[`uv`](https://docs.astral.sh/uv/) 以及支持 `libass` 的 FFmpeg。
 
 ```powershell
