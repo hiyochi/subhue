@@ -36,8 +36,9 @@ No API key required; reuses the exact same stitching math as `gemini`.
 
 1. **Prepare**:
    ```text
-   subhue transcribe prepare --for <video> --provider host_agent --modality video|audio|audio+keyframes --chunk-minutes 4 --max-chunk-mb 12 --fps 1.0
+   subhue transcribe prepare --for <video> --provider host_agent --profile live_concert_agent --modality video|audio|audio+keyframes --chunk-minutes 4 --max-chunk-mb 12
    ```
+   - Supports `--profile` (defaults to `live_concert_agent`; persisted in `plan.json` for `ingest` / `assemble`). Omits `--fps` to inherit the profile's `fps`. Changing `modality`, `chunk_minutes`, `max_chunk_mb`, `fps`, or `center_channel` invalidates and re-encodes pending chunks.
    - Bitrate-caps video/audio chunks under `--max-chunk-mb` (10% container headroom).
    - `audio+keyframes` exports a capped `.m4a` plus a timestamp-labeled keyframe contact sheet PNG—use when the host accepts audio + images but not video containers.
    - Automatically skips already-ingested chunks (resume-safe). Returns chunk list, offsets, compact `palette`, and the 5-field flat draft schema (`start`, `end`, `spk`, `track`, `text`; optional `kind`, `language`).
@@ -47,7 +48,7 @@ No API key required; reuses the exact same stitching math as `gemini`.
    ```
    - Accepts either a JSON array of segments or `{"language", "speakers", "segments"}`.
    - Strict Pydantic validation (exit 2 with line/column or segment index on malformed JSON, invalid `MM:SS.mmm`, `end <= start`, or out-of-range start).
-   - Blocked chunk recovery: `subhue transcribe ingest --for <video> --chunk N --local-fallback`.
+   - Blocked chunk recovery: `subhue transcribe ingest --for <video> --chunk N --local-fallback [--fallback-provider faster-whisper|qwen3-asr]`.
 3. **Assemble**:
    ```text
    subhue transcribe assemble --for <video>

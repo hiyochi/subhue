@@ -161,7 +161,7 @@ def prepare_host_agent(
     modality: str | None = None,
     chunk_minutes: int | None = None,
     max_chunk_mb: float | None = None,
-    fps: float = 1.0,
+    fps: float | None = None,
 ) -> dict[str, Any]:
     media = ctx.media
     chosen_modality = str(modality or ctx.profile.get("modality") or ("video" if media.get("has_video") else "audio"))
@@ -176,7 +176,22 @@ def prepare_host_agent(
         chosen_modality = "audio"
     target_min = max(1, int(chunk_minutes or ctx.profile.get("chunk_minutes") or 4))
     max_mb = float(max_chunk_mb if max_chunk_mb is not None else (ctx.profile.get("max_chunk_mb") or 12.0))
+    chosen_fps = float(fps if fps is not None else (ctx.profile.get("fps") or 1.0))
     use_center = bool(ctx.extra.get("center_channel"))
+    prev_plan: dict[str, Any] = {}
+    p_path = plan_path(ctx.workspace_dir)
+    if p_path.is_file():
+        try:
+            prev_plan = read_json(p_path)
+        except Exception:
+            prev_plan = {}
+    plan_changed = bool(prev_plan) and (
+        prev_plan.get("modality") != chosen_modality
+        or int(prev_plan.get("chunk_minutes") or 0) != target_min
+        or float(prev_plan.get("max_chunk_mb") or 0.0) != max_mb
+        or float(prev_plan.get("fps") or 1.0) != chosen_fps
+        or bool(prev_plan.get("center_channel")) != use_center
+    )
     wav_name = "analysis_16k_center.wav" if use_center else "analysis_16k.wav"
     fallback_wav = ctx.workspace_dir / "chunks" / wav_name
     fallback_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -239,7 +254,7 @@ def prepare_host_agent(
             continue
         if chosen_modality == "video":
             vid_path = out_dir / f"chunk_{idx:03d}.mp4"
-            if not vid_path.is_file():
+            if plan_changed or not vid_path.is_file() or vid_path.stat().st_size == 0:
                 encode_proxy_chunk_capped(
                     ctx.media_path,
                     vid_path,
@@ -247,13 +262,13 @@ def prepare_host_agent(
                     start_ms=start_ms,
                     end_ms=end_ms,
                     max_chunk_mb=max_mb,
-                    fps=fps,
+                    fps=chosen_fps,
                 )
             entry["media_path"] = str(vid_path)
             entry["size_bytes"] = vid_path.stat().st_size if vid_path.is_file() else 0
         elif chosen_modality == "audio":
             aud_path = out_dir / f"chunk_{idx:03d}.m4a"
-            if not aud_path.is_file():
+            if plan_changed or not aud_path.is_file() or aud_path.stat().st_size == 0:
                 encode_audio_chunk_capped(
                     ctx.media_path,
                     aud_path,
@@ -267,7 +282,7 @@ def prepare_host_agent(
             entry["size_bytes"] = aud_path.stat().st_size if aud_path.is_file() else 0
         else:
             aud_path = out_dir / f"chunk_{idx:03d}.m4a"
-            if not aud_path.is_file():
+            if plan_changed or not aud_path.is_file() or aud_path.stat().st_size == 0:
                 encode_audio_chunk_capped(
                     ctx.media_path,
                     aud_path,
@@ -278,7 +293,7 @@ def prepare_host_agent(
                     center=use_center,
                 )
             kf_path = out_dir / f"chunk_{idx:03d}_keyframes.png"
-            if not kf_path.is_file():
+            if plan_changed or not kf_path.is_file() or kf_path.stat().st_size == 0:
                 make_keyframe_sheet(
                     ctx.media_path,
                     kf_path,
@@ -295,9 +310,12 @@ def prepare_host_agent(
         chunks_meta.append(entry)
     plan = {
         "provider": "host_agent",
+        "profile": ctx.profile_name,
         "modality": chosen_modality,
         "chunk_minutes": target_min,
         "max_chunk_mb": max_mb,
+        "fps": chosen_fps,
+        "center_channel": use_center,
         "duration_ms": duration_ms,
         "language": ctx.extra.get("language"),
         "chunks": chunks_meta,
@@ -444,8 +462,13 @@ def ingest_host_agent_chunk(
     }
 
 
-def ingest_local_fallback_chunk(ctx: ProviderContext, *, chunk_index: int) -> dict[str, Any]:
-    """Transcribe a single blocked chunk locally via local-asr and store as ingested."""
+def ingest_local_fallback_chunk(
+    ctx: ProviderContext,
+    *,
+    chunk_index: int,
+    fallback_provider: str | None = None,
+) -> dict[str, Any]:
+    """Transcribe a single blocked chunk locally and store as ingested."""
     from ..core.runner import run_worker
 
     p_path = plan_path(ctx.workspace_dir)
@@ -470,17 +493,47 @@ def ingest_local_fallback_chunk(ctx: ProviderContext, *, chunk_index: int) -> di
         host_agent_dir(ctx.workspace_dir) / f"chunk_{int(chunk_index):03d}_fallback_16k.wav",
         ctx.cfg,
     )
-    proc = run_worker(
-        "local-asr",
-        "transcribe_faster_whisper",
-        {
-            "audio_path": str(wav_path),
-            "language": ctx.extra.get("language") or plan.get("language"),
-            "model": "small",
-        },
-        ctx.cfg,
-        timeout=3600,
-    )
+    chosen_fb = str(fallback_provider or ctx.profile.get("local_fallback_provider") or "faster-whisper").lower()
+    lang = ctx.extra.get("language") or plan.get("language")
+    if chosen_fb == "qwen3-asr":
+        from .qwen_asr import select_qwen_asr_model
+
+        qwen_model = select_qwen_asr_model(ctx.profile)
+        proc = run_worker(
+            "align-qwen",
+            "transcribe_qwen_asr",
+            {
+                "audio_path": str(wav_path),
+                "language": lang,
+                "model_path": qwen_model,
+            },
+            ctx.cfg,
+            timeout=3600,
+        )
+        raw_segs = (proc.get("raw") or proc).get("segments", [])
+        detected_lang = (proc.get("raw") or proc).get("language") or lang
+    elif chosen_fb in {"faster-whisper", "whisper"}:
+        fw_model = str(ctx.profile.get("model") or "small")
+        proc = run_worker(
+            "local-asr",
+            "transcribe_faster_whisper",
+            {
+                "audio_path": str(wav_path),
+                "language": lang,
+                "model": fw_model,
+            },
+            ctx.cfg,
+            timeout=3600,
+        )
+        raw_segs = proc.get("segments", [])
+        detected_lang = proc.get("language") or lang
+    else:
+        raise SubhueError(
+            "UNKNOWN_FALLBACK_PROVIDER",
+            f"unsupported local fallback provider: {chosen_fb!r}",
+            exit_code=EXIT_USAGE,
+            details={"options": ["faster-whisper", "qwen3-asr"]},
+        )
     segs = [
         {
             "start": _ms_to_mmss(int(s.get("start_ms", 0))),
@@ -490,7 +543,7 @@ def ingest_local_fallback_chunk(ctx: ProviderContext, *, chunk_index: int) -> di
             "speaker_ids": [],
             "track": 0,
         }
-        for s in proc.get("segments", [])
+        for s in raw_segs
         if str(s.get("text", "")).strip()
     ]
     record = {
@@ -499,11 +552,12 @@ def ingest_local_fallback_chunk(ctx: ProviderContext, *, chunk_index: int) -> di
         "end_ms": int(chunk["end_ms"]),
         "overlap_ms": int(chunk.get("overlap_ms") or 0),
         "payload": {
-            "language": proc.get("language") or plan.get("language"),
+            "language": detected_lang,
             "speakers": [],
             "segments": segs,
         },
         "source": "local_fallback",
+        "fallback_provider": chosen_fb,
     }
     target = ingested_chunk_path(ctx.workspace_dir, int(chunk_index))
     write_json_atomic(target, record)
@@ -512,6 +566,7 @@ def ingest_local_fallback_chunk(ctx: ProviderContext, *, chunk_index: int) -> di
         "segments_ingested": len(segs),
         "ingested_path": str(target),
         "source": "local_fallback",
+        "fallback_provider": chosen_fb,
         "progress": host_agent_progress(ctx.workspace_dir),
     }
 

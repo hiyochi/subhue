@@ -308,3 +308,157 @@ def test_host_agent_cli_audio_keyframes_real_ffmpeg(tmp_path, monkeypatch, sampl
     assert asm_json["ok"] is True
     assert asm_json["provider"] == "host_agent"
     assert asm_json["segments"] == 1
+
+
+def test_host_agent_profile_fps_invalidation_and_fallback_options(tmp_path, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    video = project / "v.mp4"
+    video.write_bytes(b"v" * 64)
+    ws = Workspace.create(project, video)
+    cfg = _cfg(tmp_path)
+    media = {
+        "duration_ms": 6000,
+        "has_video": True,
+        "audio_stream_index": 0,
+        "audio_start_offset_ms": 0,
+        "fingerprint": ws.manifest["video"]["fingerprint"],
+    }
+    ws.set_media(media)
+
+    seen_fps: list[float] = []
+
+    def fake_extract(_src, dst, *_a, **_kw):
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"RIFF")
+        return Path(dst)
+
+    def fake_encode(_src, dst, *_a, **kw):
+        seen_fps.append(float(kw["fps"]))
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"CHUNK")
+        return Path(dst)
+
+    monkeypatch.setattr("subhue.providers.host_agent.extract_audio", fake_extract)
+    monkeypatch.setattr("subhue.providers.host_agent.detect_speech_intervals_auto", lambda *_a, **_kw: [(0, 6000)])
+    monkeypatch.setattr(
+        "subhue.providers.host_agent.chunk_ranges",
+        lambda *_a, **_kw: [{"index": 0, "start_ms": 0, "end_ms": 6000}],
+    )
+    monkeypatch.setattr("subhue.providers.host_agent.encode_proxy_chunk_capped", fake_encode)
+
+    # Inherits profile fps=0.5 when fps=None
+    ctx = ProviderContext(
+        cfg=cfg,
+        profile={**cfg["profiles"]["screencast"], "fps": 0.5, "model": "medium", "qwen_asr_model": "1.7b"},
+        workspace_dir=ws.run_dir,
+        media_path=video,
+        media=media,
+        profile_name="screencast",
+        project_dir=project,
+        extra={"language": "ja"},
+    )
+    prep1 = prepare_host_agent(ctx, modality="video")
+    assert seen_fps == [0.5]
+    saved = json.loads(Path(prep1["plan_path"]).read_text(encoding="utf-8"))
+    assert saved["profile"] == "screencast"
+    assert saved["fps"] == 0.5
+
+    # Repeating with same settings reuses existing chunk file
+    prepare_host_agent(ctx, modality="video")
+    assert seen_fps == [0.5]
+
+    # Changing fps invalidates and re-encodes pending chunk
+    prepare_host_agent(ctx, modality="video", fps=2.0)
+    assert seen_fps == [0.5, 2.0]
+
+    # local_fallback respects profile model for faster-whisper and supports qwen3-asr
+    monkeypatch.setattr("subhue.providers.base.extract_audio", fake_extract)
+    calls: list[tuple[str, str, dict]] = []
+
+    def fake_worker(extra, task, payload, _cfg, **_kw):
+        calls.append((extra, task, payload))
+        if task == "transcribe_qwen_asr":
+            return {"raw": {"language": "Japanese", "segments": [{"start_ms": 100, "end_ms": 900, "text": "こんにちは"}]}}
+        return {"language": "ja", "segments": [{"start_ms": 100, "end_ms": 900, "text": "fw"}]}
+
+    monkeypatch.setattr("subhue.core.runner.run_worker", fake_worker)
+    r_fw = ingest_local_fallback_chunk(ctx, chunk_index=0)
+    assert r_fw["fallback_provider"] == "faster-whisper"
+    assert calls[0][2]["model"] == "medium"
+
+    r_qwen = ingest_local_fallback_chunk(ctx, chunk_index=0, fallback_provider="qwen3-asr")
+    assert r_qwen["fallback_provider"] == "qwen3-asr"
+    assert calls[1][0] == "align-qwen"
+    assert calls[1][1] == "transcribe_qwen_asr"
+    assert calls[1][2]["model_path"] == "Qwen/Qwen3-ASR-1.7B"
+    assert calls[1][2]["language"] == "ja"
+
+    with pytest.raises(SubhueError) as exc:
+        ingest_local_fallback_chunk(ctx, chunk_index=0, fallback_provider="unknown")
+    assert exc.value.error_code == "UNKNOWN_FALLBACK_PROVIDER"
+
+
+def test_host_agent_cli_profile_inheritance_and_manifest_vocal_sep(tmp_path, monkeypatch, sample_video):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg not installed")
+    project = tmp_path / "proj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    assert runner.invoke(app, ["probe", str(sample_video)]).exit_code == 0
+
+    prep = runner.invoke(
+        app,
+        [
+            "transcribe",
+            "prepare",
+            "--for",
+            str(sample_video),
+            "--profile",
+            "screencast",
+            "--modality",
+            "audio",
+            "--max-chunk-mb",
+            "2",
+        ],
+    )
+    assert prep.exit_code == 0, prep.output
+    assert json.loads(prep.stdout)["profile"] == "screencast"
+
+    draft = project / "draft_0.json"
+    draft.write_text(
+        json.dumps([{"start": "00:00.200", "end": "00:01.200", "spk": "spk_0", "track": 0, "text": "slide note"}]),
+        encoding="utf-8",
+    )
+    assert (
+        runner.invoke(
+            app,
+            ["transcribe", "ingest", "--for", str(sample_video), "--chunk", "0", "--input", str(draft)],
+        ).exit_code
+        == 0
+    )
+    asm = runner.invoke(app, ["transcribe", "assemble", "--for", str(sample_video)])
+    assert asm.exit_code == 0, asm.output
+    asm_json = json.loads(asm.stdout)
+    assert asm_json["profile"] == "screencast"
+    assert asm_json["vocal_sep_engine"] == "demucs"
+
+
+def test_chunker_proxy_scale_uses_force_divisible_by_2(tmp_path, monkeypatch):
+    from subhue.media.chunker import encode_proxy_chunk_capped, make_proxy_video
+
+    cmds: list[list[str]] = []
+
+    def fake_run(_cfg, _bin, args, **_kw):
+        cmds.append(list(args))
+        out = Path(args[-1])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"MP4")
+
+    monkeypatch.setattr("subhue.media.chunker.run_binary", fake_run)
+    cfg = _cfg(tmp_path)
+    make_proxy_video(tmp_path / "in.mp4", tmp_path / "p1.mp4", cfg)
+    encode_proxy_chunk_capped(tmp_path / "in.mp4", tmp_path / "p2.mp4", cfg, start_ms=0, end_ms=5000)
+    for cmd in cmds:
+        vf = cmd[cmd.index("-vf") + 1]
+        assert "force_divisible_by=2" in vf

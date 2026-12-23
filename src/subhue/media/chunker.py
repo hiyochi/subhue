@@ -206,34 +206,39 @@ def make_proxy_video(
 ) -> Path:
     out = Path(dst)
     out.parent.mkdir(parents=True, exist_ok=True)
-    vf = f"scale=-2:{height}:force_original_aspect_ratio=decrease,fps={fps}"
-    run_binary(
-        cfg,
-        "ffmpeg",
-        [
-            "-y",
-            "-v",
-            "error",
-            "-i",
-            str(src),
-            "-vf",
-            vf,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "30",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "64k",
-            str(out),
-        ],
-        timeout=3600,
-    )
+    vf = f"scale=-2:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,fps={fps}"
+    try:
+        run_binary(
+            cfg,
+            "ffmpeg",
+            [
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                str(src),
+                "-vf",
+                vf,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "30",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "64k",
+                str(out),
+            ],
+            timeout=3600,
+        )
+    except Exception:
+        if out.is_file() and out.stat().st_size == 0:
+            out.unlink(missing_ok=True)
+        raise
     return out
 
 
@@ -299,46 +304,51 @@ def encode_proxy_chunk_capped(
     height = 360 if video_bps < 220_000 else 480
     v_kbps = max(64, video_bps // 1000)
     a_kbps = max(24, audio_bps // 1000)
-    vf = f"scale=-2:{height}:force_original_aspect_ratio=decrease,fps={fps}"
-    run_binary(
-        cfg,
-        "ffmpeg",
-        [
-            "-y",
-            "-v",
-            "error",
-            "-ss",
-            f"{start_ms / 1000:.3f}",
-            "-t",
-            f"{duration_ms / 1000:.3f}",
-            "-i",
-            str(src),
-            "-vf",
-            vf,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-b:v",
-            f"{v_kbps}k",
-            "-maxrate",
-            f"{int(v_kbps * 1.2)}k",
-            "-bufsize",
-            f"{v_kbps * 2}k",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            f"{a_kbps}k",
-            "-ac",
-            "1",
-            "-movflags",
-            "+faststart",
-            str(out),
-        ],
-        timeout=3600,
-    )
+    vf = f"scale=-2:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,fps={fps}"
+    try:
+        run_binary(
+            cfg,
+            "ffmpeg",
+            [
+                "-y",
+                "-v",
+                "error",
+                "-ss",
+                f"{start_ms / 1000:.3f}",
+                "-t",
+                f"{duration_ms / 1000:.3f}",
+                "-i",
+                str(src),
+                "-vf",
+                vf,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-b:v",
+                f"{v_kbps}k",
+                "-maxrate",
+                f"{int(v_kbps * 1.2)}k",
+                "-bufsize",
+                f"{v_kbps * 2}k",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                f"{a_kbps}k",
+                "-ac",
+                "1",
+                "-movflags",
+                "+faststart",
+                str(out),
+            ],
+            timeout=3600,
+        )
+    except Exception:
+        if out.is_file() and out.stat().st_size == 0:
+            out.unlink(missing_ok=True)
+        raise
     return out
 
 

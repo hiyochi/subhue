@@ -7,18 +7,39 @@ from typing import Any
 import typer
 
 from ..core.config import load_config, resolve_align_mode
+from ..core.workspace import read_json
 from ..providers.base import ProviderContext
 from ..providers.host_agent import (
     assemble_host_agent,
     ingest_host_agent_chunk,
     ingest_local_fallback_chunk,
+    plan_path,
     prepare_host_agent,
 )
 from ..schema.response import SubhueError
 from .common import guarded, project_dir, workspace_required
-from .ir_builders import build_ir_from_output, ensure_media, resolve_center_channel
+from .ir_builders import (
+    build_ir_from_output,
+    ensure_media,
+    resolve_center_channel,
+    resolve_vocal_sep_engine,
+)
 
 ResolveProfileFn = Callable[..., tuple[str, dict[str, Any], list[dict[str, str]]]]
+
+
+def _plan_profile_name(workspace_dir: Path, requested: str | None) -> str:
+    if requested:
+        return requested
+    p_path = plan_path(workspace_dir)
+    if p_path.is_file():
+        try:
+            saved = read_json(p_path).get("profile")
+            if saved:
+                return str(saved)
+        except Exception:
+            pass
+    return "live_concert_agent"
 
 
 def make_transcribe_subcommands(
@@ -29,10 +50,11 @@ def make_transcribe_subcommands(
         video: str | None,
         work_dir: str | None,
         provider: str = "host_agent",
+        profile_arg: str = "live_concert_agent",
         modality: str | None = None,
         chunk_minutes: int | None = None,
         max_chunk_mb: float | None = None,
-        fps: float = 1.0,
+        fps: float | None = None,
         language: str | None = None,
         center_channel: bool | None = None,
     ) -> dict[str, Any]:
@@ -44,7 +66,7 @@ def make_transcribe_subcommands(
         ws = workspace_required(video, work_dir)
         cfg = load_config(project_dir())
         media = ensure_media(ws, cfg)
-        profile_name, profile, _skipped = resolve_profile_cfg(cfg, "live_concert_agent", provider, None)
+        profile_name, profile, _skipped = resolve_profile_cfg(cfg, profile_arg, provider, None)
         use_center = resolve_center_channel(media, profile, center_channel)
         ctx = ProviderContext(
             cfg=cfg,
@@ -63,7 +85,7 @@ def make_transcribe_subcommands(
             max_chunk_mb=max_chunk_mb,
             fps=fps,
         )
-        return {"ok": True, "workspace": str(ws.run_dir), **res}
+        return {"ok": True, "workspace": str(ws.run_dir), "profile": profile_name, **res}
 
     def _impl_ingest(
         video: str | None,
@@ -71,12 +93,15 @@ def make_transcribe_subcommands(
         chunk: int,
         input_file: str | None = None,
         local_fallback: bool = False,
+        fallback_provider: str | None = None,
+        profile_arg: str | None = None,
         language: str | None = None,
     ) -> dict[str, Any]:
         ws = workspace_required(video, work_dir)
         cfg = load_config(project_dir())
         media = ensure_media(ws, cfg)
-        profile_name, profile, _skipped = resolve_profile_cfg(cfg, "live_concert_agent", "host_agent", None)
+        chosen_profile = _plan_profile_name(ws.run_dir, profile_arg)
+        profile_name, profile, _skipped = resolve_profile_cfg(cfg, chosen_profile, "host_agent", None)
         ctx = ProviderContext(
             cfg=cfg,
             profile=profile,
@@ -88,7 +113,7 @@ def make_transcribe_subcommands(
             extra={"language": language},
         )
         if local_fallback:
-            res = ingest_local_fallback_chunk(ctx, chunk_index=chunk)
+            res = ingest_local_fallback_chunk(ctx, chunk_index=chunk, fallback_provider=fallback_provider)
         else:
             if not input_file:
                 raise SubhueError("INPUT_REQUIRED", "--input is required unless --local-fallback is set")
@@ -99,11 +124,15 @@ def make_transcribe_subcommands(
         video: str | None,
         work_dir: str | None,
         allow_partial: bool = False,
+        profile_arg: str | None = None,
     ) -> dict[str, Any]:
         ws = workspace_required(video, work_dir)
         cfg = load_config(project_dir())
         media = ensure_media(ws, cfg)
-        profile_name, profile, _skipped = resolve_profile_cfg(cfg, "live_concert_agent", "host_agent", None)
+        chosen_profile = _plan_profile_name(ws.run_dir, profile_arg)
+        profile_name, profile, _skipped = resolve_profile_cfg(cfg, chosen_profile, "host_agent", None)
+        sep_engine = resolve_vocal_sep_engine(cfg, profile, None)
+        sep_model = profile.get("vocal_sep_model") or cfg.get("defaults", {}).get("vocal_sep_model")
         ctx = ProviderContext(
             cfg=cfg,
             profile=profile,
@@ -121,18 +150,24 @@ def make_transcribe_subcommands(
             ws.manifest["profile"] = profile_name
             ws.manifest["provider"] = output.provider
             ws.manifest["align_mode"] = resolve_align_mode(profile, output.provider)
+            ws.manifest["vocal_sep_engine"] = sep_engine
+            if sep_model:
+                ws.manifest["vocal_sep_model"] = str(sep_model)
             ws.manifest["transcribe_report"] = output.report
             ws.save_manifest()
+        align_hint = "subhue align --aligner ctc" if profile.get("aligner") == "ctc" else "subhue align"
         return {
             "ok": True,
             "workspace": str(ws.run_dir),
             "stage": "01_raw",
+            "profile": profile_name,
             "provider": output.provider,
             "model": output.model,
+            "vocal_sep_engine": sep_engine,
             "segments": len(ir.segments),
             "speakers": list(ir.speakers),
             "report": output.report,
-            "next": "optionally run `subhue reconcile --ref <lyrics> --propose` or `subhue align`",
+            "next": f"optionally run `subhue reconcile --ref <lyrics> --propose` or `{align_hint}`",
         }
 
     @sub.command("prepare")
@@ -140,15 +175,16 @@ def make_transcribe_subcommands(
         video: str | None = typer.Option(None, "--for"),
         work_dir: str | None = typer.Option(None, "-w"),
         provider: str = typer.Option("host_agent", "--provider"),
+        profile: str = typer.Option("live_concert_agent", "--profile"),
         modality: str | None = typer.Option(None, "--modality", help="video | audio | audio+keyframes"),
         chunk_minutes: int | None = typer.Option(None, "--chunk-minutes"),
         max_chunk_mb: float | None = typer.Option(None, "--max-chunk-mb"),
-        fps: float = typer.Option(1.0, "--fps"),
+        fps: float | None = typer.Option(None, "--fps"),
         language: str | None = typer.Option(None, "--language"),
         center_channel: bool | None = typer.Option(None, "--center-channel/--no-center-channel"),
     ) -> None:
         return guarded(_impl_prepare)(
-            video, work_dir, provider, modality, chunk_minutes, max_chunk_mb, fps, language, center_channel
+            video, work_dir, provider, profile, modality, chunk_minutes, max_chunk_mb, fps, language, center_channel
         )
 
     @sub.command("ingest")
@@ -158,14 +194,19 @@ def make_transcribe_subcommands(
         chunk: int = typer.Option(..., "--chunk"),
         input_file: str | None = typer.Option(None, "--input"),
         local_fallback: bool = typer.Option(False, "--local-fallback"),
+        fallback_provider: str | None = typer.Option(None, "--fallback-provider", help="faster-whisper | qwen3-asr"),
+        profile: str | None = typer.Option(None, "--profile"),
         language: str | None = typer.Option(None, "--language"),
     ) -> None:
-        return guarded(_impl_ingest)(video, work_dir, chunk, input_file, local_fallback, language)
+        return guarded(_impl_ingest)(
+            video, work_dir, chunk, input_file, local_fallback, fallback_provider, profile, language
+        )
 
     @sub.command("assemble")
     def _assemble_cmd(
         video: str | None = typer.Option(None, "--for"),
         work_dir: str | None = typer.Option(None, "-w"),
         allow_partial: bool = typer.Option(False, "--allow-partial"),
+        profile: str | None = typer.Option(None, "--profile"),
     ) -> None:
-        return guarded(_impl_assemble)(video, work_dir, allow_partial)
+        return guarded(_impl_assemble)(video, work_dir, allow_partial, profile)
