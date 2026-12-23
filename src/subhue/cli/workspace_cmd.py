@@ -48,11 +48,7 @@ def _ws_brief(ws: Workspace) -> dict:
             ir = ws.load_stage(latest)
         except SubhueError:
             ir = None
-    jobs = [
-        j
-        for j in list_jobs(ws.project_dir)
-        if j.get("workspace") == str(ws.run_dir)
-    ]
+    jobs = [j for j in list_jobs(ws.project_dir) if j.get("workspace") == str(ws.run_dir)]
     from ..providers.host_agent import host_agent_progress
 
     return {
@@ -73,10 +69,7 @@ def _ws_brief(ws: Workspace) -> dict:
             }
             for stage in STAGE_ORDER
         },
-        "jobs": [
-            {"job_id": j["job_id"], "status": j["status"], "description": j.get("description")}
-            for j in jobs
-        ],
+        "jobs": [{"job_id": j["job_id"], "status": j["status"], "description": j.get("description")} for j in jobs],
         "reconcile_summary": manifest.get("reconcile_summary"),
         "next": _suggest_next(ws, stages),
     }
@@ -98,9 +91,7 @@ def _impl_probe(video: str, run_name: str | None = None) -> dict:
         "video": ws.manifest["video"],
         "media": media,
         "warnings": (
-            ["HDR detected; choose --hdr-tonemap or --preserve-hdr when burning"]
-            if media.get("is_hdr")
-            else []
+            ["HDR detected; choose --hdr-tonemap or --preserve-hdr when burning"] if media.get("is_hdr") else []
         )
         + (["VFR detected; passthrough fps mode will be used"] if media.get("is_vfr") else [])
         + (["audio-only source; burn requires --cover"] if not media.get("has_video") else []),
@@ -126,7 +117,12 @@ def _impl_resume_brief(video: str | None = None, work_dir: str | None = None) ->
         "ok": True,
         "workspaces": entries,
         "jobs": [
-            {"job_id": j["job_id"], "status": j["status"], "workspace": j.get("workspace"), "description": j.get("description")}
+            {
+                "job_id": j["job_id"],
+                "status": j["status"],
+                "workspace": j.get("workspace"),
+                "description": j.get("description"),
+            }
             for j in active_jobs
         ],
         "count": len(entries),
@@ -167,13 +163,19 @@ def _impl_wait(job: str | None = None, timeout: float = 0.0) -> dict:
 
 
 def _impl_cancel(job: str) -> dict:
-    return {"ok": True, "job": cancel_job(project_dir(), job, )}
+    return {
+        "ok": True,
+        "job": cancel_job(
+            project_dir(),
+            job,
+        ),
+    }
 
 
 def _impl_cleanup(video: str | None, work_dir: str | None, include_remote: bool = False) -> dict:
     ws = Workspace.find(project_dir(), video_path=video, work_dir=work_dir)
     removed: list[str] = []
-    for sub in ("burn_stage", "chunks"):
+    for sub in ("burn_stage", "burn_stage_preview", "chunks"):
         target = ws.run_dir / sub
         if target.is_dir():
             import shutil
@@ -207,7 +209,8 @@ def _impl_cleanup(video: str | None, work_dir: str | None, include_remote: bool 
                         continue
                     try:
                         resp = httpx.delete(
-                            f"https://generativelanguage.googleapis.com/v1beta/{m.group(1)}?key={key}",
+                            f"https://generativelanguage.googleapis.com/v1beta/{m.group(1)}",
+                            headers={"x-goog-api-key": key},
                             timeout=30.0,
                         )
                         ok = resp.status_code < 400 or resp.status_code == 404

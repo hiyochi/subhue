@@ -459,10 +459,20 @@ def _impl_mux(
             exit_code=EXIT_DEPENDENCY,
             hint="install fonts or specify an available font in fx_plan.json",
         )
-    text = _all_text(ir)
+    from ..export.ass_fx import escape_ass_text
+
+    text_parts = [_all_text(ir)]
+    if plan.title_card:
+        text_parts.append(plan.title_card.title)
+        if plan.title_card.subtitle:
+            text_parts.append(plan.title_card.subtitle)
+    for badge in plan.calls:
+        text_parts.append(badge.text)
+    raw_text = "".join(text_parts)
+    text = raw_text + escape_ass_text(raw_text)
     subset_dir = ws.run_dir / "mux_fonts"
     subset_dir.mkdir(parents=True, exist_ok=True)
-    attachments: list[Path] = []
+    attachments: list[tuple[Path, str]] = []
     families_meta = font_check.get("resolved", {})
     for family, meta in families_meta.items():
         safe_name = "".join(ch if ch.isalnum() else "_" for ch in family)
@@ -473,7 +483,8 @@ def _impl_mux(
             font_number=meta.get("font_number", 0),
             family_hint=family,
         )
-        attachments.append(target)
+        mime = "font/otf" if target.suffix.lower() == ".otf" else "font/ttf"
+        attachments.append((target, mime))
     sub_path = subset_dir / "sub.ass"
     sub_path.write_text(rendered_info["rendered"]["ass_text"], encoding="utf-8-sig")
     src = str(Path(ws.manifest["video"]["path"]).resolve())
@@ -487,12 +498,12 @@ def _impl_mux(
     args: list[str] = ["-y", "-v", "error", "-i", src, "-i", str(sub_path)]
     args += ["-map", "0", "-map", "1:0", "-c", "copy", "-c:s", "ass"]
     args += ["-metadata:s:s:0", "language=und"]
-    for att in attachments:
+    for att, mime in attachments:
         args += [
             "-attach",
             str(att),
             "-metadata:s:t",
-            "mimetype=font/ttf",
+            f"mimetype={mime}",
             "-metadata:s:t",
             f"filename={att.name}",
         ]
@@ -511,7 +522,7 @@ def _impl_mux(
         "stage": stage,
         "output": str(out_path),
         "size_bytes": out_path.stat().st_size,
-        "attachments": [str(a) for a in attachments],
+        "attachments": [str(a) for a, _ in attachments],
         "subtitle_streams": 1,
         "font_check": font_check,
         "warnings": rendered_info["warnings"],

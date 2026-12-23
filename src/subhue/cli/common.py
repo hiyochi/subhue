@@ -41,9 +41,7 @@ def guarded(fn: Callable[..., Any]) -> Callable[..., Any]:
             finish_job_from_env(exc.exit_code, payload)
             raise typer.Exit(exc.exit_code)
         except Exception as exc:  # pragma: no cover - defensive
-            err = SubhueError(
-                "INTERNAL_ERROR", f"{type(exc).__name__}: {exc}", exit_code=EXIT_USAGE
-            )
+            err = SubhueError("INTERNAL_ERROR", f"{type(exc).__name__}: {exc}", exit_code=EXIT_USAGE)
             payload = err.to_dict()
             emit_json(payload)
             finish_job_from_env(EXIT_USAGE, payload)
@@ -73,7 +71,10 @@ def parse_time_ms(value: str | float) -> int:
     if not text:
         return 0
     if ":" not in text:
-        return round(float(text.rstrip("s")) * 1000)
+        try:
+            return round(float(text.rstrip("s")) * 1000)
+        except ValueError as exc:
+            raise SubhueError("BAD_TIME", f"invalid time value: {value!r}") from exc
     parts = text.split(":")
     try:
         if len(parts) == 2:
@@ -96,22 +97,6 @@ def parse_range_ms(value: str) -> tuple[int, int]:
     if end <= start:
         raise SubhueError("BAD_RANGE", f"range end must be after start: {value!r}")
     return start, end
-
-
-def build_async_args(command: str, **options: Any) -> list[str]:
-    args = [command]
-    for key, value in options.items():
-        if value is None or value is False:
-            continue
-        flag = "--" + key.replace("_", "-")
-        if value is True:
-            args.append(flag)
-        elif isinstance(value, (list, tuple)):
-            for item in value:
-                args.extend([flag, str(item)])
-        else:
-            args.extend([flag, str(value)])
-    return args
 
 
 def start_background(args: list[str], workspace: Workspace | None = None, description: str = "") -> dict[str, Any]:
@@ -172,8 +157,4 @@ def ensure_cfg() -> dict[str, Any]:
 
 def stale_summary(ws: Workspace) -> list[str]:
     ws.refresh_stale()
-    return [
-        stage
-        for stage, info in ws.manifest.get("stages", {}).items()
-        if info.get("stale")
-    ]
+    return [stage for stage, info in ws.manifest.get("stages", {}).items() if info.get("stale")]

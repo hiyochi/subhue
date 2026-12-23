@@ -169,6 +169,7 @@ def _impl_transcribe(
                 *(["--model", model] if model else []),
                 *(["--language", language] if language else []),
                 *(["--resume"] if resume else []),
+                *(["--vocal-sep"] if vocal_sep is True else (["--no-vocal-sep"] if vocal_sep is False else [])),
                 *(["--fill-blocked-chunks"] if fill_blocked_chunks else []),
                 *(
                     ["--center-channel"]
@@ -279,7 +280,11 @@ def _impl_transcribe(
     else:
         prov = _provider_for(prov_name, cfg)
         output = prov.transcribe(ctx)
-        has_word_ts = bool(getattr(prov, "capabilities", {}).get("has_word_timestamps", False))
+        out_caps = getattr(output, "capabilities", None)
+        if isinstance(out_caps, dict) and "has_word_timestamps" in out_caps:
+            has_word_ts = bool(out_caps["has_word_timestamps"])
+        else:
+            has_word_ts = bool(getattr(prov, "capabilities", {}).get("has_word_timestamps", False))
     with ws.lock():
         ws.load_manifest()
         ir = _build_ir_from_output(ws, media, output)
@@ -602,7 +607,9 @@ def _build_transcribe_app() -> typer.Typer:
         ref_format: str = typer.Option("inline", "--ref-format", help="inline | interleaved | monolingual"),
         async_: bool = typer.Option(False, "--async"),
         vocal_sep_engine: str | None = typer.Option(None, "--vocal-sep-engine", help="demucs | audio-separator"),
-        vocal_sep_model: str | None = typer.Option(None, "--vocal-sep-model", help="model filename for audio-separator"),
+        vocal_sep_model: str | None = typer.Option(
+            None, "--vocal-sep-model", help="model filename for audio-separator"
+        ),
         keyterms: str | None = typer.Option(None, "--keyterms", help="comma-separated hotwords for ASR (e.g. MOSS)"),
     ) -> None:
         if ctx.invoked_subcommand is not None:

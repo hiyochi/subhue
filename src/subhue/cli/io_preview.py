@@ -56,8 +56,9 @@ def bbox_telemetry(
     orig_lines: int | None = None,
     tr_lines: int | None = None,
 ) -> dict[str, Any]:
-    with_img = Image.open(with_png).convert("RGB")
-    base_img = Image.open(base_png).convert("RGB")
+    with Image.open(with_png) as _wi, Image.open(base_png) as _bi:
+        with_img = _wi.convert("RGB")
+        base_img = _bi.convert("RGB")
     width, height = with_img.size
     diff = ImageChops.difference(with_img, base_img)
     mask = diff.convert("L").point(lambda v: 255 if v > 12 else 0)
@@ -268,7 +269,10 @@ def run_preview_frame(
     }
     if sheet:
         cols, rows = sheet
-        cells = [Image.open(item[0]).convert("RGB") for item in cell_images]
+        cells: list[Image.Image] = []
+        for item in cell_images:
+            with Image.open(item[0]) as _ci:
+                cells.append(_ci.convert("RGB"))
         cell_w = max(im.size[0] for im in cells)
         cell_h = max(im.size[1] for im in cells)
         pad = 8

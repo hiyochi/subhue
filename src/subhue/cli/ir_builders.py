@@ -51,7 +51,7 @@ def build_ir_from_reference(
     media_dict = dict(media)
     media_dict["fingerprint"] = ws.manifest.get("video", {}).get("fingerprint", media_dict.get("fingerprint", ""))
     media_info = MediaInfo.model_validate(media_dict)
-    raw_text = ref_path.read_text(encoding="utf-8", errors="replace")
+    raw_text = ref_path.read_text(encoding="utf-8-sig", errors="replace")
     try:
         entries = parse_reference(raw_text, ref_format=ref_format)
     except ValueError as exc:

@@ -128,10 +128,7 @@ def _impl_view(
             "total_segments": total,
             "window": {"start": start, "end": end},
             "glossary": load_glossary(ws.project_dir),
-            "context": [
-                {"id": s.id, "text": s.text, "translations": s.translations}
-                for s in context_segs
-            ],
+            "context": [{"id": s.id, "text": s.text, "translations": s.translations} for s in context_segs],
             "segments": [
                 {
                     "id": s.id,
@@ -144,8 +141,7 @@ def _impl_view(
                     "color_spans": [c.model_dump() for c in s.color_spans],
                     "translations": s.translations,
                     "translation_color_spans": {
-                        k: [c.model_dump() for c in v]
-                        for k, v in s.translation_color_spans.items()
+                        k: [c.model_dump() for c in v] for k, v in s.translation_color_spans.items()
                     },
                 }
                 for s in window_segs
@@ -250,12 +246,12 @@ def _impl_patch(
                 target_stage = "06_translated"
             else:
                 target_stage = "03_resolved"
-    if base_stage != "01_raw":
-        require_fresh(ws, base_stage)
-    ir = ws.load_stage(base_stage)
-    frozen = bool(ws.manifest.get("frozen"))
-    new_ir, summary = apply_patch(ir, request, structure_frozen=frozen)
     if dry_run:
+        if base_stage != "01_raw":
+            require_fresh(ws, base_stage)
+        ir = ws.load_stage(base_stage)
+        frozen = bool(ws.manifest.get("frozen"))
+        new_ir, summary = apply_patch(ir, request, structure_frozen=frozen)
         return {
             "ok": True,
             "dry_run": True,
@@ -265,10 +261,17 @@ def _impl_patch(
             "revision": new_ir.revision,
             **summary,
         }
-    rev = len(ws.list_patch_revs()) + 1
     with ws.lock():
         ws.load_manifest()
-        ws.record_patch(rev, raw if isinstance(raw, dict) else request.model_dump(), ir, new_ir, target_stage=target_stage)
+        if base_stage != "01_raw":
+            require_fresh(ws, base_stage)
+        ir = ws.load_stage(base_stage)
+        frozen = bool(ws.manifest.get("frozen"))
+        new_ir, summary = apply_patch(ir, request, structure_frozen=frozen)
+        rev = len(ws.list_patch_revs()) + 1
+        ws.record_patch(
+            rev, raw if isinstance(raw, dict) else request.model_dump(), ir, new_ir, target_stage=target_stage
+        )
         ws.write_stage(target_stage, new_ir)
     return {
         "ok": True,
@@ -387,7 +390,12 @@ def _impl_diff(
                 break
         if prev is None:
             raise SubhueError("STAGE_MISSING", f"no upstream stage before {stage}")
-        return {"ok": True, "from_stage": prev, "to_stage": stage, **(_diff_irs(ws.load_stage(prev), ws.load_stage(stage)))}
+        return {
+            "ok": True,
+            "from_stage": prev,
+            "to_stage": stage,
+            **(_diff_irs(ws.load_stage(prev), ws.load_stage(stage))),
+        }
     present = [s for s in STAGE_ORDER if ws.has_stage(s)]
     if len(present) < 2:
         raise SubhueError("NOTHING_TO_DIFF", "need at least two snapshots or --rev-a/--rev-b")
@@ -407,10 +415,7 @@ def _impl_lint(
     ws.refresh_stale()
     cfg = load_config(project_dir())
     dirs = font_search_dirs(cfg, ws.project_dir)
-    all_text = "".join(
-        [s.text for s in ir.segments]
-        + [t for s in ir.segments for t in s.translations.values()]
-    )
+    all_text = "".join([s.text for s in ir.segments] + [t for s in ir.segments for t in s.translations.values()])
     font_check = None
     try:
         if fx_plan:
@@ -459,9 +464,7 @@ def view_cmd(
     lang: str = typer.Option("zh-CN", "--lang"),
     with_words: bool = typer.Option(False, "--with-words"),
 ) -> None:
-    return guarded(_impl_view)(
-        video, work_dir, with_ref, compact, window, context, lang, with_words
-    )
+    return guarded(_impl_view)(video, work_dir, with_ref, compact, window, context, lang, with_words)
 
 
 def inspect_cmd(

@@ -32,14 +32,14 @@ def _impl_doctor() -> dict:
     fonts_dir = Path(cfg["defaults"].get("fonts_dir") or "./fonts")
     if not fonts_dir.is_absolute():
         fonts_dir = project / fonts_dir
-    font_files = []
-    for base in (fonts_dir, project / "fonts"):
+    unique_dirs = list(dict.fromkeys([str(fonts_dir), str(project / "fonts")]))
+    font_files_set: set[str] = set()
+    for base_str in unique_dirs:
+        base = Path(base_str)
         if base.is_dir():
-            font_files.extend(
-                str(p)
-                for p in base.rglob("*")
-                if p.suffix.lower() in {".ttf", ".otf", ".ttc", ".otc"}
-            )
+            for p in base.rglob("*"):
+                if p.suffix.lower() in {".ttf", ".otf", ".ttc", ".otc"}:
+                    font_files_set.add(str(p.resolve()))
     secrets = {
         "GEMINI_API_KEY": bool(get_secret("GEMINI_API_KEY", project)),
         "DEEPGRAM_API_KEY": bool(get_secret("DEEPGRAM_API_KEY", project)),
@@ -52,7 +52,7 @@ def _impl_doctor() -> dict:
         "gpu": envs["gpu"],
         "envs": envs,
         "models": models,
-        "fonts": {"project_dirs": list(dict.fromkeys([str(fonts_dir), str(project / "fonts")])), "count": len(font_files)},
+        "fonts": {"project_dirs": unique_dirs, "count": len(font_files_set)},
         "api_keys_present": secrets,
         "policies": cfg["policies"],
         "defaults": cfg["defaults"],
@@ -70,9 +70,7 @@ def _impl_env_status() -> dict:
 
 def _impl_env_install(extra: str, cuda: str = "auto", async_: bool = False) -> dict:
     if async_:
-        return start_background(
-            ["env", "install", extra, "--cuda", cuda], description=f"env install {extra}"
-        )
+        return start_background(["env", "install", extra, "--cuda", cuda], description=f"env install {extra}")
     cfg = load_config(project_dir())
     if extra == "ffmpeg":
         result = install_portable_ffmpeg(cfg)

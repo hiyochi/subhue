@@ -42,7 +42,7 @@ def parse_keyterms(
     if ref:
         ref_path = Path(ref).expanduser()
         if ref_path.is_file():
-            text = ref_path.read_text(encoding="utf-8", errors="replace")
+            text = ref_path.read_text(encoding="utf-8-sig", errors="replace")
             for term in extract_keyterms_from_ref(text, limit=limit, max_len=max_len):
                 low = term.lower()
                 if low not in seen:
@@ -83,7 +83,7 @@ def impl_reconcile(
     ref_path = Path(ref).expanduser()
     if not ref_path.is_file():
         raise SubhueError("REFERENCE_NOT_FOUND", f"reference file not found: {ref_path}")
-    text = ref_path.read_text(encoding="utf-8", errors="replace")
+    text = ref_path.read_text(encoding="utf-8-sig", errors="replace")
     ir = ws.load_stage("01_raw")
     try:
         result = propose_matches(ir, text, ref_format=ref_format)
@@ -137,9 +137,12 @@ def impl_refine_timing(
         except SubhueError:
             shot_points = []
     intervals: list[tuple[int, int]] = []
-    wav_path = ws.run_dir / "chunks" / "align_16k.wav"
-    if wav_path.is_file():
-        intervals = detect_speech_intervals_auto(wav_path, cfg)
+    chunks_dir = ws.run_dir / "chunks"
+    for wav_name in ("align_16k_vocals.wav", "align_16k_center.wav", "align_16k.wav"):
+        candidate_wav = chunks_dir / wav_name
+        if candidate_wav.is_file():
+            intervals = detect_speech_intervals_auto(candidate_wav, cfg)
+            break
     report = refine_timing(
         ir,
         speech_intervals=intervals,
