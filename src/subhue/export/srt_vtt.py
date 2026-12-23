@@ -26,7 +26,7 @@ def _segment_lines(seg: Segment, plan: FxPlan) -> list[str]:
     if mode == "original_only":
         return [orig] if orig else []
     if mode == "translated_only":
-        return [tr] if tr else ([orig] if not tr else [])
+        return [tr] if tr else ([orig] if orig else [])
     lines: list[str] = []
     if orig:
         lines.append(orig)
@@ -51,16 +51,28 @@ def _vtt_time(ms: int) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}.{milli:03d}"
 
 
+def _sanitize_srt_lines(lines: list[str]) -> list[str]:
+    out: list[str] = []
+    for line in lines:
+        for part in line.replace("\r", "").split("\n"):
+            cleaned = part.replace("-->", "->").strip()
+            if cleaned:
+                out.append(cleaned)
+    return out
+
+
+def _escape_vtt_line(line: str) -> str:
+    return line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("-->", "->")
+
+
 def render_srt(ir: TranscriptIR, plan: FxPlan) -> str:
     blocks: list[str] = []
     index = 1
     for seg in sorted(ir.segments, key=lambda s: (s.start_ms, s.track)):
-        lines = _segment_lines(seg, plan)
+        lines = _sanitize_srt_lines(_segment_lines(seg, plan))
         if not lines:
             continue
-        blocks.append(
-            f"{index}\n{_srt_time(seg.start_ms)} --> {_srt_time(seg.end_ms)}\n" + "\n".join(lines)
-        )
+        blocks.append(f"{index}\n{_srt_time(seg.start_ms)} --> {_srt_time(seg.end_ms)}\n" + "\n".join(lines))
         index += 1
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
@@ -68,10 +80,9 @@ def render_srt(ir: TranscriptIR, plan: FxPlan) -> str:
 def render_vtt(ir: TranscriptIR, plan: FxPlan) -> str:
     blocks: list[str] = ["WEBVTT\n"]
     for seg in sorted(ir.segments, key=lambda s: (s.start_ms, s.track)):
-        lines = _segment_lines(seg, plan)
+        lines = [_escape_vtt_line(line) for line in _sanitize_srt_lines(_segment_lines(seg, plan))]
         if not lines:
             continue
-        blocks.append(
-            f"{seg.id}\n{_vtt_time(seg.start_ms)} --> {_vtt_time(seg.end_ms)}\n" + "\n".join(lines)
-        )
+        cue_id = seg.id.replace("\r", "").replace("\n", " ").replace("-->", "->")
+        blocks.append(f"{cue_id}\n{_vtt_time(seg.start_ms)} --> {_vtt_time(seg.end_ms)}\n" + "\n".join(lines))
     return "\n".join(blocks) + "\n"

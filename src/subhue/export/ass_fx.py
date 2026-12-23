@@ -18,13 +18,11 @@ def ass_time(ms: int) -> str:
 
 
 def escape_ass_text(text: str) -> str:
-    return (
-        text.replace("\\", "\\\\")
-        .replace("{", "｛")
-        .replace("}", "｝")
-        .replace("\r", "")
-        .replace("\n", "\\N")
-    )
+    return text.replace("\\", "\\\u200b").replace("{", "｛").replace("}", "｝").replace("\r", "").replace("\n", "\\N")
+
+
+def _sanitize_ass_field(value: str) -> str:
+    return str(value).replace("\r", "").replace("\n", " ").replace(",", " ").replace("{", "｛").replace("}", "｝")
 
 
 def style_line(
@@ -40,8 +38,8 @@ def style_line(
     spacing: float = 0.0,
 ) -> str:
     return (
-        f"Style: {name},{font},{size},{ass_style_color(primary)},{ass_style_color(primary)},"
-        f"{ass_style_color(outline_color)},&H60000000,{1 if bold else 0},0,0,0,100,100,"
+        f"Style: {_sanitize_ass_field(name)},{_sanitize_ass_field(font)},{size},{ass_style_color(primary)},{ass_style_color(primary)},"
+        f"{ass_style_color(outline_color)},&H60000000,{-1 if bold else 0},0,0,0,100,100,"
         f"{spacing},0,1,{outline_width},{shadow},{alignment},40,40,0,1"
     )
 
@@ -58,8 +56,8 @@ def dialogue(
     margin_h: int = 40,
 ) -> str:
     return (
-        f"Dialogue: {layer},{ass_time(start_ms)},{ass_time(end_ms)},{style},{name},"
-        f"{margin_h},{margin_h},{margin_v},{effect},{text}"
+        f"Dialogue: {layer},{ass_time(start_ms)},{ass_time(end_ms)},{_sanitize_ass_field(style)},{_sanitize_ass_field(name)},"
+        f"{margin_h},{margin_h},{margin_v},{_sanitize_ass_field(effect)},{text}"
     )
 
 

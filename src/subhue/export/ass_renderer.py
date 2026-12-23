@@ -66,7 +66,11 @@ def _color_map_for_spans(
                 color = gradient_color(span.colors, t)
                 break
         if color is None:
-            color = fallback_colors[0] if len(fallback_colors) == 1 else gradient_color(fallback_colors, (idx + 0.5) / max(n, 1))
+            color = (
+                fallback_colors[0]
+                if len(fallback_colors) == 1
+                else gradient_color(fallback_colors, (idx + 0.5) / max(n, 1))
+            )
         primary.append(color.upper())
     outline = [contrast_color([c]) if outline_mode == "fill" else outline_color for c in primary]
     return primary, outline
@@ -103,8 +107,6 @@ def _wrap_runs(
             if outline != current_outline:
                 parts.append(f"{{\\{outline_field}c&H{ass_bgr(outline)}&}}")
                 current_outline = outline
-        elif reset_outline and idx == 0:
-            pass
         if kf_centis is not None and idx < len(kf_centis):
             parts.append(f"{{\\kf{kf_centis[idx]}}}")
         parts.append(escape_ass_text(g))
@@ -196,8 +198,19 @@ def render_ass(
     editable = editable or plan.editable
     media = ir.media
     fallback_dims = str(media.display_width or 1920), str(media.display_height or 1080)
-    play_x = int(plan.model_extra.get("play_res_x") or fallback_dims[0]) if plan.model_extra else int(fallback_dims[0])
-    play_y = int(plan.model_extra.get("play_res_y") or fallback_dims[1]) if plan.model_extra else int(fallback_dims[1])
+    play_x = max(
+        1, int(plan.model_extra.get("play_res_x") or fallback_dims[0]) if plan.model_extra else int(fallback_dims[0])
+    )
+    play_y = max(
+        1, int(plan.model_extra.get("play_res_y") or fallback_dims[1]) if plan.model_extra else int(fallback_dims[1])
+    )
+    color_space = (media.color_space or "").lower()
+    if "2020" in color_space:
+        ycbcr_matrix = "TV.2020"
+    elif "601" in color_space or "170m" in color_space or "470bg" in color_space:
+        ycbcr_matrix = "TV.601"
+    else:
+        ycbcr_matrix = "TV.709"
     lang = plan.translation_language
     segments = sorted(ir.segments, key=lambda s: (s.start_ms, s.track, s.end_ms))
 
@@ -234,7 +247,7 @@ def render_ass(
     extra_styles, hook_size, _call_size = build_extra_styles(plan, roles_used, scale_y=scale_y, editable=editable)
 
     lines: list[str] = [
-        ASS_HEADER.replace("{play_x}", str(play_x)).replace("{play_y}", str(play_y)),
+        ASS_HEADER.replace("{play_x}", str(play_x)).replace("{play_y}", str(play_y)).replace("TV.709", ycbcr_matrix),
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
         style_line(
@@ -299,13 +312,19 @@ def render_ass(
         stats["fx_lines"] += len(call_lines)
 
     top_index_by_seg: dict[str, int] = {}
-    segments_by_track: dict[int, list[Segment]] = {}
-    for seg in segments:
-        segments_by_track.setdefault(seg.track, []).append(seg)
-    for track, segs in segments_by_track.items():
-        if track > 0:
-            for idx, seg in enumerate(segs):
-                top_index_by_seg[seg.id] = idx
+    top_segs = sorted((s for s in segments if s.track > 0), key=lambda s: (s.start_ms, s.end_ms, s.id))
+    lane_ends: list[int] = []
+    for seg in top_segs:
+        placed = -1
+        for lane_idx, end_ms in enumerate(lane_ends):
+            if end_ms <= seg.start_ms:
+                placed = lane_idx
+                lane_ends[lane_idx] = seg.end_ms
+                break
+        if placed < 0:
+            placed = len(lane_ends)
+            lane_ends.append(seg.end_ms)
+        top_index_by_seg[seg.id] = placed
 
     for seg in segments:
         fallback = _segment_fallback_colors(seg, ir.speakers) or ["#FFFFFF"]
@@ -339,7 +358,9 @@ def render_ass(
             else seg_orig_margin_v
         )
         margin_v_tr = margin_v_orig + metrics["tr_line_h"] if is_top else metrics["tr_margin_v"]
-        tr_pos_y = margin_v_orig + metrics["orig_line_h"] + plan.translation_style.gap if is_top else play_y - margin_v_tr
+        tr_pos_y = (
+            margin_v_orig + metrics["orig_line_h"] + plan.translation_style.gap if is_top else play_y - margin_v_tr
+        )
         orig_pos_tag = _pos_tag(play_x, play_y, margin_v_orig, top=is_top)
         tr_pos_tag = _pos_tag(play_x, play_y, margin_v_tr, top=is_top, y=tr_pos_y)
         y_block_top = (play_y - margin_v_orig - metrics["orig_line_h"] * orig_lines_n) if not is_top else margin_v_orig
@@ -362,10 +383,12 @@ def render_ass(
         else:
             fad_tag = ""
         blur_tag = f"{{\\blur{plan.text_blur:g}}}" if (not editable and plan.text_blur > 0 and role != "hook") else ""
-        pop_tag = r"{\t(0,150,\fscx108\fscy108)\t(150,350,\fscx100\fscy100)}" if (role == "hook" and not editable) else ""
+        pop_tag = (
+            r"{\t(0,150,\fscx108\fscy108)\t(150,350,\fscx100\fscy100)}" if (role == "hook" and not editable) else ""
+        )
         use_karaoke = plan.karaoke and not editable and not is_spoken and role != "hook"
         kf_centis = grapheme_kf_durations(seg) if use_karaoke else None
-        kf_prefix = f"{{\\2c&H00{ass_bgr(plan.karaoke_pre_color)}&}}" if use_karaoke else ""
+        kf_prefix = f"{{\\2c&H{ass_bgr(plan.karaoke_pre_color)}&}}" if use_karaoke else ""
         want_glow = (not editable) and ((role in {"chorus", "hook"}) or (role is None and plan.glow_fx))
 
         if plan.display_mode in {"bilingual", "original_only"}:
@@ -379,10 +402,16 @@ def render_ass(
             )
             emitted_clip = False
             if plan.render_mode == "clip" and not editable:
-                gradient_full = compute_gradient_sequence(seg.color_spans, fallback, len(split_graphemes(seg.text)), gradient_color)
+                gradient_full = compute_gradient_sequence(
+                    seg.color_spans, fallback, len(split_graphemes(seg.text)), gradient_color
+                )
                 if _has_multi_color(gradient_full):
-                    plain_text = _wrap_runs(seg.text, ["#FFFFFF"] * len(primary), seg.layout.orig_breaks)
-                    outline_color = contrast_color(gradient_full) if plan.orig_style.outline_mode == "fill" else active_outline
+                    plain_text = _wrap_runs(
+                        seg.text, ["#FFFFFF"] * len(primary), seg.layout.orig_breaks, emit_primary=False
+                    )
+                    outline_color = (
+                        contrast_color(gradient_full) if plan.orig_style.outline_mode == "fill" else active_outline
+                    )
                     y0, y1 = max(0, y_block_top - 4), min(play_y, y_block_bottom + 4)
                     for x1, x2, color in _clip_strips(play_x, y0, y1, gradient_full, plan.clip_steps):
                         text = (
@@ -391,7 +420,17 @@ def render_ass(
                             + f"{{\\clip({x1},{y0},{x2},{y1})\\c&H{ass_bgr(color)}&\\3c&H{ass_bgr(outline_color)}&}}{plain_text}"
                         )
                         lines.append(
-                            dialogue(plan.layer("orig"), seg.start_ms, seg.end_ms, style_orig, speaker_name, margin_v_orig, f"{seg.id}#orig", text, plan.orig_style.margin_h)
+                            dialogue(
+                                plan.layer("orig"),
+                                seg.start_ms,
+                                seg.end_ms,
+                                style_orig,
+                                speaker_name,
+                                margin_v_orig,
+                                f"{seg.id}#orig",
+                                text,
+                                plan.orig_style.margin_h,
+                            )
                         )
                         stats["clip_strips"] += 1
                     stats["orig_lines"] += 1
@@ -406,22 +445,65 @@ def render_ass(
                     + _wrap_runs(seg.text, primary, seg.layout.orig_breaks, outline_colors=outline, kf_centis=kf_centis)
                 )
                 lines.append(
-                    dialogue(plan.layer("orig"), seg.start_ms, seg.end_ms, style_orig, speaker_name, margin_v_orig, f"{seg.id}#orig", text, plan.orig_style.margin_h)
+                    dialogue(
+                        plan.layer("orig"),
+                        seg.start_ms,
+                        seg.end_ms,
+                        style_orig,
+                        speaker_name,
+                        margin_v_orig,
+                        f"{seg.id}#orig",
+                        text,
+                        plan.orig_style.margin_h,
+                    )
                 )
                 stats["orig_lines"] += 1
             if want_glow:
-                glow_blur = plan.chorus_glow_blur + 1.0 if role == "hook" else (plan.chorus_glow_blur if role == "chorus" else plan.glow_blur)
-                glow_body = _wrap_runs(seg.text, primary, seg.layout.orig_breaks, outline_colors=primary, outline_field=3, emit_primary=False)
+                glow_blur = (
+                    plan.chorus_glow_blur + 1.0
+                    if role == "hook"
+                    else (plan.chorus_glow_blur if role == "chorus" else plan.glow_blur)
+                )
+                glow_body = _wrap_runs(
+                    seg.text,
+                    primary,
+                    seg.layout.orig_breaks,
+                    outline_colors=primary,
+                    outline_field=3,
+                    emit_primary=False,
+                )
                 glow_bord = plan.orig_style.outline_width + plan.glow_outline_add
-                text = orig_pos_tag + fad_tag + pop_tag + f"{{\\1a&HFF&\\3a&H50&\\bord{glow_bord:g}\\blur{glow_blur:g}}}{glow_body}"
+                text = (
+                    orig_pos_tag
+                    + fad_tag
+                    + pop_tag
+                    + f"{{\\1a&HFF&\\3a&H50&\\bord{glow_bord:g}\\blur{glow_blur:g}}}{glow_body}"
+                )
                 glow_style = "Hook" if role == "hook" else ("Chorus" if role == "chorus" else "Glow")
                 lines.append(
-                    dialogue(plan.layer("fx"), seg.start_ms, seg.end_ms, glow_style, speaker_name, margin_v_orig, f"{seg.id}#fx", text, plan.orig_style.margin_h)
+                    dialogue(
+                        plan.layer("fx"),
+                        seg.start_ms,
+                        seg.end_ms,
+                        glow_style,
+                        speaker_name,
+                        margin_v_orig,
+                        f"{seg.id}#fx",
+                        text,
+                        plan.orig_style.margin_h,
+                    )
                 )
                 stats["fx_lines"] += 1
             if role == "hook" and plan.hook_stars and not editable:
                 star_lines = render_hook_stars(
-                    seg, plan, speaker_name, play_x=play_x, y_block_top=y_block_top, y_block_bottom=y_block_bottom, hook_size=hook_size, scale_y=scale_y
+                    seg,
+                    plan,
+                    speaker_name,
+                    play_x=play_x,
+                    y_block_top=y_block_top,
+                    y_block_bottom=y_block_bottom,
+                    hook_size=hook_size,
+                    scale_y=scale_y,
                 )
                 lines.extend(star_lines)
                 stats["fx_lines"] += len(star_lines)
@@ -432,14 +514,22 @@ def render_ass(
             tr_breaks = seg.layout.tr_breaks.get(lang, [])
             if plan.translation_style.color_mode == "solid":
                 tr_primary = [plan.translation_style.fallback_color] * len(split_graphemes(tr_text))
-                tr_outline_hex = plan.mc_outline_color if (is_spoken and plan.mc_outline_color) else plan.translation_style.outline_color
+                tr_outline_hex = (
+                    plan.mc_outline_color
+                    if (is_spoken and plan.mc_outline_color)
+                    else plan.translation_style.outline_color
+                )
                 tr_outline = [tr_outline_hex] * len(tr_primary)
             elif plan.translation_style.color_mode == "subtle_outline":
                 tr_primary = ["#FFFFFF"] * len(split_graphemes(tr_text))
                 tr_outline, _ = _color_map_for_spans(tr_text, tr_spans, fallback, fallback[0], outline_mode="outline")
             else:
                 tr_primary, _ = _color_map_for_spans(tr_text, tr_spans, fallback, fallback[0], outline_mode="outline")
-                tr_outline_hex = plan.mc_outline_color if (is_spoken and plan.mc_outline_color) else plan.translation_style.outline_color
+                tr_outline_hex = (
+                    plan.mc_outline_color
+                    if (is_spoken and plan.mc_outline_color)
+                    else plan.translation_style.outline_color
+                )
                 tr_outline = [tr_outline_hex] * len(tr_primary)
             tr_margin = margin_v_tr
             tr_style = style_tr
@@ -453,11 +543,26 @@ def render_ass(
                 or plan.orig_style.outline_mode == "fill"
                 or (is_spoken and plan.mc_outline_color is not None)
             )
-            text = tr_tag + fad_tag + blur_tag + _wrap_runs(tr_text, tr_primary, tr_breaks, outline_colors=tr_outline if include_tr_outline else None)
+            text = (
+                tr_tag
+                + fad_tag
+                + blur_tag
+                + _wrap_runs(tr_text, tr_primary, tr_breaks, outline_colors=tr_outline if include_tr_outline else None)
+            )
             tr_margin_h_raw = getattr(plan.translation_style, "margin_h", 40)
             tr_margin_h = tr_margin_h_raw if isinstance(tr_margin_h_raw, int) else 40
             lines.append(
-                dialogue(plan.layer("tr"), seg.start_ms, seg.end_ms, tr_style, speaker_name, tr_margin, f"{seg.id}#tr:{lang}", text, tr_margin_h)
+                dialogue(
+                    plan.layer("tr"),
+                    seg.start_ms,
+                    seg.end_ms,
+                    tr_style,
+                    speaker_name,
+                    tr_margin,
+                    f"{seg.id}#tr:{lang}",
+                    text,
+                    tr_margin_h,
+                )
             )
             stats["translation_lines"] += 1
 

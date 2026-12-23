@@ -39,11 +39,14 @@ def find_styles_dir() -> Path | None:
 
 
 def load_style_preset(preset_name: str) -> tuple[dict[str, Any], Path]:
+    if not re.fullmatch(r"[a-z0-9_]+", preset_name or ""):
+        raise SubhueError("STYLE_PRESET_NOT_FOUND", f"invalid style preset name: {preset_name!r}")
     styles_dir = find_styles_dir()
     if styles_dir is None:
         raise SubhueError("STYLES_DIR_NOT_FOUND", "templates/styles directory not found")
-    path = styles_dir / f"{preset_name}.json"
-    if not path.is_file():
+    base = styles_dir.resolve()
+    path = (base / f"{preset_name}.json").resolve()
+    if not path.is_relative_to(base) or not path.is_file():
         raise SubhueError("STYLE_PRESET_NOT_FOUND", f"style preset not found: {preset_name}")
     return read_json(path), path
 
@@ -237,9 +240,7 @@ def suggest_segment_roles(ir: TranscriptIR) -> tuple[dict[str, SegmentRole], dic
     segs: list[Segment] = ir.segments
     norm_texts = [_normalize_lyric(s.text) for s in segs]
     is_vocal = [_is_vocalization(t) for t in norm_texts]
-    singing_indices = [
-        idx for idx, s in enumerate(segs) if s.kind == "singing" and not is_vocal[idx]
-    ]
+    singing_indices = [idx for idx, s in enumerate(segs) if s.kind == "singing" and not is_vocal[idx]]
     chorus_set = _group_repeated_indices(norm_texts, singing_indices)
 
     # Bridge short 1-2 line gaps between repeated chorus anchors within a continuous singing block.
@@ -346,7 +347,12 @@ def build_fx_suggestion(
     has_singing = any(s.kind == "singing" for s in ir.segments)
     has_multi_color = any(bool(s.color_spans) for s in ir.segments)
     palette_rgb: list[tuple[int, int, int]] = []
-    if sample_frames and has_singing and video_path is not None and (ir.media.aspect_profile or "landscape") == "landscape":
+    if (
+        sample_frames
+        and has_singing
+        and video_path is not None
+        and (ir.media.aspect_profile or "landscape") == "landscape"
+    ):
         try:
             palette_rgb = sample_video_palette(cfg, video_path, ir.media.duration_ms, count=sample_count)
             if not palette_rgb:

@@ -253,38 +253,54 @@ def subset_font(
     out.parent.mkdir(parents=True, exist_ok=True)
     suffix = src.suffix.lower()
     font = None
-    if suffix in {".ttc", ".otc"}:
-        if family_hint:
-            collection = TTCollection(str(src), lazy=False)
-            chosen_index = font_number
-            for idx, candidate in enumerate(collection.fonts):
-                name_table = candidate["name"]
-                fams = [
-                    rec.toUnicode().strip()
-                    for rec in name_table.names
-                    if rec.nameID in {1, 16}
-                ]
-                if any(family_hint.lower() == f.lower() for f in fams):
-                    chosen_index = idx
-                    break
-            font = collection.fonts[chosen_index]
+    collection = None
+    try:
+        if suffix in {".ttc", ".otc"}:
+            if family_hint:
+                collection = TTCollection(str(src), lazy=False)
+                chosen_index = font_number
+                for idx, candidate in enumerate(collection.fonts):
+                    name_table = candidate["name"]
+                    fams: list[str] = []
+                    for rec in name_table.names:
+                        if rec.nameID in {1, 16}:
+                            try:
+                                fams.append(rec.toUnicode().strip())
+                            except Exception:
+                                continue
+                    if any(family_hint.lower() == f.lower() for f in fams):
+                        chosen_index = idx
+                        break
+                font = collection.fonts[chosen_index]
+            else:
+                font = load_font(src, font_number)
         else:
-            font = load_font(src, font_number)
-    else:
-        font = load_font(src, 0)
-    options = ft_subset.Options()
-    options.name_IDs = ["*"]  # ty: ignore[invalid-assignment]
-    options.name_languages = ["*"]  # ty: ignore[invalid-assignment]
-    options.layout_features = ["*"]
-    options.notdef_outline = True
-    options.recommended_glyphs = True
-    options.drop_tables = []
-    subsetter = ft_subset.Subsetter(options=options)
-    unicodes = sorted({ord(ch) for ch in text if not ch.isspace()})
-    subsetter.populate(unicodes=unicodes)
-    subsetter.subset(font)
-    out_suffix = ".otf" if suffix == ".otf" else ".ttf"
-    target = out.with_suffix(out_suffix)
-    font.save(str(target))
-    font.close()
-    return target
+            font = load_font(src, 0)
+        options = ft_subset.Options()
+        options.name_IDs = ["*"]  # ty: ignore[invalid-assignment]
+        options.name_languages = ["*"]  # ty: ignore[invalid-assignment]
+        options.layout_features = ["*"]
+        options.notdef_outline = True
+        options.recommended_glyphs = True
+        options.drop_tables = []
+        subsetter = ft_subset.Subsetter(options=options)
+        unicodes = sorted({ord(ch) for ch in text if not ch.isspace()})
+        subsetter.populate(unicodes=unicodes)
+        subsetter.subset(font)
+        is_cff = "CFF " in font or "CFF2" in font
+        out_suffix = ".otf" if (suffix == ".otf" or is_cff) else ".ttf"
+        target = out.with_suffix(out_suffix)
+        font.save(str(target))
+        return target
+    finally:
+        if collection is not None:
+            for item in collection.fonts:
+                try:
+                    item.close()
+                except Exception:
+                    pass
+        elif font is not None:
+            try:
+                font.close()
+            except Exception:
+                pass

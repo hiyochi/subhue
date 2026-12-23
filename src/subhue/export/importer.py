@@ -10,19 +10,27 @@ from rapidfuzz import fuzz
 
 from ..schema.ir import ColorSpan, Segment, TranscriptIR, split_graphemes
 
-EFFECT_RE = re.compile(r"^(?P<seg>[A-Za-z0-9_]+)#(?P<kind>orig|tr:[^#]+|fx)$")
+EFFECT_RE = re.compile(r"^(?P<seg>[A-Za-z0-9_.\-]+)#(?P<kind>orig|tr:[^#]+|fx)$")
 ASS_TAG_RE = re.compile(r"\{[^}]*\}")
+MAX_SUBTITLE_BYTES = 50 * 1024 * 1024
+
+
+def _unescape_ass_text(text: str) -> str:
+    return text.replace("\\\u200b", "\\").replace("｛", "{").replace("｝", "}")
 
 
 def clean_ass_text(text: str) -> str:
     cleaned = ASS_TAG_RE.sub("", text)
     cleaned = cleaned.replace("\\N", "").replace("\\n", "").replace("\\h", " ")
     cleaned = cleaned.replace("\r", "").replace("\n", "")
-    return cleaned
+    return _unescape_ass_text(cleaned)
 
 
 def parse_subtitle_file(path: str | Path) -> list[dict[str, Any]]:
-    subs = pysubs2.load(str(path))
+    file_path = Path(path)
+    if file_path.stat().st_size > MAX_SUBTITLE_BYTES:
+        raise ValueError(f"subtitle file exceeds {MAX_SUBTITLE_BYTES} bytes limit")
+    subs = pysubs2.load(str(file_path))
     events: list[dict[str, Any]] = []
     for ev in subs:
         if ev.is_comment:
@@ -46,7 +54,7 @@ def parse_subtitle_file(path: str | Path) -> list[dict[str, Any]]:
             "raw_text": raw,
         }
         if kind.startswith("tr:"):
-            event["text"] = ASS_TAG_RE.sub("", raw).replace("\\N", "").replace("\\n", "")
+            event["text"] = _unescape_ass_text(ASS_TAG_RE.sub("", raw).replace("\\N", "").replace("\\n", ""))
         elif kind == "unmarked":
             normalized = raw.replace("\\N", "\n").replace("\\n", "\n")
             lines = [clean_ass_text(part).strip() for part in normalized.split("\n")]
@@ -127,9 +135,7 @@ def _new_id(existing: set[str]) -> str:
     return new_id
 
 
-def _migrate_color_spans(
-    old_text: str, new_text: str, spans: list[ColorSpan]
-) -> tuple[list[ColorSpan], bool]:
+def _migrate_color_spans(old_text: str, new_text: str, spans: list[ColorSpan]) -> tuple[list[ColorSpan], bool]:
     old_g = split_graphemes(old_text)
     new_g = split_graphemes(new_text)
     if not spans:
@@ -157,10 +163,8 @@ def _migrate_color_spans(
             )
         else:
             migrated.append(ColorSpan(start_grapheme=start, end_grapheme=end, colors=list(span.colors)))
-    for span in migrated:
-        if span.end_grapheme > len(new_g):
-            dirty = True
-            span = ColorSpan(start_grapheme=span.start_grapheme, end_grapheme=len(new_g), colors=span.colors)
+    if any(sp.end_grapheme > len(new_g) for sp in migrated):
+        dirty = True
     if dirty:
         migrated = [
             ColorSpan(
@@ -181,8 +185,10 @@ def _remap_words(seg: Segment, new_start: int, new_end: int) -> None:
     if old_span <= 0 or new_span <= 0:
         return
     for word in seg.words:
-        word.start_ms = new_start + round((word.start_ms - old_start) * new_span / old_span)
-        word.end_ms = new_start + round((word.end_ms - old_start) * new_span / old_span)
+        ws = new_start + round((word.start_ms - old_start) * new_span / old_span)
+        we = new_start + round((word.end_ms - old_start) * new_span / old_span)
+        word.start_ms = min(new_end, max(new_start, ws))
+        word.end_ms = min(new_end, max(word.start_ms, we))
 
 
 def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[TranscriptIR, dict[str, Any]]:
@@ -216,15 +222,15 @@ def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[Trans
         "translations_updated": [],
     }
 
-    seen_ids: set[str] = set()
     for seg_id, evs in orig_events.items():
-        seen_ids.add(seg_id)
         seg = by_id.get(seg_id)
         if seg is None:
+            s_ms = max(0, int(evs[0]["start_ms"]))
+            e_ms = max(s_ms, int(evs[0]["end_ms"]))
             seg = Segment(
                 id=seg_id,
-                start_ms=evs[0]["start_ms"],
-                end_ms=evs[0]["end_ms"],
+                start_ms=s_ms,
+                end_ms=e_ms,
                 text=evs[0]["text"],
                 text_source="manual",
                 ext={"imported": True},
@@ -260,7 +266,6 @@ def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[Trans
             new_ir.segments.insert(insert_pos, new_seg)
             by_id[new_id] = new_seg
             report["split_created"].append({"from": seg_id, "new_id": new_id})
-            seen_ids.add(new_id)
 
     for original in ir.segments:
         if original.id not in orig_events:
@@ -273,8 +278,6 @@ def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[Trans
             continue
         seg.translations[lang] = ev["text"]
         report["translations_updated"].append(f"{seg_id}:{lang}")
-        if ev["start_ms"] != seg.start_ms or ev["end_ms"] != seg.end_ms:
-            pass
 
     for ev in sorted(unmarked, key=lambda e: e["start_ms"]):
         new_id = _new_id(existing_ids)
@@ -291,9 +294,8 @@ def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[Trans
 
     new_ir.segments.sort(key=lambda s: (s.start_ms, s.track, s.id))
     new_ir.revision = ir.revision + 1
-    report["stale"] = bool(
-        report["deleted_segments"] or report["split_created"] or report["new_segments"]
-    )
+    new_ir = TranscriptIR.model_validate(new_ir.model_dump(mode="python"))
+    report["stale"] = bool(report["deleted_segments"] or report["split_created"] or report["new_segments"])
     return new_ir, report
 
 
