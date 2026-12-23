@@ -76,12 +76,12 @@ def _provider_for(name: str, cfg: dict[str, Any]):
         return WhisperProvider()
     if name == "funasr":
         return FunAsrProvider()
-    if name in {"deepgram", "assemblyai"}:
+    if name in {"deepgram", "assemblyai", "moss"}:
         return CloudAsrProvider(name)
     raise SubhueError(
         "UNKNOWN_PROVIDER",
         f"unknown provider: {name}",
-        details={"options": ["gemini", "qwen3-asr", "faster-whisper", "funasr", "deepgram", "assemblyai"]},
+        details={"options": ["gemini", "qwen3-asr", "faster-whisper", "funasr", "deepgram", "assemblyai", "moss"]},
     )
 
 

@@ -24,7 +24,7 @@ probe ──▶ transcribe ──▶ [reconcile --propose ──▶ view --with-
 | 宿主 Agent 原生多模态 | `live_concert_agent`（`extends`） | 无（免 API Key） | 宿主支持直接读视频或「音频 + 图片」 |
 | 纯本地离线 | `studio_mv` / `podcast` / `fast_draft` / `live_concert_local` | 托管 venv + 本地模型 | 无云端 Key、禁用上传或加 `--offline` |
 
-内置 **7 大正交场景 Profile**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`podcast`、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档烧录）、`fast_draft`。另支持 `deepgram` / `assemblyai` 云端音频 ASR（按环境变量注入 Key）。
+内置 **7 大正交场景 Profile**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`podcast`、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档烧录）、`fast_draft`。另支持 `deepgram` / `assemblyai` / `moss` 云端音频 ASR（按环境变量注入 Key）。
 
 ## 安装
 
@@ -109,7 +109,7 @@ uv run subhue transcribe assemble --for .\song.mp4
 
 ## 配置与命令速查
 
-配置优先级：`CLI 参数 > ./config.toml > ~/.config/subhue/config.toml > 内置默认`。模板见 [config.example.toml](./config.example.toml)。密钥仅走环境变量或 `.env`（`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY`），严禁写入 `config.toml`。
+配置优先级：`CLI 参数 > ./config.toml > ~/.config/subhue/config.toml > 内置默认`。模板见 [config.example.toml](./config.example.toml)。密钥仅走环境变量或 `.env`（`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY`、`MOSS_API_KEY`），严禁写入 `config.toml`。
 
 | 类别 | 命令 |
 | --- | --- |

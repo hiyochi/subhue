@@ -32,7 +32,7 @@
   - ✅ `Systran/faster-whisper-small`、`funasr/paraformer-zh`、`funasr/fsmn-vad`
   - ✅ PyTorch Hub 已缓存 `torchaudio.pipelines.MMS_FA`；`audio-separator` 已缓存 `UVR-MDX-NET-Voc_FT.onnx`
   - ⏳ 未缓存：`faster-whisper-large-v3`
-- **云端密钥**：`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY` 当前未配置。
+- **云端密钥**：`MOSS_API_KEY` 已配置（2026-12-23 实测时本机直连与代理访问 `api.mosi.cn` / `47.100.61.37:443` 均超时或 TLS EOF，已正确映射 `MOSS_NETWORK_ERROR` / exit `20`）；`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY` 当前未配置。
 - **兼容性备忘**：`audio-separator 0.49.1` 在 Windows 上依赖 `diffq-fixed 0.2.4`（仅提供 `cp310–cp313` 轮子）、`onnxruntime-gpu`/`onnxruntime` extra 与上游漏声明的 `audioread`；现已将 `ENV_GROUPS["vocal-sep"]` 固定为 Python `3.13`（版本不匹配时自动重建），按 CUDA 自动选择 `[gpu]`/`[cpu]` extra 并显式安装 `audioread`，`Separator` 与 `demucs` 均已真机验证可用。`faster-whisper 1.2.1` 与 `av 19.1.0` 存在 `av.open(metadata_errors=...)` 不兼容，worker 改为经 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕开 PyAV 解码；FunASR 模型统一走 HF 缓存并在 `models pull` 中默认禁用 Xet（兼容 `hf-mirror`）。
 
 ---
@@ -42,7 +42,7 @@
 ### 3.1 ASR 转写后端（`src/subhue/providers/`）
 
 - `gemini`：云端多模态视频/音频分片、谷底缝合、`palette.json` 提示、策略拦截本地补片（`--fill-blocked-chunks`）。
-- `deepgram` / `assemblyai`：云端音频 ASR（词时间戳、说话人分离、置信度）。
+- `deepgram` / `assemblyai` / `moss`：云端音频 ASR。`deepgram` / `assemblyai` 返回词时间戳、说话人分离与置信度；`moss`（`MOSS_API_KEY`，`moss-transcribe-diarize-pro`，支持 `keyterms` / `max_new_tokens`）返回 `diarize=true` 说话人句段时间戳（`has_word_timestamps=false`，需接 `subhue align`）。
 - `host_agent`：免 Key 三段式协议（`prepare` → `ingest` → `assemble`，支持 `video` / `audio` / `audio+keyframes` 与 `--local-fallback`）。
 - `qwen3-asr`：本地离线，复用 `stems/vocals_stereo.wav`；支持 `qwen3-asr-0.6b`（默认，`Qwen/Qwen3-ASR-0.6B`）与 `qwen3-asr-1.7b`（`Qwen/Qwen3-ASR-1.7B`，需先 `models pull`），可通过 `--provider qwen3-asr --model qwen3-asr-1.7b`、Profile `qwen_asr_model` 或 `defaults.qwen_asr_model` 选择；用户未指定时默认 0.6B，由 Agent 在转录方案卡片中声明所选模型。超过 60s 自动切换 `transcribe_qwen_asr_chunks`（默认 **15s** 目标窗，`energy_valley` 能量谷底切分 + 高活跃人声极短输出塌缩检测与谷底二分重试，残余塌缩或未传 `--language` 会写入 `report.warnings`）。实测整段 5 分钟无论 0.6B 还是 1.7B 都会早停塌缩成 2 字，且未传 `--language` 都会严重串语/英译。
 - `faster-whisper`：已真机验证（合成中文语音 4.69s 正确识别），统一经 `prepare_analysis_audio()` 复用 `stems/vocals_stereo.wav`（`mtime` 失效重建）；模型权重命中 `models pull` 本地缓存并阻断静默下载（`MODEL_NOT_CACHED`）；绕过 `av 19` 解码不兼容后把 16k PCM16 WAV 直接转 `float32` 送入模型。

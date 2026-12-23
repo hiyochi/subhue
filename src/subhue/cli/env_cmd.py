@@ -44,6 +44,7 @@ def _impl_doctor() -> dict:
         "GEMINI_API_KEY": bool(get_secret("GEMINI_API_KEY", project)),
         "DEEPGRAM_API_KEY": bool(get_secret("DEEPGRAM_API_KEY", project)),
         "ASSEMBLYAI_API_KEY": bool(get_secret("ASSEMBLYAI_API_KEY", project)),
+        "MOSS_API_KEY": bool(get_secret("MOSS_API_KEY", project)),
     }
     return {
         "ok": caps["ok"],

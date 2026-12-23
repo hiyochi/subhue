@@ -12,6 +12,7 @@ CLOUD_PROVIDERS = {
     "gemini": "GEMINI_API_KEY",
     "deepgram": "DEEPGRAM_API_KEY",
     "assemblyai": "ASSEMBLYAI_API_KEY",
+    "moss": "MOSS_API_KEY",
 }
 LOCAL_PROVIDER_ENVS = {
     "qwen3-asr": "align-qwen",

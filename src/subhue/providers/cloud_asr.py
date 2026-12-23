@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, ClassVar
 
@@ -8,8 +9,21 @@ import httpx
 from ..core.config import get_secret
 from ..core.sanitize import redact_text
 from ..media.ffmpeg import extract_audio
-from ..schema.response import EXIT_NETWORK, SubhueError
+from ..schema.response import EXIT_HARDWARE, EXIT_NETWORK, EXIT_USAGE, SubhueError
 from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
+
+MOSS_API_URL = "https://api.mosi.cn/v1/audio/transcriptions"
+MOSS_DEFAULT_MODEL = "moss-transcribe-diarize-pro"
+MOSS_MAX_FILE_BYTES = 512 * 1024 * 1024
+MOSS_MAX_KEYTERMS = 20
+MOSS_MAX_KEYTERM_LEN = 30
+MOSS_MAX_NEW_TOKENS_LIMIT = 40000
+
+_CAPABILITIES_BY_PROVIDER: dict[str, dict[str, bool]] = {
+    "deepgram": {"has_word_timestamps": True, "has_diarization": True, "has_confidence": True},
+    "assemblyai": {"has_word_timestamps": True, "has_diarization": True, "has_confidence": True},
+    "moss": {"has_word_timestamps": False, "has_diarization": True, "has_confidence": False},
+}
 
 
 class CloudAsrProvider(Provider):
@@ -20,22 +34,38 @@ class CloudAsrProvider(Provider):
     }
 
     def __init__(self, name: str, client: httpx.Client | None = None) -> None:
-        if name not in {"deepgram", "assemblyai"}:
+        if name not in _CAPABILITIES_BY_PROVIDER:
             raise ValueError(name)
         self.name = name
+        self._capabilities = dict(_CAPABILITIES_BY_PROVIDER[name])
         self._client = client
 
     def _ensure_audio(self, ctx: ProviderContext):
-        audio = ctx.workspace_dir / "chunks" / "cloud_16k.wav"
-        if not audio.is_file():
+        stems = ctx.workspace_dir / "stems" / "vocals_stereo.wav"
+        use_center = bool(ctx.extra.get("center_channel"))
+        using_stems = bool(ctx.profile.get("vocal_sep") and stems.is_file())
+        source_path = ctx.media_path
+        offset_ms = int(ctx.media.get("audio_start_offset_ms") or 0)
+        if using_stems:
+            source_path = stems
+            use_center = False
+            offset_ms = 0
+            wav_name = "cloud_16k_vocals.wav"
+        elif use_center:
+            wav_name = "cloud_16k_center.wav"
+        else:
+            wav_name = "cloud_16k.wav"
+        audio = ctx.workspace_dir / "chunks" / wav_name
+        if not audio.is_file() or (using_stems and audio.stat().st_mtime < source_path.stat().st_mtime):
             extract_audio(
-                ctx.media_path,
+                source_path,
                 audio,
                 ctx.cfg,
                 sample_rate=16000,
                 mono=True,
                 audio_stream_index=ctx.media.get("audio_stream_index") or 0,
-                offset_ms=ctx.media.get("audio_start_offset_ms") or 0,
+                offset_ms=offset_ms,
+                center=use_center,
             )
         return audio
 
@@ -46,6 +76,8 @@ class CloudAsrProvider(Provider):
             )
         if self.name == "deepgram":
             return self._deepgram(ctx)
+        if self.name == "moss":
+            return self._moss(ctx)
         return self._assemblyai(ctx)
 
     def _deepgram(self, ctx: ProviderContext) -> ProviderOutput:
@@ -233,4 +265,153 @@ class CloudAsrProvider(Provider):
             speakers=speakers,
             capabilities=self.capabilities,
             report={"utterances": len(segments)},
+        )
+
+    def _moss(self, ctx: ProviderContext) -> ProviderOutput:
+        key = get_secret("MOSS_API_KEY", ctx.project_dir)
+        if not key:
+            raise SubhueError(
+                "API_KEY_MISSING",
+                "MOSS_API_KEY is not set",
+                exit_code=10,
+                hint="export MOSS_API_KEY=...",
+            )
+        keyterms_raw = ctx.extra.get("keyterms")
+        if keyterms_raw is None:
+            keyterms_raw = ctx.profile.get("keyterms")
+        keyterms: list[str] | None = None
+        if keyterms_raw is not None:
+            if not isinstance(keyterms_raw, list) or len(keyterms_raw) > MOSS_MAX_KEYTERMS:
+                raise SubhueError(
+                    "INVALID_KEYTERMS",
+                    f"MOSS keyterms must be a list of at most {MOSS_MAX_KEYTERMS} strings",
+                    exit_code=EXIT_USAGE,
+                )
+            keyterms = []
+            for item in keyterms_raw:
+                term = str(item).strip()
+                if not term or len(term) > MOSS_MAX_KEYTERM_LEN:
+                    raise SubhueError(
+                        "INVALID_KEYTERMS",
+                        f"MOSS keyterm must be 1-{MOSS_MAX_KEYTERM_LEN} characters: {item!r}",
+                        exit_code=EXIT_USAGE,
+                    )
+                keyterms.append(term)
+        max_new_tokens_raw = ctx.extra.get("max_new_tokens")
+        if max_new_tokens_raw is None:
+            max_new_tokens_raw = ctx.profile.get("max_new_tokens")
+        max_new_tokens: int | None = None
+        if max_new_tokens_raw is not None:
+            max_new_tokens = int(max_new_tokens_raw)
+            if not (1 <= max_new_tokens <= MOSS_MAX_NEW_TOKENS_LIMIT):
+                raise SubhueError(
+                    "INVALID_MAX_NEW_TOKENS",
+                    f"MOSS max_new_tokens must be between 1 and {MOSS_MAX_NEW_TOKENS_LIMIT}",
+                    exit_code=EXIT_USAGE,
+                )
+
+        audio = self._ensure_audio(ctx)
+        if audio.stat().st_size > MOSS_MAX_FILE_BYTES:
+            raise SubhueError(
+                "MOSS_FILE_TOO_LARGE",
+                f"audio file exceeds MOSS 512 MB limit: {audio.stat().st_size} bytes",
+                exit_code=EXIT_HARDWARE,
+            )
+        model = str(ctx.profile.get("model") or MOSS_DEFAULT_MODEL)
+        form_data: dict[str, str] = {
+            "model": model,
+            "response_format": "json",
+            "diarize": "true",
+        }
+        if keyterms:
+            form_data["keyterms"] = json.dumps(keyterms, ensure_ascii=False)
+        if max_new_tokens is not None:
+            form_data["max_new_tokens"] = str(max_new_tokens)
+
+        client = self._client or httpx.Client(timeout=600.0)
+        try:
+            with audio.open("rb") as fh:
+                resp = client.post(
+                    MOSS_API_URL,
+                    headers={"Authorization": f"Bearer {key}"},
+                    data=form_data,
+                    files={"file": (audio.name, fh, "audio/wav")},
+                )
+            if resp.status_code >= 400:
+                if resp.status_code in {429, 500, 502, 503, 504}:
+                    code = EXIT_NETWORK
+                elif resp.status_code == 400:
+                    code = EXIT_USAGE
+                else:
+                    code = 10
+                raise SubhueError(
+                    "MOSS_ERROR",
+                    f"HTTP {resp.status_code}: {redact_text(resp.text[:300])}",
+                    exit_code=code,
+                )
+            data = resp.json()
+        except httpx.HTTPError as exc:
+            raise SubhueError(
+                "MOSS_NETWORK_ERROR",
+                f"request failed: {redact_text(str(exc)[:300])}",
+                exit_code=EXIT_NETWORK,
+            ) from exc
+        finally:
+            if self._client is None:
+                client.close()
+
+        lang = ctx.extra.get("language")
+        segments: list[ProviderSegment] = []
+        speakers: dict[str, Any] = {}
+        warnings: list[str] = []
+        raw_segments = data.get("segments") or []
+        for seg in raw_segments:
+            text = str(seg.get("text", "")).strip()
+            if not text:
+                continue
+            start_ms = max(0, round(float(seg.get("start", 0)) * 1000))
+            end_ms = max(start_ms, round(float(seg.get("end", 0)) * 1000))
+            spk = seg.get("speaker")
+            spk_id = str(spk).strip() if spk is not None and str(spk).strip() else None
+            if spk_id:
+                speakers.setdefault(spk_id, {"name": f"Speaker {spk_id}", "style": {"color": "#CCCCCC"}})
+            segments.append(
+                ProviderSegment(
+                    start_ms=start_ms,
+                    end_ms=end_ms,
+                    text=text,
+                    language=lang,
+                    speaker_ids=[spk_id] if spk_id else [],
+                )
+            )
+        if not segments:
+            flat_text = str(data.get("text", "")).strip()
+            if flat_text:
+                dur_ms = round(float(data["duration"]) * 1000) if data.get("duration") is not None else int(ctx.media.get("duration_ms") or 1000)
+                segments.append(
+                    ProviderSegment(
+                        start_ms=0,
+                        end_ms=max(1, dur_ms),
+                        text=flat_text,
+                        language=lang,
+                    )
+                )
+                warnings.append("MOSS returned no timestamped segments; fell back to single full-duration segment")
+
+        report: dict[str, Any] = {
+            "segments": len(segments),
+            "duration_s": data.get("duration"),
+            "usage": data.get("usage") or {},
+        }
+        if warnings:
+            report["warnings"] = warnings
+        return ProviderOutput(
+            provider="moss",
+            model=model,
+            modality="audio",
+            primary_language=lang,
+            segments=segments,
+            speakers=speakers,
+            capabilities=dict(self._capabilities),
+            report=report,
         )
