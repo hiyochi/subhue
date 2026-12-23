@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import array
 import math
-import struct
+import sys
 import wave
 from pathlib import Path
 from typing import Any
@@ -9,20 +10,28 @@ from typing import Any
 from .ffmpeg import run_binary
 
 
-def read_wav_mono16(path: str | Path) -> tuple[list[int], int]:
+def read_wav_mono16(path: str | Path) -> tuple[array.array, int]:
+    mono = array.array("h")
     with wave.open(str(path), "rb") as wf:
         channels = wf.getnchannels()
         width = wf.getsampwidth()
         rate = wf.getframerate()
-        frames = wf.readframes(wf.getnframes())
-    if width != 2:
-        return [], rate
-    total = len(frames) // 2
-    samples = struct.unpack("<" + "h" * total, frames[: total * 2])
-    if channels > 1:
-        mono = list(samples[::channels])
-    else:
-        mono = list(samples)
+        if width != 2:
+            return mono, rate
+        chunk_frames = max(1, rate * 10)
+        while True:
+            frames = wf.readframes(chunk_frames)
+            if not frames:
+                break
+            usable = (len(frames) // 2) * 2
+            samples = array.array("h")
+            samples.frombytes(frames[:usable])
+            if sys.byteorder != "little":
+                samples.byteswap()
+            if channels > 1:
+                mono.extend(samples[::channels])
+            else:
+                mono.extend(samples)
     return mono, rate
 
 
@@ -34,17 +43,33 @@ def detect_speech_intervals(
     min_silence_ms: int = 300,
     threshold_db: float | None = None,
 ) -> list[tuple[int, int]]:
-    samples, rate = read_wav_mono16(wav_path)
-    if not samples or rate <= 0:
-        return []
-    frame_len = max(1, int(rate * frame_ms / 1000))
     rms_values: list[float] = []
-    for start in range(0, len(samples), frame_len):
-        block = samples[start : start + frame_len]
-        if not block:
-            continue
-        energy = sum(v * v for v in block) / len(block)
-        rms_values.append(math.sqrt(energy))
+    total_mono = 0
+    with wave.open(str(wav_path), "rb") as wf:
+        channels = wf.getnchannels()
+        width = wf.getsampwidth()
+        rate = wf.getframerate()
+        if width != 2 or rate <= 0:
+            return []
+        frame_len = max(1, int(rate * frame_ms / 1000))
+        frames_per_read = frame_len * 200
+        while True:
+            raw = wf.readframes(frames_per_read)
+            if not raw:
+                break
+            usable = (len(raw) // 2) * 2
+            samples = array.array("h")
+            samples.frombytes(raw[:usable])
+            if sys.byteorder != "little":
+                samples.byteswap()
+            mono = samples[::channels] if channels > 1 else samples
+            total_mono += len(mono)
+            for start in range(0, len(mono), frame_len):
+                block = mono[start : start + frame_len]
+                if not block:
+                    continue
+                energy = sum(v * v for v in block) / len(block)
+                rms_values.append(math.sqrt(energy))
     if not rms_values:
         return []
     peak = max(rms_values)
@@ -82,7 +107,7 @@ def detect_speech_intervals(
         if end - start >= min_speech_frames:
             out.append((start * frame_ms, end * frame_ms))
     if not out:
-        total_ms = round(len(samples) / rate * 1000)
+        total_ms = round(total_mono / rate * 1000)
         return [(0, total_ms)]
     return out
 
@@ -152,6 +177,13 @@ def chunk_ranges(
     if duration_ms <= max_chunk_ms:
         return [{"index": 0, "start_ms": 0, "end_ms": duration_ms}]
     gaps: list[tuple[int, int]] = []
+    if duration_ms <= 0:
+        return []
+    if max_chunk_ms <= 0 or min_chunk_ms < 0:
+        raise ValueError("chunk durations must be positive")
+    if overlap_ms >= min_chunk_ms > 0:
+        overlap_ms = max(0, min_chunk_ms - 1)
+    overlap_ms = min(overlap_ms, max(0, max_chunk_ms - 1))
     prev_end = 0
     for start, end in speech_intervals:
         if start > prev_end:

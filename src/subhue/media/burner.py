@@ -2,18 +2,31 @@ from __future__ import annotations
 
 import os
 import shutil
+import uuid
 from pathlib import Path
 from typing import Any
 
+from ..export.ass_fx import ass_time
 from .ffmpeg import (
     check_disk_space,
-    find_binary,
     is_incompatible_mp4_audio,
     probe_media,
     run_binary,
 )
 
 QUALITY_CRF = {"archival": 16, "high": 18, "balanced": 21, "web": 23}
+
+
+def _escape_filter_value(value: str) -> str:
+    return (
+        value.replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+        .replace(",", "\\,")
+        .replace(";", "\\;")
+    )
 
 
 def _ass_time_to_ms(value: str) -> int:
@@ -26,16 +39,6 @@ def _ass_time_to_ms(value: str) -> int:
     sec, _, cs = parts[2].partition(".")
     cs = cs.ljust(2, "0")[:2] if cs else "00"
     return hours * 3_600_000 + minutes * 60_000 + int(sec) * 1000 + int(cs) * 10
-
-
-def _ms_to_ass_time(ms: int) -> str:
-    ms = max(0, int(ms))
-    cs = (ms // 10) % 100
-    total_s = ms // 1000
-    s = total_s % 60
-    m = (total_s // 60) % 60
-    h = total_s // 3600
-    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
 def retime_ass(ass_text: str, start_ms: int, end_ms: int | None = None) -> str:
@@ -53,8 +56,8 @@ def retime_ass(ass_text: str, start_ms: int, end_ms: int | None = None) -> str:
                 new_end = min(ev_end, limit) - start_ms
                 if new_end <= new_start:
                     continue
-                parts[1] = _ms_to_ass_time(new_start)
-                parts[2] = _ms_to_ass_time(new_end)
+                parts[1] = ass_time(new_start)
+                parts[2] = ass_time(new_end)
                 line = ",".join(parts)
         out.append(line)
     return "\n".join(out) + "\n"
@@ -85,7 +88,7 @@ def stage_subtitle_files(
 
 
 def libass_filter(ass_name: str = "sub.ass", fonts_name: str = "fonts") -> str:
-    return f"ass={ass_name}:fontsdir={fonts_name}"
+    return f"ass={_escape_filter_value(ass_name)}:fontsdir={_escape_filter_value(fonts_name)}"
 
 
 def select_encoder(
@@ -95,8 +98,20 @@ def select_encoder(
     hdr_preserve: bool = False,
 ) -> dict[str, Any]:
     if hdr_preserve:
-        if hwaccel in {"nvenc", "qsv", "amf", "videotoolbox"}:
-            return {"codec": "hevc_" + hwaccel, "kind": hwaccel, "hdr_capable": True}
+        hevc_map = {
+            "nvenc": "hevc_nvenc",
+            "qsv": "hevc_qsv",
+            "amf": "hevc_amf",
+            "videotoolbox": "hevc_videotoolbox",
+        }
+        if hwaccel in hevc_map:
+            hevc_key = hevc_map[hwaccel]
+            if encoders.get(hevc_key):
+                return {"codec": hevc_key, "kind": hwaccel, "hdr_capable": True}
+        elif hwaccel == "auto":
+            for name, hevc_key in hevc_map.items():
+                if encoders.get(hevc_key):
+                    return {"codec": hevc_key, "kind": name, "hdr_capable": True}
         return {"codec": "libx265", "kind": "cpu", "hdr_capable": True}
     mapping = {
         "nvenc": ("h264_nvenc", "nvenc"),
@@ -156,18 +171,22 @@ def build_burn_command(
     encoder = select_encoder(hwaccel, encoders, hdr_preserve=preserve_hdr)
     ass = libass_filter(ass_name, fonts_name)
     args: list[str] = ["-y", "-v", "error"]
-    if range_ms:
-        args += ["-ss", f"{range_ms[0] / 1000:.3f}"]
     if has_video:
+        if range_ms:
+            args += ["-ss", f"{range_ms[0] / 1000:.3f}"]
         args += ["-i", src_video]
+        if range_ms:
+            args += ["-t", f"{(range_ms[1] - range_ms[0]) / 1000:.3f}"]
     elif cover_image:
-        args += ["-loop", "1", "-i", cover_image, "-i", src_video]
+        args += ["-loop", "1", "-i", cover_image]
+        if range_ms:
+            args += ["-ss", f"{range_ms[0] / 1000:.3f}", "-t", f"{(range_ms[1] - range_ms[0]) / 1000:.3f}"]
+        args += ["-i", src_video]
     else:
         raise ValueError("audio-only burn requires --cover")
-    if range_ms:
-        args += ["-t", f"{(range_ms[1] - range_ms[0]) / 1000:.3f}"]
     vf_parts: list[str] = []
     audio_args: list[str] = []
+    hdr_transfer = "arib-std-b67" if media.get("color_transfer") == "arib-std-b67" else "smpte2084"
     if has_video:
         if preserve_hdr:
             ref = int(hdr_reference_white_nits)
@@ -177,7 +196,7 @@ def build_burn_command(
                 f"[sub_a]alphaextract,format=gray10le[alpha];"
                 f"[sub_rgb]format=gbrpf32le,"
                 f"zscale=pin=bt709:tin=iec61966-2-1:min=gbr:rin=pc:t=linear:npl={ref}:p=bt2020:m=gbr,"
-                f"zscale=t=smpte2084:p=bt2020:m=2020_ncl:r=tv:npl={ref},format=yuv420p10le[sub_pq];"
+                f"zscale=t={hdr_transfer}:p=bt2020:m=2020_ncl:r=tv:npl={ref},format=yuv420p10le[sub_pq];"
                 f"[sub_pq][alpha]alphamerge[sub];"
                 f"[bg][sub]overlay=format=auto,format=yuv420p10le[vout]"
             )
@@ -193,7 +212,7 @@ def build_burn_command(
         q_args = _encoder_quality_args(encoder["kind"], encoder["codec"], crf)
         if preserve_hdr and encoder["codec"] == "libx265" and "-x265-params" in q_args:
             idx = q_args.index("-x265-params") + 1
-            q_args[idx] = f"{q_args[idx]}:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited"
+            q_args[idx] = f"{q_args[idx]}:colorprim=bt2020:transfer={hdr_transfer}:colormatrix=bt2020nc:range=limited"
         args += ["-c:v", encoder["codec"], *q_args]
         if preserve_hdr:
             args += [
@@ -204,13 +223,13 @@ def build_burn_command(
                 "-color_primaries",
                 "bt2020",
                 "-color_trc",
-                "smpte2084",
+                hdr_transfer,
             ]
             if container == "mp4":
                 args += ["-tag:v", "hvc1"]
         else:
             args += ["-pix_fmt", "yuv420p"]
-        if not tonemap and not preserve_hdr:
+        if tonemap or (not preserve_hdr and (media.get("color_space") in {None, "bt709"})):
             args += ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
         if cfr:
             args += ["-r", str(cfr)]
@@ -228,7 +247,8 @@ def build_burn_command(
     else:
         audio_args += ["-c:a", "copy"]
     args += audio_args
-    args += ["-map_chapters", "0", "-map_metadata", "0"]
+    meta_input = "0" if has_video else "1"
+    args += ["-map_chapters", meta_input, "-map_metadata", meta_input]
     if container == "mp4" and quality == "web":
         args += ["-movflags", "+faststart"]
     args.append(out_file)
@@ -262,10 +282,9 @@ def burn(
     out.parent.mkdir(parents=True, exist_ok=True)
     source_size = src.stat().st_size if src.exists() else 0
     check_disk_space(out, int(source_size * 1.2) + 16 * 1024 * 1024)
-    staged_ass = (
-        retime_ass(ass_text, range_ms[0], range_ms[1]) if range_ms else ass_text
-    )
-    stage = stage_subtitle_files(workspace_dir / "burn_stage", staged_ass, font_files)
+    staged_ass = retime_ass(ass_text, range_ms[0], range_ms[1]) if range_ms else ass_text
+    stage_root = workspace_dir / "burn_stage" / uuid.uuid4().hex[:8]
+    stage = stage_subtitle_files(stage_root, staged_ass, font_files)
     part = out.with_name(out.name + ".part" + out.suffix)
     command = build_burn_command(
         src_video=str(src),
@@ -285,7 +304,6 @@ def burn(
         has_video=bool(media.get("has_video", True)),
         audio_codec=media.get("audio_codec"),
     )
-    find_binary(cfg, "ffmpeg")
     run_binary(cfg, "ffmpeg", command["args"], cwd=stage["stage_dir"], timeout=14400)
     if not part.is_file():
         from ..schema.response import SubhueError

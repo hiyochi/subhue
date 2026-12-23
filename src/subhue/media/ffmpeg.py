@@ -199,7 +199,6 @@ def parse_probe(
         if avg and rfr and abs(rfr - avg) > 0.05:
             info["is_vfr"] = True
         info["pix_fmt"] = video.get("pix_fmt")
-        info["color_space"] = video.get("color_space") or video.get("color_range")
         color_space = video.get("color_space")
         color_transfer = video.get("color_transfer")
         color_primaries = video.get("color_primaries")
@@ -207,16 +206,14 @@ def parse_probe(
         info["color_transfer"] = color_transfer
         info["color_primaries"] = color_primaries
         hdr_transfers = {"smpte2084", "arib-std-b67"}
-        info["is_hdr"] = color_transfer in hdr_transfers or color_primaries == "bt2020"
+        info["is_hdr"] = color_transfer in hdr_transfers
     else:
         m = re.match(r"(\d+)\s*[xX]\s*(\d+)", audio_only_canvas)
         width = int(m.group(1)) if m else 1920
         height = int(m.group(2)) if m else 1080
         info["display_width"] = width
         info["display_height"] = height
-        info["aspect_profile"] = (
-            "landscape" if width >= height else "portrait"
-        )
+        info["aspect_profile"] = "landscape" if width >= height else "portrait"
     if audio is not None:
         info["audio_stream_index"] = 0
         info["audio_codec"] = audio.get("codec_name")
@@ -267,41 +264,50 @@ def check_capabilities(cfg: dict[str, Any]) -> dict[str, Any]:
             "scdet": False,
             "dynaudnorm": False,
         },
-        "encoders": {"libx264": False, "libx265": False, "nvenc": False, "qsv": False, "videotoolbox": False, "amf": False},
+        "encoders": {
+            "libx264": False,
+            "libx265": False,
+            "nvenc": False,
+            "qsv": False,
+            "videotoolbox": False,
+            "amf": False,
+        },
         "ok": False,
     }
     try:
         ffmpeg = find_binary(cfg, "ffmpeg")
         result["ffmpeg"] = {"available": True, "path": str(ffmpeg), "version": None}
-        ver = subprocess.run(
-            [str(ffmpeg), "-version"], capture_output=True, text=True, timeout=15
-        )
+        ver = subprocess.run([str(ffmpeg), "-version"], capture_output=True, text=True, timeout=15)
         if ver.stdout:
             result["ffmpeg"]["version"] = ver.stdout.splitlines()[0].strip()
-        fl = subprocess.run(
-            [str(ffmpeg), "-hide_banner", "-filters"], capture_output=True, text=True, timeout=20
-        )
+        fl = subprocess.run([str(ffmpeg), "-hide_banner", "-filters"], capture_output=True, text=True, timeout=20)
         filters_text = fl.stdout or ""
         filter_names = set()
         for line in filters_text.splitlines():
             parts = line.split()
-            if len(parts) >= 2 and parts[0][0] in "TSC...":
+            if len(parts) >= 2 and 2 <= len(parts[0]) <= 3 and all(ch in "TSC." for ch in parts[0]):
                 filter_names.add(parts[1].strip())
         result["filters"]["libass"] = "ass" in filter_names
         result["filters"]["subtitles"] = "subtitles" in filter_names
         result["filters"]["zscale"] = "zscale" in filter_names
         result["filters"]["scdet"] = "scdet" in filter_names
         result["filters"]["dynaudnorm"] = "dynaudnorm" in filter_names
-        enc = subprocess.run(
-            [str(ffmpeg), "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=20
-        )
-        enc_text = enc.stdout or ""
-        result["encoders"]["libx264"] = "libx264" in enc_text
-        result["encoders"]["libx265"] = "libx265" in enc_text
-        result["encoders"]["nvenc"] = "h264_nvenc" in enc_text
-        result["encoders"]["qsv"] = "h264_qsv" in enc_text
-        result["encoders"]["videotoolbox"] = "h264_videotoolbox" in enc_text
-        result["encoders"]["amf"] = "h264_amf" in enc_text
+        enc = subprocess.run([str(ffmpeg), "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=20)
+        enc_names: set[str] = set()
+        for line in (enc.stdout or "").splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and len(parts[0]) == 6 and parts[0][0] in "VAS":
+                enc_names.add(parts[1].strip())
+        result["encoders"]["libx264"] = "libx264" in enc_names
+        result["encoders"]["libx265"] = "libx265" in enc_names
+        result["encoders"]["nvenc"] = "h264_nvenc" in enc_names
+        result["encoders"]["qsv"] = "h264_qsv" in enc_names
+        result["encoders"]["videotoolbox"] = "h264_videotoolbox" in enc_names
+        result["encoders"]["amf"] = "h264_amf" in enc_names
+        result["encoders"]["hevc_nvenc"] = "hevc_nvenc" in enc_names
+        result["encoders"]["hevc_qsv"] = "hevc_qsv" in enc_names
+        result["encoders"]["hevc_videotoolbox"] = "hevc_videotoolbox" in enc_names
+        result["encoders"]["hevc_amf"] = "hevc_amf" in enc_names
     except SubhueError:
         pass
     try:
@@ -310,9 +316,7 @@ def check_capabilities(cfg: dict[str, Any]) -> dict[str, Any]:
     except SubhueError:
         pass
     result["ok"] = bool(
-        result["ffmpeg"]["available"]
-        and result["ffprobe"]["available"]
-        and result["filters"]["libass"]
+        result["ffmpeg"]["available"] and result["ffprobe"]["available"] and result["filters"]["libass"]
     )
     return result
 
