@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -12,6 +13,19 @@ from typing import Any
 from .workspace import now_iso, read_json, write_json_atomic
 
 TERMINAL_STATUSES = {"succeeded", "failed", "crashed", "cancelled"}
+_JOB_ID_RE = re.compile(r"^job_[A-Za-z0-9_]{4,32}$")
+
+
+def validate_job_id(job_id: str) -> str:
+    if not _JOB_ID_RE.fullmatch(job_id or ""):
+        from ..schema.response import EXIT_USAGE, SubhueError
+
+        raise SubhueError(
+            "BAD_JOB_ID",
+            f"invalid job id: {job_id!r}",
+            exit_code=EXIT_USAGE,
+        )
+    return job_id
 
 
 def jobs_dir(project_dir: str | Path) -> Path:
@@ -21,7 +35,14 @@ def jobs_dir(project_dir: str | Path) -> Path:
 
 
 def job_path(project_dir: str | Path, job_id: str) -> Path:
-    return jobs_dir(project_dir) / f"{job_id}.json"
+    validate_job_id(job_id)
+    base = jobs_dir(project_dir).resolve()
+    target = (base / f"{job_id}.json").resolve()
+    if not target.is_relative_to(base):
+        from ..schema.response import EXIT_USAGE, SubhueError
+
+        raise SubhueError("BAD_JOB_ID", f"invalid job id path: {job_id!r}", exit_code=EXIT_USAGE)
+    return target
 
 
 def pid_alive(pid: int) -> bool:
@@ -34,9 +55,13 @@ def pid_alive(pid: int) -> bool:
             SYNCHRONIZE = 0x00100000
             PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
             kernel32 = ctypes.windll.kernel32
-            handle = kernel32.OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, int(pid)
-            )
+            kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+            kernel32.GetExitCodeProcess.restype = ctypes.c_int
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.restype = ctypes.c_int
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, int(pid))
             if not handle:
                 return False
             try:
@@ -107,18 +132,17 @@ def start_async(
     creationflags = 0
     if os.name == "nt":
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-    log_fh = log_path.open("ab")
-    proc = subprocess.Popen(
-        cmd,
-        cwd=str(root),
-        env=env,
-        stdout=log_fh,
-        stderr=subprocess.STDOUT,
-        stdin=subprocess.DEVNULL,
-        creationflags=creationflags,
-        start_new_session=os.name != "nt",
-    )
-    log_fh.close()
+    with log_path.open("ab") as log_fh:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(root),
+            env=env,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            creationflags=creationflags,
+            start_new_session=os.name != "nt",
+        )
     job = {
         "job_id": job_id,
         "pid": proc.pid,
@@ -165,12 +189,17 @@ def cancel_job(project_dir: str | Path, job_id: str) -> dict[str, Any]:
     pid = int(job.get("pid", 0) or 0)
     if job.get("status") not in TERMINAL_STATUSES and pid:
         if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/PID", str(pid), "/T", "/F"],
-                capture_output=True,
-                check=False,
-            )
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(pid), "/T", "/F"],
+                    capture_output=True,
+                    check=False,
+                    timeout=15,
+                )
+            except subprocess.TimeoutExpired:
+                pass
         else:
+
             def _send(sig: int) -> None:
                 try:
                     pgid = os.getpgid(pid)
@@ -194,21 +223,25 @@ def cancel_job(project_dir: str | Path, job_id: str) -> dict[str, Any]:
         write_json_atomic(path, job)
     removed: list[str] = []
     ws = job.get("workspace")
+    project_root = Path(project_dir).resolve()
     if ws and Path(ws).is_dir():
-        for pattern in ("**/*.part", "**/*.tmp*"):
-            for f in Path(ws).glob(pattern):
-                if f.is_file():
-                    try:
-                        f.unlink()
-                        removed.append(str(f))
-                    except OSError:
-                        pass
+        ws_path = Path(ws).resolve()
+        if ws_path.is_relative_to(project_root):
+            for pattern in ("**/*.part", "**/*.tmp*"):
+                for f in ws_path.glob(pattern):
+                    if f.is_file():
+                        try:
+                            f.unlink()
+                            removed.append(str(f))
+                        except OSError:
+                            pass
     job["cleaned_part_files"] = removed
     return job
 
 
 def wait_job(project_dir: str | Path, job_id: str, timeout: float = 0.0) -> dict[str, Any]:
     deadline = time.monotonic() + timeout if timeout > 0 else None
+    interval = 0.1
     while True:
         job = refresh_job(project_dir, job_id)
         if job.get("status") in TERMINAL_STATUSES:
@@ -216,4 +249,5 @@ def wait_job(project_dir: str | Path, job_id: str, timeout: float = 0.0) -> dict
         if deadline is not None and time.monotonic() >= deadline:
             job["timed_out"] = True
             return job
-        time.sleep(0.1)
+        time.sleep(interval)
+        interval = min(interval * 1.25, 0.5)

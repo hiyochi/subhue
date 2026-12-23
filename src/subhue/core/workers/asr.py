@@ -103,12 +103,18 @@ def _rms_frames(data: Any, lo_idx: int, hi_idx: int, frame_len: int) -> list[flo
     n_frames = len(seg) // frame_len
     if n_frames <= 0:
         return []
-    out: list[float] = []
-    for i in range(n_frames):
-        chunk = seg[i * frame_len : (i + 1) * frame_len]
-        mean_sq = sum(float(x) * float(x) for x in chunk) / float(frame_len)
-        out.append(math.sqrt(mean_sq))
-    return out
+    try:
+        import numpy as np  # ty: ignore[import-not-found]
+
+        arr = np.asarray(seg[: n_frames * frame_len], dtype=np.float32).reshape(n_frames, frame_len)
+        return np.sqrt(np.mean(arr * arr, axis=1)).tolist()
+    except Exception:
+        out: list[float] = []
+        for i in range(n_frames):
+            chunk = seg[i * frame_len : (i + 1) * frame_len]
+            mean_sq = sum(float(x) * float(x) for x in chunk) / float(frame_len)
+            out.append(math.sqrt(mean_sq))
+        return out
 
 
 def _find_energy_valley_ms(
@@ -132,10 +138,10 @@ def _find_energy_valley_ms(
     win = max(1, min(smooth_frames, len(rms)))
     if win > 1:
         half = win // 2
-        smooth = [
-            sum(rms[max(0, i - half) : min(len(rms), i - half + win)]) / float(win)
-            for i in range(len(rms))
-        ]
+        smooth: list[float] = []
+        for i in range(len(rms)):
+            window = rms[max(0, i - half) : min(len(rms), i - half + win)]
+            smooth.append(sum(window) / float(len(window)))
     else:
         smooth = rms
     best_frame = min(range(len(smooth)), key=smooth.__getitem__)
@@ -260,9 +266,7 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
         collapsed, active_sec, n_chars = _is_collapsed_asr_chunk(data, int(sr), s, e, text)
         if collapsed and (e - s) >= 10_000 and depth < 2:
             mid = (s + e) // 2
-            cut = _find_energy_valley_ms(
-                data, int(sr), max(s + 4_000, mid - 3_000), min(e - 4_000, mid + 3_000), mid
-            )
+            cut = _find_energy_valley_ms(data, int(sr), max(s + 4_000, mid - 3_000), min(e - 4_000, mid + 3_000), mid)
             if cut - s >= 4_000 and e - cut >= 4_000:
                 retried_chunks.append(
                     {

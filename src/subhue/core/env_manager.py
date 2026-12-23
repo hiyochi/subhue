@@ -85,12 +85,22 @@ def _expected_ffmpeg_sha256(
     if sha_url:
         try:
             resp = httpx.get(sha_url, follow_redirects=True, timeout=30.0)
-            if resp.status_code < 400:
-                parsed = parse_checksum_text(resp.text)
-                if parsed:
-                    return parsed
-        except Exception:
-            pass
+            resp.raise_for_status()
+            parsed = parse_checksum_text(resp.text)
+            if parsed:
+                return parsed
+        except httpx.HTTPError as exc:
+            raise SubhueError(
+                "FFMPEG_CHECKSUM_FETCH_FAILED",
+                f"failed to fetch ffmpeg SHA-256 checksum from {sha_url}: {exc}",
+                exit_code=EXIT_DEPENDENCY,
+                hint="check network connectivity or pin binaries.ffmpeg_sha256 in config.toml",
+            ) from exc
+        raise SubhueError(
+            "FFMPEG_CHECKSUM_FETCH_FAILED",
+            f"invalid SHA-256 checksum response from {sha_url}",
+            exit_code=EXIT_DEPENDENCY,
+        )
     return None
 
 
@@ -107,6 +117,8 @@ def detect_gpu() -> dict[str, Any]:
             [smi, "--query-gpu=name,driver_version", "--format=csv,noheader"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=8,
         )
         if proc.returncode == 0 and proc.stdout.strip():
@@ -115,6 +127,8 @@ def detect_gpu() -> dict[str, Any]:
             [smi],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=8,
         )
         import re
@@ -132,10 +146,16 @@ def detect_gpu() -> dict[str, Any]:
 def torch_index_for(cuda: str, detected: dict[str, Any]) -> str | None:
     if cuda == "cpu" or (cuda == "auto" and detected["kind"] != "cuda"):
         return "https://download.pytorch.org/whl/cpu"
-    version = cuda if cuda not in {"auto", "cu"} else (detected.get("cuda_version") or "12.4")
-    parts = [p for p in str(version).split(".")[:2] if p.isdigit()]
-    major = int(parts[0]) if parts else 12
-    minor = int(parts[1]) if len(parts) > 1 else 0
+    raw = str(cuda).strip().lower()
+    cu_match = re.fullmatch(r"cu(\d{2})(\d)", raw)
+    if cu_match:
+        major = int(cu_match.group(1))
+        minor = int(cu_match.group(2))
+    else:
+        version = raw if raw not in {"auto", "cu"} else (detected.get("cuda_version") or "12.4")
+        parts = [p for p in str(version).split(".")[:2] if p.isdigit()]
+        major = int(parts[0]) if parts else 12
+        minor = int(parts[1]) if len(parts) > 1 else 0
     if major >= 13:
         tag = "cu130"
     elif (major, minor) >= (12, 6):
@@ -182,7 +202,14 @@ def _bin_name(name: str) -> str:
 
 def _run(cmd: list[str], *, cwd: Path | None = None) -> None:
     log("$ " + " ".join(cmd))
-    proc = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True)
+    proc = subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if proc.returncode != 0:
         raise SubhueError(
             "ENV_INSTALL_FAILED",
@@ -200,6 +227,8 @@ def _venv_python_version(python: Path) -> str | None:
             [str(python), "-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=15,
         )
         if proc.returncode == 0:
@@ -265,7 +294,19 @@ def install_env(cfg: dict[str, Any], extra: str, cuda: str = "auto") -> dict[str
 
 
 def remove_env(cfg: dict[str, Any], extra: str) -> dict[str, Any]:
+    if extra not in ENV_GROUPS:
+        raise SubhueError(
+            "UNKNOWN_ENV",
+            f"unknown environment group: {extra}",
+            details={"available": list(ENV_GROUPS)},
+        )
+    base = expand_path(cfg["models"]["env_root"]).resolve()
     root = env_dir(cfg, extra)
+    if not root.resolve().is_relative_to(base):
+        raise SubhueError(
+            "INVALID_ENV_PATH",
+            f"refusing to remove path outside env_root: {root}",
+        )
     if root.is_dir():
         shutil.rmtree(root)
         return {"removed": True, "path": str(root)}
@@ -295,11 +336,19 @@ def install_portable_ffmpeg(
         tmp_dir.mkdir(parents=True, exist_ok=True)
         archive = tmp_dir / ("ffmpeg" + (".zip" if url.endswith(".zip") else ".tar.xz"))
         log(f"downloading ffmpeg from {url}")
-        with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
-            resp.raise_for_status()
-            with archive.open("wb") as fh:
-                for chunk in resp.iter_bytes(1024 * 512):
-                    fh.write(chunk)
+        try:
+            with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
+                resp.raise_for_status()
+                with archive.open("wb") as fh:
+                    for chunk in resp.iter_bytes(1024 * 512):
+                        fh.write(chunk)
+        except httpx.HTTPError as exc:
+            archive.unlink(missing_ok=True)
+            raise SubhueError(
+                "FFMPEG_DOWNLOAD_FAILED",
+                f"failed to download ffmpeg from {url}: {exc}",
+                exit_code=EXIT_DEPENDENCY,
+            ) from exc
     else:
         archive = Path(archive_path).expanduser()
         if not archive.is_file():
@@ -362,20 +411,7 @@ def install_portable_ffmpeg(
     }
 
 
-def _snapshot_complete(snap: Path) -> bool:
-    if not snap.is_dir() or not any(snap.iterdir()):
-        return False
-    for index_file in snap.glob("*.safetensors.index.json"):
-        try:
-            data = json.loads(index_file.read_text(encoding="utf-8"))
-        except Exception:
-            return False
-        weight_map = data.get("weight_map") if isinstance(data, dict) else None
-        if isinstance(weight_map, dict):
-            shards = {str(name) for name in weight_map.values() if name}
-            if any(not (snap / shard).is_file() for shard in shards):
-                return False
-    return True
+from .workers.common import _snapshot_complete
 
 
 def models_status(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -425,10 +461,13 @@ def pull_model(cfg: dict[str, Any], name: str) -> dict[str, Any]:
     env.setdefault("HF_HUB_DISABLE_XET", "1")
     env["HF_HOME"] = str(cache)
     env["HF_HUB_CACHE"] = str(cache)
+    env["PYTHONIOENCODING"] = "utf-8"
     proc = subprocess.run(
         [str(python), "-c", script, spec["repo_id"], str(cache)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=env,
     )
     if proc.returncode != 0:
@@ -441,8 +480,10 @@ def pull_model(cfg: dict[str, Any], name: str) -> dict[str, Any]:
     path = None
     for line in reversed(proc.stdout.splitlines()):
         try:
-            path = json.loads(line).get("path")
-            break
+            parsed = json.loads(line)
+            if isinstance(parsed, dict):
+                path = parsed.get("path")
+                break
         except Exception:
             continue
     return {"model": name, "repo_id": spec["repo_id"], "path": path, "cached": True}

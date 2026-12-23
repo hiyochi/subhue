@@ -274,13 +274,15 @@ class Workspace:
         self.load_manifest()
         stages = self.manifest.setdefault("stages", {})
         prev_hash: str | None = None
+        changed = False
         for stage in STAGE_ORDER:
             path = self.stage_path(stage)
             entry = stages.get(stage)
             if not path.is_file():
                 prev_hash = None
-                if entry is not None:
+                if entry is not None and not entry.get("stale"):
                     entry["stale"] = True
+                    changed = True
                 continue
             actual = file_sha256(path)
             if entry is None:
@@ -293,14 +295,18 @@ class Workspace:
                     "updated_at": now_iso(),
                 }
                 stages[stage] = entry
+                changed = True
             stale = False
             if entry.get("sha256") != actual:
                 stale = True
             if entry.get("upstream_hash") != prev_hash:
                 stale = True
-            entry["stale"] = stale
+            if entry.get("stale") != stale:
+                entry["stale"] = stale
+                changed = True
             prev_hash = actual
-        self.save_manifest()
+        if changed:
+            self.save_manifest()
         return stages
 
     def write_stage(self, stage: str, ir: TranscriptIR, *, skip_downstream: bool = False) -> dict[str, Any]:
@@ -341,11 +347,7 @@ class Workspace:
     def check_not_stale(self, stages: list[str] | None = None) -> None:
         self.refresh_stale()
         stages = stages or STAGE_ORDER
-        stale = [
-            s
-            for s in stages
-            if self.has_stage(s) and self.manifest.get("stages", {}).get(s, {}).get("stale")
-        ]
+        stale = [s for s in stages if self.has_stage(s) and self.manifest.get("stages", {}).get(s, {}).get("stale")]
         if stale:
             raise SubhueError(
                 "STALE_SNAPSHOT",
@@ -391,12 +393,8 @@ class Workspace:
             "operations": request.get("operations", []),
             "before_revision": before_ir.revision,
             "after_revision": after_ir.revision,
-            "before_sha256": hashlib.sha256(
-                before_ir.model_dump_json().encode()
-            ).hexdigest(),
-            "after_sha256": hashlib.sha256(
-                after_ir.model_dump_json().encode()
-            ).hexdigest(),
+            "before_sha256": hashlib.sha256(before_ir.model_dump_json().encode()).hexdigest(),
+            "after_sha256": hashlib.sha256(after_ir.model_dump_json().encode()).hexdigest(),
         }
         log_path = pdir / f"rev_{rev:04d}.json"
         write_json_atomic(log_path, log)

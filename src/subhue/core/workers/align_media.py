@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import array
 import os
 import shutil
 import struct
@@ -415,8 +414,10 @@ def _task_silero_vad(payload: dict[str, Any]) -> dict[str, Any]:
         channels = wf.getnchannels()
         width = wf.getsampwidth()
         frames = wf.readframes(wf.getnframes())
-    if width != 2 or rate <= 0:
+    if width != 2 or rate not in {8000, 16000}:
         return {"intervals": []}
+    import numpy as np  # ty: ignore[import-not-found]
+
     total = len(frames) // 2
     samples = struct.unpack("<" + "h" * total, frames[: total * 2])
     if channels > 1:
@@ -427,22 +428,23 @@ def _task_silero_vad(payload: dict[str, Any]) -> dict[str, Any]:
     threshold = float(payload.get("threshold", 0.5))
     min_silence_ms = int(payload.get("min_silence_ms", 300))
     min_speech_ms = int(payload.get("min_speech_ms", 200))
-    pcm = array.array("f", (s / 32768.0 for s in samples))
-    state = [0.0] * (2 * 1 * 128)
+    pcm = np.asarray(samples, dtype=np.float32) / 32768.0
+    state = np.zeros((2, 1, 128), dtype=np.float32)
+    sr_tensor = np.array(rate, dtype=np.int64)
     probs: list[float] = []
     for offset in range(0, len(pcm) - chunk_size + 1, chunk_size):
-        chunk = list(pcm[offset : offset + chunk_size])
-        feeds: dict[str, Any] = {input_names[0]: [chunk]}
+        chunk = pcm[offset : offset + chunk_size].reshape(1, chunk_size)
+        feeds: dict[str, Any] = {input_names[0]: chunk}
         if "sr" in input_names:
-            feeds["sr"] = rate
+            feeds["sr"] = sr_tensor
         if "state" in input_names:
-            feeds["state"] = [[state[:128]], [state[128:]]]
+            feeds["state"] = state
         outs = session.run(None, feeds)
-        prob = float(outs[0].reshape(-1)[0]) if hasattr(outs[0], "reshape") else float(outs[0][0])
+        prob = float(np.asarray(outs[0]).reshape(-1)[0])
         if len(outs) > 1 and "state" in input_names:
-            flat = outs[1].reshape(-1).tolist() if hasattr(outs[1], "reshape") else list(state)
-            if len(flat) == len(state):
-                state = flat
+            next_state = np.asarray(outs[1], dtype=np.float32)
+            if next_state.shape == state.shape:
+                state = next_state
         probs.append(prob)
     frame_ms = chunk_size / rate * 1000.0
     raw_intervals: list[list[int]] = []
