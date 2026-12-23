@@ -184,7 +184,13 @@ def test_import_time_text_split_new_delete_contract():
     )
     seg2 = make_segment("seg_0002", 4000, 6000, "second")
     seg3 = make_segment("seg_0003", 7000, 9000, "deleted line")
-    seg4 = make_segment("seg_0004", 10_000, 11_500, "dirty line", color_spans=[{"start_grapheme": 0, "end_grapheme": 5, "colors": ["#FFEE22"]}])
+    seg4 = make_segment(
+        "seg_0004",
+        10_000,
+        11_500,
+        "dirty line",
+        color_spans=[{"start_grapheme": 0, "end_grapheme": 5, "colors": ["#FFEE22"]}],
+    )
     ir = make_ir(segments=[seg, seg2, seg3, seg4])
 
     # time-only change on seg_0001
@@ -314,7 +320,7 @@ def test_glow_blur_wrap_fade_karaoke_and_mc_outline():
 
     orig1 = next(ln for ln in lines if "seg_0001#orig" in ln)
     assert "\\fad(150,200)" in orig1
-    assert "\\2c&H00FFFFFF&" in orig1
+    assert "\\2c&HFFFFFF&" in orig1
     assert "{\\kf50}キ" in orig1
     assert "{\\kf50}ラ\\N" in orig1
     assert "{\\kf20} " in orig1
@@ -374,7 +380,7 @@ def test_amber_concert_preset_spacing_blur_solid_tr_and_pre_color():
     tr_line = next(ln for ln in text.splitlines() if "seg_0001#tr:zh-CN" in ln)
     assert "seg_0001#fx" not in text
     assert "\\blur0.8" in orig_line
-    assert "\\2c&H00FFFFFF&" in orig_line
+    assert "\\2c&HFFFFFF&" in orig_line
     assert "\\blur0.8" in tr_line
     assert "\\c&HFFFFFF&" in tr_line
     assert "\\3c&H183666&" in tr_line

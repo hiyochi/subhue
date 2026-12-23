@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from subhue.align.helpers import (
+    mark_overlapping_tracks,
+    normalize_backend_words,
+    repair_collapsed_segments,
+)
+from subhue.align.normalize import strip_punctuation
+from subhue.align.phonetic import phonetic_tokens
+from subhue.align.reconcile import _similarity
+from subhue.core.env_manager import remove_env, torch_index_for
+from subhue.core.jobs import job_path
+from subhue.core.sanitize import redact_text
+from subhue.core.workers.asr import _find_energy_valley_ms
+from subhue.export.ass_fx import dialogue, escape_ass_text, style_line
+from subhue.export.ass_renderer import render_ass
+from subhue.export.color_math import rgb_to_oklab
+from subhue.media.burner import build_burn_command
+from subhue.media.ffmpeg import parse_probe
+from subhue.postprocess.shift import shift_timeline
+from subhue.postprocess.timing import refine_timing
+from subhue.providers.cloud_asr import CloudAsrProvider
+from subhue.providers.gemini_prompts import extract_response_payload, parse_timestamp_ms
+from subhue.schema.fx_plan import FxPlan
+from subhue.schema.ir import (
+    ColorSpan,
+    MediaInfo,
+    ReconcileProposal,
+    Segment,
+    Speaker,
+    SpeakerStyle,
+    TranscriptIR,
+    Word,
+)
+from subhue.schema.patch import PatchOperation, PatchRequest, apply_patch
+from subhue.schema.response import SubhueError
+
+
+def _make_ir(segments: list[Segment], duration_ms: int = 10_000) -> TranscriptIR:
+    return TranscriptIR(
+        media=MediaInfo(
+            file_name="test.mp4",
+            fingerprint="fp",
+            duration_ms=duration_ms,
+            display_width=1920,
+            display_height=1080,
+        ),
+        speakers={"spk_1": Speaker(name="A", style=SpeakerStyle(color="#FF0055"))},
+        segments=segments,
+    )
+
+
+def test_remove_env_rejects_traversal(tmp_path: Path) -> None:
+    cfg = {"models": {"env_root": str(tmp_path / "envs")}}
+    with pytest.raises(SubhueError) as exc:
+        remove_env(cfg, "../../outside")
+    assert exc.value.error_code == "UNKNOWN_ENV"
+
+
+def test_job_path_rejects_traversal(tmp_path: Path) -> None:
+    with pytest.raises(SubhueError) as exc:
+        job_path(tmp_path, "../../secret")
+    assert exc.value.error_code == "BAD_JOB_ID"
+    assert job_path(tmp_path, "job_0123abcd").name == "job_0123abcd.json"
+
+
+def test_torch_index_for_cu_tags() -> None:
+    cpu_det = {"kind": "cpu", "cuda_version": None}
+    assert (torch_index_for("cu124", cpu_det) or "").endswith("/cu124")
+    assert (torch_index_for("cu126", cpu_det) or "").endswith("/cu126")
+    assert (torch_index_for("cu130", cpu_det) or "").endswith("/cu130")
+
+
+def test_moss_instance_capabilities_override_class_default() -> None:
+    moss = CloudAsrProvider("moss")
+    assert moss.capabilities["has_word_timestamps"] is False
+    deepgram = CloudAsrProvider("deepgram")
+    assert deepgram.capabilities["has_word_timestamps"] is True
+
+
+def test_ass_clip_mode_does_not_overwrite_outer_color() -> None:
+    seg = Segment(
+        id="seg_0001",
+        start_ms=0,
+        end_ms=2000,
+        text="HelloWorld",
+        speaker_ids=["spk_1"],
+        color_spans=[ColorSpan(start_grapheme=0, end_grapheme=10, colors=["#FF0000", "#0000FF"])],
+    )
+    ir = _make_ir([seg])
+    plan = FxPlan(render_mode="clip", clip_steps=4, karaoke=False)
+    rendered = render_ass(ir, plan)
+    clip_lines = [line for line in rendered["ass_text"].splitlines() if r"\clip(" in line]
+    assert len(clip_lines) == 4
+    assert all(r"\c&HFFFFFF&" not in line for line in clip_lines)
+
+
+def test_ass_karaoke_2c_is_six_hex_and_top_lanes_reuse() -> None:
+    segs = [
+        Segment(id="seg_0001", start_ms=0, end_ms=1000, text="一", kind="singing", track=1),
+        Segment(id="seg_0002", start_ms=2000, end_ms=3000, text="二", kind="singing", track=1),
+        Segment(id="seg_0003", start_ms=0, end_ms=1000, text="三", kind="singing", track=0),
+    ]
+    ir = _make_ir(segs)
+    plan = FxPlan(karaoke=True, karaoke_pre_color="#112233")
+    ass_text = render_ass(ir, plan)["ass_text"]
+    assert r"\2c&H332211&" in ass_text
+    assert r"\2c&H00332211&" not in ass_text
+    top_lines = [line for line in ass_text.splitlines() if ",Top," in line and line.startswith("Dialogue:")]
+    assert len(top_lines) == 2
+    assert top_lines[0].split(",")[7] == top_lines[1].split(",")[7]
+
+
+def test_ass_escape_and_field_sanitization() -> None:
+    escaped = escape_ass_text(r"a\Nb{c}")
+    assert "\\\u200bN" in escaped
+    assert "｛c｝" in escaped
+    st = style_line("Orig,Bad\n", "Font,Name", 40, "#FFFFFF", "#000000", 2.0, 0.0, bold=True)
+    assert ",-1,0,0,0," in st
+    assert "\n" not in st
+    dlg = dialogue(0, 0, 1000, "Orig", "Spk,1\r\n", 10, "seg_1#orig", "hi")
+    assert "\n" not in dlg and "\r" not in dlg
+
+
+def test_rgb_to_oklab_treats_channel_one_as_dark() -> None:
+    l_dark, _, _ = rgb_to_oklab((1, 1, 1))
+    l_white, _, _ = rgb_to_oklab((255, 255, 255))
+    assert l_dark < 0.1
+    assert l_white > 0.99
+
+
+def test_patch_merge_dedup_and_frozen_and_set_text_clip() -> None:
+    seg = Segment(
+        id="seg_0001",
+        start_ms=0,
+        end_ms=2000,
+        text="abcdef",
+        color_spans=[ColorSpan(start_grapheme=0, end_grapheme=6, colors=["#FF0000"])],
+    )
+    ir = _make_ir([seg])
+    with pytest.raises(SubhueError) as dup_exc:
+        apply_patch(
+            ir,
+            PatchRequest(
+                mode="proofread",
+                base_revision=0,
+                operations=[PatchOperation(op="merge_segments", seg_ids=["seg_0001", "seg_0001"])],
+            ),
+        )
+    assert dup_exc.value.error_code == "PATCH_INVALID"
+
+    ir.reconcile_proposals = [
+        ReconcileProposal(
+            proposal_id="prop_001",
+            source_segment_ids=["seg_0001"],
+            mapping_type="1:1",
+            match_score=1.0,
+            proposed_lines=[{"ref_line_id": "ref_001", "text": "abc"}],
+        )
+    ]
+    with pytest.raises(SubhueError) as frz_exc:
+        apply_patch(
+            ir,
+            PatchRequest(
+                mode="reconcile_resolve",
+                base_revision=0,
+                operations=[PatchOperation(op="adopt_proposal", proposal_id="prop_001")],
+            ),
+            structure_frozen=True,
+        )
+    assert frz_exc.value.error_code == "STRUCTURE_FROZEN"
+
+    new_ir, _ = apply_patch(
+        ir,
+        PatchRequest(
+            mode="proofread",
+            base_revision=0,
+            operations=[PatchOperation(op="set_text", seg_id="seg_0001", text="ab")],
+        ),
+    )
+    assert new_ir.segments[0].color_spans[0].end_grapheme == 2
+    assert new_ir.segments[0].ext["color_spans_dirty"] is True
+
+
+def test_audio_only_burn_range_and_hlg_preserve() -> None:
+    cmd = build_burn_command(
+        src_video="song.flac",
+        out_file="out.mp4",
+        ass_name="sub.ass",
+        fonts_name="fonts",
+        media={"has_video": False, "audio_codec": "flac"},
+        has_video=False,
+        cover_image="cover.jpg",
+        range_ms=(5000, 15000),
+    )
+    args = cmd["args"]
+    ss_idx = args.index("-ss")
+    audio_idx = args.index("song.flac")
+    cover_idx = args.index("cover.jpg")
+    assert cover_idx < ss_idx < audio_idx
+    meta_idx = args.index("-map_metadata")
+    assert args[meta_idx + 1] == "1"
+
+    hlg_cmd = build_burn_command(
+        src_video="hlg.mp4",
+        out_file="out.mp4",
+        ass_name="sub.ass",
+        fonts_name="fonts",
+        media={"has_video": True, "color_transfer": "arib-std-b67", "color_primaries": "bt2020"},
+        hdr_mode="preserve",
+        encoders={"libx265": True},
+    )
+    joined = " ".join(hlg_cmd["args"])
+    assert "arib-std-b67" in joined
+    assert "smpte2084" not in joined
+
+
+def test_bt2020_sdr_not_flagged_hdr() -> None:
+    info = parse_probe(
+        {
+            "format": {"duration": "5"},
+            "streams": [
+                {
+                    "codec_type": "video",
+                    "width": 1920,
+                    "height": 1080,
+                    "color_primaries": "bt2020",
+                    "color_transfer": "bt709",
+                }
+            ],
+        },
+        Path("sdr_bt2020.mp4"),
+    )
+    assert info["is_hdr"] is False
+
+
+def test_timing_lock_singing_and_shift_clamp() -> None:
+    sing = Segment(
+        id="seg_0001",
+        start_ms=1000,
+        end_ms=3000,
+        text="歌う",
+        kind="singing",
+        words=[Word(text="歌", start_ms=1000, end_ms=2000), Word(text="う", start_ms=2000, end_ms=3000)],
+    )
+    ir = _make_ir([sing])
+    refine_timing(ir, speech_intervals=[(1050, 2950)], shots=[1100, 2900], lock_singing=True)
+    assert ir.segments[0].start_ms == 1000
+    assert ir.segments[0].end_ms == 3000
+
+    # Shift with an originally out-of-range word must keep start_ms <= end_ms.
+    bad_word_seg = Segment(
+        id="seg_0002",
+        start_ms=1000,
+        end_ms=1500,
+        text="x",
+        words=[Word(text="x", start_ms=1600, end_ms=1700)],
+    )
+    ir2 = _make_ir([bad_word_seg])
+    shift_timeline(ir2, offset_ms=100)
+    w = ir2.segments[0].words[0]
+    assert w.start_ms <= w.end_ms <= ir2.segments[0].end_ms
+
+
+def test_align_helpers_and_reconcile_and_phonetic() -> None:
+    words = normalize_backend_words([{"text": "a", "start_ms": 500.0, "end_ms": 1200.0}])
+    assert words[0]["start_ms"] == 500
+    assert words[0]["end_ms"] == 1200
+
+    segs = [
+        Segment(id="seg_0001", start_ms=0, end_ms=50, text="a" * 10),
+        Segment(id="seg_0002", start_ms=50, end_ms=100, text="b"),
+        Segment(id="seg_0003", start_ms=100, end_ms=150, text="c"),
+        Segment(id="seg_0004", start_ms=150, end_ms=200, text="d"),
+    ]
+    repair_collapsed_segments(segs, [0, 1, 2, 3], media_duration_ms=800)
+    assert segs[-1].end_ms <= 800
+
+    ir = _make_ir(
+        [
+            Segment(id="seg_0001", start_ms=0, end_ms=1000, text="a", track=0, ext={"overlapping_tracks": True}),
+            Segment(id="seg_0002", start_ms=2000, end_ms=3000, text="b", track=1, ext={"overlapping_tracks": True}),
+        ]
+    )
+    assert mark_overlapping_tracks(ir) == 0
+    assert "overlapping_tracks" not in ir.segments[0].ext
+
+    assert strip_punctuation("a!b,c") == "abc"
+    assert _similarity("abc", "a") < 0.8
+    ph = [t.phonetic for t in phonetic_tokens("テキスト", language="ja")]
+    assert "kiss" not in ph
+
+
+def test_sanitize_and_gemini_prompts_and_valley_center() -> None:
+    assert "secret123" not in redact_text("Authorization: Token secret123")
+    assert "secret456" not in redact_text('{"api_key": "secret456"}')
+    assert parse_timestamp_ms("01:02:03.500") == 3_723_500
+    assert extract_response_payload({"candidates": [{"finishReason": "STOP", "content": {"parts": []}}]}) == {
+        "segments": []
+    }
+    const_audio = [0.1] * 16000
+    valley = _find_energy_valley_ms(const_audio, 16000, 0, 1000, 500)
+    assert valley >= 0

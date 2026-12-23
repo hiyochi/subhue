@@ -166,7 +166,9 @@ def test_cleanup_preserves_remote_entries_on_missing_key_and_delete_failure(tmp_
         def __init__(self, code: int) -> None:
             self.status_code = code
 
-    def fake_delete(url: str, timeout: float = 30.0) -> FakeResp:
+    def fake_delete(url: str, headers: dict[str, str] | None = None, timeout: float = 30.0) -> FakeResp:
+        assert "key=" not in url
+        assert headers and headers.get("x-goog-api-key") == "secret-key"
         return FakeResp(200 if "ok1" in url else 500)
 
     monkeypatch.setattr(workspace_cmd, "get_secret", lambda _k, _p: "secret-key")
@@ -342,9 +344,7 @@ def test_qwen_asr_model_selection_and_worker_alias(tmp_path, monkeypatch):
 
     cfg = copy.deepcopy(DEFAULTS)
     cfg["defaults"]["qwen_asr_model"] = "qwen3-asr-1.7b"
-    _pname, profile, _skipped = pipeline_cmd._resolve_profile_cfg(
-        cfg, "podcast", "qwen3-asr", None, offline=True
-    )
+    _pname, profile, _skipped = pipeline_cmd._resolve_profile_cfg(cfg, "podcast", "qwen3-asr", None, offline=True)
     assert profile["qwen_asr_model"] == "qwen3-asr-1.7b"
     assert select_qwen_asr_model(profile) == "Qwen/Qwen3-ASR-1.7B"
 
@@ -634,9 +634,7 @@ def test_transcribe_vocal_sep_override_propagates_to_provider(tmp_path, monkeypa
             )
 
     monkeypatch.setattr(pipeline_cmd, "_provider_for", lambda *_a, **_kw: DummyProvider())
-    res = pipeline_cmd._impl_transcribe(
-        str(video), None, profile_arg="podcast", provider="qwen3-asr", vocal_sep=True
-    )
+    res = pipeline_cmd._impl_transcribe(str(video), None, profile_arg="podcast", provider="qwen3-asr", vocal_sep=True)
     assert res["ok"] is True
     assert captured["vocal_sep"] is True
     ws.load_manifest()
@@ -786,7 +784,9 @@ def test_qwen_asr_chunked_report_surfaces_warnings_and_missing_language(tmp_path
         lambda *_a, **_kw: {
             "chunks": [{"start_ms": 0, "end_ms": 30_000, "text": "一行目"}],
             "chunk_strategy": "energy_valley",
-            "retried_chunks": [{"start_ms": 0, "end_ms": 30_000, "split_ms": 15_000, "prev_chars": 1, "active_sec": 28.0}],
+            "retried_chunks": [
+                {"start_ms": 0, "end_ms": 30_000, "split_ms": 15_000, "prev_chars": 1, "active_sec": 28.0}
+            ],
             "collapsed_chunks": [],
             "warnings": ["worker note"],
         },

@@ -190,8 +190,8 @@ def test_gemini_policy_block_tracks_chunk_index_and_fills_locally(tmp_path, monk
     state = json.loads((ctx.workspace_dir / "chunks" / "gemini_state.json").read_text(encoding="utf-8"))
     assert state["completed_chunks"] == [0, 2]
     assert state["blocked_chunks"] == [{"chunk_index": 1, "reason": "RECITATION"}]
-    assert get_cached(ctx.workspace_dir, "gemini_chunk:fp123:0:gemini-test") is not None
-    assert get_cached(ctx.workspace_dir, "gemini_chunk:fp123:2:gemini-test") is not None
+    assert get_cached(ctx.workspace_dir, "gemini_chunk:fp123:0:gemini-test:video/mp4:0:5000:0:0") is not None
+    assert get_cached(ctx.workspace_dir, "gemini_chunk:fp123:2:gemini-test:video/mp4:8000:12000:0:0") is not None
     assert len(status["deleted"]) == 3
 
     def fake_extract(source, out, cfg, **kwargs):
@@ -240,7 +240,9 @@ def test_gemini_budget_cap_and_retry(tmp_path, monkeypatch):
     assert status["deleted"] == ["files/c0.mp4"]
 
     ctx2 = _make_ctx(tmp_path / "retry", policies={"max_retries_per_chunk": 2})
-    monkeypatch.setattr(GeminiProvider, "_prepare_chunks", lambda self, c: _chunks(tmp_path / "retry", 1, [(0, 0, 5000, 0)]))
+    monkeypatch.setattr(
+        GeminiProvider, "_prepare_chunks", lambda self, c: _chunks(tmp_path / "retry", 1, [(0, 0, 5000, 0)])
+    )
     monkeypatch.setattr(gemini_mod.time, "sleep", lambda s: None)
     calls = {"n": 0}
 
