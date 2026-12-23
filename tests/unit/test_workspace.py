@@ -66,6 +66,29 @@ def test_write_json_atomic_retries_windows_permission_error(tmp_path, monkeypatc
     assert json.loads(target.read_text(encoding="utf-8")) == {"ok": True}
 
 
+def test_write_json_atomic_thread_safe(tmp_path):
+    import threading
+
+    target = tmp_path / "shared.json"
+    errors: list[Exception] = []
+
+    def writer(idx: int) -> None:
+        try:
+            for n in range(10):
+                write_json_atomic(target, {"thread": idx, "n": n})
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert isinstance(json.loads(target.read_text(encoding="utf-8")), dict)
+    assert not list(tmp_path.glob("*.tmp*"))
+
+
 def test_manifest_stale_propagation(tmp_path):
     video = _fake_video(tmp_path / "v.mp4", b"x")
     ws = Workspace.create(tmp_path, video)

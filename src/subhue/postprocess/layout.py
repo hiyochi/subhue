@@ -17,6 +17,7 @@ LINE_LIMITS = {
 NO_LINE_START = set("、。，．！？：；」』）】〉》…‥・，.!?:;)]},%％")
 NO_LINE_END = set("（「『【〈《([{“‘")
 _CJK_RE = rex.compile(r"[\p{Han}\p{Hiragana}\p{Katakana}\u3000-\u303f\uff00-\uffef]")
+_KATAKANA_RE = rex.compile(r"[\p{Katakana}ー]")
 _SPACE_RE = rex.compile(r"^\s$")
 _LATIN_RE = rex.compile(r"^[A-Za-z0-9]$")
 
@@ -31,6 +32,21 @@ def char_width(grapheme: str) -> float:
 
 def _is_word_char(grapheme: str) -> bool:
     return bool(_LATIN_RE.match(grapheme))
+
+
+def _is_katakana_char(grapheme: str) -> bool:
+    return bool(_KATAKANA_RE.fullmatch(grapheme))
+
+
+def _avoid_mid_word_break(graphemes: list[str], line_start: int, brk: int) -> int:
+    for predicate in (_is_word_char, _is_katakana_char):
+        if brk > line_start + 1 and predicate(graphemes[brk - 1]) and predicate(graphemes[brk]):
+            back = brk
+            while back > line_start + 1 and predicate(graphemes[back - 1]):
+                back -= 1
+            if back > line_start and not (predicate(graphemes[back - 1]) and predicate(graphemes[back])):
+                return back
+    return brk
 
 
 def compute_breaks(text: str, max_units: float) -> list[int]:
@@ -54,16 +70,7 @@ def compute_breaks(text: str, max_units: float) -> list[int]:
                 brk += 1
             while brk > line_start + 1 and graphemes[brk - 1] in NO_LINE_END:
                 brk -= 1
-            if (
-                brk > line_start + 1
-                and _is_word_char(graphemes[brk - 1])
-                and _is_word_char(graphemes[brk])
-            ):
-                back = brk
-                while back > line_start + 1 and _is_word_char(graphemes[back - 1]):
-                    back -= 1
-                if back > line_start:
-                    brk = back
+            brk = _avoid_mid_word_break(graphemes, line_start, brk)
             if brk >= n:
                 break
             boundaries.append(brk)

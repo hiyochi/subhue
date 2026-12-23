@@ -796,3 +796,19 @@ def test_qwen_asr_chunked_report_surfaces_warnings_and_missing_language(tmp_path
     assert len(out.report["retried_chunks"]) == 1
     assert "worker note" in out.report["warnings"]
     assert any("--language" in w for w in out.report["warnings"])
+
+
+def test_doctor_dedupes_font_project_dirs(tmp_path, monkeypatch):
+    from subhue.cli import env_cmd
+
+    monkeypatch.chdir(tmp_path)
+    res = env_cmd._impl_doctor()
+    dirs = res["fonts"]["project_dirs"]
+    assert len(dirs) == len(set(dirs))
+
+
+def test_resolve_profile_rejects_unknown_explicit_qwen_model():
+    cfg = copy.deepcopy(DEFAULTS)
+    with pytest.raises(SubhueError) as exc:
+        pipeline_cmd._resolve_profile_cfg(cfg, "podcast", "qwen3-asr", "typo-model", offline=True)
+    assert exc.value.error_code == "UNKNOWN_MODEL"

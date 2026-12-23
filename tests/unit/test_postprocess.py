@@ -35,6 +35,16 @@ def test_layout_avoids_splitting_english_words():
         assert graphemes[brk] != " "
 
 
+def test_layout_avoids_splitting_katakana_words():
+    text = "それでは聞いてください、サークルサンクスミュージック。"
+    breaks = compute_breaks(text, 18.0)
+    graphemes = split_graphemes(text)
+    assert breaks
+    # Should wrap after the comma instead of cutting inside サークルサンクスミュージック.
+    assert "".join(graphemes[: breaks[0]]) == "それでは聞いてください、"
+    assert "".join(graphemes[breaks[0] :]) == "サークルサンクスミュージック。"
+
+
 def test_format_layout_is_non_destructive_and_timing_polish():
     segs = [
         make_segment("seg_0001", 1000, 1500, "短", translations={"zh-CN": "短"}, layout={"orig_breaks": [9], "tr_breaks": {}}),

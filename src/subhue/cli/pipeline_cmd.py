@@ -35,7 +35,7 @@ from ..providers.host_agent import (
     ingest_local_fallback_chunk,
     prepare_host_agent,
 )
-from ..providers.qwen_asr import QwenAsrProvider, select_qwen_asr_model
+from ..providers.qwen_asr import QwenAsrProvider, resolve_qwen_asr_model, select_qwen_asr_model
 from ..providers.whisper import WhisperProvider
 from ..schema.ir import (
     Chapter,
@@ -122,6 +122,13 @@ def _resolve_profile_cfg(
         offline=offline,
         explicit_provider=provider,
     )
+    if chosen == "qwen3-asr" and model and resolve_qwen_asr_model(model) is None:
+        raise SubhueError(
+            "UNKNOWN_MODEL",
+            f"unknown qwen3-asr model: {model!r}",
+            hint="use qwen3-asr-0.6b, qwen3-asr-1.7b, a Hugging Face Qwen/* repo, or an existing local path",
+            details={"options": ["qwen3-asr-0.6b", "qwen3-asr-1.7b"]},
+        )
     profile["provider"] = chosen
     return name, profile, skipped
 

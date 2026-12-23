@@ -1,8 +1,8 @@
 # `subhue` 开发进度总结
 
-> 更新时间：2026-12-22  
-> 当前分支：`master`（领先 `origin/master` 4 个提交，基线 `f788402`，另有复核修复待提交）  
-> 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`（**127 passed**）
+> 更新时间：2026-12-23  
+> 当前分支：`master`（与 `origin/master` 同步至 `6ef25fb`，另有一批收尾优化待提交）  
+> 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`
 
 ---
 
@@ -115,7 +115,11 @@
     - **`1.7B`（`35.77s`，推荐）**：24 段、自动救回 `206.6–222.2s`，**开场（`0–11s`）/ 中段（`222–238s`）/ 结尾（`306–313s`）MC 全部干净保留零误吞**；`reconcile` 16 提案（**48/52，48/49 非拟声歌词**，含 `prop_002=0.91`、`prop_006=1.00`、`prop_010=1.00`、`prop_011=0.83`、`prop_016=0.97`）。
   - **`faster-whisper-small` 对照（`ja`）**：主歌 A/B 段准确率与时间戳优于 `0.6B`，但 `70–126s` 与 `172–312s` 高能副歌大面积漏识。
 - **完整 52 句参考直通对齐（`--skip-transcribe --ref --ref-format interleaved`）**：`MMS_FA` CTC 52/52 `aligned`、0 插值、6 窗口；`refine-timing` 消掉 2 处同轨重叠并冻结 52 段；`format-layout` 2 处折行 / 1 处间隙吸附；`export` 52 原文 + 52 译文 + 52 FX；`preview-frame --contact-sheet 2x2` 遥测 `telemetry_ok: true`，抽帧 25s / 40s / 58s 歌词与渐变应援色渲染正确（31s 处于真实句间间隙）。
-- **遗留观察**：`qwen3-asr` 分片权重校验已修复（`*.safetensors.index.json` 缺分片时 `models status` 与 worker 均返回未缓存）。`Qwen3-ASR-0.6B` 对混唱英文/片假名仍多谐音错听；`1.7B` 虽偶将外来词识别为英文，但 `phonetic` 借词子串拆分与词级 `kakasi` 读音已可准确对账，粗粒度 `1:N` 提案仍需按 Adjudication Rules 复核；部分演唱长句仍触发 `ALIGN_LONG_CUE`（最长约 22s）。
+- **`host_agent` + `--local-fallback` 与多形态合成端到端验证（2026-12-23）**：
+  - **竖屏 `short_clip`（`1080x1920` 中文 TTS）**：`probe` (`portrait`) → `faster-whisper` → `qwen3` 对齐 (`1/1 aligned`) → `refine-timing` → `format-layout` (`portrait`, `line_limits=12.0`) → `burn --quality web --allow-font-fallback`（`h264_nvenc`, `128 KB`, `8,081 ms`）全链路跑通（无 `--allow-font-fallback` 时正确触发 `FONT_MISSING` 门禁）。
+  - **5.1 环绕声 `variety_drama`（标准 `FC/c2` 放中文 TTS，其余 5 声道 220Hz 正弦波）**：`probe` (`audio_channels=6`) → `center_channel=auto` 准确提取 `c2` → `FunASR` (`paraformer-zh`) 一字不差识别出「你好欢迎收看今天的测试视频这是一个竖屏和多声道端到端验证」→ `qwen3` 对齐 (`1/1 aligned, center_channel=true`)。
+  - **`host_agent` 三段式 + `--local-fallback`**：`prepare --modality audio+keyframes` 生成 `chunk_000.m4a` 与关键帧拼图 → `ingest --chunk 0 --local-fallback` 经 `ensure_wav_16k()` 自动转 WAV 后交由 `faster-whisper-small` 真实补片 → `assemble` 成功产出 `01_raw.json`。
+- **遗留观察**：`qwen3-asr` 分片权重校验已修复（`*.safetensors.index.json` 缺分片时 `models status` 与 worker 均返回未缓存）；`refine-timing` 已修复罗马音 `words` 覆写日文原文的 bug（`live2` 端到端 `56/56 aligned`、`lint` `error: 0 / warning: 16`、`export` `56 原文 / 48 译文 / 56 FX`、`preview-frame` `telemetry_ok: true`）；`layout.py` 已避开片假名单词内部折行；`doctor` 已对 `fonts.project_dirs` 去重；显式 `--provider qwen3-asr --model <unknown>` 已改为报错 `UNKNOWN_MODEL`；`write_json_atomic` 临时名已含线程 ID 与随机后缀。
 - **并发健壮性**：并行 `view` + `reconcile` 暴露 Windows `os.replace(manifest.json)` 短暂 `PermissionError`，`write_json_atomic` 已加 5 次退避重试。
 
 ---

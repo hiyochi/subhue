@@ -51,7 +51,7 @@ def _impl_doctor() -> dict:
         "gpu": envs["gpu"],
         "envs": envs,
         "models": models,
-        "fonts": {"project_dirs": [str(fonts_dir), str(project / "fonts")], "count": len(font_files)},
+        "fonts": {"project_dirs": list(dict.fromkeys([str(fonts_dir), str(project / "fonts")])), "count": len(font_files)},
         "api_keys_present": secrets,
         "policies": cfg["policies"],
         "defaults": cfg["defaults"],
