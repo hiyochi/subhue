@@ -151,6 +151,26 @@ def prepare_host_agent(
             "ingested": already_ingested,
         }
         if already_ingested:
+            if chosen_modality == "video":
+                vid_path = out_dir / f"chunk_{idx:03d}.mp4"
+                if vid_path.is_file():
+                    entry["media_path"] = str(vid_path)
+                    entry["size_bytes"] = vid_path.stat().st_size
+            elif chosen_modality == "audio":
+                aud_path = out_dir / f"chunk_{idx:03d}.m4a"
+                if aud_path.is_file():
+                    entry["audio_path"] = str(aud_path)
+                    entry["size_bytes"] = aud_path.stat().st_size
+            else:
+                aud_path = out_dir / f"chunk_{idx:03d}.m4a"
+                kf_path = out_dir / f"chunk_{idx:03d}_keyframes.png"
+                if aud_path.is_file():
+                    entry["audio_path"] = str(aud_path)
+                if kf_path.is_file():
+                    entry["keyframes_path"] = str(kf_path)
+                entry["size_bytes"] = (aud_path.stat().st_size if aud_path.is_file() else 0) + (
+                    kf_path.stat().st_size if kf_path.is_file() else 0
+                )
             skipped.append(idx)
             chunks_meta.append(entry)
             continue
@@ -205,9 +225,8 @@ def prepare_host_agent(
                 )
             entry["audio_path"] = str(aud_path)
             entry["keyframes_path"] = str(kf_path)
-            entry["size_bytes"] = (
-                (aud_path.stat().st_size if aud_path.is_file() else 0)
-                + (kf_path.stat().st_size if kf_path.is_file() else 0)
+            entry["size_bytes"] = (aud_path.stat().st_size if aud_path.is_file() else 0) + (
+                kf_path.stat().st_size if kf_path.is_file() else 0
             )
         chunks_meta.append(entry)
     plan = {

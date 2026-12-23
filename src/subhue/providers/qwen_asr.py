@@ -117,9 +117,7 @@ class QwenAsrProvider(Provider):
             report={"raw_segments": len(raw_segments)},
         )
 
-    def _transcribe_chunked(
-        self, ctx: ProviderContext, audio: Path, duration_ms: int, model: str
-    ) -> ProviderOutput:
+    def _transcribe_chunked(self, ctx: ProviderContext, audio: Path, duration_ms: int, model: str) -> ProviderOutput:
         chunk_ms = max(4_000, int(ctx.profile.get("asr_chunk_ms") or 15_000))
         result = run_worker(
             "align-qwen",

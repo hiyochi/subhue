@@ -72,6 +72,7 @@ def extract_keyterms_from_ref(
             break
     return terms
 
+
 _CAPABILITIES_BY_PROVIDER: dict[str, dict[str, bool]] = {
     "deepgram": {"has_word_timestamps": True, "has_diarization": True, "has_confidence": True},
     "assemblyai": {"has_word_timestamps": True, "has_diarization": True, "has_confidence": True},
@@ -81,10 +82,22 @@ _CAPABILITIES_BY_PROVIDER: dict[str, dict[str, bool]] = {
 
 class CloudAsrProvider(Provider):
     capabilities: ClassVar[dict[str, bool]] = {
-        "has_word_timestamps": True,
+        "has_word_timestamps": False,
         "has_diarization": True,
-        "has_confidence": True,
+        "has_confidence": False,
     }
+
+    def __new__(cls, name: str, client: httpx.Client | None = None):
+        if cls is CloudAsrProvider:
+            subclasses: dict[str, type[CloudAsrProvider]] = {
+                "deepgram": DeepgramProvider,
+                "assemblyai": AssemblyAIProvider,
+                "moss": MossProvider,
+            }
+            if name not in subclasses:
+                raise ValueError(name)
+            return super().__new__(subclasses[name])
+        return super().__new__(cls)
 
     def __init__(self, name: str, client: httpx.Client | None = None) -> None:
         if name not in _CAPABILITIES_BY_PROVIDER:
@@ -124,9 +137,7 @@ class CloudAsrProvider(Provider):
 
     def transcribe(self, ctx: ProviderContext) -> ProviderOutput:
         if not ctx.cfg["policies"].get("allow_cloud_upload", True):
-            raise SubhueError(
-                "CLOUD_UPLOAD_DISABLED", "allow_cloud_upload is false", exit_code=25
-            )
+            raise SubhueError("CLOUD_UPLOAD_DISABLED", "allow_cloud_upload is false", exit_code=25)
         if self.name == "deepgram":
             return self._deepgram(ctx)
         if self.name == "moss":
@@ -146,19 +157,20 @@ class CloudAsrProvider(Provider):
         model = ctx.profile.get("model") or "nova-2"
         client = self._client or httpx.Client(timeout=300.0)
         try:
-            resp = client.post(
-                "https://api.deepgram.com/v1/listen",
-                params={
-                    "model": model,
-                    "punctuate": "true",
-                    "utterances": "true",
-                    "smart_format": "true",
-                    "diarize": "true",
-                    "detect_language": "true",
-                },
-                headers={"Authorization": f"Token {key}", "Content-Type": "audio/wav"},
-                content=audio.read_bytes(),
-            )
+            with audio.open("rb") as fh:
+                resp = client.post(
+                    "https://api.deepgram.com/v1/listen",
+                    params={
+                        "model": model,
+                        "punctuate": "true",
+                        "utterances": "true",
+                        "smart_format": "true",
+                        "diarize": "true",
+                        "detect_language": "true",
+                    },
+                    headers={"Authorization": f"Token {key}", "Content-Type": "audio/wav"},
+                    content=fh,
+                )
             if resp.status_code >= 400:
                 raise SubhueError(
                     "DEEPGRAM_ERROR",
@@ -166,6 +178,18 @@ class CloudAsrProvider(Provider):
                     exit_code=EXIT_NETWORK if resp.status_code in {429, 500, 502, 503} else 10,
                 )
             data = resp.json()
+        except httpx.HTTPError as exc:
+            raise SubhueError(
+                "DEEPGRAM_NETWORK_ERROR",
+                f"request failed: {redact_text(str(exc)[:300])}",
+                exit_code=EXIT_NETWORK,
+            ) from exc
+        except ValueError as exc:
+            raise SubhueError(
+                "DEEPGRAM_ERROR",
+                f"invalid JSON response: {redact_text(str(exc)[:200])}",
+                exit_code=EXIT_NETWORK,
+            ) from exc
         finally:
             if self._client is None:
                 client.close()
@@ -238,37 +262,56 @@ class CloudAsrProvider(Provider):
         headers = {"authorization": key}
         client = self._client or httpx.Client(timeout=300.0)
         try:
-            upload = client.post(
-                "https://api.assemblyai.com/v2/upload",
-                headers=headers,
-                content=audio.read_bytes(),
-            )
+            with audio.open("rb") as fh:
+                upload = client.post(
+                    "https://api.assemblyai.com/v2/upload",
+                    headers=headers,
+                    content=fh,
+                )
             if upload.status_code >= 400:
                 raise SubhueError(
                     "ASSEMBLYAI_ERROR",
                     f"upload failed ({upload.status_code}): {redact_text(upload.text[:200])}",
                     exit_code=EXIT_NETWORK,
                 )
-            audio_url = upload.json()["upload_url"]
+            audio_url = upload.json().get("upload_url")
+            if not audio_url:
+                raise SubhueError("ASSEMBLYAI_ERROR", "missing upload_url in response", exit_code=EXIT_NETWORK)
             body: dict[str, Any] = {"audio_url": audio_url, "speaker_labels": True}
             if ctx.extra.get("language"):
                 body["language_code"] = ctx.extra["language"]
-            created = client.post(
-                "https://api.assemblyai.com/v2/transcript", headers=headers, json=body
-            )
+            created = client.post("https://api.assemblyai.com/v2/transcript", headers=headers, json=body)
             if created.status_code >= 400:
                 raise SubhueError(
                     "ASSEMBLYAI_ERROR",
                     f"transcript create failed ({created.status_code})",
                     exit_code=EXIT_NETWORK,
                 )
-            tid = created.json()["id"]
+            tid = created.json().get("id")
+            if not tid:
+                raise SubhueError("ASSEMBLYAI_ERROR", "missing transcript id in response", exit_code=EXIT_NETWORK)
             deadline = time.monotonic() + 1800
             data: dict[str, Any] = {}
+            transient_errors = 0
             while time.monotonic() < deadline:
-                poll = client.get(
-                    f"https://api.assemblyai.com/v2/transcript/{tid}", headers=headers
-                )
+                poll = client.get(f"https://api.assemblyai.com/v2/transcript/{tid}", headers=headers)
+                if poll.status_code in {429, 500, 502, 503, 504}:
+                    transient_errors += 1
+                    if transient_errors > 5:
+                        raise SubhueError(
+                            "ASSEMBLYAI_ERROR",
+                            f"poll failed ({poll.status_code}) after retries",
+                            exit_code=EXIT_NETWORK,
+                        )
+                    time.sleep(3.0)
+                    continue
+                if poll.status_code >= 400:
+                    raise SubhueError(
+                        "ASSEMBLYAI_ERROR",
+                        f"poll failed ({poll.status_code}): {redact_text(poll.text[:200])}",
+                        exit_code=10,
+                    )
+                transient_errors = 0
                 data = poll.json()
                 if data.get("status") in {"completed", "error"}:
                     break
@@ -279,6 +322,18 @@ class CloudAsrProvider(Provider):
                     f"transcription failed: {data.get('error')}",
                     exit_code=EXIT_NETWORK,
                 )
+        except httpx.HTTPError as exc:
+            raise SubhueError(
+                "ASSEMBLYAI_NETWORK_ERROR",
+                f"request failed: {redact_text(str(exc)[:300])}",
+                exit_code=EXIT_NETWORK,
+            ) from exc
+        except ValueError as exc:
+            raise SubhueError(
+                "ASSEMBLYAI_ERROR",
+                f"invalid JSON response: {redact_text(str(exc)[:200])}",
+                exit_code=EXIT_NETWORK,
+            ) from exc
         finally:
             if self._client is None:
                 client.close()
@@ -355,7 +410,20 @@ class CloudAsrProvider(Provider):
             max_new_tokens_raw = ctx.profile.get("max_new_tokens")
         max_new_tokens: int | None = None
         if max_new_tokens_raw is not None:
-            max_new_tokens = int(max_new_tokens_raw)
+            if isinstance(max_new_tokens_raw, bool):
+                raise SubhueError(
+                    "INVALID_MAX_NEW_TOKENS",
+                    "MOSS max_new_tokens must be an integer, not bool",
+                    exit_code=EXIT_USAGE,
+                )
+            try:
+                max_new_tokens = int(max_new_tokens_raw)
+            except (TypeError, ValueError) as exc:
+                raise SubhueError(
+                    "INVALID_MAX_NEW_TOKENS",
+                    f"invalid MOSS max_new_tokens: {max_new_tokens_raw!r}",
+                    exit_code=EXIT_USAGE,
+                ) from exc
             if not (1 <= max_new_tokens <= MOSS_MAX_NEW_TOKENS_LIMIT):
                 raise SubhueError(
                     "INVALID_MAX_NEW_TOKENS",
@@ -402,7 +470,14 @@ class CloudAsrProvider(Provider):
                     f"HTTP {resp.status_code}: {redact_text(resp.text[:300])}",
                     exit_code=code,
                 )
-            data = resp.json()
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                raise SubhueError(
+                    "MOSS_ERROR",
+                    f"invalid JSON response: {redact_text(resp.text[:200])}",
+                    exit_code=EXIT_NETWORK,
+                ) from exc
         except httpx.HTTPError as exc:
             raise SubhueError(
                 "MOSS_NETWORK_ERROR",
@@ -440,7 +515,11 @@ class CloudAsrProvider(Provider):
         if not segments:
             flat_text = str(data.get("text", "")).strip()
             if flat_text:
-                dur_ms = round(float(data["duration"]) * 1000) if data.get("duration") is not None else int(ctx.media.get("duration_ms") or 1000)
+                dur_ms = (
+                    round(float(data["duration"]) * 1000)
+                    if data.get("duration") is not None
+                    else int(ctx.media.get("duration_ms") or 1000)
+                )
                 segments.append(
                     ProviderSegment(
                         start_ms=0,
@@ -468,3 +547,15 @@ class CloudAsrProvider(Provider):
             capabilities=dict(self._capabilities),
             report=report,
         )
+
+
+class DeepgramProvider(CloudAsrProvider):
+    capabilities: ClassVar[dict[str, bool]] = _CAPABILITIES_BY_PROVIDER["deepgram"]
+
+
+class AssemblyAIProvider(CloudAsrProvider):
+    capabilities: ClassVar[dict[str, bool]] = _CAPABILITIES_BY_PROVIDER["assemblyai"]
+
+
+class MossProvider(CloudAsrProvider):
+    capabilities: ClassVar[dict[str, bool]] = _CAPABILITIES_BY_PROVIDER["moss"]

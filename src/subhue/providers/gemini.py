@@ -53,6 +53,15 @@ __all__ = [
 ]
 
 
+def _chunk_cache_key(ctx: ProviderContext, chunk: dict[str, Any], model: str) -> str:
+    idx = chunk["index"]
+    return (
+        f"gemini_chunk:{ctx.media.get('fingerprint')}:{idx}:{model}:"
+        f"{chunk.get('mime_type')}:{chunk.get('start_ms')}:{chunk.get('end_ms')}:"
+        f"{int(bool(ctx.extra.get('center_channel')))}:{int(bool(ctx.profile.get('vocal_sep')))}"
+    )
+
+
 class GeminiProvider(Provider):
     name = "gemini"
     capabilities: ClassVar[dict[str, bool]] = {
@@ -75,7 +84,11 @@ class GeminiProvider(Provider):
                 exit_code=10,
                 hint="export GEMINI_API_KEY=... or add it to project .env",
                 options=[
-                    {"id": "local", "label": "use offline profile live_concert_local", "command": ["--profile", "live_concert_local"]}
+                    {
+                        "id": "local",
+                        "label": "use offline profile live_concert_local",
+                        "command": ["--profile", "live_concert_local"],
+                    }
                 ],
             )
         return key
@@ -98,7 +111,9 @@ class GeminiProvider(Provider):
             )
             write_json_atomic(path, entries)
 
-    def upload_file(self, client: httpx.Client, key: str, path: Path, mime_type: str, ctx: ProviderContext) -> dict[str, Any]:
+    def upload_file(
+        self, client: httpx.Client, key: str, path: Path, mime_type: str, ctx: ProviderContext
+    ) -> dict[str, Any]:
         size = path.stat().st_size
         headers = {
             "X-Goog-Upload-Protocol": "resumable",
@@ -108,13 +123,13 @@ class GeminiProvider(Provider):
             "Content-Type": "application/json",
         }
         start = client.post(
-            f"{API_BASE.replace('/v1beta', '')}/upload/v1beta/files?key={key}",
-            headers=headers,
+            f"{API_BASE.replace('/v1beta', '')}/upload/v1beta/files",
+            headers={**headers, "x-goog-api-key": key},
             json={"file": {"display_name": path.name}},
             timeout=120.0,
         )
-        Start = start.headers.get("x-goog-upload-url") or start.headers.get("X-Goog-Upload-URL")
-        if start.status_code >= 400 or not Start:
+        upload_url = start.headers.get("x-goog-upload-url") or start.headers.get("X-Goog-Upload-URL")
+        if start.status_code >= 400 or not upload_url:
             raise SubhueError(
                 "GEMINI_UPLOAD_FAILED",
                 f"upload start failed ({start.status_code})",
@@ -122,17 +137,16 @@ class GeminiProvider(Provider):
                 details={"body": redact_text(start.text[:400])},
             )
         with path.open("rb") as fh:
-            data = fh.read()
-        finish = client.post(
-            Start,
-            headers={
-                "X-Goog-Upload-Offset": "0",
-                "X-Goog-Upload-Command": "upload, finalize",
-                "Content-Type": mime_type,
-            },
-            content=data,
-            timeout=300.0,
-        )
+            finish = client.post(
+                upload_url,
+                headers={
+                    "X-Goog-Upload-Offset": "0",
+                    "X-Goog-Upload-Command": "upload, finalize",
+                    "Content-Type": mime_type,
+                },
+                content=fh,
+                timeout=300.0,
+            )
         if finish.status_code >= 400:
             raise SubhueError(
                 "GEMINI_UPLOAD_FAILED",
@@ -145,31 +159,35 @@ class GeminiProvider(Provider):
         uri = info.get("uri")
         state = info.get("state", "ACTIVE")
         deadline = time.monotonic() + 180
-        while state != "ACTIVE" and name and time.monotonic() < deadline:
-            if state == "FAILED":
+        try:
+            while state != "ACTIVE" and name and time.monotonic() < deadline:
+                if state == "FAILED":
+                    raise SubhueError(
+                        "GEMINI_UPLOAD_FAILED",
+                        f"uploaded file processing failed: {name}",
+                        exit_code=EXIT_NETWORK,
+                    )
+                time.sleep(1.0)
+                poll = client.get(f"{API_BASE}/{name}", headers={"x-goog-api-key": key})
+                if poll.status_code >= 400:
+                    raise SubhueError(
+                        "GEMINI_UPLOAD_FAILED",
+                        f"upload status poll failed ({poll.status_code})",
+                        exit_code=EXIT_NETWORK,
+                    )
+                info = poll.json()
+                state = info.get("state", "ACTIVE")
+            if state != "ACTIVE":
                 raise SubhueError(
                     "GEMINI_UPLOAD_FAILED",
-                    f"uploaded file processing failed: {name}",
+                    f"uploaded file did not become active in time (state={state})",
                     exit_code=EXIT_NETWORK,
                 )
-            time.sleep(1.0)
-            poll = client.get(f"{API_BASE}/{name}?key={key}")
-            if poll.status_code >= 400:
-                raise SubhueError(
-                    "GEMINI_UPLOAD_FAILED",
-                    f"upload status poll failed ({poll.status_code})",
-                    exit_code=EXIT_NETWORK,
-                )
-            info = poll.json()
-            state = info.get("state", "ACTIVE")
-        if state != "ACTIVE":
-            raise SubhueError(
-                "GEMINI_UPLOAD_FAILED",
-                f"uploaded file did not become active in time (state={state})",
-                exit_code=EXIT_NETWORK,
-            )
-        if not uri:
-            raise SubhueError("GEMINI_UPLOAD_FAILED", "upload returned no file uri", exit_code=EXIT_NETWORK)
+            if not uri:
+                raise SubhueError("GEMINI_UPLOAD_FAILED", "upload returned no file uri", exit_code=EXIT_NETWORK)
+        except Exception:
+            self.delete_file(client, key, name)
+            raise
         self._register_remote(ctx, uri, str(name or path.name))
         return {"uri": uri, "name": name, "mime_type": info.get("mimeType", mime_type)}
 
@@ -177,7 +195,7 @@ class GeminiProvider(Provider):
         if not name:
             return
         try:
-            client.delete(f"{API_BASE}/{name}?key={key}", timeout=30.0)
+            client.delete(f"{API_BASE}/{name}", headers={"x-goog-api-key": key}, timeout=30.0)
         except Exception:
             pass
 
@@ -227,13 +245,31 @@ class GeminiProvider(Provider):
                         ctx.cfg,
                         "ffmpeg",
                         [
-                            "-y", "-v", "error",
-                            "-ss", f"{start / 1000:.3f}",
-                            "-t", f"{(end - start) / 1000:.3f}",
-                            "-i", str(ctx.media_path),
-                            "-vf", f"scale=-2:480:force_original_aspect_ratio=decrease,fps={fps}",
-                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-pix_fmt", "yuv420p",
-                            "-c:a", "aac", "-b:a", "64k", "-ac", "1",
+                            "-y",
+                            "-v",
+                            "error",
+                            "-ss",
+                            f"{start / 1000:.3f}",
+                            "-t",
+                            f"{(end - start) / 1000:.3f}",
+                            "-i",
+                            str(ctx.media_path),
+                            "-vf",
+                            f"scale=-2:480:force_original_aspect_ratio=decrease:force_divisible_by=2,fps={fps}",
+                            "-c:v",
+                            "libx264",
+                            "-preset",
+                            "veryfast",
+                            "-crf",
+                            "30",
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-c:a",
+                            "aac",
+                            "-b:a",
+                            "64k",
+                            "-ac",
+                            "1",
                             str(clip_src),
                         ],
                         timeout=3600,
@@ -243,7 +279,9 @@ class GeminiProvider(Provider):
                         **rng,
                         "path": str(clip_src),
                         "mime_type": "video/mp4",
-                        "overlap_ms": end - ranges[idx + 1]["start_ms"] if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end else 0,
+                        "overlap_ms": end - ranges[idx + 1]["start_ms"]
+                        if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end
+                        else 0,
                     }
                 )
             else:
@@ -255,11 +293,24 @@ class GeminiProvider(Provider):
                         ctx.cfg,
                         "ffmpeg",
                         [
-                            "-y", "-v", "error",
-                            "-ss", f"{start / 1000:.3f}",
-                            "-t", f"{(end - start) / 1000:.3f}",
-                            "-i", str(ctx.media_path),
-                            "-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "64k",
+                            "-y",
+                            "-v",
+                            "error",
+                            "-ss",
+                            f"{start / 1000:.3f}",
+                            "-t",
+                            f"{(end - start) / 1000:.3f}",
+                            "-i",
+                            str(ctx.media_path),
+                            "-vn",
+                            "-ac",
+                            "1",
+                            "-ar",
+                            "16000",
+                            "-c:a",
+                            "aac",
+                            "-b:a",
+                            "64k",
                             str(audio),
                         ],
                     )
@@ -268,7 +319,9 @@ class GeminiProvider(Provider):
                         **rng,
                         "path": str(audio),
                         "mime_type": "audio/mp4",
-                        "overlap_ms": end - ranges[idx + 1]["start_ms"] if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end else 0,
+                        "overlap_ms": end - ranges[idx + 1]["start_ms"]
+                        if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end
+                        else 0,
                     }
                 )
         return chunks
@@ -284,7 +337,7 @@ class GeminiProvider(Provider):
         budget: dict[str, Any],
     ) -> dict[str, Any]:
         idx = chunk["index"]
-        cache_key = f"gemini_chunk:{ctx.media.get('fingerprint')}:{idx}:{model}"
+        cache_key = _chunk_cache_key(ctx, chunk, model)
         if ctx.resume:
             cached = get_cached(ctx.workspace_dir, cache_key)
             if cached is not None:
@@ -300,16 +353,15 @@ class GeminiProvider(Provider):
                         details={"tokens_used": budget["tokens"], "limit": budget["limit"]},
                     )
         upload = self.upload_file(client, key, Path(chunk["path"]), chunk["mime_type"], ctx)
-        body = build_request_body(
-            upload["uri"], chunk["mime_type"], system_prompt, idx, model=model
-        )
+        body = build_request_body(upload["uri"], chunk["mime_type"], system_prompt, idx, model=model)
         max_retries = int(ctx.cfg["policies"].get("max_retries_per_chunk", 3))
         last_error: Exception | None = None
         try:
             for attempt in range(max_retries + 1):
                 try:
                     resp = client.post(
-                        f"{API_BASE}/models/{model}:generateContent?key={key}",
+                        f"{API_BASE}/models/{model}:generateContent",
+                        headers={"x-goog-api-key": key},
                         json=body,
                         timeout=600.0,
                     )
@@ -357,13 +409,22 @@ class GeminiProvider(Provider):
                     return result
                 except GeminiPolicyBlock:
                     raise
+                except httpx.HTTPError as exc:
+                    last_error = SubhueError(
+                        "GEMINI_NETWORK_ERROR",
+                        f"request failed: {redact_text(str(exc)[:300])}",
+                        exit_code=EXIT_NETWORK,
+                    )
+                    if attempt >= max_retries:
+                        raise last_error from exc
+                    time.sleep(min(2**attempt, 8))
                 except SubhueError as exc:
                     last_error = exc
                     if exc.exit_code in {EXIT_BUDGET, EXIT_POLICY}:
                         raise
                     if attempt >= max_retries:
                         raise
-                    time.sleep(min(2 ** attempt, 8))
+                    time.sleep(min(2**attempt, 8))
         finally:
             self.delete_file(client, key, upload.get("name"))
         if last_error:
@@ -443,8 +504,10 @@ class GeminiProvider(Provider):
                         start_ms=max(0, start),
                         end_ms=max(start + 1, end),
                         text=text,
-                        language=primary_language,
-                        kind=item.get("kind") if item.get("kind") in {"speech", "singing", "sound_event", "music"} else "speech",
+                        language=item.get("language") or primary_language,
+                        kind=item.get("kind")
+                        if item.get("kind") in {"speech", "singing", "sound_event", "music"}
+                        else "speech",
                         speaker_ids=spk_ids,
                         track=int(item.get("track") or 0),
                     )
@@ -544,7 +607,14 @@ class GeminiProvider(Provider):
         if failures:
             state = {
                 "chunks": [
-                    {"index": c["index"], "start_ms": c["start_ms"], "end_ms": c["end_ms"], "path": c["path"]}
+                    {
+                        "index": c["index"],
+                        "start_ms": c["start_ms"],
+                        "end_ms": c["end_ms"],
+                        "path": c["path"],
+                        "mime_type": c.get("mime_type"),
+                        "cache_key": _chunk_cache_key(ctx, c, model),
+                    }
                     for c in chunks
                 ],
                 "completed_chunks": [r["chunk_index"] for r in results],
@@ -592,7 +662,11 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
     fingerprint = ctx.media.get("fingerprint")
     results: list[dict[str, Any]] = []
     for idx in state.get("completed_chunks", []):
-        cached = get_cached(ctx.workspace_dir, f"gemini_chunk:{fingerprint}:{idx}:{model}")
+        meta = chunk_paths.get(int(idx), {})
+        cache_key = meta.get("cache_key")
+        cached = get_cached(ctx.workspace_dir, cache_key) if cache_key else None
+        if cached is None:
+            cached = get_cached(ctx.workspace_dir, f"gemini_chunk:{fingerprint}:{idx}:{model}")
         if cached is not None:
             results.append(cached)
     segments: list[ProviderSegment] = []
@@ -609,8 +683,16 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
         c_end = int(ch["end_ms"])
         prev_ch = ordered_chunks[pos - 1] if pos > 0 else None
         next_ch = ordered_chunks[pos + 1] if pos + 1 < len(ordered_chunks) else None
-        keep_start = (c_start + int(prev_ch["end_ms"])) // 2 if prev_ch is not None and c_start < int(prev_ch["end_ms"]) else None
-        keep_end = (int(next_ch["start_ms"]) + c_end) // 2 if next_ch is not None and int(next_ch["start_ms"]) < c_end else None
+        keep_start = (
+            (c_start + int(prev_ch["end_ms"])) // 2
+            if prev_ch is not None and c_start < int(prev_ch["end_ms"])
+            else None
+        )
+        keep_end = (
+            (int(next_ch["start_ms"]) + c_end) // 2
+            if next_ch is not None and int(next_ch["start_ms"]) < c_end
+            else None
+        )
         chunk_bounds[c_idx] = (keep_start, keep_end)
 
     def _in_chunk_window(seg_start: int, seg_end: int, c_idx: int) -> bool:

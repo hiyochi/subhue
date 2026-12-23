@@ -8,7 +8,7 @@ from typing import Any
 from ..core.workspace import read_json
 from ..schema.response import EXIT_NETWORK, SubhueError
 
-TIME_RE = re.compile(r"(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?")
+TIME_RE = re.compile(r"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?")
 COPYRIGHT_MARKERS = {"RECITATION", "SAFETY", "PROHIBITED_CONTENT"}
 
 
@@ -30,9 +30,12 @@ def parse_timestamp_ms(value: Any) -> int:
             return round(float(value) * 1000)
         except ValueError:
             return 0
-    ms = int(m.group(1)) * 60_000 + int(m.group(2)) * 1000
-    if m.group(3):
-        ms += int(m.group(3).ljust(3, "0"))
+    hours = int(m.group(1)) if m.group(1) else 0
+    minutes = int(m.group(2))
+    seconds = int(m.group(3))
+    ms = (hours * 3600 + minutes * 60 + seconds) * 1000
+    if m.group(4):
+        ms += int(m.group(4).ljust(3, "0"))
     return ms
 
 
@@ -163,8 +166,10 @@ def extract_response_payload(response: dict[str, Any]) -> dict[str, Any]:
     if finish in COPYRIGHT_MARKERS:
         raise GeminiPolicyBlock(finish, cand.get("safetyRatings", {}))
     parts = (cand.get("content") or {}).get("parts") or []
-    text = "".join(p.get("text", "") for p in parts)
+    text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
     if not text:
+        if finish == "STOP":
+            return {"segments": []}
         raise GeminiPolicyBlock(finish, cand.get("safetyRatings", {}))
     try:
         return json.loads(text)
