@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import json
-import re
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 
 from ..core.workspace import read_json, write_json_atomic
 from ..media.chunker import (
@@ -19,140 +17,44 @@ from ..media.ffmpeg import detect_shots, extract_audio
 from ..schema.response import EXIT_USAGE, SubhueError
 from .base import ProviderContext, ProviderOutput
 from .gemini import GeminiProvider, known_speakers_from_palette, load_palette
+from .host_agent_schema import (
+    FLAT_DRAFT_SCHEMA,
+    VALID_MODALITIES,
+    HostAgentDraft,
+    HostAgentDraftSegment,
+    HostAgentDraftSpeaker,
+    host_agent_dir,
+    host_agent_progress,
+    ingested_chunk_path,
+    parse_draft_timestamp_ms,
+    plan_path,
+)
+from .host_agent_schema import (
+    compact_palette as _compact_palette,
+)
+from .host_agent_schema import (
+    load_draft_json as _load_draft_json,
+)
+from .host_agent_schema import (
+    ms_to_mmss as _ms_to_mmss,
+)
 
-VALID_MODALITIES = {"video", "audio", "audio+keyframes"}
-_REL_TIME_RE = re.compile(r"^\s*(?:(\d+):)?(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\s*$")
-_SEC_TIME_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*s?\s*$")
-
-FLAT_DRAFT_SCHEMA: dict[str, Any] = {
-    "description": (
-        "Flat per-chunk transcript draft. Either a JSON array of segment objects or "
-        '{"language": "...", "speakers": [...], "segments": [...]}.'
-    ),
-    "segment_fields": {
-        "start": "chunk-relative MM:SS.mmm (or HH:MM:SS.mmm, seconds float, or int ms)",
-        "end": "chunk-relative MM:SS.mmm (must be > start)",
-        "spk": "speaker id from palette.json or local id like spk_0",
-        "track": "integer track index (0 main, 1 harmony/overlap)",
-        "text": "verbatim spoken/sung text (do not translate or reorder)",
-    },
-    "optional_fields": {
-        "kind": "speech | singing | sound_event | music",
-        "language": "BCP-47 tag (e.g. ja, zh-CN, en)",
-    },
-}
-
-
-class HostAgentDraftSegment(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-    start: str | int | float
-    end: str | int | float
-    spk: str = "spk_0"
-    track: int = Field(default=0, ge=0)
-    text: str
-    kind: str = "speech"
-    language: str | None = None
-
-
-class HostAgentDraftSpeaker(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-    id: str
-    name: str | None = None
-    visual_cue: str | None = None
-
-
-class HostAgentDraft(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-    language: str | None = None
-    speakers: list[HostAgentDraftSpeaker] = Field(default_factory=list)
-    segments: list[HostAgentDraftSegment] = Field(default_factory=list)
-
-
-def host_agent_dir(workspace_dir: Path) -> Path:
-    path = workspace_dir / "chunks" / "host_agent"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def plan_path(workspace_dir: Path) -> Path:
-    return host_agent_dir(workspace_dir) / "plan.json"
-
-
-def ingested_chunk_path(workspace_dir: Path, chunk_index: int) -> Path:
-    return host_agent_dir(workspace_dir) / f"chunk_{chunk_index:03d}.ingested.json"
-
-
-def parse_draft_timestamp_ms(value: str | float) -> int:
-    if isinstance(value, bool):
-        raise TypeError(f"boolean is not a valid timestamp: {value!r}")
-    if isinstance(value, int):
-        if value < 0:
-            raise ValueError(f"negative timestamp: {value}")
-        return value
-    if isinstance(value, float):
-        if value < 0:
-            raise ValueError(f"negative timestamp: {value}")
-        return round(value * 1000)
-    text = str(value).strip()
-    m = _REL_TIME_RE.match(text)
-    if m:
-        hours = int(m.group(1) or 0)
-        minutes = int(m.group(2))
-        seconds = int(m.group(3))
-        if minutes >= 60 or seconds >= 60:
-            raise ValueError(f"invalid MM:SS timestamp: {value!r}")
-        frac = int(m.group(4).ljust(3, "0")) if m.group(4) else 0
-        return hours * 3_600_000 + minutes * 60_000 + seconds * 1000 + frac
-    ms_match = _SEC_TIME_RE.match(text)
-    if ms_match:
-        return round(float(ms_match.group(1)) * 1000)
-    raise ValueError(f"unrecognized timestamp format: {value!r} (expected MM:SS.mmm)")
-
-
-def _ms_to_mmss(ms: int) -> str:
-    ms = max(0, ms)
-    total_s, rem_ms = divmod(ms, 1000)
-    minutes, seconds = divmod(total_s, 60)
-    return f"{minutes:02d}:{seconds:02d}.{rem_ms:03d}"
-
-
-def host_agent_progress(workspace_dir: Path) -> dict[str, Any] | None:
-    p_path = plan_path(workspace_dir)
-    if not p_path.is_file():
-        return None
-    try:
-        plan = read_json(p_path)
-    except Exception:
-        return None
-    chunks = plan.get("chunks") or []
-    total = len(chunks)
-    ingested: list[int] = []
-    pending: list[int] = []
-    for ch in chunks:
-        idx = int(ch["index"])
-        if ingested_chunk_path(workspace_dir, idx).is_file():
-            ingested.append(idx)
-        else:
-            pending.append(idx)
-    return {
-        "modality": plan.get("modality"),
-        "total_chunks": total,
-        "ingested_chunks": ingested,
-        "pending_chunks": pending,
-        "complete": total > 0 and not pending,
-    }
-
-
-def _compact_palette(palette: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [
-        {
-            "id": str(e.get("id") or e.get("speaker_id") or f"spk_{idx}"),
-            "name": e.get("name"),
-            "color": e.get("color"),
-            "visual_cue": e.get("visual_cue") or e.get("visual"),
-        }
-        for idx, e in enumerate(palette)
-    ]
+__all__ = [
+    "FLAT_DRAFT_SCHEMA",
+    "VALID_MODALITIES",
+    "HostAgentDraft",
+    "HostAgentDraftSegment",
+    "HostAgentDraftSpeaker",
+    "assemble_host_agent",
+    "host_agent_dir",
+    "host_agent_progress",
+    "ingest_host_agent_chunk",
+    "ingest_local_fallback_chunk",
+    "ingested_chunk_path",
+    "parse_draft_timestamp_ms",
+    "plan_path",
+    "prepare_host_agent",
+]
 
 
 def prepare_host_agent(
@@ -333,25 +235,6 @@ def prepare_host_agent(
         "draft_schema": FLAT_DRAFT_SCHEMA,
         "next": "inspect each chunk with the host agent and run `subhue transcribe ingest --chunk N --input draft.json`",
     }
-
-
-def _load_draft_json(input_path: Path) -> Any:
-    if not input_path.is_file():
-        raise SubhueError(
-            "DRAFT_NOT_FOUND",
-            f"draft file not found: {input_path}",
-            exit_code=EXIT_USAGE,
-        )
-    text = input_path.read_text(encoding="utf-8-sig")
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise SubhueError(
-            "DRAFT_INVALID_JSON",
-            f"invalid JSON at line {exc.lineno} column {exc.colno}: {exc.msg}",
-            exit_code=EXIT_USAGE,
-            details={"line": exc.lineno, "column": exc.colno, "path": str(input_path)},
-        ) from exc
 
 
 def ingest_host_agent_chunk(
