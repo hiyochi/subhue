@@ -57,8 +57,18 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
   - `translation_style.color_mode: "solid"`: renders crisp single-color (`fallback_color`) translations for maximum readability on concerts.
   - `text_blur`: adds soft anti-aliasing `\blur<val>` (e.g. `0.8`) on `orig` and `tr` lines.
   - `fade_in_ms` / `fade_out_ms`: prepends `\fad(in,out)` on `orig`, `fx`, and `tr` lines.
-  - `karaoke: true` (`char` mode, non-`speech`/`mc` lines): emits `\2c&H00<karaoke_pre_color>&` (default `#FFFFFF`, e.g. `#FFE8B8` warm pre-sweep) and `\kf<cs>` sweeps using aligned `words` timestamps when matching `seg.text`, or proportional durations when `words` are romanized/absent.
+  - `karaoke: true` (`char` mode, non-`speech`/`mc` lines): emits `\2c&H00<karaoke_pre_color>&` (default `#FFFFFF`, e.g. `#FFE8B8` warm pre-sweep) and `\kf<cs>` sweeps using aligned `words` timestamps when healthy (automatically falling back to smooth proportional durations if any word is `< 20ms` or a gap exceeds `max(350ms, 25% × line_duration)`), or when `words` are romanized/absent.
   - `mc_outline_color`: tints `speech`/`mc` line outlines (both `orig` and `tr`) so spoken MC visually separates from sung lyrics.
+- **Declarative concert stage FX** (optional, all stripped in `--editable` exports):
+  - `accent_font` / `accent_color` / `accent_outline_color`: display font (e.g. `FOT-Yuruka Std UB`) and colors for `title_card`, `hook`, and `call` badges (font check routes only those texts to `accent_font`).
+  - `segment_roles`: maps `seg_id` → `"lyric" | "chorus" | "hook" | "call" | "mc"` (or per-segment `fx.role`):
+    - `lyric`: crisp line with **no** outer glow halo even when global `glow_fx: true`.
+    - `chorus`: slightly larger font (`+2px` at 1080p), `chorus_outline_color`, selective soft glow (`chorus_glow_blur`), `\fad(180,180)`, keeps `\kf`.
+    - `hook`: `accent_font` (`+8px`), bounce pop (`\fscx108\fscy108`), glow halo, no `\kf`, and optional twin flanking rotating 5-pointed vector stars (`hook_stars: true`).
+    - `call`: top-center `\an8` badge with fast fade (`\fad(80,90)`) and `114%` beat bounce.
+    - `mc`: spoken styling with `mc_outline_color`, no `\kf`, no glow.
+  - `title_card`: `{"start_ms", "end_ms", "title", "subtitle", ...}` renders a top-left animated accent bar, spinning vector star, and slide-in title/subtitle.
+  - `calls`: `[{"start_ms", "end_ms", "text", "accent"}]` adds independent top-center crowd-call badges.
 - **Encoding**: all exported/staged `.ass` files are written with **UTF-8 BOM (`utf-8-sig`)** for reliable CJK decoding in Windows players.
 - **Outline vs fill**: `outline` keeps crisp contrast for neon stage colors; `fill` uses colored fill with luminance-aware outline.
 - **Translation color**: `mirror` uses `translation_color_spans` when present, or auto-degrades to a smooth whole-line gradient across speaker colors (safe for inverted word order). `subtle_outline` uses white fill with tinted outline.

@@ -4,6 +4,29 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+SegmentRole = Literal["lyric", "chorus", "hook", "call", "mc"]
+
+
+class TitleCard(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(gt=0)
+    title: str
+    subtitle: str = ""
+    accent_color: str = "#FFAA33"
+    star_color: str = "#FFF088"
+    sub_color: str = "#FFEED0"
+    outline_color: str = "#AA6618"
+    text_outline_color: str = "#663618"
+
+
+class CallBadge(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(gt=0)
+    text: str
+    accent: bool = True
+
 
 class SafeZones(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -50,6 +73,9 @@ class FxPlan(BaseModel):
     font: str = "Noto Sans CJK SC"
     font_file: str | None = None
     translation_font: str | None = None
+    accent_font: str | None = None
+    accent_color: str = "#FFF088"
+    accent_outline_color: str = "#AA6618"
     bold: bool = True
     translation_bold: bool = False
     safe_zones: SafeZones = Field(default_factory=SafeZones)
@@ -63,12 +89,18 @@ class FxPlan(BaseModel):
     glow_fx: bool = True
     glow_blur: float = Field(default=6.0, ge=0.0)
     glow_outline_add: float = Field(default=8.0, ge=0.0)
+    chorus_glow_blur: float = Field(default=6.0, ge=0.0)
+    chorus_outline_color: str | None = None
+    hook_stars: bool = True
     text_blur: float = Field(default=0.0, ge=0.0)
     fade_in_ms: int = Field(default=0, ge=0)
     fade_out_ms: int = Field(default=0, ge=0)
     karaoke: bool = False
     karaoke_pre_color: str = "#FFFFFF"
     mc_outline_color: str | None = None
+    title_card: TitleCard | None = None
+    segment_roles: dict[str, SegmentRole] = Field(default_factory=dict)
+    calls: list[CallBadge] = Field(default_factory=list)
     editable: bool = False
     default_fx_preset: str | None = None
 

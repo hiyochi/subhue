@@ -425,3 +425,105 @@ def test_karaoke_rejects_collapsed_or_gapped_word_timings():
     assert len(kfs) == 9
     assert sum(kfs) == 360
     assert max(kfs) <= 45  # smooth proportional fallback instead of 278cs stall on に
+
+
+def test_concert_stage_fx_title_card_calls_and_segment_roles():
+    segs = [
+        make_segment("seg_0001", 1000, 3000, "通常歌词", kind="singing", translations={"zh-CN": "普通歌词"}),
+        make_segment("seg_0002", 3000, 5000, "副歌合唱", kind="singing", translations={"zh-CN": "副歌"}),
+        make_segment("seg_0003", 5000, 7000, "フェスティバルだ！", kind="singing", translations={"zh-CN": "嘉年华！"}),
+        make_segment("seg_0004", 7000, 8500, "★ せーのっ！ ★", kind="singing"),
+        make_segment("seg_0005", 9000, 11000, "大家晚上好", kind="singing", translations={"zh-CN": "晚上好"}),
+    ]
+    ir = make_ir(segments=segs)
+    plan = FxPlan(
+        font="FontJP",
+        translation_font="FontCN",
+        accent_font="FontAccent",
+        glow_fx=True,
+        karaoke=True,
+        mc_outline_color="#144068",
+        chorus_outline_color="#884814",
+        title_card={"start_ms": 500, "end_ms": 4000, "title": "えがおのオーケストラっ！", "subtitle": "LIVE"},
+        calls=[{"start_ms": 200, "end_ms": 1200, "text": "★ いくよっ！ ★"}],
+        segment_roles={
+            "seg_0001": "lyric",
+            "seg_0002": "chorus",
+            "seg_0003": "hook",
+            "seg_0004": "call",
+            "seg_0005": "mc",
+        },
+    )
+    families: list[str] = []
+    out = render_ass(ir, plan, font_families_out=families)
+    text = out["ass_text"]
+    lines = text.splitlines()
+    assert families == ["FontJP", "FontCN", "FontAccent"]
+    assert "Style: Chorus,FontJP," in text
+    assert "Style: Hook,FontAccent," in text
+    assert "Style: Call,FontAccent," in text
+    assert "Style: CardTitle,FontAccent," in text
+    assert "Style: CardVector,Arial," in text
+    assert text.count("title_card#fx") == 4
+    assert "call_1#fx" in text
+    # lyric stays clean (no glow even with global glow_fx=True)
+    assert not any("seg_0001#fx" in ln for ln in lines)
+    assert any("seg_0001#orig" in ln and "\\kf" in ln for ln in lines)
+    # chorus gets selective soft glow + \kf
+    assert any("seg_0002#fx" in ln and "\\blur6" in ln for ln in lines)
+    assert any("seg_0002#orig" in ln and "\\kf" in ln for ln in lines)
+    # hook gets bounce pop, glow, twin vector stars, and no \kf
+    hook_orig = next(ln for ln in lines if "seg_0003#orig" in ln)
+    assert "\\fscx108\\fscy108" in hook_orig
+    assert "\\kf" not in hook_orig
+    hook_fx = [ln for ln in lines if "seg_0003#fx" in ln]
+    assert len(hook_fx) == 3  # 1 glow + 2 flanking stars
+    assert sum("\\p1" in ln for ln in hook_fx) == 2
+    # call segment renders as top-center badge only
+    assert not any("seg_0004#orig" in ln for ln in lines)
+    assert any("seg_0004#fx" in ln and "Call" in ln and "\\fscx114\\fscy114" in ln for ln in lines)
+    # mc role uses mc_outline_color and skips \kf and glow
+    mc_orig = next(ln for ln in lines if "seg_0005#orig" in ln)
+    assert "\\kf" not in mc_orig
+    assert f"\\3c&H{ass_bgr('#144068')}&".upper() in mc_orig.upper()
+    assert not any("seg_0005#fx" in ln for ln in lines)
+
+    # editable mode strips all derived FX (title card, calls, hook stars, glows)
+    ed = render_ass(ir, plan, editable=True)["ass_text"]
+    assert "#fx" not in ed
+    assert "title_card" not in ed
+    assert "call_1" not in ed
+    assert "\\p1" not in ed
+
+
+def test_check_plan_fonts_routes_accent_font_separately(tmp_path, monkeypatch):
+    from subhue.cli import io_cmd
+
+    seen: list[tuple[list[str], str]] = []
+
+    def fake_check(families, text, _dirs):
+        seen.append((list(families), text))
+        return {"ok": True, "resolved": {}, "missing_fonts": [], "missing_glyphs": []}
+
+    monkeypatch.setattr(io_cmd, "check_fonts", fake_check)
+    ir = make_ir(
+        segments=[
+            make_segment("seg_0001", 0, 1000, "通常", translations={"zh-CN": "译文"}),
+            make_segment("seg_0002", 1000, 2000, "フック！", translations={"zh-CN": "高潮"}),
+        ]
+    )
+    plan = FxPlan(
+        font="FontJP",
+        translation_font="FontCN",
+        accent_font="FontAccent",
+        title_card={"start_ms": 0, "end_ms": 1000, "title": "タイトル", "subtitle": "SUB"},
+        calls=[{"start_ms": 100, "end_ms": 500, "text": "★"}],
+        segment_roles={"seg_0002": "hook"},
+    )
+    res = io_cmd._check_plan_fonts(ir, plan, ["FontJP", "FontCN", "FontAccent"], [tmp_path])
+    assert res["ok"] is True
+    assert seen == [
+        (["FontJP"], "SUB通常"),
+        (["FontCN"], "译文高潮"),
+        (["FontAccent"], "タイトル★フック！"),
+    ]

@@ -56,16 +56,37 @@ def _all_text(ir) -> str:
 
 
 def _check_plan_fonts(ir, plan: FxPlan, families: list[str], dirs: list[Path]) -> dict[str, Any]:
-    if not plan.translation_font:
+    if not plan.translation_font and not plan.accent_font:
         return check_fonts(families, _all_text(ir), dirs)
     lang = plan.translation_language
-    orig_text = "".join(seg.text for seg in ir.segments)
+    orig_parts: list[str] = []
+    accent_parts: list[str] = []
+    if plan.title_card and plan.accent_font:
+        accent_parts.append(plan.title_card.title)
+        if plan.title_card.subtitle:
+            orig_parts.append(plan.title_card.subtitle)
+    for badge in plan.calls:
+        if plan.accent_font:
+            accent_parts.append(badge.text)
+        else:
+            orig_parts.append(badge.text)
+    for seg in ir.segments:
+        role = plan.segment_roles.get(seg.id) or (seg.fx.get("role") if isinstance(seg.fx, dict) else None)
+        if plan.accent_font and role in {"hook", "call"}:
+            accent_parts.append(seg.text)
+        else:
+            orig_parts.append(seg.text)
+    orig_text = "".join(orig_parts)
     tr_text = "".join(seg.translations.get(lang, "") for seg in ir.segments)
+    accent_text = "".join(accent_parts)
     checks: list[dict[str, Any]] = []
-    if plan.display_mode in {"bilingual", "original_only"}:
+    if plan.display_mode in {"bilingual", "original_only"} and orig_text:
         checks.append(check_fonts([plan.font], orig_text, dirs))
+    tr_font = plan.translation_font or plan.font
     if plan.display_mode in {"bilingual", "translated_only"} and tr_text:
-        checks.append(check_fonts([plan.translation_font], tr_text, dirs))
+        checks.append(check_fonts([tr_font], tr_text, dirs))
+    if plan.accent_font and accent_text:
+        checks.append(check_fonts([plan.accent_font], accent_text, dirs))
     if not checks:
         return check_fonts(families, _all_text(ir), dirs)
     resolved: dict[str, Any] = {}
