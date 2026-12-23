@@ -38,9 +38,21 @@ probe ──▶ transcribe ──▶ [reconcile --propose ──▶ view --with-
 
 ### 手动安装
 
-需要 Python `>= 3.11`、[`uv`](https://docs.astral.sh/uv/) 以及支持 `libass` 的 FFmpeg。
+需要 Python `>= 3.11` 与支持 `libass` 的 FFmpeg。推荐用 [`uv`](https://docs.astral.sh/uv/) 全局安装：
 
 ```powershell
+uv tool install subhue
+subhue doctor
+```
+
+或使用 `pipx` / 从源码安装最新开发版：
+
+```powershell
+pipx install subhue
+
+# 从源码安装（开发 / 追踪 master）
+git clone https://github.com/hiyochi/subhue.git
+cd subhue
 uv sync
 uv run subhue doctor
 ```
@@ -146,9 +158,9 @@ uv run subhue transcribe assemble --for .\song.mp4
 内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 6 套 `templates/styles/` 预设，含 `live_concert_amber.json` 与 `live_concert_starry.json`）：
 
 ```powershell
-uv run subhue install-skill
+subhue install-skill
 # 或指定目录
-uv run subhue install-skill --dest /path/to/skills/subhue
+subhue install-skill --dest /path/to/skills/subhue
 ```
 
 默认安装到通用目录 `~/.agents/skills/subhue`；常见宿主也可通过 `--dest` 指定（如 `~/.claude/skills/subhue`、`~/.commandcode/skills/subhue` 或项目级 `.agents/skills/subhue`）。
