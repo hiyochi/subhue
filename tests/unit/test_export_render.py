@@ -527,3 +527,32 @@ def test_check_plan_fonts_routes_accent_font_separately(tmp_path, monkeypatch):
         (["FontCN"], "译文高潮"),
         (["FontAccent"], "タイトル★フック！"),
     ]
+
+
+def test_per_segment_orig_margin_does_not_inflate_from_other_two_line_translations():
+    # Regression for live2_starry: a single 2-line MC translation previously pushed ALL 1-line lyrics up by 1 extra line height
+    segs = [
+        make_segment("seg_0001", 0, 2000, "単行歌詞", translations={"zh-CN": "单行译文"}),
+        make_segment(
+            "seg_0002",
+            3000,
+            6000,
+            "長い主持发言",
+            kind="speech",
+            translations={"zh-CN": "第一行主持译文第二行"},
+            layout={"orig_breaks": [], "tr_breaks": {"zh-CN": [7]}},
+        ),
+    ]
+    plan = FxPlan(
+        font="TestFont",
+        safe_zones={"top": 36, "bottom": 32, "left": 40, "right": 40},
+        orig_style={"font_size": 46, "margin_v": 62},
+        translation_style={"font_size": 52, "margin_v": 0, "gap": 0},
+        collision_avoidance=True,
+    )
+    out = render_ass(make_ir(segments=segs), plan)
+    lines = out["ass_text"].splitlines()
+    m1 = int(next(ln for ln in lines if "seg_0001#orig" in ln).split(",")[7])
+    m2 = int(next(ln for ln in lines if "seg_0002#orig" in ln).split(",")[7])
+    assert m1 == 32 + int(52 * 1.25)  # 97px (1-line translation)
+    assert m2 == 32 + 2 * int(52 * 1.25)  # 162px (2-line translation)

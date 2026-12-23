@@ -318,16 +318,30 @@ def render_ass(
             continue
         style_orig = "Top" if is_top else ("Chorus" if role == "chorus" else ("Hook" if role == "hook" else "Orig"))
         style_tr = "Top" if is_top else "Trans"
+        orig_lines_n = _text_width_lines(seg.text, seg.layout.orig_breaks)
+        seg_tr_text = seg.translations.get(lang, "")
+        seg_tr_lines = (
+            _text_width_lines(seg_tr_text, seg.layout.tr_breaks.get(lang, []))
+            if (plan.display_mode == "bilingual" and seg_tr_text)
+            else 0
+        )
+        seg_orig_margin_v = (
+            max(
+                plan.safe_zones.bottom + plan.orig_style.margin_v,
+                metrics["tr_margin_v"] + seg_tr_lines * metrics["tr_line_h"] + plan.translation_style.gap,
+            )
+            if (plan.collision_avoidance and seg_tr_lines > 0)
+            else plan.safe_zones.bottom + plan.orig_style.margin_v
+        )
         margin_v_orig = (
             metrics["top_margin_v"] + top_index_by_seg.get(seg.id, 0) * (metrics["orig_line_h"] * 2 + 16)
             if is_top
-            else metrics["orig_margin_v"]
+            else seg_orig_margin_v
         )
         margin_v_tr = margin_v_orig + metrics["tr_line_h"] if is_top else metrics["tr_margin_v"]
         tr_pos_y = margin_v_orig + metrics["orig_line_h"] + plan.translation_style.gap if is_top else play_y - margin_v_tr
         orig_pos_tag = _pos_tag(play_x, play_y, margin_v_orig, top=is_top)
         tr_pos_tag = _pos_tag(play_x, play_y, margin_v_tr, top=is_top, y=tr_pos_y)
-        orig_lines_n = _text_width_lines(seg.text, seg.layout.orig_breaks)
         y_block_top = (play_y - margin_v_orig - metrics["orig_line_h"] * orig_lines_n) if not is_top else margin_v_orig
         y_block_bottom = y_block_top + metrics["orig_line_h"] * orig_lines_n
         is_spoken = seg.kind in {"speech", "mc"} or role == "mc"
