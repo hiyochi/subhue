@@ -123,12 +123,16 @@ def test_patch_log_and_rollback(tmp_path):
     ir1 = ir0.model_copy(deep=True)
     ir1.revision = 1
     ir1.segments[0].translations["zh-CN"] = "一"
-    ws.record_patch(1, {"mode": "translate_only", "base_revision": 0, "operations": []}, ir0, ir1, target_stage="06_translated")
+    ws.record_patch(
+        1, {"mode": "translate_only", "base_revision": 0, "operations": []}, ir0, ir1, target_stage="06_translated"
+    )
     ws.write_stage("06_translated", ir1)
     ir2 = ir1.model_copy(deep=True)
     ir2.revision = 2
     ir2.segments[0].translations["zh-CN"] = "二"
-    ws.record_patch(2, {"mode": "translate_only", "base_revision": 1, "operations": []}, ir1, ir2, target_stage="06_translated")
+    ws.record_patch(
+        2, {"mode": "translate_only", "base_revision": 1, "operations": []}, ir1, ir2, target_stage="06_translated"
+    )
     ws.write_stage("06_translated", ir2)
     assert ws.list_patch_revs() == [1, 2]
     restored = ws.rollback("06_translated", 1)

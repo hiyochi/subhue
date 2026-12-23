@@ -88,7 +88,12 @@ def test_moss_diarized_transcribe_success(tmp_path, monkeypatch):
                     {"id": "seg_001", "start": 0.16, "end": 3.00, "text": "欢迎使用 MOSS API。", "speaker": "S01"},
                     {"id": "seg_002", "start": 3.10, "end": 5.04, "text": "你好。", "speaker": "S02"},
                 ],
-                "usage": {"input_audio_seconds": 5.04, "prompt_tokens": 150, "completion_tokens": 31, "total_tokens": 181},
+                "usage": {
+                    "input_audio_seconds": 5.04,
+                    "prompt_tokens": 150,
+                    "completion_tokens": 31,
+                    "total_tokens": 181,
+                },
             },
         )
 
@@ -157,17 +162,13 @@ def test_moss_flat_text_fallback_and_validation(tmp_path, monkeypatch):
 def test_moss_http_error_mapping(tmp_path, monkeypatch):
     monkeypatch.setenv("MOSS_API_KEY", "sk-moss-secret")
 
-    client_429 = httpx.Client(
-        transport=httpx.MockTransport(lambda req: httpx.Response(429, text="rate limited"))
-    )
+    client_429 = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(429, text="rate limited")))
     with pytest.raises(SubhueError) as exc_429:
         CloudAsrProvider("moss", client=client_429).transcribe(_make_ctx(tmp_path))
     assert exc_429.value.error_code == "MOSS_ERROR"
     assert exc_429.value.exit_code == EXIT_NETWORK
 
-    client_400 = httpx.Client(
-        transport=httpx.MockTransport(lambda req: httpx.Response(400, text="invalid_keyterms"))
-    )
+    client_400 = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(400, text="invalid_keyterms")))
     with pytest.raises(SubhueError) as exc_400:
         CloudAsrProvider("moss", client=client_400).transcribe(_make_ctx(tmp_path))
     assert exc_400.value.error_code == "MOSS_ERROR"

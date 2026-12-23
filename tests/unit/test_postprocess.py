@@ -80,7 +80,9 @@ def test_format_layout_relaxes_long_speech_mc_to_two_lines():
 
 def test_format_layout_is_non_destructive_and_timing_polish():
     segs = [
-        make_segment("seg_0001", 1000, 1500, "短", translations={"zh-CN": "短"}, layout={"orig_breaks": [9], "tr_breaks": {}}),
+        make_segment(
+            "seg_0001", 1000, 1500, "短", translations={"zh-CN": "短"}, layout={"orig_breaks": [9], "tr_breaks": {}}
+        ),
         make_segment("seg_0002", 1600, 3000, "下一句"),
         make_segment("seg_0003", 4000, 4200, "太短了需要补足到六百毫秒"),
     ]
@@ -112,10 +114,17 @@ def test_refine_timing_splits_speech_but_locks_singing():
     ]
     segs = [
         make_segment("seg_0001", 0, 2500, "第一句第二句", kind="speech", words=words),
-        make_segment("seg_0002", 3000, 5500, "歌詞ここ", kind="singing", words=[
-            {"text": "歌詞", "start_ms": 3000, "end_ms": 4000},
-            {"text": "ここ", "start_ms": 4300, "end_ms": 5500},
-        ]),
+        make_segment(
+            "seg_0002",
+            3000,
+            5500,
+            "歌詞ここ",
+            kind="singing",
+            words=[
+                {"text": "歌詞", "start_ms": 3000, "end_ms": 4000},
+                {"text": "ここ", "start_ms": 4300, "end_ms": 5500},
+            ],
+        ),
     ]
     ir = make_ir(segments=segs)
     report = refine_timing(ir, lock_singing=True, pause_ms=300)
@@ -168,7 +177,9 @@ def test_refine_timing_overlap_and_vad_closure():
 def test_shift_timeline_and_section():
     ir = make_ir(
         segments=[
-            make_segment("seg_0001", 1000, 3000, "a", chapter_id="ch_01", words=[{"text": "a", "start_ms": 1000, "end_ms": 3000}]),
+            make_segment(
+                "seg_0001", 1000, 3000, "a", chapter_id="ch_01", words=[{"text": "a", "start_ms": 1000, "end_ms": 3000}]
+            ),
             make_segment("seg_0002", 31_000, 33_000, "b", chapter_id="ch_02"),
         ]
     )
@@ -187,9 +198,13 @@ def test_shift_timeline_and_section():
 def test_lint_detects_issues():
     segs = [
         make_segment("seg_0001", 0, 300, "请不吝点赞订阅", translations={}),
-        make_segment("seg_0002", 1000, 3000, "normal text here", translations={"zh-CN": "正常"}, ext={"color_spans_dirty": True}),
+        make_segment(
+            "seg_0002", 1000, 3000, "normal text here", translations={"zh-CN": "正常"}, ext={"color_spans_dirty": True}
+        ),
         make_segment("seg_0003", 2500, 4000, "overlap", translations={}),
-        make_segment("seg_0004", 5000, 7000, "一个非常非常快语速的超级长句子超过语速上限测试", ext={"alignment_status": "stale"}),
+        make_segment(
+            "seg_0004", 5000, 7000, "一个非常非常快语速的超级长句子超过语速上限测试", ext={"alignment_status": "stale"}
+        ),
     ]
     ir = make_ir(segments=segs)
     result = lint_ir(ir, manifest_stages={"07_formatted": {"stale": True}})

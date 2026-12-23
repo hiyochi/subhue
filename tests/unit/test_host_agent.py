@@ -379,7 +379,9 @@ def test_host_agent_profile_fps_invalidation_and_fallback_options(tmp_path, monk
     def fake_worker(extra, task, payload, _cfg, **_kw):
         calls.append((extra, task, payload))
         if task == "transcribe_qwen_asr":
-            return {"raw": {"language": "Japanese", "segments": [{"start_ms": 100, "end_ms": 900, "text": "こんにちは"}]}}
+            return {
+                "raw": {"language": "Japanese", "segments": [{"start_ms": 100, "end_ms": 900, "text": "こんにちは"}]}
+            }
         return {"language": "ja", "segments": [{"start_ms": 100, "end_ms": 900, "text": "fw"}]}
 
     monkeypatch.setattr("subhue.core.runner.run_worker", fake_worker)

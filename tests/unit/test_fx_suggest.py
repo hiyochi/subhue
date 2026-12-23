@@ -56,7 +56,9 @@ def _seg(
 def test_classify_theme_aspect_and_non_singing():
     assert classify_theme("portrait", has_singing=True, has_multi_color=False, palette_rgb=[])["preset"] == "portrait"
     assert classify_theme("square", has_singing=True, has_multi_color=False, palette_rgb=[])["preset"] == "square"
-    assert classify_theme("landscape", has_singing=False, has_multi_color=False, palette_rgb=[])["preset"] == "landscape"
+    assert (
+        classify_theme("landscape", has_singing=False, has_multi_color=False, palette_rgb=[])["preset"] == "landscape"
+    )
     assert (
         classify_theme("landscape", has_singing=True, has_multi_color=False, palette_rgb=[])["preset"]
         == "live_concert_multi"

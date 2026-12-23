@@ -80,7 +80,14 @@ def test_parse_probe_rotation_sar_vfr_hdr_offset_and_audio_only():
                 "side_data_list": [{"rotation": -90}],
                 "codec_name": "h264",
             },
-            {"codec_type": "audio", "index": 0, "codec_name": "aac", "channels": 2, "sample_rate": "48000", "start_time": "0.5"},
+            {
+                "codec_type": "audio",
+                "index": 0,
+                "codec_name": "aac",
+                "channels": 2,
+                "sample_rate": "48000",
+                "start_time": "0.5",
+            },
         ],
     }
     info = parse_probe(raw_rot, Path("v.mp4"))

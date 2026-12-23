@@ -50,11 +50,19 @@ def test_ffmpeg_capabilities_and_probe(sample_video, sample_audio, tmp_path):
     assert audio_info["has_video"] is False
 
 
-def test_export_preview_burn_mux_import_flow(
-    tmp_path, monkeypatch, sample_video, sample_audio, system_font
-):
+def test_export_preview_burn_mux_import_flow(tmp_path, monkeypatch, sample_video, sample_audio, system_font):
     project, ws, family = _setup_project(tmp_path, monkeypatch, sample_video, system_font)
-    media = probe_media(sample_video, __import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS | {"models": {**__import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS["models"], "env_root": str(tmp_path / "envs")}, "binaries": {"ffmpeg_path": "", "ffprobe_path": ""}})
+    media = probe_media(
+        sample_video,
+        __import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS
+        | {
+            "models": {
+                **__import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS["models"],
+                "env_root": str(tmp_path / "envs"),
+            },
+            "binaries": {"ffmpeg_path": "", "ffprobe_path": ""},
+        },
+    )
     media["fingerprint"] = ws.manifest["video"]["fingerprint"]
     media["video_path"] = str(sample_video)
     ws.set_media(media)
@@ -78,7 +86,11 @@ def test_export_preview_burn_mux_import_flow(
                 speaker_ids=["spk_0", "spk_1"],
                 color_spans=[{"start_grapheme": 0, "end_grapheme": 5, "colors": ["#FFEE22", "#FFEE55"]}],
                 translations={"zh-CN": tr1},
-                translation_color_spans={"zh-CN": [{"start_grapheme": 0, "end_grapheme": grapheme_len(tr1), "colors": ["#FFEE22", "#FFEE55"]}]},
+                translation_color_spans={
+                    "zh-CN": [
+                        {"start_grapheme": 0, "end_grapheme": grapheme_len(tr1), "colors": ["#FFEE22", "#FFEE55"]}
+                    ]
+                },
                 words=[
                     {"text": "Hello", "start_ms": 500, "end_ms": 1200},
                     {"text": "world", "start_ms": 1200, "end_ms": 2000},
@@ -163,7 +175,17 @@ def test_export_preview_burn_mux_import_flow(
     assert burn_res["ok"] is True
     assert out_video.is_file() and out_video.stat().st_size > 1000
     assert burn_res["encoder"] == "libx264"
-    probed = probe_media(out_video, __import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS | {"models": {**__import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS["models"], "env_root": str(tmp_path / "envs")}, "binaries": {"ffmpeg_path": "", "ffprobe_path": ""}})
+    probed = probe_media(
+        out_video,
+        __import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS
+        | {
+            "models": {
+                **__import__("subhue.core.config", fromlist=["DEFAULTS"]).DEFAULTS["models"],
+                "env_root": str(tmp_path / "envs"),
+            },
+            "binaries": {"ffmpeg_path": "", "ffprobe_path": ""},
+        },
+    )
     assert 1800 <= probed["duration_ms"] <= 2600
 
     mux_res = __import__("subhue.cli.io_cmd", fromlist=["_impl_mux"])._impl_mux(
@@ -181,13 +203,14 @@ def test_export_preview_burn_mux_import_flow(
     assert imported["report"]["text_changed"] == []
 
 
-def test_audio_only_burn_requires_cover_and_cover_burn(
-    tmp_path, monkeypatch, sample_audio, sample_video, system_font
-):
+def test_audio_only_burn_requires_cover_and_cover_burn(tmp_path, monkeypatch, sample_audio, sample_video, system_font):
     project, ws, family = _setup_project(tmp_path, monkeypatch, sample_audio, system_font)
     from subhue.core.config import DEFAULTS
 
-    cfg = DEFAULTS | {"models": {**DEFAULTS["models"], "env_root": str(tmp_path / "envs")}, "binaries": {"ffmpeg_path": "", "ffprobe_path": ""}}
+    cfg = DEFAULTS | {
+        "models": {**DEFAULTS["models"], "env_root": str(tmp_path / "envs")},
+        "binaries": {"ffmpeg_path": "", "ffprobe_path": ""},
+    }
     media = probe_media(sample_audio, cfg)
     media["fingerprint"] = ws.manifest["video"]["fingerprint"]
     media["video_path"] = str(sample_audio)
@@ -217,8 +240,21 @@ def test_audio_only_burn_requires_cover_and_cover_burn(
 
     with pytest.raises(SubhueError) as exc:
         _impl_burn(
-            str(sample_audio), None, str(fx_path), None, None, None,
-            False, False, False, None, None, None, False, None, False,
+            str(sample_audio),
+            None,
+            str(fx_path),
+            None,
+            None,
+            None,
+            False,
+            False,
+            False,
+            None,
+            None,
+            None,
+            False,
+            None,
+            False,
         )
     assert exc.value.error_code == "AUDIO_ONLY_REQUIRES_COVER"
 
@@ -229,8 +265,21 @@ def test_audio_only_burn_requires_cover_and_cover_burn(
     )
     out = project / "audio_burn.mp4"
     res = _impl_burn(
-        str(sample_audio), None, str(fx_path), "web", "cpu", "00:00-00:02",
-        False, False, False, str(cover), None, "mp4", False, str(out), False,
+        str(sample_audio),
+        None,
+        str(fx_path),
+        "web",
+        "cpu",
+        "00:00-00:02",
+        False,
+        False,
+        False,
+        str(cover),
+        None,
+        "mp4",
+        False,
+        str(out),
+        False,
     )
     assert res["ok"] is True
     assert out.is_file() and out.stat().st_size > 1000

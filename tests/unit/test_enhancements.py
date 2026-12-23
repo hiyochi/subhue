@@ -15,7 +15,9 @@ from subhue.schema.ir import MediaInfo, Segment, SourceInfo, TranscriptIR
 from subhue.schema.response import SubhueError
 
 
-def _ir(segments: list[Segment], *, duration_ms: int = 60000, aspect: Literal["landscape"] = "landscape") -> TranscriptIR:
+def _ir(
+    segments: list[Segment], *, duration_ms: int = 60000, aspect: Literal["landscape"] = "landscape"
+) -> TranscriptIR:
     return TranscriptIR(
         media=MediaInfo(
             file_name="demo.mp4",

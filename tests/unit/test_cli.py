@@ -78,9 +78,7 @@ def test_cli_probe_view_patch_export_lint_roundtrip(tmp_path, monkeypatch, sampl
         ),
         encoding="utf-8",
     )
-    dry = _json(
-        runner.invoke(app, ["patch", "--for", str(sample_video), "--file", str(patch_file), "--dry-run"])
-    )
+    dry = _json(runner.invoke(app, ["patch", "--for", str(sample_video), "--file", str(patch_file), "--dry-run"]))
     assert dry["dry_run"] is True
     patched = _json(runner.invoke(app, ["patch", "--for", str(sample_video), "--file", str(patch_file)]))
     assert patched["revision"] == 1

@@ -33,8 +33,17 @@ def _json(result):
 
 def test_chunk_ranges_uses_silence_valley_and_overlap():
     duration = 1_200_000
-    intervals = [(0, 200_000), (210_000, 400_000), (420_000, 600_000), (620_000, 800_000), (820_000, 1_000_000), (1_020_000, 1_200_000)]
-    chunks = chunk_ranges(duration, intervals, target_chunk_ms=420_000, min_chunk_ms=300_000, max_chunk_ms=480_000, overlap_ms=7_000)
+    intervals = [
+        (0, 200_000),
+        (210_000, 400_000),
+        (420_000, 600_000),
+        (620_000, 800_000),
+        (820_000, 1_000_000),
+        (1_020_000, 1_200_000),
+    ]
+    chunks = chunk_ranges(
+        duration, intervals, target_chunk_ms=420_000, min_chunk_ms=300_000, max_chunk_ms=480_000, overlap_ms=7_000
+    )
     assert len(chunks) >= 2
     assert chunks[0]["start_ms"] == 0
     assert chunks[-1]["end_ms"] == duration
@@ -133,9 +142,7 @@ def test_gemini_protocol_helpers():
     )
     assert ok == {"segments": []}
     with pytest.raises(GeminiPolicyBlock) as exc:
-        extract_response_payload(
-            {"candidates": [{"finishReason": "RECITATION", "content": {"parts": []}}]}
-        )
+        extract_response_payload({"candidates": [{"finishReason": "RECITATION", "content": {"parts": []}}]})
     assert exc.value.reason == "RECITATION"
     with pytest.raises(GeminiPolicyBlock):
         extract_response_payload({"promptFeedback": {"blockReason": "SAFETY"}})
@@ -384,8 +391,17 @@ def test_clip_preview_and_range_burn_subtitle_visible(tmp_path, monkeypatch, sam
         runner.invoke(
             app,
             [
-                "preview-frame", "--for", str(sample_video), "--fx-plan", str(fx),
-                "--at", "00:01", "--scale", "360", "--out", str(project / "clip.png"),
+                "preview-frame",
+                "--for",
+                str(sample_video),
+                "--fx-plan",
+                str(fx),
+                "--at",
+                "00:01",
+                "--scale",
+                "360",
+                "--out",
+                str(project / "clip.png"),
             ],
         )
     )
@@ -398,16 +414,32 @@ def test_clip_preview_and_range_burn_subtitle_visible(tmp_path, monkeypatch, sam
         runner.invoke(
             app,
             [
-                "burn","--for",str(sample_video),"--fx-plan",str(fx),"--range","00:00-00:02",
-                "--quality","web","--hwaccel","cpu","--out",str(out),
+                "burn",
+                "--for",
+                str(sample_video),
+                "--fx-plan",
+                str(fx),
+                "--range",
+                "00:00-00:02",
+                "--quality",
+                "web",
+                "--hwaccel",
+                "cpu",
+                "--out",
+                str(out),
             ],
         )
     )
     assert burn["ok"] is True and out.is_file()
     frame_with = project / "burn_frame.png"
     frame_base = project / "burn_base.png"
-    subprocess.run(["ffmpeg","-y","-v","error","-ss","0.9","-i",str(out),"-frames:v","1",str(frame_with)], check=True)
-    subprocess.run(["ffmpeg","-y","-v","error","-ss","0.9","-i",str(sample_video),"-frames:v","1",str(frame_base)], check=True)
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-ss", "0.9", "-i", str(out), "-frames:v", "1", str(frame_with)], check=True
+    )
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-ss", "0.9", "-i", str(sample_video), "-frames:v", "1", str(frame_base)],
+        check=True,
+    )
     a = Image.open(frame_with).convert("RGB")
     b = Image.open(frame_base).convert("RGB")
     d = ImageChops.difference(a, b)

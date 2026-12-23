@@ -68,12 +68,15 @@ def make_ir(segments=None, **overrides) -> TranscriptIR:
             "spk_0": Speaker(name="Singer A", style=SpeakerStyle(color="#FFEE22")),
             "spk_1": Speaker(name="Singer B", style=SpeakerStyle(color="#FFEE55")),
         },
-        "segments": segments or [
+        "segments": segments
+        or [
             make_segment("seg_0001", 1000, 3000, "こんにちは世界"),
             make_segment("seg_0002", 3500, 5500, "ありがとうございます"),
         ],
-        "chapters": [Chapter(id="ch_01", title="Opening", start_ms=0, end_ms=30_000, kind="mc"),
-                     Chapter(id="ch_02", title="Song 1", start_ms=30_000, end_ms=60_000, kind="song")],
+        "chapters": [
+            Chapter(id="ch_01", title="Opening", start_ms=0, end_ms=30_000, kind="mc"),
+            Chapter(id="ch_02", title="Song 1", start_ms=30_000, end_ms=60_000, kind="song"),
+        ],
     }
     data.update(overrides)
     return TranscriptIR.model_validate(data)
@@ -118,12 +121,32 @@ def sample_video(tmp_path_factory) -> Path:
     out = out_dir / "sample.mp4"
     proc = subprocess.run(
         [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
-            "-t", "4",
-            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "96k", "-ac", "2",
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=640x360:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000",
+            "-t",
+            "4",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "96k",
+            "-ac",
+            "2",
             str(out),
         ],
         capture_output=True,
@@ -142,9 +165,20 @@ def sample_audio(tmp_path_factory) -> Path:
     out = out_dir / "sample.m4a"
     proc = subprocess.run(
         [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=44100",
-            "-t", "3", "-c:a", "aac", "-b:a", "96k",
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=330:sample_rate=44100",
+            "-t",
+            "3",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "96k",
             str(out),
         ],
         capture_output=True,

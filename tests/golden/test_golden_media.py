@@ -21,7 +21,11 @@ runner = CliRunner()
 
 
 def _cfg(tmp_path: Path) -> dict:
-    cfg = {**DEFAULTS, "models": {**DEFAULTS["models"], "env_root": str(tmp_path / "envs")}, "binaries": {**DEFAULTS["binaries"]}}
+    cfg = {
+        **DEFAULTS,
+        "models": {**DEFAULTS["models"], "env_root": str(tmp_path / "envs")},
+        "binaries": {**DEFAULTS["binaries"]},
+    }
     return cfg
 
 
@@ -31,9 +35,21 @@ def test_real_rotation_and_sar_probe(tmp_path):
     base = tmp_path / "base.mp4"
     subprocess.run(
         [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "lavfi", "-i", "testsrc=size=320x180:rate=10",
-            "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(base),
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x180:rate=10",
+            "-t",
+            "1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(base),
         ],
         check=True,
     )
@@ -52,9 +68,23 @@ def test_real_rotation_and_sar_probe(tmp_path):
     sar_file = tmp_path / "sar.mp4"
     subprocess.run(
         [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "lavfi", "-i", "testsrc=size=320x180:rate=10",
-            "-t", "1", "-vf", "setsar=4/3", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(sar_file),
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x180:rate=10",
+            "-t",
+            "1",
+            "-vf",
+            "setsar=4/3",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(sar_file),
         ],
         check=True,
     )
@@ -116,9 +146,20 @@ def test_async_burn_job_cli(tmp_path, monkeypatch, sample_video, system_font):
     started = runner.invoke(
         app,
         [
-            "burn", "--for", str(sample_video), "--fx-plan", str(scene),
-            "--range", "00:00-00:02", "--quality", "web", "--hwaccel", "cpu",
-            "--out", str(out), "--async",
+            "burn",
+            "--for",
+            str(sample_video),
+            "--fx-plan",
+            str(scene),
+            "--range",
+            "00:00-00:02",
+            "--quality",
+            "web",
+            "--hwaccel",
+            "cpu",
+            "--out",
+            str(out),
+            "--async",
         ],
     )
     assert started.exit_code == 0, started.output
@@ -127,7 +168,11 @@ def test_async_burn_job_cli(tmp_path, monkeypatch, sample_video, system_font):
     job_id = payload["job"]["job_id"]
     finished = jobs.wait_job(project, job_id, timeout=180)
     log_path = finished.get("log_path")
-    tail = Path(log_path).read_text(encoding="utf-8", errors="replace")[-2000:] if log_path and Path(log_path).is_file() else ""
+    tail = (
+        Path(log_path).read_text(encoding="utf-8", errors="replace")[-2000:]
+        if log_path and Path(log_path).is_file()
+        else ""
+    )
     assert finished["status"] == "succeeded", {**finished, "log": tail}
     assert out.is_file() and out.stat().st_size > 1000
     probed = probe_media(out, _cfg(tmp_path))
@@ -150,10 +195,20 @@ def test_real_hdr10_preserve_burn_overlay(tmp_path, system_font):
     src = tmp_path / "hdr_src.mkv"
     subprocess.run(
         [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "lavfi", "-i", "color=c=red:s=320x180:r=10:d=1",
-            "-c:v", "libx265", "-pix_fmt", "yuv420p10le",
-            "-x265-params", "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x180:r=10:d=1",
+            "-c:v",
+            "libx265",
+            "-pix_fmt",
+            "yuv420p10le",
+            "-x265-params",
+            "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
             str(src),
         ],
         check=True,
@@ -218,16 +273,29 @@ def test_real_surround_center_channel_and_shot_detect(tmp_path):
     # Silence on L/R/LFE/SL/SR; 440Hz tone only on center channel (c2)
     subprocess.run(
         [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=mono:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1",
             "-filter_complex",
             (
                 "[0:a]asplit=5[s0][s1][s2][s3][s4];"
                 "[s0][s1][1:a][s2][s3][s4]join=inputs=6:channel_layout=5.1:"
                 "map=0.0-FL|1.0-FR|2.0-FC|3.0-LFE|4.0-BL|5.0-BR[aout]"
             ),
-            "-map", "[aout]", "-c:a", "flac", str(surround),
+            "-map",
+            "[aout]",
+            "-c:a",
+            "flac",
+            str(surround),
         ],
         check=True,
     )
@@ -243,11 +311,27 @@ def test_real_surround_center_channel_and_shot_detect(tmp_path):
     cuts_vid = tmp_path / "cuts.mp4"
     subprocess.run(
         [
-            "ffmpeg", "-y", "-v", "error",
-            "-f", "lavfi", "-i", "color=c=black:s=160x90:r=10:d=1",
-            "-f", "lavfi", "-i", "color=c=white:s=160x90:r=10:d=1",
-            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]",
-            "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(cuts_vid),
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=160x90:r=10:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=white:s=160x90:r=10:d=1",
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map",
+            "[v]",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(cuts_vid),
         ],
         check=True,
     )
