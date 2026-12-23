@@ -24,10 +24,13 @@ def anchor_words_for_segment(
         if not w_text:
             continue
         start = int(word.get("start_ms", 0))
-        end = int(word.get("end_ms", start))
-        for ch in w_text:
+        end = max(start, int(word.get("end_ms", start)))
+        step = (end - start) / max(len(w_text), 1)
+        for idx, ch in enumerate(w_text):
+            c_start = round(start + idx * step)
+            c_end = max(c_start, round(start + (idx + 1) * step))
             anchor_chars.append(ch)
-            anchor_times.append((start, end))
+            anchor_times.append((c_start, c_end))
     if not text or not anchor_chars:
         return interpolate_words(seg)
     locals_ = [
@@ -57,14 +60,15 @@ def anchor_words_for_segment(
         fallback_start, fallback_end = seg.start_ms, seg.end_ms
     out: list[Word] = []
     cursor = fallback_start
+    step_ms = max(1, round((fallback_end - fallback_start) / max(len(text), 1)))
     for idx, grapheme in enumerate(text):
         times = char_times[idx]
         if times is None:
-            start = cursor
-            end = cursor + max(1, round((fallback_end - fallback_start) / max(len(text), 1)))
+            start = min(seg.end_ms, max(seg.start_ms, cursor))
+            end = min(seg.end_ms, max(start, start + step_ms))
         else:
-            start = max(seg.start_ms, min(seg.end_ms, times[0]))
-            end = max(start, min(seg.end_ms, times[1]))
+            start = min(seg.end_ms, max(cursor, max(seg.start_ms, times[0])))
+            end = min(seg.end_ms, max(start, times[1]))
         cursor = end
         out.append(Word(text=grapheme, start_ms=start, end_ms=end, is_punctuation=False))
     return out
@@ -179,7 +183,7 @@ def dtw_align_chars(
     ci, cj = n, m
     while ci > 0 or cj > 0:
         pi, pj = back[ci][cj]
-        if pi == ci - 1 and pj == cj - 1:
+        if pi == ci - 1 and pj == cj - 1 and text[ci - 1] == anchor_chars[cj - 1]:
             spans_by_char[ci - 1].append(anchor_times[cj - 1])
         ci, cj = pi, pj
     out: list[Word] = []

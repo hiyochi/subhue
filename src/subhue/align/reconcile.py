@@ -44,7 +44,7 @@ def _similarity(a: str, b: str) -> float:
         return 0.0
     if a == b:
         return 1.0
-    if a[0] == b[0] and abs(len(a) - len(b)) <= 2 and a.startswith(b[:2]):
+    if len(a) >= 2 and len(b) >= 2 and a[0] == b[0] and abs(len(a) - len(b)) <= 2 and a.startswith(b[:2]):
         return 0.82
     return fuzz.ratio(a, b) / 100.0
 
@@ -132,11 +132,14 @@ def smith_waterman(
     return path
 
 
-def _flatten_reference(entries: list[dict[str, Any]]) -> tuple[list[StreamToken], list[list[PhoneticToken]]]:
+def _flatten_reference(
+    entries: list[dict[str, Any]],
+    language: str | None = None,
+) -> tuple[list[StreamToken], list[list[PhoneticToken]]]:
     stream: list[StreamToken] = []
     per_line: list[list[PhoneticToken]] = []
     for line_idx, entry in enumerate(entries):
-        tokens = phonetic_tokens(entry["text"], language=entry.get("language"))
+        tokens = phonetic_tokens(entry["text"], language=entry.get("language") or language)
         per_line.append(tokens)
         for tok in tokens:
             stream.append(
@@ -200,7 +203,7 @@ def propose_matches(
         return ReconcileResult([], {"ref_lines": 0, "proposals": 0, "ref_format": ref_format})
     hint = interleaved_hint(reference_text) if ref_format == "inline" else None
     language = ir.source.primary_language
-    ref_stream, per_ref = _flatten_reference(entries)
+    ref_stream, per_ref = _flatten_reference(entries, language)
     seg_stream, _per_seg = _flatten_segments(ir.segments, language)
 
     masked_ref: set[int] = set()

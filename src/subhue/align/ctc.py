@@ -126,13 +126,16 @@ def align_with_ctc(
         seg.ext["alignment_status"] = "aligned"
         seg.ext["aligner"] = "ctc"
         aligned += 1
-    if collapsed_indices:
-        repair_collapsed_segments(targets, collapsed_indices, media_duration_ms=media_duration_ms)
+    collapsed_ids = {targets[i].id for i in collapsed_indices}
     bridged_gaps = 0
     trimmed_tail_ms = 0
-    if is_coarse_ref and audio_path:
-        bridged_gaps = bridge_singing_gaps(targets, audio_path)
-        trimmed_tail_ms = trim_singing_tail(targets, audio_path)
+    for track_segs in tracks.values():
+        track_collapsed = [i for i, s in enumerate(track_segs) if s.id in collapsed_ids]
+        if track_collapsed:
+            repair_collapsed_segments(track_segs, track_collapsed, media_duration_ms=media_duration_ms)
+        if is_coarse_ref and audio_path:
+            bridged_gaps += bridge_singing_gaps(track_segs, audio_path)
+            trimmed_tail_ms += trim_singing_tail(track_segs, audio_path)
     overlapping = mark_overlapping_tracks(ir)
     return {
         "aligned": aligned,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 import regex as rex
@@ -73,13 +74,7 @@ def _kakasi_romaji(text: str) -> str:
     res = _kakasi.convert(text)
     parts: list[str] = []
     for item in res:
-        value = (
-            item.get("hepburn")
-            or item.get("romaji")
-            or item.get("kunrei")
-            or item.get("hira")
-            or ""
-        )
+        value = item.get("hepburn") or item.get("romaji") or item.get("kunrei") or item.get("hira") or ""
         parts.append(value)
     return "".join(parts)
 
@@ -101,17 +96,16 @@ def _emit_japanese_run(run: str, base_idx: int, out: list[PhoneticToken]) -> Non
     for item in _kakasi.convert(run):
         orig = str(item.get("orig") or "")
         span = len(rex.findall(r"\X", orig)) if orig else 0
-        raw_ph = (
-            item.get("hepburn")
-            or item.get("romaji")
-            or item.get("kunrei")
-            or item.get("hira")
-            or ""
-        )
+        raw_ph = item.get("hepburn") or item.get("romaji") or item.get("kunrei") or item.get("hira") or ""
         ph = normalize_phonetic(raw_ph)
         if ph:
-            out.append(PhoneticToken(base_idx + offset, base_idx + offset + max(span, 1), ph))
+            out.append(PhoneticToken(base_idx + offset, base_idx + offset + span, ph))
         offset += span
+
+
+def _is_katakana_or_prolong(ch: str) -> bool:
+    code = ord(ch)
+    return 0x30A0 <= code <= 0x30FF or ch == "ー"
 
 
 def _emit_japanese_segment(graphemes: list[str], start: int, end: int, out: list[PhoneticToken]) -> None:
@@ -121,9 +115,16 @@ def _emit_japanese_segment(graphemes: list[str], start: int, end: int, out: list
     while pos < len(text):
         matched = None
         for kana, alias in _SORTED_LOANWORDS:
-            if text.startswith(kana, pos):
-                matched = (kana, alias)
-                break
+            if not text.startswith(kana, pos):
+                continue
+            if len(kana) <= 2 or (len(kana) == 3 and "ー" not in kana and kana not in {"メモリ"}):
+                prev_ch = text[pos - 1] if pos > 0 else ""
+                next_idx = pos + len(kana)
+                next_ch = text[next_idx] if next_idx < len(text) else ""
+                if (prev_ch and _is_katakana_or_prolong(prev_ch)) or (next_ch and _is_katakana_or_prolong(next_ch)):
+                    continue
+            matched = (kana, alias)
+            break
         if matched is not None:
             kana, alias = matched
             if pos > buf_start:
@@ -138,6 +139,11 @@ def _emit_japanese_segment(graphemes: list[str], start: int, end: int, out: list
             pos += 1
     if buf_start < len(text):
         _emit_japanese_run(text[buf_start:], start + len(rex.findall(r"\X", text[:buf_start])), out)
+
+
+def _latin_ascii_fold(ch: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", ch)
+    return "".join(c for c in decomposed if ord(c) < 128 and c.isalnum())
 
 
 def phonetic_tokens(text: str, language: str | None = None) -> list[PhoneticToken]:
@@ -162,12 +168,13 @@ def phonetic_tokens(text: str, language: str | None = None) -> list[PhoneticToke
             if ph:
                 tokens.append(PhoneticToken(i, i + 1, ph))
             i += 1
-        elif _ASCII_ALNUM_RE.match(g):
+        elif _ASCII_ALNUM_RE.match(g) or _latin_ascii_fold(g):
             j = i
-            while j < n and _ASCII_ALNUM_RE.match(graphemes[j]):
+            while j < n and (_ASCII_ALNUM_RE.match(graphemes[j]) or _latin_ascii_fold(graphemes[j])):
                 j += 1
-            word = "".join(graphemes[i:j])
-            tokens.append(PhoneticToken(i, j, normalize_phonetic(word)))
+            word = "".join(_latin_ascii_fold(ch) for ch in graphemes[i:j])
+            if word:
+                tokens.append(PhoneticToken(i, j, normalize_phonetic(word)))
             i = j
         else:
             i += 1

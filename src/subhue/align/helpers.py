@@ -243,22 +243,30 @@ def repair_collapsed_segments(
             continue
         weights = [max(grapheme_len(targets[idx].text), 1) for idx in run]
         total_w = sum(weights) or 1
+        total_span = right_ms - left_ms
+        min_each = 200
+        spare = max(0, total_span - min_each * len(run))
+        allocs = [min_each + round(spare * w / total_w) for w in weights]
+        diff = total_span - sum(allocs)
+        if allocs:
+            allocs[-1] = max(1, allocs[-1] + diff)
         cursor = left_ms
-        for pos, (idx, w) in enumerate(zip(run, weights)):
+        for pos, (idx, span) in enumerate(zip(run, allocs)):
             seg = targets[idx]
-            span = max(200, round((right_ms - left_ms) * w / total_w))
-            end = right_ms if pos == len(run) - 1 else min(right_ms, cursor + span)
-            end = max(end, cursor + 1)
-            seg.start_ms = cursor
-            seg.end_ms = end
+            end = right_ms if pos == len(run) - 1 else min(right_ms, cursor + max(1, span))
+            end = max(cursor + 1, end) if end < cursor + 1 and pos < len(run) - 1 else max(cursor, end)
+            seg.start_ms = min(cursor, right_ms)
+            seg.end_ms = min(right_ms, max(seg.start_ms, end))
             seg.words = interpolate_words(seg)
             seg.ext["alignment_status"] = "interpolated"
             seg.ext["align_note"] = "collapsed_span"
-            cursor = end
+            cursor = seg.end_ms
 
 
 def interpolate_words(seg: Segment) -> list[Word]:
-    units = list(seg.text)
+    from ..schema.ir import split_graphemes
+
+    units = split_graphemes(seg.text)
     if not units:
         return []
     total = seg.end_ms - seg.start_ms
@@ -291,10 +299,6 @@ def guard_words_with_vad(
             if s <= t <= e:
                 return t
         best = min(intervals, key=lambda se: min(abs(t - se[0]), abs(t - se[1])))
-        if best[0] - 80 <= t < best[0]:
-            return best[0]
-        if best[1] < t <= best[1] + 80:
-            return best[1]
         return min(max(t, best[0]), best[1])
 
     clamped: list[Word] = []
@@ -320,8 +324,8 @@ def guard_words_with_vad(
         )
     prev_end = seg_start_ms
     for word in clamped:
-        word.start_ms = max(word.start_ms, prev_end)
-        word.end_ms = max(word.end_ms, word.start_ms)
+        word.start_ms = min(seg_end_ms, max(word.start_ms, prev_end))
+        word.end_ms = min(seg_end_ms, max(word.end_ms, word.start_ms))
         prev_end = word.end_ms
     return clamped
 
@@ -335,17 +339,18 @@ def normalize_backend_words(raw: Any, *, offset_ms: int = 0) -> list[dict[str, A
     for item in raw or []:
         if isinstance(item, dict):
             text = str(item.get("text") or item.get("word") or item.get("token") or "")
-            start = item.get("start_ms", item.get("start", 0))
-            end = item.get("end_ms", item.get("end", 0))
-            if isinstance(start, float) and start < 1000:
-                start = start * 1000
-            if isinstance(end, float) and end < 1000:
-                end = end * 1000
+            if "start_ms" in item or "end_ms" in item:
+                start_ms = round(float(item.get("start_ms", 0))) + offset_ms
+                end_ms = round(float(item.get("end_ms", start_ms - offset_ms))) + offset_ms
+            else:
+                start_ms = round(float(item.get("start", 0)) * 1000) + offset_ms
+                end_ms = round(float(item.get("end", 0)) * 1000) + offset_ms
+            end_ms = max(start_ms, end_ms)
             words.append(
                 {
                     "text": text,
-                    "start_ms": round(float(start)) + offset_ms,
-                    "end_ms": round(float(end)) + offset_ms,
+                    "start_ms": start_ms,
+                    "end_ms": end_ms,
                     "confidence": item.get("confidence"),
                     "speaker_id": item.get("speaker_id") or item.get("speaker"),
                 }
@@ -394,6 +399,8 @@ def window_segments(
 
 
 def mark_overlapping_tracks(ir: TranscriptIR) -> int:
+    for seg in ir.segments:
+        seg.ext.pop("overlapping_tracks", None)
     flagged_ids: set[str] = set()
     ordered = sorted(ir.segments, key=lambda s: (s.start_ms, s.end_ms, s.track))
     for i, a in enumerate(ordered):

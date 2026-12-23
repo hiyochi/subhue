@@ -64,6 +64,28 @@ def align_with_qwen(
     media_duration_ms = int(ir.media.duration_ms or 0)
     anchored_chunks = 0
     warnings: list[str] = []
+    cached_asr_chunks: list[dict[str, Any]] | None = None
+    if is_coarse_ref and audio_path and media_duration_ms > 15_000 and len(targets) > 2:
+        try:
+            anchor_res = run_worker(
+                python_env,
+                "transcribe_qwen_asr_chunks",
+                {
+                    "audio_path": str(audio_path),
+                    "language": ir.source.primary_language or targets[0].language,
+                    "model_path": asr_model,
+                    "chunk_ms": 16_000,
+                },
+                cfg,
+                timeout=1800,
+            )
+            asr_chunks = anchor_res.get("chunks") or []
+            if len(asr_chunks) > 1:
+                cached_asr_chunks = asr_chunks
+                anchored_chunks = len(asr_chunks)
+        except Exception as exc:
+            warnings.append(f"qwen3 anchor chunking skipped ({type(exc).__name__}): {exc}")
+            cached_asr_chunks = None
     for track_id, track_segs in tracks.items():
         windows = window_segments(track_segs, max_window_ms=240_000)
         for win_idx, win_segs in enumerate(windows):
@@ -88,46 +110,36 @@ def align_with_qwen(
                 for seg in win_segs
             ]
             multi_windows_payload: list[dict[str, Any]] | None = None
-            if is_coarse_ref and audio_path and media_duration_ms > 15_000 and len(win_segs) > 2:
-                try:
-                    anchor_res = run_worker(
-                        python_env,
-                        "transcribe_qwen_asr_chunks",
-                        {
-                            "audio_path": str(audio_path),
-                            "language": ir.source.primary_language or win_segs[0].language,
-                            "model_path": asr_model,
-                            "chunk_ms": 16_000,
-                        },
-                        cfg,
-                        timeout=1800,
+            if cached_asr_chunks and audio_path and len(win_segs) > 2:
+                if len(windows) == 1:
+                    win_chunks = cached_asr_chunks
+                else:
+                    win_chunks = [
+                        c
+                        for c in cached_asr_chunks
+                        if int(c.get("end_ms", 0)) >= win_start and int(c.get("start_ms", 0)) <= win_end
+                    ]
+                if len(win_chunks) > 1:
+                    assign = assign_segments_to_chunks(
+                        win_segs, win_chunks, language=ir.source.primary_language or win_segs[0].language
                     )
-                    asr_chunks = anchor_res.get("chunks") or []
-                    if len(asr_chunks) > 1:
-                        anchored_chunks = len(asr_chunks)
-                        assign = assign_segments_to_chunks(
-                            win_segs, asr_chunks, language=ir.source.primary_language or win_segs[0].language
+                    grouped: dict[int, list[dict[str, Any]]] = {}
+                    for seg_item, chunk_idx in zip(payload_items, assign):
+                        grouped.setdefault(chunk_idx, []).append(seg_item)
+                    pad_ms = 1000
+                    multi_windows_payload = []
+                    for chunk_idx in sorted(grouped):
+                        ch = win_chunks[chunk_idx]
+                        multi_windows_payload.append(
+                            {
+                                "start_ms": max(0, int(ch["start_ms"]) - pad_ms),
+                                "end_ms": min(
+                                    media_duration_ms or int(ch["end_ms"]) + pad_ms, int(ch["end_ms"]) + pad_ms
+                                ),
+                                "language": ir.source.primary_language or win_segs[0].language,
+                                "items": grouped[chunk_idx],
+                            }
                         )
-                        grouped: dict[int, list[dict[str, Any]]] = {}
-                        for seg_item, chunk_idx in zip(payload_items, assign):
-                            grouped.setdefault(chunk_idx, []).append(seg_item)
-                        pad_ms = 1000
-                        multi_windows_payload = []
-                        for chunk_idx in sorted(grouped):
-                            ch = asr_chunks[chunk_idx]
-                            multi_windows_payload.append(
-                                {
-                                    "start_ms": max(0, int(ch["start_ms"]) - pad_ms),
-                                    "end_ms": min(
-                                        media_duration_ms or int(ch["end_ms"]) + pad_ms, int(ch["end_ms"]) + pad_ms
-                                    ),
-                                    "language": ir.source.primary_language or win_segs[0].language,
-                                    "items": grouped[chunk_idx],
-                                }
-                            )
-                except Exception as exc:
-                    warnings.append(f"qwen3 anchor chunking skipped ({type(exc).__name__}): {exc}")
-                    multi_windows_payload = None
             worker_payload: dict[str, Any] = {
                 "items": payload_items,
                 "track": track_id,
@@ -149,6 +161,8 @@ def align_with_qwen(
                 timeout=3600,
             )
             for r in result.get("results", []):
+                if r.get("error"):
+                    warnings.append(f"segment {r.get('segment_id')}: {r['error']}")
                 by_seg[r.get("segment_id")] = r.get("words")
     aligned = 0
     interpolated = 0
@@ -196,38 +210,45 @@ def align_with_qwen(
         seg.words = words
         seg.ext["alignment_status"] = "aligned"
         aligned += 1
-    # Split cross-window overlaps at midpoint rather than squeezing cur_s to 0ms, then repair collapsed spans.
-    if is_coarse_ref:
-        for i in range(1, len(targets)):
-            prev_s = targets[i - 1]
-            cur_s = targets[i]
-            if i in collapsed_indices or (i - 1) in collapsed_indices:
-                continue
-            if cur_s.start_ms < prev_s.end_ms and cur_s.end_ms > prev_s.start_ms and prev_s.end_ms > prev_s.start_ms:
-                mid = (max(prev_s.start_ms, cur_s.start_ms) + min(prev_s.end_ms, cur_s.end_ms)) // 2
-                if mid > prev_s.start_ms and mid < cur_s.end_ms:
-                    prev_s.end_ms = mid
-                    cur_s.start_ms = mid
-                    for w in prev_s.words:
-                        w.end_ms = min(w.end_ms, prev_s.end_ms)
-                        w.start_ms = min(w.start_ms, w.end_ms)
-                else:
-                    cur_s.start_ms = min(cur_s.end_ms, prev_s.end_ms)
-                for w in cur_s.words:
-                    w.start_ms = max(w.start_ms, cur_s.start_ms)
-                    w.end_ms = max(w.end_ms, w.start_ms)
-        for idx, seg in enumerate(targets):
-            if idx not in collapsed_indices and seg.end_ms - seg.start_ms < 120:
-                collapsed_indices.append(idx)
-                aligned = max(0, aligned - 1)
-                interpolated += 1
-    if collapsed_indices:
-        repair_collapsed_segments(targets, collapsed_indices, media_duration_ms=media_duration_ms)
+    # Process overlap splitting, collapsed repair, gap bridging, and tail trimming per track.
+    collapsed_ids = {targets[i].id for i in collapsed_indices}
     bridged_gaps = 0
     trimmed_tail_ms = 0
-    if is_coarse_ref and audio_path:
-        bridged_gaps = bridge_singing_gaps(targets, audio_path)
-        trimmed_tail_ms = trim_singing_tail(targets, audio_path)
+    for track_segs in tracks.values():
+        track_collapsed = {i for i, s in enumerate(track_segs) if s.id in collapsed_ids}
+        if is_coarse_ref:
+            for i in range(1, len(track_segs)):
+                prev_s = track_segs[i - 1]
+                cur_s = track_segs[i]
+                if i in track_collapsed or (i - 1) in track_collapsed:
+                    continue
+                if (
+                    cur_s.start_ms < prev_s.end_ms
+                    and cur_s.end_ms > prev_s.start_ms
+                    and prev_s.end_ms > prev_s.start_ms
+                ):
+                    mid = (max(prev_s.start_ms, cur_s.start_ms) + min(prev_s.end_ms, cur_s.end_ms)) // 2
+                    if mid > prev_s.start_ms and mid < cur_s.end_ms:
+                        prev_s.end_ms = mid
+                        cur_s.start_ms = mid
+                        for w in prev_s.words:
+                            w.end_ms = min(w.end_ms, prev_s.end_ms)
+                            w.start_ms = min(w.start_ms, w.end_ms)
+                    else:
+                        cur_s.start_ms = min(cur_s.end_ms, prev_s.end_ms)
+                    for w in cur_s.words:
+                        w.start_ms = max(w.start_ms, cur_s.start_ms)
+                        w.end_ms = max(w.end_ms, w.start_ms)
+            for idx, seg in enumerate(track_segs):
+                if idx not in track_collapsed and seg.end_ms - seg.start_ms < 120:
+                    track_collapsed.add(idx)
+                    aligned = max(0, aligned - 1)
+                    interpolated += 1
+        if track_collapsed:
+            repair_collapsed_segments(track_segs, sorted(track_collapsed), media_duration_ms=media_duration_ms)
+        if is_coarse_ref and audio_path:
+            bridged_gaps += bridge_singing_gaps(track_segs, audio_path)
+            trimmed_tail_ms += trim_singing_tail(track_segs, audio_path)
     overlapping = mark_overlapping_tracks(ir)
     report: dict[str, Any] = {
         "aligned": aligned,

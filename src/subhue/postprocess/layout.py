@@ -21,12 +21,12 @@ SPEECH_MAX_UNITS = {
 }
 
 SENTENCE_BREAK = set("。！？!?；;")
-NO_LINE_START = set("、。，．！？：；」』）】〉》…‥・，.!?:;)]},%％")
+NO_LINE_START = set("、。，．！？：；」』）】〉》…‥・.!?:;)]},%％")
 NO_LINE_END = set("（「『【〈《([{“‘")
-_CJK_RE = rex.compile(r"[\p{Han}\p{Hiragana}\p{Katakana}\u3000-\u303f\uff00-\uffef]")
+_CJK_RE = rex.compile(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\u3000-\u303f\uff01-\uff60\uffe0-\uffef]")
 _KATAKANA_RE = rex.compile(r"[\p{Katakana}ー]")
 _SPACE_RE = rex.compile(r"^\s$")
-_LATIN_RE = rex.compile(r"^[A-Za-z0-9]$")
+_LATIN_RE = rex.compile(r"^[\p{Latin}0-9']$")
 
 
 def char_width(grapheme: str) -> float:
@@ -73,11 +73,13 @@ def compute_breaks(text: str, max_units: float) -> list[int]:
             brk = last_break_ok if last_break_ok is not None and last_break_ok > line_start else idx
             if brk <= line_start:
                 brk = idx
-            if brk < n and graphemes[brk] in NO_LINE_START and brk + 1 < n:
+            while brk < n and graphemes[brk] in NO_LINE_START:
                 brk += 1
             while brk > line_start + 1 and graphemes[brk - 1] in NO_LINE_END:
                 brk -= 1
             brk = _avoid_mid_word_break(graphemes, line_start, brk)
+            if brk <= line_start:
+                brk = idx
             if brk >= n:
                 break
             boundaries.append(brk)
@@ -88,14 +90,22 @@ def compute_breaks(text: str, max_units: float) -> list[int]:
         width += w
         if idx + 1 < n:
             nxt = graphemes[idx + 1]
-            if _SPACE_RE.match(g) or _SPACE_RE.match(nxt) or nxt not in NO_LINE_START and g not in NO_LINE_END and (
-                _CJK_RE.match(g) or _CJK_RE.match(nxt)
+            if (
+                _SPACE_RE.match(g)
+                or _SPACE_RE.match(nxt)
+                or nxt not in NO_LINE_START
+                and g not in NO_LINE_END
+                and (_CJK_RE.match(g) or _CJK_RE.match(nxt))
             ):
                 last_break_ok = idx + 1
     if boundaries:
         last_line = n - boundaries[-1]
-        if last_line == 1 and boundaries[-1] - (boundaries[-2] if len(boundaries) > 1 else 0) >= 3:
-            boundaries[-1] -= 1
+        prev_start = boundaries[-2] if len(boundaries) > 1 else 0
+        if last_line == 1 and boundaries[-1] - prev_start >= 3:
+            cand = boundaries[-1] - 1
+            cand = _avoid_mid_word_break(graphemes, prev_start, cand)
+            if cand > prev_start and graphemes[cand - 1] not in NO_LINE_END and graphemes[cand] not in NO_LINE_START:
+                boundaries[-1] = cand
     return boundaries
 
 
@@ -183,22 +193,22 @@ def format_layout(
         raise SubhueError("BAD_MAX_UNITS", "--max-units must be positive", exit_code=EXIT_USAGE)
     orig_limit = max_units if max_units is not None else (max_units_override or {}).get("orig")
     tr_limit = max_units if max_units is not None else (max_units_override or {}).get("translation")
+    if orig_limit is not None and orig_limit <= 0:
+        raise SubhueError("BAD_MAX_UNITS", "layout orig max_units must be positive", exit_code=EXIT_USAGE)
+    if tr_limit is not None and tr_limit <= 0:
+        raise SubhueError("BAD_MAX_UNITS", "layout translation max_units must be positive", exit_code=EXIT_USAGE)
     total_breaks = 0
     relaxed_speech_lines = 0
     for seg in ir.segments:
         before_text = seg.text
         before_translations = dict(seg.translations)
-        orig_breaks, relaxed_orig = _layout_for_segment(
-            seg.text, profile, kind=seg.kind, explicit_limit=orig_limit
-        )
+        orig_breaks, relaxed_orig = _layout_for_segment(seg.text, profile, kind=seg.kind, explicit_limit=orig_limit)
         if relaxed_orig:
             relaxed_speech_lines += 1
         seg.layout.orig_breaks = orig_breaks
         tr_breaks: dict[str, list[int]] = {}
         for lang, text in seg.translations.items():
-            tb, relaxed_tr = _layout_for_segment(
-                text, profile, kind=seg.kind, explicit_limit=tr_limit
-            )
+            tb, relaxed_tr = _layout_for_segment(text, profile, kind=seg.kind, explicit_limit=tr_limit)
             if relaxed_tr:
                 relaxed_speech_lines += 1
             tr_breaks[lang] = tb
@@ -228,7 +238,10 @@ def format_layout(
                     padded += 1
     return {
         "aspect_profile": profile,
-        "line_limits": {"orig": orig_limit or LINE_LIMITS[profile], "translation": tr_limit or LINE_LIMITS[profile]},
+        "line_limits": {
+            "orig": orig_limit if orig_limit is not None else LINE_LIMITS[profile],
+            "translation": tr_limit if tr_limit is not None else LINE_LIMITS[profile],
+        },
         "speech_max_units": SPEECH_MAX_UNITS[profile] if orig_limit is None and tr_limit is None else None,
         "relaxed_speech_lines": relaxed_speech_lines,
         "breaks": total_breaks,

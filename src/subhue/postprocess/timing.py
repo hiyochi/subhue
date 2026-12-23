@@ -4,9 +4,16 @@ import itertools
 import re
 from typing import Any
 
+from ..align.helpers import mark_overlapping_tracks
 from ..schema.ir import Segment, TranscriptIR, Word
 
-_SENTENCE_END = re.compile(r"[.!?。！？…]$")
+
+def _clamp_words(seg: Segment) -> None:
+    if not seg.words:
+        return
+    for word in seg.words:
+        word.start_ms = min(seg.end_ms, max(seg.start_ms, word.start_ms))
+        word.end_ms = min(seg.end_ms, max(word.start_ms, word.end_ms))
 
 
 def _new_segment_id(existing: set[str], start: int) -> str:
@@ -45,13 +52,13 @@ def _split_speech_segment(
     if len(groups) == 1:
         return [seg]
     out: list[Segment] = []
-    for idx, group in enumerate(groups):
+    for group in groups:
         text = "".join(w.text for w in group).strip()
         if not text:
             continue
         start = min(w.start_ms for w in group)
         end = max(w.end_ms for w in group)
-        if idx == 0:
+        if not out:
             clone = seg.model_copy(deep=True)
             clone.text = text
             clone.words = group
@@ -59,6 +66,8 @@ def _split_speech_segment(
             clone.end_ms = end
             clone.color_spans = []
             clone.layout.orig_breaks = []
+            if clone.translations:
+                clone.ext["translations_dirty"] = True
             out.append(clone)
         else:
             new_id = _new_segment_id(existing_ids, len(existing_ids) + 1)
@@ -76,11 +85,11 @@ def _split_speech_segment(
                     speaker_ids=list(seg.speaker_ids),
                     track=seg.track,
                     words=group,
-                    ext=dict(seg.ext),
+                    ext={**dict(seg.ext), "translations_dirty": bool(seg.translations)},
                 )
             )
         out[-1].ext["refined"] = True
-    return out
+    return out if out else [seg]
 
 
 def _snap_boundary(value: int, points: list[int], tolerance: int) -> int:
@@ -106,11 +115,8 @@ def _vad_closure(seg: Segment, intervals: list[tuple[int, int]], tolerance: int 
         seg.start_ms = first_start
     if abs(last_end - seg.end_ms) <= tolerance:
         seg.end_ms = last_end
-    if seg.words:
-        for word in seg.words:
-            word.start_ms = max(word.start_ms, seg.start_ms)
-            word.end_ms = min(word.end_ms, seg.end_ms)
-            word.end_ms = max(word.end_ms, word.start_ms)
+    seg.end_ms = max(seg.end_ms, seg.start_ms)
+    _clamp_words(seg)
 
 
 def refine_timing(
@@ -126,7 +132,7 @@ def refine_timing(
     new_segments: list[Segment] = []
     splits = 0
     for seg in ir.segments:
-        if seg.kind == "speech" and not (lock_singing and seg.kind == "singing"):
+        if seg.kind == "speech":
             parts = _split_speech_segment(seg, pause_ms=pause_ms, existing_ids=existing_ids)
             if len(parts) > 1:
                 splits += len(parts) - 1
@@ -139,12 +145,16 @@ def refine_timing(
         if "orig_start_ms" not in seg.ext:
             seg.ext["orig_start_ms"] = seg.start_ms
             seg.ext["orig_end_ms"] = seg.end_ms
-        if speech_intervals:
-            _vad_closure(seg, speech_intervals)
-        if shot_points:
-            seg.start_ms = _snap_boundary(seg.start_ms, shot_points, shot_tolerance_ms)
-            seg.end_ms = _snap_boundary(seg.end_ms, shot_points, shot_tolerance_ms)
-            seg.end_ms = max(seg.end_ms, seg.start_ms)
+        if not (lock_singing and seg.kind == "singing"):
+            if speech_intervals:
+                _vad_closure(seg, speech_intervals)
+            if shot_points:
+                new_start = _snap_boundary(seg.start_ms, shot_points, shot_tolerance_ms)
+                new_end = _snap_boundary(seg.end_ms, shot_points, shot_tolerance_ms)
+                if new_end > new_start:
+                    seg.start_ms = new_start
+                    seg.end_ms = new_end
+                    _clamp_words(seg)
         seg.layout = seg.layout.__class__(orig_breaks=[], tr_breaks={})
     by_track: dict[int, list[Segment]] = {}
     for seg in ir.segments:
@@ -155,17 +165,9 @@ def refine_timing(
         for prev, cur in itertools.pairwise(segs):
             if prev.end_ms > cur.start_ms:
                 prev.end_ms = max(prev.start_ms, cur.start_ms)
+                _clamp_words(prev)
                 trimmed += 1
-    has_cross_overlap = False
-    ordered = sorted(ir.segments, key=lambda s: (s.start_ms, s.end_ms))
-    for i, a in enumerate(ordered):
-        for b in ordered[i + 1 :]:
-            if b.start_ms >= a.end_ms:
-                break
-            if a.track != b.track:
-                has_cross_overlap = True
-                a.ext["overlapping_tracks"] = True
-                b.ext["overlapping_tracks"] = True
+    has_cross_overlap = mark_overlapping_tracks(ir) > 0
     return {
         "segments": len(ir.segments),
         "split_segments": splits,

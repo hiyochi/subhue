@@ -134,18 +134,18 @@ def lint_ir(
                             )
         if seg.ext.get("overlapping_tracks"):
             issues.append(_issue("info", "OVERLAPPING_TRACKS", "segment overlaps another track", seg.id))
-    repeat_runs = 0
-    prev_text = None
-    for seg in sorted(ir.segments, key=lambda s: s.start_ms):
-        if seg.text == prev_text and seg.text.strip():
-            repeat_runs += 1
-        else:
-            repeat_runs = 0
-            prev_text = seg.text
-        if repeat_runs >= 2:
-            issues.append(_issue("warning", "REPEAT_LOOP", "three or more identical consecutive segments", seg.id))
     for track, segs in by_track.items():
         segs.sort(key=lambda s: (s.start_ms, s.end_ms))
+        repeat_runs = 0
+        prev_text = None
+        for seg in segs:
+            if seg.text == prev_text and seg.text.strip():
+                repeat_runs += 1
+            else:
+                repeat_runs = 0
+                prev_text = seg.text
+            if repeat_runs >= 2:
+                issues.append(_issue("warning", "REPEAT_LOOP", "three or more identical consecutive segments", seg.id))
         for prev, cur in itertools.pairwise(segs):
             if prev.end_ms > cur.start_ms:
                 issues.append(

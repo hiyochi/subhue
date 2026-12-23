@@ -36,12 +36,7 @@ def forced_align_ctc(
             if s >= 1 and prev[s - 1] > best:
                 best = prev[s - 1]
                 source = s - 1
-            if (
-                s >= 2
-                and extended[s] != blank
-                and extended[s] != extended[s - 2]
-                and prev[s - 2] > best
-            ):
+            if s >= 2 and extended[s] != blank and extended[s] != extended[s - 2] and prev[s - 2] > best:
                 best = prev[s - 2]
                 source = s - 2
             if best == _NEG_INF:

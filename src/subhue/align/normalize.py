@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import re
 import unicodedata
+
+import regex as rex
 
 from ..schema.ir import split_graphemes
 
@@ -34,4 +35,4 @@ def map_ctc_indices_to_graphemes(spans: list[tuple[int, int]], mapping: list[int
 
 
 def strip_punctuation(text: str) -> str:
-    return re.sub(r"[\s\p{P}\p{S}]", "", text)
+    return rex.sub(r"[\s\p{P}\p{S}]", "", text)
