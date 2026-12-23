@@ -9,7 +9,6 @@ import httpx
 
 from ..core.config import get_secret
 from ..core.sanitize import redact_text
-from ..media.ffmpeg import extract_audio
 from ..schema.response import EXIT_HARDWARE, EXIT_NETWORK, EXIT_USAGE, SubhueError
 from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
 
@@ -107,32 +106,9 @@ class CloudAsrProvider(Provider):
         self._client = client
 
     def _ensure_audio(self, ctx: ProviderContext):
-        stems = ctx.workspace_dir / "stems" / "vocals_stereo.wav"
-        use_center = bool(ctx.extra.get("center_channel"))
-        using_stems = bool(ctx.profile.get("vocal_sep") and stems.is_file())
-        source_path = ctx.media_path
-        offset_ms = int(ctx.media.get("audio_start_offset_ms") or 0)
-        if using_stems:
-            source_path = stems
-            use_center = False
-            offset_ms = 0
-            wav_name = "cloud_16k_vocals.wav"
-        elif use_center:
-            wav_name = "cloud_16k_center.wav"
-        else:
-            wav_name = "cloud_16k.wav"
-        audio = ctx.workspace_dir / "chunks" / wav_name
-        if not audio.is_file() or (using_stems and audio.stat().st_mtime < source_path.stat().st_mtime):
-            extract_audio(
-                source_path,
-                audio,
-                ctx.cfg,
-                sample_rate=16000,
-                mono=True,
-                audio_stream_index=ctx.media.get("audio_stream_index") or 0,
-                offset_ms=offset_ms,
-                center=use_center,
-            )
+        from .base import prepare_analysis_audio
+
+        audio, _ = prepare_analysis_audio(ctx, prefix="cloud", dynaudnorm=False)
         return audio
 
     def transcribe(self, ctx: ProviderContext) -> ProviderOutput:

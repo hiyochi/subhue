@@ -149,9 +149,11 @@ def _separate_with_audio_separator(input_path: str, output_path: str, model_file
         from audio_separator.separator import Separator  # ty: ignore[import-not-found]
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"audio-separator unavailable: {exc}")
+    import uuid
+
     chosen_model = str(model_filename or DEFAULT_AUDIO_SEPARATOR_MODEL).strip()
     out_file = Path(output_path)
-    tmp_dir = out_file.parent / "_audio_separator_tmp"
+    tmp_dir = out_file.parent / f"_audio_separator_tmp_{uuid.uuid4().hex[:8]}"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     cache_base = Path(os.environ.get("SUBHUE_MODEL_CACHE") or (Path.home() / ".cache" / "subhue" / "models"))
     model_dir = cache_base / "audio-separator"

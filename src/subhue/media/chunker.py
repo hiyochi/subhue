@@ -393,29 +393,36 @@ def encode_audio_chunk_capped(
     end_ms: int,
     max_chunk_mb: float = 12.0,
     center: bool = False,
+    offset_ms: int = 0,
+    audio_stream_index: int | None = None,
 ) -> Path:
+    from .ffmpeg import _audio_filters
+
     out = Path(dst)
     out.parent.mkdir(parents=True, exist_ok=True)
     duration_ms = max(end_ms - start_ms, 1000)
     _, audio_bps = _target_bitrates(duration_ms, max_chunk_mb, include_video=False)
     a_kbps = max(24, audio_bps // 1000)
+    eff_start_ms = max(0, start_ms + offset_ms)
     args = [
         "-y",
         "-v",
         "error",
         "-ss",
-        f"{start_ms / 1000:.3f}",
+        f"{eff_start_ms / 1000:.3f}",
         "-t",
         f"{duration_ms / 1000:.3f}",
         "-i",
         str(src),
         "-vn",
     ]
+    if audio_stream_index is not None:
+        args += ["-map", f"0:a:{audio_stream_index}"]
     if center:
-        args += ["-af", "pan=mono|c0=c2,aformat=channel_layouts=mono"]
+        args += ["-af", _audio_filters(center=True, sample_rate=16000)]
     else:
-        args += ["-ac", "1"]
-    args += ["-ar", "16000", "-c:a", "aac", "-b:a", f"{a_kbps}k", str(out)]
+        args += ["-ac", "1", "-ar", "16000"]
+    args += ["-c:a", "aac", "-b:a", f"{a_kbps}k", str(out)]
     run_binary(cfg, "ffmpeg", args, timeout=1800)
     return out
 

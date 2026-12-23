@@ -72,7 +72,12 @@ def ensure_wav_16k(source: str | Path, out_wav: Path, cfg: dict[str, Any]) -> Pa
     return out_wav
 
 
-def prepare_analysis_audio(ctx: ProviderContext) -> tuple[Path, bool]:
+def prepare_analysis_audio(
+    ctx: ProviderContext,
+    *,
+    prefix: str = "analysis",
+    dynaudnorm: bool = True,
+) -> tuple[Path, bool]:
     stems = ctx.workspace_dir / "stems" / "vocals_stereo.wav"
     use_center = bool(ctx.extra.get("center_channel"))
     using_stems = bool(ctx.profile.get("vocal_sep") and stems.is_file())
@@ -83,11 +88,11 @@ def prepare_analysis_audio(ctx: ProviderContext) -> tuple[Path, bool]:
         use_center = False
         offset_ms = 0
     if using_stems:
-        wav_name = "analysis_16k_vocals.wav"
+        wav_name = f"{prefix}_16k_vocals.wav"
     elif use_center:
-        wav_name = "analysis_16k_center.wav"
+        wav_name = f"{prefix}_16k_center.wav"
     else:
-        wav_name = "analysis_16k.wav"
+        wav_name = f"{prefix}_16k.wav"
     audio = ctx.workspace_dir / "chunks" / wav_name
     if not audio.is_file() or (using_stems and audio.stat().st_mtime < source_path.stat().st_mtime):
         extract_audio(
@@ -96,10 +101,10 @@ def prepare_analysis_audio(ctx: ProviderContext) -> tuple[Path, bool]:
             ctx.cfg,
             sample_rate=16000,
             mono=True,
-            audio_stream_index=ctx.media.get("audio_stream_index") or 0,
+            audio_stream_index=None if using_stems else (ctx.media.get("audio_stream_index") or 0),
             offset_ms=offset_ms,
             center=use_center,
-            dynaudnorm=True,
+            dynaudnorm=dynaudnorm,
         )
     return audio, using_stems
 

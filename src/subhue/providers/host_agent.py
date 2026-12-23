@@ -199,6 +199,8 @@ def prepare_host_agent(
                     end_ms=end_ms,
                     max_chunk_mb=max_mb,
                     center=use_center,
+                    offset_ms=int(ctx.media.get("audio_start_offset_ms") or 0),
+                    audio_stream_index=ctx.media.get("audio_stream_index"),
                 )
             entry["audio_path"] = str(aud_path)
             entry["size_bytes"] = aud_path.stat().st_size if aud_path.is_file() else 0
@@ -213,6 +215,8 @@ def prepare_host_agent(
                     end_ms=end_ms,
                     max_chunk_mb=max_mb,
                     center=use_center,
+                    offset_ms=int(ctx.media.get("audio_start_offset_ms") or 0),
+                    audio_stream_index=ctx.media.get("audio_stream_index"),
                 )
             kf_path = out_dir / f"chunk_{idx:03d}_keyframes.png"
             if plan_changed or not kf_path.is_file() or kf_path.stat().st_size == 0:
