@@ -194,9 +194,17 @@ def test_gemini_policy_block_tracks_chunk_index_and_fills_locally(tmp_path, monk
     assert get_cached(ctx.workspace_dir, "gemini_chunk:fp123:2:gemini-test") is not None
     assert len(status["deleted"]) == 3
 
+    def fake_extract(source, out, cfg, **kwargs):
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"RIFF")
+        return out
+
+    monkeypatch.setattr("subhue.providers.base.extract_audio", fake_extract)
+
     def fake_worker(extra, task, payload, cfg, *, timeout=3600.0):
         assert extra == "local-asr"
         assert task == "transcribe_faster_whisper"
+        assert str(payload["audio_path"]).endswith(".wav")
         return {
             "segments": [
                 {

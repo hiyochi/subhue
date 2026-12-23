@@ -19,7 +19,7 @@ def _timestamp_pairs(raw: Any) -> list[tuple[int, int]]:
     if not isinstance(raw, list) or not raw:
         return []
     if all(isinstance(v, (int, float)) for v in raw[:2]):
-        return [(round(float(raw[0])), round(float(raw[-1])))]
+        return [(round(float(raw[0])), round(float(raw[1])))]
     pairs: list[tuple[int, int]] = []
     for entry in raw:
         if isinstance(entry, (list, tuple)) and len(entry) >= 2:

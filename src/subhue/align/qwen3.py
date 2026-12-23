@@ -443,6 +443,7 @@ def align_with_qwen(
     is_coarse_ref = ir.source.provider == "reference"
     media_duration_ms = int(ir.media.duration_ms or 0)
     anchored_chunks = 0
+    warnings: list[str] = []
     for track_id, track_segs in tracks.items():
         windows = window_segments(track_segs, max_window_ms=240_000)
         for win_idx, win_segs in enumerate(windows):
@@ -504,7 +505,8 @@ def align_with_qwen(
                                     "items": grouped[chunk_idx],
                                 }
                             )
-                except Exception:
+                except Exception as exc:
+                    warnings.append(f"qwen3 anchor chunking skipped ({type(exc).__name__}): {exc}")
                     multi_windows_payload = None
             worker_payload: dict[str, Any] = {
                 "items": payload_items,
@@ -607,7 +609,7 @@ def align_with_qwen(
         bridged_gaps = bridge_singing_gaps(targets, audio_path)
         trimmed_tail_ms = trim_singing_tail(targets, audio_path)
     overlapping = mark_overlapping_tracks(ir)
-    return {
+    report: dict[str, Any] = {
         "aligned": aligned,
         "interpolated": interpolated,
         "aligner": "qwen3",
@@ -618,6 +620,9 @@ def align_with_qwen(
         "trimmed_tail_ms": trimmed_tail_ms,
         "overlapping_tracks": overlapping,
     }
+    if warnings:
+        report["warnings"] = warnings
+    return report
 
 
 def degrade_align(ir: TranscriptIR, *, reason: str = "dependency_missing") -> dict[str, Any]:

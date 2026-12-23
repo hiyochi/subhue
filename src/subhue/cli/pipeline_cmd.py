@@ -87,6 +87,13 @@ def _provider_for(name: str, cfg: dict[str, Any]):
     )
 
 
+def _apply_default_qwen_asr_model(profile: dict[str, Any], cfg: dict[str, Any]) -> None:
+    if "qwen_asr_model" not in profile:
+        default_qwen = cfg.get("defaults", {}).get("qwen_asr_model")
+        if default_qwen:
+            profile["qwen_asr_model"] = default_qwen
+
+
 def _resolve_profile_cfg(
     cfg: dict[str, Any],
     profile_arg: str,
@@ -101,10 +108,7 @@ def _resolve_profile_cfg(
         name = name or "live_concert"
     if model:
         profile["model"] = model
-    if "qwen_asr_model" not in profile:
-        default_qwen = cfg.get("defaults", {}).get("qwen_asr_model")
-        if default_qwen:
-            profile["qwen_asr_model"] = default_qwen
+    _apply_default_qwen_asr_model(profile, cfg)
     if offline and provider and (provider in CLOUD_PROVIDERS or provider == "host_agent"):
         raise SubhueError(
             "OFFLINE_CONFLICT",
@@ -465,6 +469,7 @@ def _impl_transcribe(
         extra={"language": language, "center_channel": use_center},
     )
     want_vocal_sep = vocal_sep if vocal_sep is not None else bool(profile.get("vocal_sep"))
+    ctx.profile["vocal_sep"] = bool(want_vocal_sep)
     stems_info = None
     if not fill_blocked_chunks and want_vocal_sep and sep_stage == "pre_transcribe":
         stems_info = separate_vocals(
@@ -487,6 +492,10 @@ def _impl_transcribe(
         ws.manifest["profile"] = profile_name
         ws.manifest["provider"] = output.provider
         ws.manifest["align_mode"] = align_mode
+        if output.provider == "qwen3-asr" and output.model:
+            ws.manifest["qwen_asr_model"] = output.model
+        else:
+            ws.manifest.pop("qwen_asr_model", None)
         ws.manifest["transcribe_report"] = output.report
         ws.save_manifest()
         if fill_blocked_chunks:
@@ -647,6 +656,9 @@ def _impl_align(
     manifest_profile = manifest.get("profile") or "auto"
     manifest_align_mode = manifest.get("align_mode")
     _profile_name, profile = resolve_profile(cfg, str(manifest_profile))
+    if manifest.get("qwen_asr_model"):
+        profile["qwen_asr_model"] = manifest["qwen_asr_model"]
+    _apply_default_qwen_asr_model(profile, cfg)
     if aligner == "auto":
         default_aligner = cfg["defaults"].get("aligner", "auto")
         if default_aligner != "auto":
@@ -694,7 +706,7 @@ def _impl_align(
     with ws.lock():
         ws.load_manifest()
         ws.write_stage("04_aligned", ir)
-    return {
+    align_result: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "base_stage": base_stage,
@@ -712,6 +724,9 @@ def _impl_align(
         "degraded": report.get("degraded", False),
         "next": "run `subhue refine-timing`",
     }
+    if report.get("warnings"):
+        align_result["warnings"] = report["warnings"]
+    return align_result
 
 
 def _impl_refine_timing(

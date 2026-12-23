@@ -56,6 +56,22 @@ class ProviderContext:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+def ensure_wav_16k(source: str | Path, out_wav: Path, cfg: dict[str, Any]) -> Path:
+    src = Path(source)
+    if src.suffix.lower() == ".wav" and not out_wav.is_file():
+        return src
+    if not out_wav.is_file() or (src.is_file() and out_wav.stat().st_mtime < src.stat().st_mtime):
+        extract_audio(
+            src,
+            out_wav,
+            cfg,
+            sample_rate=16000,
+            mono=True,
+            dynaudnorm=True,
+        )
+    return out_wav
+
+
 def prepare_analysis_audio(ctx: ProviderContext) -> tuple[Path, bool]:
     stems = ctx.workspace_dir / "stems" / "vocals_stereo.wav"
     use_center = bool(ctx.extra.get("center_channel"))

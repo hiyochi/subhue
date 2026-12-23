@@ -779,18 +779,23 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
                 if _in_chunk_window(seg.start_ms, seg.end_ms, c_idx):
                     segments.append(seg)
     from ..core.runner import run_worker
+    from .base import ensure_wav_16k
 
     for blocked in state.get("blocked_chunks", []):
         idx = int(blocked.get("chunk_index", blocked.get("index")))
         chunk = chunk_paths.get(idx)
         if not chunk:
             continue
-        audio_path = chunk["path"]
+        wav_path = ensure_wav_16k(
+            chunk["path"],
+            ctx.workspace_dir / "chunks" / f"gemini_fallback_{idx:03d}_16k.wav",
+            ctx.cfg,
+        )
         proc = run_worker(
             "local-asr",
             "transcribe_faster_whisper",
             {
-                "audio_path": audio_path,
+                "audio_path": str(wav_path),
                 "language": ctx.extra.get("language"),
                 "model": "small",
             },

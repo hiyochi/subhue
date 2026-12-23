@@ -463,11 +463,18 @@ def ingest_local_fallback_chunk(ctx: ProviderContext, *, chunk_index: int) -> di
     media_file = chunk.get("audio_path") or chunk.get("media_path")
     if not media_file:
         raise SubhueError("CHUNK_MEDIA_MISSING", f"no prepared media for chunk {chunk_index}", exit_code=EXIT_USAGE)
+    from .base import ensure_wav_16k
+
+    wav_path = ensure_wav_16k(
+        media_file,
+        host_agent_dir(ctx.workspace_dir) / f"chunk_{int(chunk_index):03d}_fallback_16k.wav",
+        ctx.cfg,
+    )
     proc = run_worker(
         "local-asr",
         "transcribe_faster_whisper",
         {
-            "audio_path": media_file,
+            "audio_path": str(wav_path),
             "language": ctx.extra.get("language") or plan.get("language"),
             "model": "small",
         },

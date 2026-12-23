@@ -336,6 +336,9 @@ def test_qwen_asr_model_selection_and_worker_alias(tmp_path, monkeypatch):
     assert resolve_qwen_asr_model("qwen3-asr-0.6b") == "Qwen/Qwen3-ASR-0.6B"
     assert worker._resolve_qwen_asr_repo("qwen3-asr-1.7b") == "Qwen/Qwen3-ASR-1.7B"
     assert worker._resolve_qwen_asr_repo(None) == "Qwen/Qwen3-ASR-0.6B"
+    from subhue.providers.qwen_asr import QWEN_ASR_MODELS
+
+    assert QWEN_ASR_MODELS == worker._QWEN_ASR_REPOS
 
     cfg = copy.deepcopy(DEFAULTS)
     cfg["defaults"]["qwen_asr_model"] = "qwen3-asr-1.7b"
@@ -369,12 +372,19 @@ def test_faster_whisper_model_resolves_cache_and_blocks_silent_download(tmp_path
     cache = tmp_path / "cache"
     snap = cache / "models--Systran--faster-whisper-small" / "snapshots" / "rev1"
     snap.mkdir(parents=True)
+    (snap / "model.bin").write_bytes(b"weights")
+    empty_snap = cache / "models--Systran--faster-whisper-medium" / "snapshots" / "rev_empty"
+    empty_snap.mkdir(parents=True)
     monkeypatch.setenv("SUBHUE_MODEL_CACHE", str(cache))
     monkeypatch.delenv("HF_HUB_CACHE", raising=False)
     monkeypatch.delenv("HF_HOME", raising=False)
 
     assert worker._resolve_faster_whisper_model("small") == str(snap)
     assert worker._resolve_faster_whisper_model(str(snap)) == str(snap)
+
+    with pytest.raises(SystemExit):
+        worker._resolve_faster_whisper_model("medium")
+    assert "MODEL_NOT_CACHED" in capsys.readouterr().out
 
     with pytest.raises(SystemExit):
         worker._resolve_faster_whisper_model("large-v3")
@@ -391,6 +401,8 @@ def test_funasr_model_aliases_resolve_hf_cache(tmp_path, monkeypatch, capsys):
     vad_snap = cache / "models--funasr--fsmn-vad" / "snapshots" / "rev1"
     asr_snap.mkdir(parents=True)
     vad_snap.mkdir(parents=True)
+    (asr_snap / "model.pt").write_bytes(b"weights")
+    (vad_snap / "model.pt").write_bytes(b"weights")
     monkeypatch.setenv("SUBHUE_MODEL_CACHE", str(cache))
     monkeypatch.delenv("HF_HUB_CACHE", raising=False)
     monkeypatch.delenv("HF_HOME", raising=False)
@@ -520,18 +532,32 @@ def test_fill_blocked_chunks_applies_midpoint_filter(tmp_path, monkeypatch):
             ],
         },
     )
-    monkeypatch.setattr(
-        "subhue.core.runner.run_worker",
-        lambda *_a, **_kw: {
+    extracted_paths: list[str] = []
+
+    def fake_extract(source, out, cfg, **kwargs):
+        extracted_paths.append(str(source))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"RIFF")
+        return out
+
+    monkeypatch.setattr("subhue.providers.base.extract_audio", fake_extract)
+    worker_audio_paths: list[str] = []
+
+    def fake_worker(_extra, _task, payload, _cfg, **_kw):
+        worker_audio_paths.append(str(payload["audio_path"]))
+        return {
             "language": "en",
             "segments": [
                 {"start_ms": 100, "end_ms": 400, "text": "early-dup-in-1"},
                 {"start_ms": 600, "end_ms": 1200, "text": "kept-in-1"},
             ],
-        },
-    )
+        }
+
+    monkeypatch.setattr("subhue.core.runner.run_worker", fake_worker)
     out = fill_blocked_chunks(ctx)
     assert [s.text for s in out.segments] == ["early-0", "kept-in-1"]
+    assert extracted_paths == [str(tmp_path / "c1.m4a")]
+    assert worker_audio_paths[0].endswith("gemini_fallback_001_16k.wav")
 
 
 def test_reconcile_distant_chorus_span_and_unmatched():
@@ -565,3 +591,141 @@ def test_reconcile_distant_chorus_span_and_unmatched():
     res_conflict = propose_matches(ir_single, ref_conflict)
     assert res_conflict.summary["matched_ref_lines"] == 1
     assert len(res_conflict.summary["unmatched_ref_lines"]) == 1
+
+
+def test_transcribe_vocal_sep_override_propagates_to_provider(tmp_path, monkeypatch):
+    from subhue.core.workspace import Workspace
+
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"video")
+    monkeypatch.chdir(tmp_path)
+    ws = Workspace.create(tmp_path, video)
+    ws.set_media(
+        {"file_name": "v.mp4", "duration_ms": 5000, "has_video": True, "audio_stream_index": 0, "audio_channels": 2}
+    )
+
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "separate_vocals",
+        lambda run_dir, *_a, **_kw: {"output_path": str(run_dir / "stems" / "vocals_stereo.wav")},
+    )
+    captured: dict[str, Any] = {}
+
+    class DummyProvider:
+        def transcribe(self, ctx: ProviderContext) -> ProviderOutput:
+            captured["vocal_sep"] = ctx.profile.get("vocal_sep")
+            return ProviderOutput(
+                provider="qwen3-asr",
+                model="Qwen/Qwen3-ASR-1.7B",
+                modality="audio",
+                segments=[ProviderSegment(start_ms=0, end_ms=1000, text="ok")],
+            )
+
+    monkeypatch.setattr(pipeline_cmd, "_provider_for", lambda *_a, **_kw: DummyProvider())
+    res = pipeline_cmd._impl_transcribe(
+        str(video), None, profile_arg="podcast", provider="qwen3-asr", vocal_sep=True
+    )
+    assert res["ok"] is True
+    assert captured["vocal_sep"] is True
+    ws.load_manifest()
+    assert ws.manifest["qwen_asr_model"] == "Qwen/Qwen3-ASR-1.7B"
+
+
+def test_align_uses_manifest_and_default_qwen_asr_model(tmp_path, monkeypatch):
+    from conftest import make_ir, make_segment
+
+    from subhue.core.workspace import Workspace
+
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"video")
+    monkeypatch.chdir(tmp_path)
+    ws = Workspace.create(tmp_path, video)
+    ws.set_media({"duration_ms": 5000, "has_video": False, "audio_stream_index": 0, "audio_channels": 1})
+    ws.write_stage("01_raw", make_ir(segments=[make_segment("seg_0001", 0, 1000, "hi")]))
+
+    cfg = copy.deepcopy(DEFAULTS)
+    cfg["defaults"]["qwen_asr_model"] = "qwen3-asr-1.7b"
+    monkeypatch.setattr(pipeline_cmd, "load_config", lambda _p: cfg)
+    captured: list[dict[str, Any]] = []
+
+    def fake_align(ir, cfg_, **kwargs):
+        captured.append(kwargs)
+        return {"aligner": "qwen3", "aligned": 1, "interpolated": 0, "warnings": ["anchor warning"]}
+
+    monkeypatch.setattr(pipeline_cmd, "run_alignment", fake_align)
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_prepare_align_audio",
+        lambda ws_, *_a, **_kw: {"wav": ws_.run_dir / "a.wav", "intervals": [], "center_channel": False},
+    )
+
+    res_default = pipeline_cmd._impl_align(str(video), None)
+    assert captured[-1]["qwen_asr_model"] == "Qwen/Qwen3-ASR-1.7B"
+    assert res_default["warnings"] == ["anchor warning"]
+
+    ws.load_manifest()
+    ws.manifest["qwen_asr_model"] = "Qwen/Qwen3-ASR-0.6B"
+    ws.save_manifest()
+    pipeline_cmd._impl_align(str(video), None)
+    assert captured[-1]["qwen_asr_model"] == "Qwen/Qwen3-ASR-0.6B"
+
+
+def test_align_with_qwen_surfaces_anchor_warning(monkeypatch):
+    from conftest import make_ir, make_media, make_segment
+
+    from subhue.align.qwen3 import align_with_qwen
+    from subhue.schema.ir import SourceInfo
+
+    ir = make_ir(
+        media=make_media(duration_ms=30_000),
+        segments=[
+            make_segment("seg_0001", 0, 1000, "a"),
+            make_segment("seg_0002", 1000, 2000, "b"),
+            make_segment("seg_0003", 2000, 3000, "c"),
+        ],
+        source=SourceInfo(provider="reference", model="ref", primary_language="ja"),
+    )
+
+    def fake_worker(extra, task, payload, cfg, *, timeout=3600.0):
+        if task == "transcribe_qwen_asr_chunks":
+            raise SubhueError("MODEL_NOT_CACHED", "model Qwen/Qwen3-ASR-1.7B is not cached")
+        return {
+            "results": [
+                {"segment_id": "seg_0001", "words": [{"text": "a", "start_ms": 0, "end_ms": 900}]},
+                {"segment_id": "seg_0002", "words": [{"text": "b", "start_ms": 1000, "end_ms": 1900}]},
+                {"segment_id": "seg_0003", "words": [{"text": "c", "start_ms": 2000, "end_ms": 2900}]},
+            ]
+        }
+
+    monkeypatch.setattr("subhue.align.qwen3.run_worker", fake_worker)
+    report = align_with_qwen(ir, copy.deepcopy(DEFAULTS), audio_path="a.wav", asr_model="Qwen/Qwen3-ASR-1.7B")
+    assert report["aligned"] == 3
+    assert any("MODEL_NOT_CACHED" in w or "Qwen3-ASR-1.7B" in w for w in report["warnings"])
+
+
+def test_funasr_flat_timestamp_with_extra_field_and_ensure_wav_16k(tmp_path, monkeypatch):
+    from subhue.providers.base import ensure_wav_16k
+    from subhue.providers.funasr import _timestamp_pairs
+
+    assert _timestamp_pairs([150, 210, "extra"]) == [(150, 210)]
+
+    src_wav = tmp_path / "in.wav"
+    src_wav.write_bytes(b"RIFF")
+    out_wav = tmp_path / "out.wav"
+    assert ensure_wav_16k(src_wav, out_wav, copy.deepcopy(DEFAULTS)) == src_wav
+
+    src_m4a = tmp_path / "in.m4a"
+    src_m4a.write_bytes(b"m4a")
+    calls: list[Path] = []
+
+    def fake_extract(source, out, cfg, **kwargs):
+        calls.append(Path(source))
+        out.write_bytes(b"RIFF")
+        return out
+
+    monkeypatch.setattr("subhue.providers.base.extract_audio", fake_extract)
+    assert ensure_wav_16k(src_m4a, out_wav, copy.deepcopy(DEFAULTS)) == out_wav
+    assert calls == [src_m4a]
+    # Up-to-date output is reused without re-extracting.
+    assert ensure_wav_16k(src_m4a, out_wav, copy.deepcopy(DEFAULTS)) == out_wav
+    assert len(calls) == 1

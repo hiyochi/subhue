@@ -1,7 +1,7 @@
 # `subhue` 开发进度总结
 
 > 更新时间：2026-12-22  
-> 当前分支：`master`（与 `origin/master` 同步，最新提交 `17603fa`）  
+> 当前分支：`master`（领先 `origin/master` 4 个提交，基线 `f788402`，另有复核修复待提交）  
 > 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`（**127 passed**）
 
 ---

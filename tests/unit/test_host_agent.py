@@ -219,15 +219,29 @@ def test_host_agent_local_fallback_ingest(tmp_path, monkeypatch):
             "chunks": [{"index": 0, "start_ms": 0, "end_ms": 5000, "audio_path": str(chunk_audio)}],
         },
     )
-    monkeypatch.setattr(
-        "subhue.core.runner.run_worker",
-        lambda *_a, **_kw: {
+    extracted_sources: list[str] = []
+
+    def fake_extract(source, out, cfg, **kwargs):
+        extracted_sources.append(str(source))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"RIFF")
+        return out
+
+    monkeypatch.setattr("subhue.providers.base.extract_audio", fake_extract)
+    worker_paths: list[str] = []
+
+    def fake_worker(_extra, _task, payload, _cfg, **_kw):
+        worker_paths.append(str(payload["audio_path"]))
+        return {
             "language": "en",
             "segments": [{"start_ms": 200, "end_ms": 1500, "text": "fallback line"}],
-        },
-    )
+        }
+
+    monkeypatch.setattr("subhue.core.runner.run_worker", fake_worker)
     ctx = _make_ctx(project, ws, cfg, video, media)
     res = ingest_local_fallback_chunk(ctx, chunk_index=0)
+    assert extracted_sources == [str(chunk_audio)]
+    assert worker_paths[0].endswith("chunk_000_fallback_16k.wav")
     assert res["source"] == "local_fallback"
     prog = host_agent_progress(ws.run_dir)
     assert prog is not None and prog["complete"] is True

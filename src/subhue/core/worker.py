@@ -73,7 +73,9 @@ def _resolve_hf_model_path(repo_or_path: str, *, required: bool = False) -> str:
         snaps = Path(base) / ("models--" + repo_or_path.replace("/", "--")) / "snapshots"
         if snaps.is_dir():
             candidates = sorted(
-                (p for p in snaps.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True
+                (p for p in snaps.iterdir() if p.is_dir() and any(p.iterdir())),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
             )
             if candidates:
                 return str(candidates[0])
@@ -113,7 +115,7 @@ def _load_wav_mono16(path: str) -> Any:
         width = wf.getsampwidth()
         frames = wf.readframes(wf.getnframes())
     if rate != 16000 or width != 2:
-        raise RuntimeError(f"expected 16 kHz mono PCM16 WAV, got {rate} Hz / {width * 8}-bit")
+        raise RuntimeError(f"expected 16 kHz PCM16 WAV, got {rate} Hz / {width * 8}-bit")
     samples = np.frombuffer(frames, dtype="<i2").astype("float32") / 32768.0
     if channels > 1:
         samples = samples.reshape(-1, channels).mean(axis=1)
