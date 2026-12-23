@@ -202,7 +202,9 @@ subhue install-skill --dest /path/to/skills/subhue
 ## 延伸阅读与开发
 
 - [AGENT_INSTALL.md](./AGENT_INSTALL.md) — 面向 AI Agent 的安装规范与故障排查
-- [PROGRESS.md](./PROGRESS.md) — 真机实测数据、版本进度与待办清单
+- [ROADMAP.md](./ROADMAP.md) — 里程碑进度、后端验证矩阵与待办路线图
+- [docs/benchmarks.md](./docs/benchmarks.md) — 脱敏基准测试数据与跨平台兼容性说明
+- [CHANGELOG.md](./CHANGELOG.md) — 版本变更记录
 - [subhue.md](./subhue.md) — 初始架构设计方案
 
 ```bash

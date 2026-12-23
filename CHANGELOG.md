@@ -1,0 +1,52 @@
+# Changelog
+
+All notable changes to `subhue` are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- 零依赖韩语 Hangul（Revised Romanization）与常见西里尔字母（俄/乌字母）罗马化转写，配合重音拉丁 NFKD 折叠，扩展 `reconcile` 与 `MMS_FA` CTC 多语种支持。
+- CI（`.github/workflows/ci.yml`）新增 `ruff format --check .` 格式门禁，并统一格式化全仓代码。
+- 新增 16 条回归单元测试（`tests/unit/test_review_fixes.py`），当前测试集共 `188` 条。
+
+### Fixed
+- **安全边界**：`remove_env` 增加 `ENV_GROUPS` 白名单与 `env_root` 目录校验；`job_path` 校验 `job_id` 格式防路径穿越；`cancel_job` 增加 `workspace` 边界校验与 `taskkill` 超时；`load_style_preset` 增加预设名与目录校验；`sanitize.redact_text` 补齐 `Authorization: Token`、裸 `authorization` 与 JSON `"api_key"` 脱敏；Gemini 请求与远程文件清理改用 `x-goog-api-key` 请求头。
+- **渲染与导出**：修复 `clip` 渐变模式被内部 `{\c&HFFFFFF&}` 覆盖失效；`\2c` 修正为 6 位 `&HBBGGRR&`；顶部轨道 `track > 0` 改为区间重叠 lane 复用；`YCbCr Matrix` 动态适配源色彩空间；`escape_ass_text` 防止 `\N`/`\n`/`\h` 生效并消毒头部字段；`Bold` 修正为 `-1`/`0`；修复 `srgb_to_linear` 将通道值 `1` 误判为满亮度 `1.0`；`mux` 子集化字体纳入 `title_card`、`calls` 与转义字符，修复 `TTCollection` 关闭与 `.otf`/`.ttf` 后缀；加固 `importer` 与 `srt_vtt` 转义及边界校验。
+- **媒体与烧录**：修复纯音频 + `--range` 时 `-ss` 与元数据映射指向封面图而非音频源；`preserve_hdr` 探测 `hevc_*` 可用性并保留 HLG（`arib-std-b67`）；BT.2020 SDR 不再误判为 HDR；`-filters`/`-encoders` 改为精确解析（兼容 FFmpeg 9.x 2~3 位 flags）；每次烧录使用独立暂存目录避免并发冲突；`vocal_sep` 增加 `.meta.json` 缓存一致性校验与失败清理；`encode_proxy_chunk_capped` 与 `encode_audio_chunk_capped` 统一同步 `audio_stream_index`、`offset_ms` 与 `center`。
+- **对齐、后处理与 Schema**：修复 `strip_punctuation` 标准库 `re` 报错；`normalize_backend_words` 显式区分毫秒与秒；`qwen3` 与 `ctc` 按 `track` 分组执行重叠切分、塌缩修复、间隙桥接与裁尾，并将 `transcribe_qwen_asr_chunks` 外提复用；修复 `lock_singing` 死条件、统一 `_clamp_words`、复用 `mark_overlapping_tracks`；修复 `shift_timeline` 词上界钳制；完善 `layout` 禁则、韩文宽度与 `max_units_override` 校验；`merge_segments` 去重，`structure_frozen` 拦截 `adopt_proposal`，`set_text` 自动裁剪超界 `color_spans`，`fx_plan` 补齐颜色与时间校验。
+- **Providers、Core 与 CLI**：拆分 `DeepgramProvider`/`AssemblyAIProvider`/`MossProvider` 修正 `moss.capabilities["has_word_timestamps"]` 为 `False`；`torch_index_for` 支持 `cu124`/`cu126`/`cu130`；`gemini_prompts` 支持 `HH:MM:SS` 与空 `STOP`；`gemini` 完善 `cache_key`、`thought` 过滤、流式上传、失败清理与网络重试；`host_agent` 重跑 `prepare` 保留已 ingest 分片路径；修复能量谷底边界除数与 Silero VAD ORT `np.ndarray` 输入类型；`refresh_stale` 仅在变更时写盘；`patch` 锁内读取应用；`transcribe --async` 补传 `--vocal-sep`；`refine-timing` 依次复用干声/中置 WAV；参考歌词读取统一为 `utf-8-sig`。
+
+### Changed / Performance
+- 抽离共享字体检查 helper 至 `cli/common.py`，解除 `edit_cmd.py` 对 `io_cmd.py` 私有函数的反向导入。
+- `media/chunker.py` 的 WAV 读取与 VAD 改为流式 `array("h")` 分块处理，避免长音频 OOM。
+- `align/helpers.py` 的间隙桥接与尾声裁尾改为 `wf.setpos` 局部流式读取。
+- `export/fx_suggest.py` 对 `<= 180s` 视频合并为单次 `ffmpeg` `fps` 采样；`cli/io_preview.py` 改为单次 `ffmpeg` `split=2` 同时输出底图与字幕帧；`align/ctc_decode.py` 回溯线性化为 `O(frames)`；`core/workers/asr.py` `_rms_frames` 优先 NumPy 向量化。
+- `providers/cloud_asr.py` 复用 `prepare_analysis_audio`；`audio-separator` 临时目录改为带随机后缀防并发冲突。
+
+## [0.1.1] - 2026-12-24
+
+### Added
+- `subhue install-skill --detect` 支持只读探测本机已有宿主 Skill 目录并提供交互式安装引导。
+
+### Changed
+- 重写精简 `README.md`，补充快速上手与命令速查结构。
+- 拆分 `host_agent_schema` 与对齐辅助模块，提升可读性与维护性。
+
+## [0.1.0] - 2026-12-24
+
+### Added
+- 首个正式发布至 PyPI 的版本（`uv tool install subhue`），配置 GitHub Actions CI 与 OIDC 自动发布工作流。
+- 完整的 Canonical IR 流水线与多视频隔离工作区（`manifest` 脏检测、乐观锁、`rollback`、脱敏与预算熔断）。
+- 三条转写路径：云端多模态/音频（Gemini、MOSS、Deepgram、AssemblyAI）、宿主 Agent 原生多模态（`host_agent` 三段式协议）、本地离线（Qwen3-ASR 0.6B/1.7B、Faster-Whisper、FunASR）。
+- 双声学对齐后端（`MMS_FA` 20ms CTC + `Qwen3-ForcedAligner` 80ms）与 `auto` 路由、`anchor`/`dtw` 回退、Demucs 与可选 `audio-separator` 人声分离。
+- `[color=#HEX,...]` 应援色标记、跨脚本音素归一与迭代 Smith-Waterman 对账、非破坏性 `format-layout`、`suggest-fx` 与 `lint --fx-plan`。
+- Oklab 渐变、`libass` 兼容渲染、卡拉 OK `\kf`、声明式舞台特效（`title_card`、`calls`、`segment_roles`）与 6 套内置样式预设。
+- `preview-frame` 遥测拼图、HDR10 203 nits PQ 烧录、`.ttc` 子集化 MKV 封装、`export --editable` ↔ `import-sub` 往返精修、异步任务治理。
+- 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
+- `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
+
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/hiyochi/subhue/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/hiyochi/subhue/releases/tag/v0.1.0
