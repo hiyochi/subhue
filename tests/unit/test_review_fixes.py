@@ -305,3 +305,53 @@ def test_sanitize_and_gemini_prompts_and_valley_center() -> None:
     const_audio = [0.1] * 16000
     valley = _find_energy_valley_ms(const_audio, 16000, 0, 1000, 500)
     assert valley >= 0
+
+
+def test_multilingual_phonetic_hangul_cyrillic_and_accented_latin() -> None:
+    ko = [t.phonetic for t in phonetic_tokens("안녕하세요", language="ko")]
+    assert ko == ["an", "nyeong", "ha", "se", "yo"]
+    ru = [t.phonetic for t in phonetic_tokens("Привет мир", language="ru")]
+    assert ru == ["privet", "mir"]
+    fr = [t.phonetic for t in phonetic_tokens("café résumé", language="fr")]
+    assert fr == ["cafe", "resume"]
+
+
+def test_chunk_encoders_pass_audio_sync_and_center_params(tmp_path: Path, monkeypatch) -> None:
+    from subhue.media import chunker
+
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(_cfg, _bin, args, **_kwargs):
+        seen_cmds.append(list(args))
+
+    monkeypatch.setattr(chunker, "run_binary", fake_run)
+    chunker.encode_proxy_chunk_capped(
+        tmp_path / "in.mkv",
+        tmp_path / "out.mp4",
+        {},
+        start_ms=1000,
+        end_ms=5000,
+        center=True,
+        offset_ms=250,
+        audio_stream_index=1,
+    )
+    assert "-map" in seen_cmds[0] and "0:a:1?" in seen_cmds[0]
+    af_idx = seen_cmds[0].index("-af")
+    assert "pan=mono|c0=c2" in seen_cmds[0][af_idx + 1]
+    assert "adelay=250:all=1" in seen_cmds[0][af_idx + 1]
+
+    chunker.encode_audio_chunk_capped(
+        tmp_path / "in.mkv",
+        tmp_path / "out.m4a",
+        {},
+        start_ms=1000,
+        end_ms=5000,
+        center=True,
+        offset_ms=500,
+        audio_stream_index=2,
+    )
+    assert "0:a:2" in seen_cmds[1]
+    ss_idx = seen_cmds[1].index("-ss")
+    assert seen_cmds[1][ss_idx + 1] == "1.500"
+    af_idx2 = seen_cmds[1].index("-af")
+    assert "pan=mono|c0=c2" in seen_cmds[1][af_idx2 + 1]
