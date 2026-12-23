@@ -233,47 +233,56 @@ class GeminiProvider(Provider):
             ranges = chunk_ranges(int(media.get("duration_ms") or 0), speech)
         chunks: list[dict[str, Any]] = []
         fps = ctx.profile.get("fps", 1)
+        audio_stream_index = media.get("audio_stream_index")
+        audio_offset_ms = int(media.get("audio_start_offset_ms") or 0)
         for rng in ranges:
             idx = rng["index"]
             start, end = rng["start_ms"], rng["end_ms"]
             if use_video:
                 clip_src = ctx.workspace_dir / "chunks" / f"clip_{idx:03d}.mp4"
                 if not clip_src.is_file():
-                    from ..media.ffmpeg import run_binary
+                    from ..media.ffmpeg import _audio_filters, run_binary
 
-                    run_binary(
-                        ctx.cfg,
-                        "ffmpeg",
-                        [
-                            "-y",
-                            "-v",
-                            "error",
-                            "-ss",
-                            f"{start / 1000:.3f}",
-                            "-t",
-                            f"{(end - start) / 1000:.3f}",
-                            "-i",
-                            str(ctx.media_path),
-                            "-vf",
-                            f"scale=-2:480:force_original_aspect_ratio=decrease:force_divisible_by=2,fps={fps}",
-                            "-c:v",
-                            "libx264",
-                            "-preset",
-                            "veryfast",
-                            "-crf",
-                            "30",
-                            "-pix_fmt",
-                            "yuv420p",
-                            "-c:a",
-                            "aac",
-                            "-b:a",
-                            "64k",
-                            "-ac",
-                            "1",
-                            str(clip_src),
-                        ],
-                        timeout=3600,
-                    )
+                    v_args = [
+                        "-y",
+                        "-v",
+                        "error",
+                        "-ss",
+                        f"{start / 1000:.3f}",
+                        "-t",
+                        f"{(end - start) / 1000:.3f}",
+                        "-i",
+                        str(ctx.media_path),
+                        "-map",
+                        "0:v:0",
+                        "-map",
+                        f"0:a:{audio_stream_index}?" if audio_stream_index is not None else "0:a:0?",
+                        "-vf",
+                        f"scale=-2:480:force_original_aspect_ratio=decrease:force_divisible_by=2,fps={fps}",
+                    ]
+                    if use_center or audio_offset_ms != 0:
+                        v_args += [
+                            "-af",
+                            _audio_filters(offset_ms=audio_offset_ms, center=use_center, sample_rate=16000),
+                        ]
+                    else:
+                        v_args += ["-ac", "1"]
+                    v_args += [
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "veryfast",
+                        "-crf",
+                        "30",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        "64k",
+                        str(clip_src),
+                    ]
+                    run_binary(ctx.cfg, "ffmpeg", v_args, timeout=3600)
                 chunks.append(
                     {
                         **rng,
@@ -287,33 +296,29 @@ class GeminiProvider(Provider):
             else:
                 audio = ctx.workspace_dir / "chunks" / f"audio_chunk_{idx:03d}.m4a"
                 if not audio.is_file():
-                    from ..media.ffmpeg import run_binary
+                    from ..media.ffmpeg import _audio_filters, run_binary
 
-                    run_binary(
-                        ctx.cfg,
-                        "ffmpeg",
-                        [
-                            "-y",
-                            "-v",
-                            "error",
-                            "-ss",
-                            f"{start / 1000:.3f}",
-                            "-t",
-                            f"{(end - start) / 1000:.3f}",
-                            "-i",
-                            str(ctx.media_path),
-                            "-vn",
-                            "-ac",
-                            "1",
-                            "-ar",
-                            "16000",
-                            "-c:a",
-                            "aac",
-                            "-b:a",
-                            "64k",
-                            str(audio),
-                        ],
-                    )
+                    eff_start = max(0, start + audio_offset_ms)
+                    a_args = [
+                        "-y",
+                        "-v",
+                        "error",
+                        "-ss",
+                        f"{eff_start / 1000:.3f}",
+                        "-t",
+                        f"{(end - start) / 1000:.3f}",
+                        "-i",
+                        str(ctx.media_path),
+                        "-vn",
+                    ]
+                    if audio_stream_index is not None:
+                        a_args += ["-map", f"0:a:{audio_stream_index}"]
+                    if use_center:
+                        a_args += ["-af", _audio_filters(center=True, sample_rate=16000)]
+                    else:
+                        a_args += ["-ac", "1", "-ar", "16000"]
+                    a_args += ["-c:a", "aac", "-b:a", "64k", str(audio)]
+                    run_binary(ctx.cfg, "ffmpeg", a_args)
                 chunks.append(
                     {
                         **rng,

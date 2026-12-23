@@ -185,6 +185,9 @@ def prepare_host_agent(
                     end_ms=end_ms,
                     max_chunk_mb=max_mb,
                     fps=chosen_fps,
+                    center=use_center,
+                    offset_ms=int(ctx.media.get("audio_start_offset_ms") or 0),
+                    audio_stream_index=ctx.media.get("audio_stream_index"),
                 )
             entry["media_path"] = str(vid_path)
             entry["size_bytes"] = vid_path.stat().st_size if vid_path.is_file() else 0

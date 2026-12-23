@@ -328,7 +328,12 @@ def encode_proxy_chunk_capped(
     end_ms: int,
     max_chunk_mb: float = 12.0,
     fps: float = 1.0,
+    center: bool = False,
+    offset_ms: int = 0,
+    audio_stream_index: int | None = None,
 ) -> Path:
+    from .ffmpeg import _audio_filters
+
     out = Path(dst)
     out.parent.mkdir(parents=True, exist_ok=True)
     duration_ms = max(end_ms - start_ms, 1000)
@@ -337,49 +342,53 @@ def encode_proxy_chunk_capped(
     v_kbps = max(64, video_bps // 1000)
     a_kbps = max(24, audio_bps // 1000)
     vf = f"scale=-2:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,fps={fps}"
+    args = [
+        "-y",
+        "-v",
+        "error",
+        "-ss",
+        f"{start_ms / 1000:.3f}",
+        "-t",
+        f"{duration_ms / 1000:.3f}",
+        "-i",
+        str(src),
+        "-map",
+        "0:v:0",
+    ]
+    if audio_stream_index is not None:
+        args += ["-map", f"0:a:{audio_stream_index}?"]
+    else:
+        args += ["-map", "0:a:0?"]
+    args += ["-vf", vf]
+    if center or offset_ms != 0:
+        args += ["-af", _audio_filters(offset_ms=offset_ms, center=center, sample_rate=16000)]
+    else:
+        args += ["-ac", "1"]
+    args += [
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-b:v",
+        f"{v_kbps}k",
+        "-maxrate",
+        f"{int(v_kbps * 1.2)}k",
+        "-bufsize",
+        f"{v_kbps * 2}k",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        f"{a_kbps}k",
+        "-movflags",
+        "+faststart",
+        str(out),
+    ]
     try:
-        run_binary(
-            cfg,
-            "ffmpeg",
-            [
-                "-y",
-                "-v",
-                "error",
-                "-ss",
-                f"{start_ms / 1000:.3f}",
-                "-t",
-                f"{duration_ms / 1000:.3f}",
-                "-i",
-                str(src),
-                "-vf",
-                vf,
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-b:v",
-                f"{v_kbps}k",
-                "-maxrate",
-                f"{int(v_kbps * 1.2)}k",
-                "-bufsize",
-                f"{v_kbps * 2}k",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                f"{a_kbps}k",
-                "-ac",
-                "1",
-                "-movflags",
-                "+faststart",
-                str(out),
-            ],
-            timeout=3600,
-        )
+        run_binary(cfg, "ffmpeg", args, timeout=3600)
     except Exception:
-        if out.is_file() and out.stat().st_size == 0:
-            out.unlink(missing_ok=True)
+        out.unlink(missing_ok=True)
         raise
     return out
 
