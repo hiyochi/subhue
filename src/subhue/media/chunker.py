@@ -112,6 +112,26 @@ def detect_speech_intervals(
     return out
 
 
+def _find_silero_onnx_model(cache: Path) -> Path | None:
+    if not cache.is_dir():
+        return None
+    repo_snaps = cache / "models--onnx-community--silero-vad" / "snapshots"
+    if repo_snaps.is_dir():
+        exact = sorted(repo_snaps.glob("*/onnx/model.onnx"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if exact:
+            return exact[0]
+    named = sorted(
+        (p for p in cache.rglob("model.onnx") if "silero" in str(p).lower()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if named:
+        return named[0]
+    for candidate in sorted(cache.rglob("*silero*.onnx")):
+        return candidate
+    return None
+
+
 def detect_speech_intervals_silero(
     wav_path: str | Path,
     cfg: dict[str, Any],
@@ -122,12 +142,7 @@ def detect_speech_intervals_silero(
     from ..core.runner import model_cache_dir, run_worker
     from ..schema.response import SubhueError
 
-    resolved_model = Path(model_path) if model_path else None
-    if resolved_model is None:
-        cache = model_cache_dir(cfg)
-        for candidate in cache.rglob("*silero*.onnx"):
-            resolved_model = candidate
-            break
+    resolved_model = Path(model_path) if model_path else _find_silero_onnx_model(model_cache_dir(cfg))
     if resolved_model is None or not resolved_model.is_file():
         return None
     try:

@@ -355,3 +355,15 @@ def test_chunk_encoders_pass_audio_sync_and_center_params(tmp_path: Path, monkey
     assert seen_cmds[1][ss_idx + 1] == "1.500"
     af_idx2 = seen_cmds[1].index("-af")
     assert "pan=mono|c0=c2" in seen_cmds[1][af_idx2 + 1]
+
+
+def test_find_silero_onnx_model_prefers_hf_onnx_model(tmp_path: Path) -> None:
+    from subhue.media.chunker import _find_silero_onnx_model
+
+    snap = tmp_path / "models--onnx-community--silero-vad" / "snapshots" / "abc123" / "onnx"
+    snap.mkdir(parents=True)
+    model_fp32 = snap / "model.onnx"
+    model_bnb4 = snap / "model_bnb4.onnx"
+    model_fp32.write_bytes(b"fp32")
+    model_bnb4.write_bytes(b"bnb4")
+    assert _find_silero_onnx_model(tmp_path) == model_fp32
