@@ -32,7 +32,7 @@
   - ✅ `Systran/faster-whisper-small`、`funasr/paraformer-zh`、`funasr/fsmn-vad`
   - ✅ PyTorch Hub 已缓存 `torchaudio.pipelines.MMS_FA`；`audio-separator` 已缓存 `UVR-MDX-NET-Voc_FT.onnx`
   - ⏳ 未缓存：`faster-whisper-large-v3`
-- **云端密钥**：`MOSS_API_KEY` 已配置（2026-12-23 实测时本机直连与代理访问 `api.mosi.cn` / `47.100.61.37:443` 均超时或 TLS EOF，已正确映射 `MOSS_NETWORK_ERROR` / exit `20`）；`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY` 当前未配置。
+- **云端密钥**：`MOSS_API_KEY` 已配置并完成 `samples/live/live.mp4` 真机直连实测（见第 5 节）；`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY` 当前未配置。
 - **兼容性备忘**：`audio-separator 0.49.1` 在 Windows 上依赖 `diffq-fixed 0.2.4`（仅提供 `cp310–cp313` 轮子）、`onnxruntime-gpu`/`onnxruntime` extra 与上游漏声明的 `audioread`；现已将 `ENV_GROUPS["vocal-sep"]` 固定为 Python `3.13`（版本不匹配时自动重建），按 CUDA 自动选择 `[gpu]`/`[cpu]` extra 并显式安装 `audioread`，`Separator` 与 `demucs` 均已真机验证可用。`faster-whisper 1.2.1` 与 `av 19.1.0` 存在 `av.open(metadata_errors=...)` 不兼容，worker 改为经 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕开 PyAV 解码；FunASR 模型统一走 HF 缓存并在 `models pull` 中默认禁用 Xet（兼容 `hf-mirror`）。
 
 ---
@@ -98,6 +98,10 @@
     - `demucs`（`htdemucs`）：**`20.63s`**；干声 `8,587,664` B、`44100 Hz` / 2ch / 16-bit / `48.683s`、`rms=0.1522`、`peak=0.9901`；`18/18 aligned`、`0` 插值。
   - **CTC 时间戳差异（`audio-separator - demucs`）**：平均绝对偏差 `start = 51.2ms`、`end = 131.2ms`；多行边界完全一致（`0ms`）。显著差异：`seg_0001` end `-340ms`（`1.52s` vs `1.86s`）、`seg_0002` end `-320ms`（`3.52s` vs `3.84s`）、`seg_0003` end `+360ms`（`5.80s` vs `5.44s`）、`seg_0007` end `+320ms`（`12.73s` vs `12.41s`）、`seg_0009` end `+260ms`（`17.79s` vs `17.53s`）、`seg_0012` end `+440ms`（`27.75s` vs `27.31s`，连锁 `seg_0013` start `+440ms`）。
   - **`qwen3-asr-1.7b`（`ja`）整段对比**：两者互有胜负——`demucs` 电平更高，对 `絆の色、地球の色同じなんだ` 与 `大きな羽になって` 识别更完整；`audio-separator` 干声更干，保留了 `星のリズム`、`世界は一つになる`，但在密集和声处仍有失真（如 `絆のイラチキョのイラオリジナル`）。默认引擎保持 `demucs`（速度更快约 1.8x），`audio-separator` 作为 `--vocal-sep-engine audio-separator` 可选切换已验证可用。
+- **MOSS 云端 ASR 直连实测（2026-12-23，`moss-transcribe-diarize-pro`，`ja`）**：
+  - **原始混音（未分离，`live_concert`）**：耗时 **`15.43s`**，`usage`: `prompt_tokens=712`、`completion_tokens=396`、`total_tokens=1108`；输出 **`17` 段**（`S01` / `S02` / `S03`，`0.12–41.98s`）；`reconcile` 命中 **`15/18`** 句（`1:1: 7`、`1:N: 4`、`N:1: 0`，漏 `ref_011` / `ref_013` / `ref_014`）。
+  - **Demucs 干声（复用 `stems/vocals_stereo.wav`，`studio_mv` + `--vocal-sep`）**：耗时 **`13.89s`**，`usage`: `prompt_tokens=712`、`completion_tokens=491`、`total_tokens=1203`；输出 **`23` 段**（自动把几乎全部伴唱/呼喊拆到 `S02`），主歌与副歌明显更准（如 `せーのでできた`、`つないだ手を`、`つないでこう`、`ハイハイ`、`僕らで作りなそうよ`）；`reconcile` 命中 **`18/18`** 句（**100%**，`unmatched_ref_lines: []`，`1:1: 13`、`1:N: 1`、`N:1: 3`）。
+  - **实测结论**：`moss` 作为免本地显存的带说话人转录后端已完全跑通；在 Live 演唱场景下强烈建议先做人声分离（`vocal_sep_stage="pre_transcribe"`）再送 MOSS，并继续配合 `reconcile` + `align` 与短音频复核。
 
 ### 5.2 合成中文语音本地链路回归
 
@@ -135,7 +139,7 @@
 ### 已知限制
 
 - 系统默认 `msyh.ttc` 缺少 `♪` 字形；本机已将完整 CJK+`♪` 字体放入 `./fonts/SourceHanSansCN-Bold.otf`（已 gitignore），`live_final.mp4` 与 `live2_final.mp4` 均已零告警烧录完成。
-- 云端 API（`gemini` / `deepgram` / `assemblyai`）尚未做真实 Key 回归；`faster-whisper` / `funasr` 目前仅在合成中文语音与局部对照上验证，尚未跑真实复杂 Live / 多语种全流程。
+- 云端 API 中的 `gemini` / `deepgram` / `assemblyai` 尚未做真实 Key 回归（`moss` 已完成 `live.mp4` 真机直连实测）；`faster-whisper` / `funasr` 目前仅在合成中文语音与局部对照上验证，尚未跑真实复杂 Live / 多语种全流程。
 - 长歌 `live2` 的 CTC 对齐在个别 Live 长音/互动段会出现 `ALIGN_LONG_CUE` 告警（Qwen3-ASR 已升级为默认 15s `energy_valley` 谷底切分 + 塌缩二分重试）；追求逐句完美时可按需用 `set_timing` 手修。
 - `dtw` 当前为「`faster-whisper` 词锚点 + 字符级加权 DTW」，并非直接读取 Whisper Cross-Attention 权重矩阵。
 - 仓库 `.commandcode/` 按约定保持未跟踪、不提交、不加入 `.gitignore`。
