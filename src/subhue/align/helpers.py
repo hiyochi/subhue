@@ -65,6 +65,14 @@ def assign_segments_to_chunks(
     return assignment
 
 
+def _chunk_rms_from_bytes(chunk: bytes) -> float | None:
+    usable = (len(chunk) // 2) * 2
+    if usable < 2:
+        return None
+    vals = struct.unpack("<" + "h" * (usable // 2), chunk[:usable])
+    return math.sqrt(sum(v * v for v in vals) / len(vals)) / 32768.0
+
+
 def bridge_singing_gaps(
     segments: list[Segment],
     audio_path: str | Path | None,
@@ -75,45 +83,41 @@ def bridge_singing_gaps(
     """Extend singing segment ends across short vocal-active gaps (no true rest)."""
     if not audio_path or not Path(audio_path).is_file() or len(segments) < 2:
         return 0
+    bridged = 0
     try:
         with wave.open(str(audio_path), "rb") as wf:
             rate = wf.getframerate()
-            channels = wf.getnchannels()
             width = wf.getsampwidth()
             nframes = wf.getnframes()
             if width != 2 or rate <= 0 or nframes <= 0:
                 return 0
-            pcm = wf.readframes(nframes)
+            win_frames = max(1, int(rate * 0.05))
+            for i in range(len(segments) - 1):
+                prev_s = segments[i]
+                next_s = segments[i + 1]
+                if prev_s.kind != "singing" or next_s.kind != "singing":
+                    continue
+                gap = next_s.start_ms - prev_s.end_ms
+                if gap <= 0 or gap > max_gap_ms:
+                    continue
+                start_f = max(0, min(nframes - 1, int(prev_s.end_ms / 1000.0 * rate)))
+                end_f = max(start_f + 1, min(nframes, int(next_s.start_ms / 1000.0 * rate)))
+                if end_f <= start_f:
+                    continue
+                wf.setpos(start_f)
+                remaining = end_f - start_f
+                min_rms = float("inf")
+                while remaining > 0:
+                    take = min(remaining, win_frames)
+                    rms = _chunk_rms_from_bytes(wf.readframes(take))
+                    if rms is not None:
+                        min_rms = min(min_rms, rms)
+                    remaining -= take
+                if min_rms != float("inf") and min_rms >= min_active_rms:
+                    prev_s.end_ms = next_s.start_ms
+                    bridged += 1
     except Exception:
-        return 0
-    win_frames = max(1, int(rate * 0.05))
-    frame_bytes = width * channels
-    bridged = 0
-    for i in range(len(segments) - 1):
-        prev_s = segments[i]
-        next_s = segments[i + 1]
-        if prev_s.kind != "singing" or next_s.kind != "singing":
-            continue
-        gap = next_s.start_ms - prev_s.end_ms
-        if gap <= 0 or gap > max_gap_ms:
-            continue
-        start_f = max(0, min(nframes - 1, int(prev_s.end_ms / 1000.0 * rate)))
-        end_f = max(start_f + 1, min(nframes, int(next_s.start_ms / 1000.0 * rate)))
-        if end_f <= start_f:
-            continue
-        min_rms = float("inf")
-        pos = start_f
-        while pos < end_f:
-            hi = min(end_f, pos + win_frames)
-            chunk = pcm[pos * frame_bytes : hi * frame_bytes]
-            if len(chunk) >= 2:
-                vals = struct.unpack("<" + "h" * (len(chunk) // 2), chunk[: (len(chunk) // 2) * 2])
-                rms = math.sqrt(sum(v * v for v in vals) / len(vals)) / 32768.0
-                min_rms = min(min_rms, rms)
-            pos = hi
-        if min_rms != float("inf") and min_rms >= min_active_rms:
-            prev_s.end_ms = next_s.start_ms
-            bridged += 1
+        return bridged
     return bridged
 
 
@@ -134,36 +138,31 @@ def trim_singing_tail(
     try:
         with wave.open(str(audio_path), "rb") as wf:
             rate = wf.getframerate()
-            channels = wf.getnchannels()
             width = wf.getsampwidth()
             nframes = wf.getnframes()
             if width != 2 or rate <= 0 or nframes <= 0:
                 return 0
-            pcm = wf.readframes(nframes)
+            win_frames = max(1, int(rate * 0.05))
+            start_f = max(0, min(nframes - 1, int(last.start_ms / 1000.0 * rate)))
+            end_f = max(start_f + 1, min(nframes, int(last.end_ms / 1000.0 * rate)))
+            # Require a short sustained active tail (>= 3 consecutive 50ms frames) to ignore isolated claps/pops.
+            consecutive = 0
+            last_active_f: int | None = None
+            pos = end_f
+            while pos > start_f:
+                lo = max(start_f, pos - win_frames)
+                wf.setpos(lo)
+                rms = _chunk_rms_from_bytes(wf.readframes(pos - lo))
+                if rms is not None and rms >= min_active_rms:
+                    consecutive += 1
+                    if consecutive >= 3:
+                        last_active_f = pos + win_frames * 2
+                        break
+                else:
+                    consecutive = 0
+                pos = lo
     except Exception:
         return 0
-    win_frames = max(1, int(rate * 0.05))
-    frame_bytes = width * channels
-    start_f = max(0, min(nframes - 1, int(last.start_ms / 1000.0 * rate)))
-    end_f = max(start_f + 1, min(nframes, int(last.end_ms / 1000.0 * rate)))
-    # Require a short sustained active tail (>= 3 consecutive 50ms frames) to ignore isolated claps/pops.
-    consecutive = 0
-    last_active_f: int | None = None
-    pos = end_f
-    while pos > start_f:
-        lo = max(start_f, pos - win_frames)
-        chunk = pcm[lo * frame_bytes : pos * frame_bytes]
-        if len(chunk) >= 2:
-            vals = struct.unpack("<" + "h" * (len(chunk) // 2), chunk[: (len(chunk) // 2) * 2])
-            rms = math.sqrt(sum(v * v for v in vals) / len(vals)) / 32768.0
-            if rms >= min_active_rms:
-                consecutive += 1
-                if consecutive >= 3:
-                    last_active_f = pos + win_frames * 2
-                    break
-            else:
-                consecutive = 0
-        pos = lo
     if last_active_f is None:
         return 0
     new_end = min(last.end_ms, round(last_active_f / rate * 1000) + tail_pad_ms)

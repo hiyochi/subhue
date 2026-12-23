@@ -56,12 +56,19 @@ def forced_align_ctc(
         if t > 0:
             state = back[t][state]
             state = max(state, 0)
+    first_last: dict[int, list[int]] = {}
+    for t, st in enumerate(path):
+        if st % 2 == 1:
+            slot = first_last.get(st)
+            if slot is None:
+                first_last[st] = [t, t]
+            else:
+                slot[1] = t
     spans: list[tuple[int, int]] = []
     for k in range(len(token_list)):
-        token_state = 2 * k + 1
-        frames = [t for t, st in enumerate(path) if st == token_state]
-        if frames:
-            spans.append((frames[0], frames[-1] + 1))
+        bounds = first_last.get(2 * k + 1)
+        if bounds is not None:
+            spans.append((bounds[0], bounds[1] + 1))
         else:
             anchor = spans[-1][1] if spans else 0
             spans.append((anchor, anchor))

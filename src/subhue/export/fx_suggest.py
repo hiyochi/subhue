@@ -77,6 +77,42 @@ def sample_video_palette(
     ffmpeg = find_binary(cfg, "ffmpeg")
     dur_s = duration_ms / 1000.0
     pixels: list[tuple[int, int, int]] = []
+    if count > 1 and dur_s <= 180.0:
+        start_s = max(0.0, dur_s * 0.15)
+        span_s = max(0.2, dur_s * 0.70)
+        fps = count / span_s
+        try:
+            proc = subprocess.run(
+                [
+                    str(ffmpeg),
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    f"{start_s:.3f}",
+                    "-t",
+                    f"{span_s:.3f}",
+                    "-i",
+                    str(video_path),
+                    "-vf",
+                    f"fps={fps:.4f},scale={width}:{height}",
+                    "-frames:v",
+                    str(count),
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-",
+                ],
+                capture_output=True,
+                timeout=30.0,
+            )
+            if proc.returncode == 0 and proc.stdout:
+                raw = proc.stdout
+                usable = (len(raw) // 3) * 3
+                pixels = [(raw[off], raw[off + 1], raw[off + 2]) for off in range(0, usable, 3)]
+                return pixels
+        except Exception:
+            pass
     for idx in range(count):
         frac = 0.5 if count == 1 else 0.15 + 0.70 * (idx / (count - 1))
         ts = max(0.0, dur_s * frac)
@@ -109,8 +145,7 @@ def sample_video_palette(
             continue
         raw = proc.stdout
         usable = (len(raw) // 3) * 3
-        for off in range(0, usable, 3):
-            pixels.append((raw[off], raw[off + 1], raw[off + 2]))
+        pixels.extend((raw[off], raw[off + 1], raw[off + 2]) for off in range(0, usable, 3))
     return pixels
 
 

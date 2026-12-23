@@ -178,7 +178,8 @@ def run_preview_frame(
     for idx, at_ms in enumerate(sample_times):
         with_png = preview_dir / f"frame_{idx:02d}.png"
         base_png = preview_dir / f"base_{idx:02d}.png"
-        filters_with = ",".join(x for x in [scale_filter, "ass=sub.ass:fontsdir=fonts", "setpts=PTS-STARTPTS"] if x)
+        pre = f"{scale_filter}," if scale_filter else ""
+        filter_complex = f"[0:v]{pre}split=2[base_in][with_in];[base_in]setpts=PTS-STARTPTS[base];[with_in]ass=sub.ass:fontsdir=fonts,setpts=PTS-STARTPTS[with]"
         run_binary(
             cfg,
             "ffmpeg",
@@ -191,31 +192,17 @@ def run_preview_frame(
                 f"{at_ms / 1000:.3f}",
                 "-i",
                 src,
+                "-filter_complex",
+                filter_complex,
+                "-map",
+                "[with]",
                 "-frames:v",
                 "1",
-                "-vf",
-                filters_with,
                 str(with_png),
-            ],
-            cwd=stage_info["stage_dir"],
-        )
-        base_filters = ",".join(x for x in [scale_filter, "setpts=PTS-STARTPTS"] if x)
-        run_binary(
-            cfg,
-            "ffmpeg",
-            [
-                "-y",
-                "-v",
-                "error",
-                "-copyts",
-                "-ss",
-                f"{at_ms / 1000:.3f}",
-                "-i",
-                src,
+                "-map",
+                "[base]",
                 "-frames:v",
                 "1",
-                "-vf",
-                base_filters,
                 str(base_png),
             ],
             cwd=stage_info["stage_dir"],
