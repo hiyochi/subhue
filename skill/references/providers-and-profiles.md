@@ -21,6 +21,8 @@ Profiles support `extends` inheritance and an ordered `provider_chain` fallback 
 `vocal_sep_stage = "auto"` runs vocal separation before `transcribe` when a local ASR is selected (reusing `stems/` in `align`), or defers to `align` when a cloud/multimodal provider is selected.
 `align_mode = "auto"` selects `anchor` for multimodal (`gemini`/`host_agent`) and `direct` otherwise.
 `--skip-transcribe --ref <lyrics>` is allowed only for pure studio audio with complete lyrics (e.g. `studio_mv`).
+Passing `--for <video>` (without `-w`) to `subhue transcribe` automatically initializes a workspace if none exists yet; explicit `-w <missing_dir>` still fails with `WORKSPACE_NOT_FOUND`.
+Pass `--keyterms "Term1,Term2"` to inject ASR hotwords (up to 20 terms / 30 chars for MOSS); when `--ref` is supplied, distinctive ASCII/mixed terms are auto-extracted and appended without duplicates.
 
 ## Provider Workflows
 
@@ -60,7 +62,7 @@ No API key required; reuses the exact same stitching math as `gemini`.
 - `qwen3-asr` (`align-qwen`), `faster-whisper` (`local-asr`), `funasr` (`local-asr`): run in short-lived isolated subprocesses so GPU VRAM is freed on exit.
 - `qwen3-asr` models: default `qwen3-asr-0.6b` (`Qwen/Qwen3-ASR-0.6B`); optional `qwen3-asr-1.7b` (`Qwen/Qwen3-ASR-1.7B`, strongly recommended for long/noisy/live singing). Pull with `subhue models pull qwen3-asr-1.7b`, then choose via `subhue transcribe --for <video> --provider qwen3-asr --model qwen3-asr-1.7b`, Profile `qwen_asr_model`, or `defaults.qwen_asr_model`. Long audio (>60s) uses 15s `energy_valley` chunking with collapse-split retry; **always pass `--language <code>`** to prevent cross-language drift/translation. If the user does not specify a model, choose per material and disclose it in the transcription gate plan card.
 - `deepgram` (`DEEPGRAM_API_KEY`) / `assemblyai` (`ASSEMBLYAI_API_KEY`): honor `allow_cloud_upload`, `max_retries_per_chunk`, and `max_cloud_tokens_per_run`.
-- `moss` (`MOSS_API_KEY`): uploads 16 kHz mono WAV (reusing `stems/vocals_stereo.wav` or center channel when enabled; 512 MB max) to `POST https://api.mosi.cn/v1/audio/transcriptions` with `model = moss-transcribe-diarize-pro` and `diarize = true` (optional Profile `keyterms` up to 20 terms / 30 chars, `max_new_tokens` 1–40000). Returns speaker-diarized `segments` without word timestamps (`has_word_timestamps = false`), so follow with `subhue align`. For live singing, prefer `pre_transcribe` vocal separation (`--vocal-sep` with e.g. `studio_mv`), which substantially improves harmony/call separation and `reconcile` recall.
+- `moss` (`MOSS_API_KEY`): uploads 16 kHz mono WAV (reusing `stems/vocals_stereo.wav` or center channel when enabled; 512 MB max) to `POST https://api.mosi.cn/v1/audio/transcriptions` with `model = moss-transcribe-diarize-pro` and `diarize = true` (supports `--keyterms` / `--ref` auto-extracted terms or Profile `keyterms` up to 20 terms / 30 chars, and `max_new_tokens` 1–40000; prefer direct network without proxy to avoid TLS drops). Returns speaker-diarized `segments` with default pure-white `#FFFFFF` speaker colors and no word timestamps (`has_word_timestamps = false`), so follow with `subhue align --aligner ctc` for accurate karaoke `\kf`. On 5:12 live concert benchmarks with vocal separation, `moss` achieved `49/52` reconcile recall vs `qwen3-asr-1.7b` (`48/52`) and `faster-whisper-large-v3` (`27/52`).
 
 ## Audio Preprocessing & Alignment Routing
 
@@ -68,9 +70,8 @@ No API key required; reuses the exact same stitching math as `gemini`.
 - **Vocal separation**: `--vocal-sep` caches `stems/vocals_stereo.wav` and shares it between `transcribe` and `align`. Choose engine via `--vocal-sep-engine demucs|audio-separator` (aliases: `htdemucs`, `audio_separator`, `mdx`, `mdx-net`) and optional `--vocal-sep-model <filename>` (also supported via Profile / `defaults.vocal_sep_engine` and `vocal_sep_model`). Default is `demucs` (`htdemucs`, faster); `audio-separator` defaults to `UVR-MDX-NET-Voc_FT.onnx` cached under `SUBHUE_MODEL_CACHE/audio-separator/`. On Windows, `vocal-sep` is pinned to Python `3.13` to satisfy `diffq-fixed`.
 - **VAD**: `align` and `refine-timing` prefer cached Silero VAD ONNX (`align-qwen`) and transparently fall back to RMS VAD.
 - **Track-grouped alignment**: `align` processes each `track` independently and chunks windows (`qwen3`: 240s max; `ctc`: 60s max), flagging cross-track overlap with `ext.overlapping_tracks = true`.
-  - `ctc` (default for `singing` segments and `live_concert` / `studio_mv`, plus fallback outside `qwen3`'s 11 languages; 20ms frame `MMS_FA` with automatic romanization via `phonetic_tokens`).
+  - `ctc` (default for `singing` segments and `live_concert` / `studio_mv`, plus fallback outside `qwen3`'s 11 languages or ultra-fine timing; 20ms frame Meta `MMS_FA` with automatic romanization via `phonetic_tokens`).
   - `qwen3` (default for `speech` segments in 11 supported languages: `zh`, `en`, `ja`, `ko`, `yue`, `fr`, `de`, `es`, `ru`, `ar`, `pt`).
-  - `ctc` (Meta MMS-FA fallback for other languages or ultra-fine timing).
   - `anchor` (recommended after `gemini` / `host_agent` when `has_word_timestamps = false`).
   - `dtw` (monotonic weighted character DTW against local anchor words).
   - `--degrade`: linearly interpolates word boundaries and marks `alignment_status = "interpolated"` when the requested env is missing.

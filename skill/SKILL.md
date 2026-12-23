@@ -15,9 +15,9 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
    - New task: run `subhue doctor`, then `subhue probe <video>`.
    - Resuming: run `subhue resume-brief` (or `--for <video>`).
    - Multi-video folder: pass `--for <video>` or `-w <workdir>` on **every** command. Never assume GPU, `libass`/`zscale`, fonts, API keys, rotation/SAR, HDR, or `stale` state.
-2. **Stop at the four confirmation gates.**
+2. **Stop at the confirmation gates (and policy boundary).**
    - **Dependency gate (exit 10)**: Never run `pip`, `uv pip`, `conda`, or `sudo`. Report the package size, present the managed async install command alongside the degrade option, and wait for user choice.
-   - **Transcription gate**: Before paid cloud calls, host-agent multimodal chunks, or long local inference, print a 4–5 line plan card (selected scene profile, resolved `provider_chain` backend, chunk count, estimated tokens/runtime) and wait. Scene profiles: `live_concert`, `studio_mv`, `variety_drama`, `podcast`, `screencast`, `short_clip`, `fast_draft` (plus aliases `live_concert_agent`, `live_concert_local`). Use `--offline` to force local providers; `--skip-transcribe --ref` is only for pure studio sources (`studio_mv`).
+   - **Transcription gate**: Before paid cloud calls, host-agent multimodal chunks, or long local inference, print a 4–5 line plan card (selected scene profile, resolved `provider_chain` backend, chunk count, estimated tokens/runtime) and wait. Scene profiles: `live_concert`, `studio_mv`, `variety_drama`, `podcast`, `screencast`, `short_clip`, `fast_draft` (plus aliases `live_concert_agent`, `live_concert_local`). Use `--offline` to force local providers; `--skip-transcribe --ref` is only for pure studio sources (`studio_mv`)—never for live concerts with MC talk.
    - **Qwen3-ASR model choice**: If the user does not name a model, **you decide** between `qwen3-asr-0.6b` (fast, low VRAM; default) and `qwen3-asr-1.7b` (higher accuracy for noisy/long/multilingual singing or accented speech; requires `subhue models pull qwen3-asr-1.7b`). State the choice in the plan card and pass `--provider qwen3-asr --model qwen3-asr-1.7b` (or profile `qwen_asr_model`); honor any explicit user choice.
    - **Burn gate**: Before full-length burn, report effective display resolution, fps, HDR/VFR/audio-only status, encoder, and quality preset. For HDR, ask explicitly: `--hdr-tonemap` vs `--preserve-hdr`. For complex gradients, run a `--range` trial burn before full `--async`.
    - **Policy block (exit 25)**: Never retry blocked content on the cloud or bypass filters. Backfill only the blocked chunk locally (`--fill-blocked-chunks` for Gemini, `ingest --chunk N --local-fallback` for `host_agent`).
@@ -26,8 +26,9 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
    - Never hand-edit snapshots, manifests, or patch logs. Always carry `base_revision` from `view` into `patch.json` (note: `mode` lives **inside** `patch.json`, not as a CLI flag).
 4. **Respect the lyrics & freeze sequence.**
    - Reference lyrics (plain or `[color=#HEX,...]`) **never** skip transcription—MC talk, ad-libs, and cuts live only in the audio.
-   - Fixed order: `transcribe` → merge local `cN_spk_M` speakers via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` → `refine-timing` (**freezes `seg_id` and segment count**) → windowed `view --compact` + `patch` (`translate_only`) → `format-layout` → `lint --strict` → `preview-frame` → `burn`/`mux`.
+   - Fixed order: `transcribe` → merge local `cN_spk_M` speakers via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` → `refine-timing` (**freezes `seg_id` and segment count**) → windowed `view --compact` + `patch` (`translate_only`) → `format-layout` → `suggest-fx` → `lint --fx-plan --strict` → `preview-frame` → `burn`/`mux`.
    - Never reorder, merge, or spoil translations across segments.
+   - **Live concert quick guardrails**: never use `--skip-transcribe` on live recordings with MC talk; always run `align --aligner ctc` after `moss` (no word timestamps); prefer direct network (no proxy) for `api.mosi.cn`; review `suggest-fx`'s `review_items` (`mc_verify` / `long_cue` / `vocalization`) instead of manually scanning every line.
 5. **Declarative FX & dual-mode acceptance.**
    - Never write `&HBBGGRR&`, `\clip`, `\1vc`/`\3vc`, or soft `\n` into IR or `fx_plan.json`. Multi-color spans preserve declaration order and render via `libass`-compatible per-grapheme Oklab gradients (`.ass` writes include UTF-8 BOM). Optional `fx_plan.json` polish & stage fields: `accent_font`, `text_blur`, `glow_blur`, `glow_outline_add`, `fade_in_ms` / `fade_out_ms`, `karaoke` (`\kf` with collapsed-word fallback), `karaoke_pre_color`, `mc_outline_color`, `title_card`, `calls`, and `segment_roles` (`lyric` / `chorus` / `hook` / `call` / `mc`).
    - **Theme & stage FX selection**: Run `subhue suggest-fx --for <video> --out fx_plan.json` (add `--title` / `--subtitle` for an opening card) to get a draft preset + brightness adjustments + `segment_roles` + `review_items` (`mc_verify`, `long_cue`, `vocalization`). For `moss` / non-word-timestamp providers, always run `subhue align --aligner ctc` after `reconcile` so karaoke `\kf` follows real singing timing. Enable `glow_fx` only selectively on `chorus`/`hook` (keep normal `lyric` crisp); keep `karaoke: true` for sung lines; assign `mc` (`kind: "speech"`) to spoken talk so `mc_outline_color` separates it from lyrics.
@@ -91,8 +92,8 @@ subhue mux           --for song.mp4 --fx-plan fx_plan.json
 
 ## References
 
-- `references/providers-and-profiles.md` — Profiles, cloud/offline/host-agent protocols, 5.1 center channel, async jobs.
-- `references/ir-and-patch.md` — Workspace layout, IR v1.0.0 invariants, patch modes and all operations, rollback, stale ledger.
-- `references/translation-and-reconcile.md` — Color markup syntax, Smith-Waterman reconcile flags, adjudication, 1:1 translation, layout & lint codes.
-- `references/fx-and-burn.md` — `fx_plan.json` schema, Oklab gradients, preview telemetry, HDR10 203-nit burn, `.ttc` mux, Aegisub round-trip.
+- `references/providers-and-profiles.md` — Profiles, `--keyterms` / auto-init, cloud/offline/host-agent protocols, 5.1 center channel, async jobs.
+- `references/ir-and-patch.md` — Workspace layout, IR v1.0.0 invariants, patch modes (`set_timing`, `kind`), rollback, stale ledger.
+- `references/translation-and-reconcile.md` — Color markup syntax, Smith-Waterman reconcile flags, 1:1 translation, layout, `lint --fx-plan`, lint codes.
+- `references/fx-and-burn.md` — `suggest-fx` (`--title`, brightness, `review_items`), `fx_plan.json` schema, fonts/Oklab gradients, preview telemetry, HDR10 203-nit burn, `.ttc` mux, Aegisub round-trip.
 - `templates/styles/` — Ready-to-use `FxPlan` presets: `landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`.

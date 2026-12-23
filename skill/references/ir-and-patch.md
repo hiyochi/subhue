@@ -44,7 +44,8 @@ burn_stage/       # ASCII-only staging dir holding sub.ass and fonts/
   "operations": [
     {"op": "adopt_proposal", "proposal_id": "prop_012", "fields": ["text", "color_spans", "translation"]},
     {"op": "reject_proposal", "proposal_id": "prop_013"},
-    {"op": "set_text", "seg_id": "seg_0015", "text": "corrected lyric", "color_spans": []},
+    {"op": "set_text", "seg_id": "seg_0015", "text": "corrected lyric", "kind": "singing", "color_spans": []},
+    {"op": "set_timing", "seg_id": "seg_0015", "start_ms": 12000, "end_ms": 15800},
     {"op": "set_color_spans", "seg_id": "seg_0015", "color_spans": [{"start_grapheme": 0, "end_grapheme": 4, "colors": ["#FFEE22"]}]},
     {"op": "set_speaker_ids", "seg_id": "seg_0015", "speaker_ids": ["spk_0", "spk_1"]},
     {"op": "set_translation", "seg_id": "seg_0015", "lang": "zh-CN", "text": "译文", "translation_color_spans": []},
@@ -64,7 +65,7 @@ burn_stage/       # ASCII-only staging dir holding sub.ass and fonts/
 | --- | --- | --- |
 | `reconcile_resolve` | `adopt_proposal`, `reject_proposal`, `set_text`, `set_color_spans`, `set_translation`, `set_translation_color_spans`, `set_speaker_ids`, `rename_speaker`, `add_speaker` | Runs on `02_proposed` → `03_resolved` |
 | `translate_only` | `set_translation`, `set_translation_color_spans`, `rename_speaker` | Locked (`05_timed` / `06_translated` → `06_translated`) |
-| `proofread` | All ops above plus `merge_speakers`, `merge_segments`, `split_segment` | `merge_segments` / `split_segment` blocked once `manifest.frozen = true` |
+| `proofread` | All ops above plus `merge_speakers`, `merge_segments`, `split_segment`, `set_timing` | `merge_segments` / `split_segment` blocked once `manifest.frozen = true` (`set_timing` stays allowed for audited manual nudges) |
 
 ### Optimistic Locking, Adoption & Rollback
 

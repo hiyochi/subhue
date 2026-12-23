@@ -2,7 +2,10 @@
 
 ## Declarative `fx_plan.json`
 
-Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset from `templates/styles/` (`landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`), or generate a draft with `subhue suggest-fx --for <video> --out fx_plan.json` (samples keyframe hues to recommend `amber` / `starry` / `multi`, detects repeated `chorus` lines, flags `speech` as `mc`, and optionally marks a short final peak line as `hook`; pass `--no-sample` for IR-only mode):
+Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset from `templates/styles/` (`landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`), or generate a draft with `subhue suggest-fx --for <video> --out fx_plan.json [--title "Song Title" --subtitle "Artist"]`:
+- Samples keyframe hues (equal-weight chromatic pixel area) to recommend `amber` / `starry` / `multi`, and adapts to stage brightness (`bright` bumps outline `+0.4`, `dark` caps `chorus_glow_blur` at `5.0`).
+- Detects repeated `chorus` lines (bridging short 1–2 line gaps), labels `speech` as `mc`, filters `lalala` vocalizations, and conservatively flags a short ending climax line as `hook`.
+- Emits `review_items` (`mc_verify`, `long_cue` > 7s, `vocalization`) for targeted verification, and reports `adjustments` + `font_check` (pass `--no-sample` for IR-only mode).
 
 ### Preset & Stage FX Selection Guide
 - **Non-singing content**: choose by `aspect_profile` (`portrait` / `square` / `landscape`).
@@ -14,6 +17,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
   - Keep normal `lyric` lines crisp (`glow_fx: false`, or `segment_roles[id] = "lyric"`).
   - Reserve soft glow + slight size bump for `chorus` and `hook`.
   - Leave `title_card` and `calls` off unless you have verified timestamps and text (do not guess crowd calls).
+- **CJK + `♪` font check**: `msyh.ttc` lacks `♪`; prefer full-coverage fonts such as `Source Han Sans JP` + `Source Han Sans CN` (or `./fonts/SourceHanSansCN-Bold.otf`). `accent_font` (e.g. `FOT-Yuruka Std UB`) is validated only against `title_card`, `hook`, and `call` texts.
 
 ```json
 {
@@ -21,38 +25,47 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
   "display_mode": "bilingual",
   "render_mode": "char",
   "clip_steps": 20,
-  "font": "Noto Sans CJK SC",
-  "translation_font": null,
-  "safe_zones": {"top": 60, "bottom": 120, "left": 80, "right": 80},
+  "font": "Source Han Sans JP",
+  "translation_font": "Source Han Sans CN",
+  "accent_font": null,
+  "safe_zones": {"top": 36, "bottom": 32, "left": 40, "right": 40},
   "orig_style": {
     "alignment": 2,
-    "margin_v": 140,
-    "margin_h": 80,
-    "font_size": 64,
+    "margin_v": 62,
+    "margin_h": 40,
+    "font_size": 46,
+    "spacing": 1.2,
     "outline_mode": "outline",
-    "outline_color": "#101010",
-    "outline_width": 3.0,
-    "shadow": 1.0,
+    "outline_color": "#480634",
+    "outline_width": 3.2,
+    "shadow": 1.2,
     "max_lines": 2,
-    "top_margin_v": 80
+    "top_margin_v": 44
   },
   "translation_style": {
-    "color_mode": "mirror",
+    "color_mode": "solid",
     "fallback_color": "#FFFFFF",
-    "font_size": 44,
-    "outline_color": "#101010",
-    "outline_width": 2.0,
-    "margin_v": 70,
-    "gap": 12
+    "font_size": 52,
+    "spacing": 1.5,
+    "outline_color": "#480634",
+    "outline_width": 3.4,
+    "shadow": 1.2,
+    "margin_v": 0,
+    "gap": 0
   },
   "layers": {"fx": 0, "tr": 1, "orig": 2, "harmony": 3},
   "collision_avoidance": true,
-  "glow_fx": true,
+  "glow_fx": false,
   "glow_blur": 6.0,
-  "fade_in_ms": 0,
-  "fade_out_ms": 0,
-  "karaoke": false,
-  "mc_outline_color": null,
+  "glow_outline_add": 4.3,
+  "chorus_glow_blur": 6.0,
+  "hook_stars": true,
+  "text_blur": 0.8,
+  "fade_in_ms": 160,
+  "fade_out_ms": 160,
+  "karaoke": true,
+  "karaoke_pre_color": "#FFFFFF",
+  "mc_outline_color": "#144672",
   "translation_language": "zh-CN"
 }
 ```
@@ -83,7 +96,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
 - **Encoding**: all exported/staged `.ass` files are written with **UTF-8 BOM (`utf-8-sig`)** for reliable CJK decoding in Windows players.
 - **Outline vs fill**: `outline` keeps crisp contrast for neon stage colors; `fill` uses colored fill with luminance-aware outline.
 - **Translation color**: `mirror` uses `translation_color_spans` when present, or auto-degrades to a smooth whole-line gradient across speaker colors (safe for inverted word order). `subtle_outline` uses white fill with tinted outline.
-- **Multi-track collision avoidance**: `track == 0` sits at bottom (above translation and `safe_zones.bottom`). `track >= 1` renders at top (`\an8`) with reserved vertical slots per concurrent line.
+- **Multi-track collision avoidance**: `track == 0` sits at bottom; `orig_margin_v` is computed **per segment** from that line's own translation line count (1-line lyrics stay tight; only 2-line cues lift higher). `track >= 1` renders at top (`\an8`) with reserved vertical slots per concurrent line.
 - **Geometry**: `PlayResX`/`PlayResY` derive from effective display size (`display_width`/`display_height`, rotation and SAR aware).
 
 ## Preview & Telemetry Acceptance
