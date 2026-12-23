@@ -1,7 +1,7 @@
 # `subhue` 开发进度总结
 
 > 更新时间：2026-12-24  
-> 当前分支：`master`（与 `origin/master` 同步至 `e66fabc`，本轮补充 `lint --fx-plan`、`transcribe --keyterms`、`suggest-fx` 增强、`gemini_prompts.py` / `pipeline_stages.py` 拆分与 `skill/` 同步）  
+> 当前分支：`master`（已发布 **`v0.1.0`** 至 [PyPI](https://pypi.org/project/subhue/)，tag 指向 `6fd798d`；含 `.github/workflows/release.yml` OIDC 自动发布、默认 `~/.agents/skills/subhue`、`AGENT_INSTALL.md` 与 `hf_endpoint` 默认走官方）  
 > 测试与静态检查：`uv run ruff check .` / `uv run ty check` / `uv run pytest -q`（`170` 条）
 
 ---

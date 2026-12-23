@@ -1,5 +1,9 @@
 # subhue
 
+[![PyPI](https://img.shields.io/pypi/v/subhue.svg)](https://pypi.org/project/subhue/)
+[![CI](https://github.com/hiyochi/subhue/actions/workflows/ci.yml/badge.svg)](https://github.com/hiyochi/subhue/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](./LICENSE-MIT)
+
 把字幕制作拆成两半：**确定性的重活交给 Python CLI，语义与审美决策留给 AI Agent（或人）。**
 
 `subhue` 是一个面向多引擎 ASR、多歌手 Live 现场与成品压制的字幕流水线工具（Python CLI + Agent Skill）。每条命令只做一件事、在 `stdout` 输出单个 JSON 对象，所有阶段产物落盘在按视频隔离的不可变快照里——可中断、可回滚、可复核。完整设计见 [subhue.md](./subhue.md)。
