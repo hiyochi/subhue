@@ -101,7 +101,7 @@ uv run subhue transcribe assemble --for .\song.mp4
 ## 关键工程保障
 
 - **工作区与乐观锁**：每个视频隔离在 `.subwork/runs/{slug}_{fingerprint8}/`，阶段快照 `01_raw` 至 `07_formatted`；任何上游改写自动将下游标为 `stale` 并阻断导出/烧录。补丁校验 `base_revision`，随时可 `rollback --to-rev N`。
-- **读音对账与应援色**：`pypinyin` + `pykakasi` + 片假名借词映射，迭代遮罩 Smith-Waterman（带时间跨度惩罚）处理重复副歌与 1:1 / 1:N / N:1 提案；多色标记在 Oklab 空间插值（`char` 逐字或边缘夹紧的 `clip` 条带），无脏灰过渡。
+- **Oklab 渐变、卡拉 OK 与舞台特效**：`pypinyin` + `pykakasi` + 片假名借词映射，迭代遮罩 Smith-Waterman 处理重复副歌与 1:1 / 1:N / N:1 提案；多色标记在 Oklab 空间插值（`libass` 兼容逐字标签或边缘夹紧 `clip` 条带），并支持柔和外发光（`glow_blur` / `glow_outline_add`）、`\fad`、`\kf` 卡拉 OK（自动过滤塌缩/大断层词时间戳）、入场标题卡（`title_card`）、顶部应援徽章（`calls`）与 `segment_roles`（`lyric` / `chorus` / `hook` / `call` / `mc`）。所有 `.ass` 输出均带 UTF-8 BOM。
 - **HDR10 与路径安全**：`burn` 原片路径直喂 FFmpeg `-i`（无软链、支持中文与空格），写 `.part` 校验时长后原子重命名；`--preserve-hdr` 在独立 `alpha=1` 透明层渲染字幕，经 `zscale` 衰减至 203 nits PQ 再 `alphamerge` 叠加到未动过的 HDR 背景上。
 - **Aegisub 双向精修**：`export --editable` 导出干净主行，编辑后 `import-sub` 按复合 `Effect` 协议对账回导，自动处理时间缩放、颜色跨界脏标记（`color_spans_dirty`）与新增/删除行报告。
 - **无损字体封装**：`mux` 用 `fonttools` 子集化引用字体（支持从 `.ttc` 集合精确选字重并保留 `name` 表），零重编码封装进 MKV。
@@ -131,7 +131,7 @@ uv run subhue transcribe assemble --for .\song.mp4
 
 ## Agent Skill
 
-内置 Skill 位于 [skill/](./skill/)（精炼的 96 行 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 4 套 `templates/styles/` 预设）：
+内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 5 套 `templates/styles/` 预设，含清爽演唱会琥珀金 `live_concert_amber.json`）：
 
 ```powershell
 uv run subhue install-skill
