@@ -25,7 +25,7 @@
 - **已安装托管环境**（`C:\Users\mikoto\.local\share\subhue\envs`）：
   - `align-qwen`：✅ `torch 2.14.1+cu130` + `qwen-asr 0.0.6` + `onnxruntime`
   - `align-ctc`：✅ `torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `soundfile` + `numpy`
-  - `vocal-sep`：✅ `torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `demucs` + `numpy` + `soundfile`
+  - `vocal-sep`：✅ Python `3.13.11`，`torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `demucs 4.1.0` + `audio-separator 0.49.1`（`diffq-fixed 0.2.4` + `onnxruntime-gpu 1.32.0` + `audioread 3.1.0`）+ `numpy` + `soundfile`
   - `local-asr`：✅ `torch 2.14.1+cu130` + `torchaudio 2.11.0+cu130` + `faster-whisper 1.2.1` + `funasr 1.4.30`
 - **已缓存模型**（`C:\Users\mikoto\.cache\subhue\models`）：
   - ✅ `Qwen/Qwen3-ForcedAligner-0.6B`、`Qwen/Qwen3-ASR-0.6B`、`Qwen/Qwen3-ASR-1.7B`、`onnx-community/silero-vad`
@@ -33,7 +33,7 @@
   - ✅ PyTorch Hub 已缓存 `torchaudio.pipelines.MMS_FA`
   - ⏳ 未缓存：`faster-whisper-large-v3`
 - **云端密钥**：`GEMINI_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY` 当前未配置。
-- **兼容性备忘**：`audio-separator` 的传递依赖 `diffq-fixed 0.2.4` 在 Windows Python 3.14 下源码构建失败，且 `worker.py` 目前只使用 `demucs`，已从 `ENV_GROUPS["vocal-sep"]` 移除；`faster-whisper 1.2.1` 与 `av 19.1.0` 存在 `av.open(metadata_errors=...)` 不兼容，worker 改为经 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕开 PyAV 解码；FunASR 模型统一走 HF 缓存并在 `models pull` 中默认禁用 Xet（兼容 `hf-mirror`）。
+- **兼容性备忘**：`audio-separator 0.49.1` 在 Windows 上依赖 `diffq-fixed 0.2.4`（仅提供 `cp310–cp313` 轮子）、`onnxruntime-gpu`/`onnxruntime` extra 与上游漏声明的 `audioread`；现已将 `ENV_GROUPS["vocal-sep"]` 固定为 Python `3.13`（版本不匹配时自动重建），按 CUDA 自动选择 `[gpu]`/`[cpu]` extra 并显式安装 `audioread`，`Separator` 与 `demucs` 均已真机验证可用。`faster-whisper 1.2.1` 与 `av 19.1.0` 存在 `av.open(metadata_errors=...)` 不兼容，worker 改为经 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕开 PyAV 解码；FunASR 模型统一走 HF 缓存并在 `models pull` 中默认禁用 Xet（兼容 `hf-mirror`）。
 
 ---
 
@@ -132,7 +132,6 @@
 - 云端 API（`gemini` / `deepgram` / `assemblyai`）尚未做真实 Key 回归；`faster-whisper` / `funasr` 目前仅在合成中文语音上验证，尚未跑真实 Live / 多语种素材。
 - 长歌 `live2` 的 CTC 对齐在 Live 长音/互动段会出现 15–23s 的长句告警，且 Qwen3-ASR 30s 固定分块可能切断边界词；后续可按需引入静音谷底切分与更精细的间奏约束。
 - `dtw` 当前为「`faster-whisper` 词锚点 + 字符级加权 DTW」，并非直接读取 Whisper Cross-Attention 权重矩阵。
-- `audio-separator` 在 Windows Python 3.14 下受 `diffq-fixed 0.2.4` 阻塞。
 - 仓库 `.commandcode/` 按约定保持未跟踪、不提交、不加入 `.gitignore`。
 
 ### 建议下一步

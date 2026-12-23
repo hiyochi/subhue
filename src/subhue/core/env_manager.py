@@ -192,6 +192,23 @@ def _run(cmd: list[str], *, cwd: Path | None = None) -> None:
         )
 
 
+def _venv_python_version(python: Path) -> str | None:
+    if not python.is_file():
+        return None
+    try:
+        proc = subprocess.run(
+            [str(python), "-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.strip() or None
+    except Exception:
+        return None
+    return None
+
+
 def install_env(cfg: dict[str, Any], extra: str, cuda: str = "auto") -> dict[str, Any]:
     if extra not in ENV_GROUPS:
         raise SubhueError(
@@ -203,30 +220,39 @@ def install_env(cfg: dict[str, Any], extra: str, cuda: str = "auto") -> dict[str
     root = env_dir(cfg, extra)
     root.parent.mkdir(parents=True, exist_ok=True)
     python = env_python(cfg, extra)
+    target_py = str(group.get("python") or "")
+    uv = shutil.which("uv")
     detected = detect_gpu()
+    if target_py and uv and python.is_file():
+        current_py = _venv_python_version(python)
+        if current_py and current_py != target_py:
+            log(f"recreating {extra} venv from Python {current_py} to {target_py}")
+            shutil.rmtree(root)
     if not python.is_file():
-        if shutil.which("uv"):
-            _run(["uv", "venv", str(root), "--python", sys.executable])
+        if uv:
+            _run(["uv", "venv", str(root), "--python", target_py or sys.executable])
         else:
             _run([sys.executable, "-m", "venv", str(root)])
-    uv = shutil.which("uv")
     index_url = torch_index_for(cuda, detected) if group.get("extra_index") == "torch" else None
     # Install torch* packages first so transitive deps reuse the CUDA wheel instead of pulling CPU torch.
     ordered_pkgs = [p for p in group["packages"] if p == "torch" or p.startswith("torch")] + [
         p for p in group["packages"] if not (p == "torch" or p.startswith("torch"))
     ]
     for pkg in ordered_pkgs:
+        spec = pkg
+        if pkg == "audio-separator":
+            spec = "audio-separator[gpu]" if index_url and "/cu" in index_url else "audio-separator[cpu]"
         if uv:
             cmd = ["uv", "pip", "install", "--python", str(python)]
             if index_url and (pkg == "torch" or pkg.startswith("torch")):
                 cmd += ["--index-url", index_url]
-            cmd.append(pkg)
+            cmd.append(spec)
             _run(cmd)
         else:
             cmd = [str(python), "-m", "pip", "install"]
             if index_url and (pkg == "torch" or pkg.startswith("torch")):
                 cmd += ["--index-url", index_url]
-            cmd.append(pkg)
+            cmd.append(spec)
             _run(cmd)
     return {
         "installed": True,

@@ -812,3 +812,33 @@ def test_resolve_profile_rejects_unknown_explicit_qwen_model():
     with pytest.raises(SubhueError) as exc:
         pipeline_cmd._resolve_profile_cfg(cfg, "podcast", "qwen3-asr", "typo-model", offline=True)
     assert exc.value.error_code == "UNKNOWN_MODEL"
+
+
+def test_install_env_uses_pinned_python_and_recreates_mismatch(tmp_path, monkeypatch):
+    from subhue.core import env_manager
+
+    cfg = copy.deepcopy(DEFAULTS)
+    env_root = tmp_path / "envs"
+    cfg["models"]["env_root"] = str(env_root)
+    py_path = env_manager.env_python(cfg, "vocal-sep")
+    py_path.parent.mkdir(parents=True, exist_ok=True)
+    py_path.write_bytes(b"fake-python")
+
+    cmds: list[list[str]] = []
+
+    monkeypatch.setattr(env_manager.shutil, "which", lambda name: "uv" if name == "uv" else None)
+    monkeypatch.setattr(env_manager, "_venv_python_version", lambda _p: "3.14")
+    monkeypatch.setattr(env_manager, "detect_gpu", lambda: {"kind": "cpu", "cuda_version": None, "mps": False})
+    monkeypatch.setattr(env_manager, "_run", lambda cmd, **_kw: cmds.append(list(cmd)))
+
+    res = env_manager.install_env(cfg, "vocal-sep", cuda="cpu")
+    assert res["installed"] is True
+    assert not env_manager.env_dir(cfg, "vocal-sep").exists()
+    assert cmds[0][:4] == ["uv", "venv", str(env_manager.env_dir(cfg, "vocal-sep")), "--python"]
+    assert cmds[0][4] == "3.13"
+    assert any(cmd[-1] == "audio-separator[cpu]" for cmd in cmds)
+
+    cmds.clear()
+    monkeypatch.setattr(env_manager, "detect_gpu", lambda: {"kind": "cuda", "cuda_version": "13.0", "mps": False})
+    env_manager.install_env(cfg, "vocal-sep", cuda="auto")
+    assert any(cmd[-1] == "audio-separator[gpu]" for cmd in cmds)

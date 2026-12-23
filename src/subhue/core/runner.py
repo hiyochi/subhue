@@ -38,9 +38,10 @@ ENV_GROUPS: dict[str, dict[str, Any]] = {
         "degrade": "cloud provider requiring an API key",
     },
     "vocal-sep": {
-        "packages": ["torch", "torchaudio", "numpy", "soundfile", "demucs"],
-        "size_mb": "2200",
+        "packages": ["torch", "torchaudio", "numpy", "soundfile", "audioread", "demucs", "audio-separator"],
+        "size_mb": "3200",
         "extra_index": "torch",
+        "python": "3.13",
         "degrade": "skip vocal separation and align the mixed track",
     },
 }
