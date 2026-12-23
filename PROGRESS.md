@@ -92,6 +92,7 @@
   - 绝大多数句子起止误差在 **±50~300ms** 内（如 `seg_0004` `+43/-36ms`、`seg_0006` `-36/+85ms`、`seg_0007` `+85/+46ms`、`seg_0018` 自动收在 `40.84s` 无拖尾）。
   - 唯一较大偏差为 `seg_0009 同じなんだ！` 长音提前切至 `17.53s`。
 - **成片交付**：`samples/live/live_final.mp4`（91.51 MB，`h264_nvenc` `high` 档，48,683 ms，`warnings: []`，已换用本地 `./fonts/SourceHanSansCN-Bold.otf` 消除 `♪` 缺字，`lint` `error: 0 / warning: 0 / info: 0`）。
+- **动态特效试烧验收（2026-12-23，`samples/live` 0–18s，`h264_nvenc` `high`，`warnings: []`）**：开启 `glow_fx=true`、`glow_blur=6.0`、`fade_in_ms=150`、`fade_out_ms=150`、`karaoke=true`、`mc_outline_color="#144672"`，编码输出 `30.27 MB` / `18,018 ms`；抽帧确认 `1.91s` 淡入生效、`2.10s → 2.65s → 3.25s` `\kf` 卡拉 OK 扫色连贯、`14.50s` Oklab 橙→黄渐变柔光外晕无硬边。
 - **`audio-separator` vs `demucs` 同源实测（2026-12-23，RTX 3060 Ti，`MMS_FA` CTC + `qwen3-asr-1.7b`）**：
   - **耗时与干声规格**（`transcribe --skip-transcribe` + 分离 + CTC 对齐）：
     - `audio-separator`（`UVR-MDX-NET-Voc_FT.onnx`）：冷缓存首跑（含下载 ONNX 权重）**`53.56s`**，热缓存（权重已命中，`stems.cached=false`）**`37.52s`**；干声 `8,587,698` B、`44100 Hz` / 2ch / 16-bit / `48.683s`、`rms=0.1319`、`peak=0.8689`；`18/18 aligned`、`0` 插值。
@@ -101,7 +102,7 @@
 - **MOSS 云端 ASR 直连实测（2026-12-23，`moss-transcribe-diarize-pro`，`ja`）**：
   - **原始混音（未分离，`live_concert`）**：耗时 **`15.43s`**，`usage`: `prompt_tokens=712`、`completion_tokens=396`、`total_tokens=1108`；输出 **`17` 段**（`S01` / `S02` / `S03`，`0.12–41.98s`）；`reconcile` 命中 **`15/18`** 句（`1:1: 7`、`1:N: 4`、`N:1: 0`，漏 `ref_011` / `ref_013` / `ref_014`）。
   - **Demucs 干声（复用 `stems/vocals_stereo.wav`，`studio_mv` + `--vocal-sep`）**：耗时 **`13.89s`**，`usage`: `prompt_tokens=712`、`completion_tokens=491`、`total_tokens=1203`；输出 **`23` 段**（自动把几乎全部伴唱/呼喊拆到 `S02`），主歌与副歌明显更准（如 `せーのでできた`、`つないだ手を`、`つないでこう`、`ハイハイ`、`僕らで作りなそうよ`）；`reconcile` 命中 **`18/18`** 句（**100%**，`unmatched_ref_lines: []`，`1:1: 13`、`1:N: 1`、`N:1: 3`）。
-  - **实测结论**：`moss` 作为免本地显存的带说话人转录后端已完全跑通；在 Live 演唱场景下强烈建议先做人声分离（`vocal_sep_stage="pre_transcribe"`）再送 MOSS，并继续配合 `reconcile` + `align` 与短音频复核。
+  - **实测结论**：`moss` 作为免本地显存的带说话人转录后端已完全跑通；在 Live 演唱场景下强烈建议先做人声分离（`vocal_sep_stage="pre_transcribe"`）再送 MOSS，并继续配合 `reconcile` + `align` 与短音频复核。`live2`（`5:12`）Demucs 干声已生成（`cloud_16k_vocals.wav`，10.0 MB），本轮提交时因 `api.mosi.cn` 直连超时/代理 TLS 中断返回 `MOSS_NETWORK_ERROR`（exit `20`），待网络恢复后可直接复用缓存重跑。
 
 ### 5.2 合成中文语音本地链路回归
 
