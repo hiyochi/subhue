@@ -58,6 +58,11 @@ class FxPlan(BaseModel):
     )
     collision_avoidance: bool = True
     glow_fx: bool = True
+    glow_blur: float = Field(default=6.0, ge=0.0)
+    fade_in_ms: int = Field(default=0, ge=0)
+    fade_out_ms: int = Field(default=0, ge=0)
+    karaoke: bool = False
+    mc_outline_color: str | None = None
     editable: bool = False
     default_fx_preset: str | None = None
 

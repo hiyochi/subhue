@@ -91,7 +91,7 @@ After `align`, run `subhue lint --for <video>` (or `subhue inspect --for <video>
 - `ALIGN_LONG_CUE` — singing cue > 6s (often trailing crowd cheer or swallowed neighbor).
 - `HIGH_CPS` / `LOW_CPS` / `FLICKER` — abnormally squeezed or stretched cue.
 
-Cross-check suspect windows using `align --aligner ctc` (when `align-ctc` env is installed), short overlapping ASR slices, or 50ms vocal-stem RMS energy valleys. Apply verified fixes through `subhue patch` (`"mode": "proofread"`, `"op": "set_timing"` with `start_ms` / `end_ms`) rather than editing stage JSON by hand, then re-run `format-layout` before `preview-frame` or `burn`.
+Cross-check suspect windows using `align --aligner ctc` (when `align-ctc` env is installed), short overlapping ASR slices, or 50ms vocal-stem RMS energy valleys. For uncertain live MC, English hooks, or crowd calls, never trust raw ASR blindly—extract short audio clips (e.g., `ffmpeg -y -i <media> -ss <start> -to <end> -vn -c:a libmp3lame -q:a 4 <clip.mp3>`) into a scratch folder and verify directly by listening / multimodal audio inspection. Apply verified fixes through `subhue patch` (`"mode": "proofread"`, `"op": "set_timing"` with `start_ms` / `end_ms`) rather than editing stage JSON by hand, then re-run `format-layout` before `preview-frame` or `burn`.
 
 Run `subhue lint --for <video> --strict [--font <name>]` and drill in with `subhue inspect --for <video> --codes CODE1,CODE2 --limit 50`.
 

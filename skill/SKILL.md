@@ -29,7 +29,8 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
    - Fixed order: `transcribe` → merge local `cN_spk_M` speakers via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` → `refine-timing` (**freezes `seg_id` and segment count**) → windowed `view --compact` + `patch` (`translate_only`) → `format-layout` → `lint --strict` → `preview-frame` → `burn`/`mux`.
    - Never reorder, merge, or spoil translations across segments.
 5. **Declarative FX & dual-mode acceptance.**
-   - Never write `&HBBGGRR&`, `\clip`, or soft `\n` into IR or `fx_plan.json`. Multi-color spans preserve declaration order and render via Oklab gradients.
+   - Never write `&HBBGGRR&`, `\clip`, `\1vc`/`\3vc`, or soft `\n` into IR or `fx_plan.json`. Multi-color spans preserve declaration order and render via `libass`-compatible per-grapheme Oklab gradients (`.ass` writes include UTF-8 BOM). Optional `fx_plan.json` polish fields: `glow_blur`, `fade_in_ms` / `fade_out_ms`, `karaoke` (`\kf`), and `mc_outline_color`.
+   - For ambiguous live MC, English hooks, or crowd calls, never trust raw ASR blindly—clip short audio snippets to verify before finalizing subtitles.
    - Run `subhue preview-frame --contact-sheet 2x2` before burning. Vision agents inspect the image; **text-only agents** require `telemetry_ok: true` (`overflow_lines: false`, `safe_zone_violation: false`) and hand the sheet path to the user for visual sign-off.
    - Stale downstream snapshots block `export`/`burn`/`mux`/`patch` (exit 2, `STALE_SNAPSHOT`). Re-run the affected stage rather than editing `manifest.json`.
 

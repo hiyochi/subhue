@@ -131,7 +131,7 @@ def _impl_export(
     for f in formats:
         target = targets[f]
         if f == "ass":
-            target.write_text(rendered_info["rendered"]["ass_text"], encoding="utf-8")
+            target.write_text(rendered_info["rendered"]["ass_text"], encoding="utf-8-sig")
         elif f == "srt":
             target.write_text(render_srt(ir, rendered_info["plan"]), encoding="utf-8")
         else:
@@ -698,7 +698,7 @@ def _impl_mux(
         )
         attachments.append(target)
     sub_path = subset_dir / "sub.ass"
-    sub_path.write_text(rendered_info["rendered"]["ass_text"], encoding="utf-8")
+    sub_path.write_text(rendered_info["rendered"]["ass_text"], encoding="utf-8-sig")
     src = str(Path(ws.manifest["video"]["path"]).resolve())
     out_path = (
         Path(out).expanduser() if out else (ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.subhue.mkv")

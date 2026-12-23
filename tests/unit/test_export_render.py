@@ -253,3 +253,95 @@ def test_import_time_text_split_new_delete_contract():
     texts = {s.text for s in ir_split.segments}
     assert {"キラ", "second", "deleted line", "dirty line", "brand new"}.issubset(texts)
     assert "glow" not in texts
+
+
+def test_glow_blur_wrap_fade_karaoke_and_mc_outline():
+    segs = [
+        make_segment(
+            "seg_0001",
+            1000,
+            3000,
+            "キラ キラ",
+            kind="singing",
+            speaker_ids=["spk_0", "spk_1"],
+            color_spans=[{"start_grapheme": 0, "end_grapheme": 5, "colors": ["#FF0000", "#0000FF"]}],
+            translations={"zh-CN": "闪闪"},
+            layout={"orig_breaks": [2], "tr_breaks": {}},
+            words=[
+                {"text": "キラ", "start_ms": 1000, "end_ms": 2000},
+                {"text": "キラ", "start_ms": 2200, "end_ms": 3000},
+            ],
+        ),
+        make_segment(
+            "seg_0002",
+            4000,
+            6000,
+            "ありがとう",
+            kind="singing",
+            speaker_ids=["spk_0"],
+            words=[{"text": "arigatou", "start_ms": 4000, "end_ms": 6000}],
+        ),
+        make_segment(
+            "seg_0003",
+            7000,
+            9000,
+            "MC 说话中",
+            kind="speech",
+            speaker_ids=["spk_0"],
+            translations={"zh-CN": "主持发言"},
+        ),
+    ]
+    ir = make_ir(segments=segs)
+    plan = FxPlan(
+        font="TestFont",
+        glow_fx=True,
+        glow_blur=7.5,
+        fade_in_ms=150,
+        fade_out_ms=200,
+        karaoke=True,
+        mc_outline_color="#144672",
+    )
+    out = render_ass(ir, plan)
+    lines = out["ass_text"].splitlines()
+
+    fx1 = next(ln for ln in lines if "seg_0001#fx" in ln)
+    assert "\\1a&HFF&" in fx1
+    assert "\\3a&H50&" in fx1
+    assert "\\blur7.5" in fx1
+    assert "\\N" in fx1
+    assert "\\fad(150,200)" in fx1
+    assert fx1.upper().count("\\3C&H") >= 2  # per-grapheme gradient glow
+
+    orig1 = next(ln for ln in lines if "seg_0001#orig" in ln)
+    assert "\\fad(150,200)" in orig1
+    assert "\\2c&H00FFFFFF&" in orig1
+    assert "{\\kf50}キ" in orig1
+    assert "{\\kf50}ラ\\N" in orig1
+    assert "{\\kf20} " in orig1
+    assert "{\\kf40}キ" in orig1
+    assert "{\\kf40}ラ" in orig1
+
+    # romanized words on CJK lyric -> proportional fallback (still emits \kf across all 5 graphemes)
+    orig2 = next(ln for ln in lines if "seg_0002#orig" in ln)
+    assert orig2.count("\\kf") == 5
+
+    # speech/MC skips karaoke and uses mc_outline_color on both orig and tr
+    orig3 = next(ln for ln in lines if "seg_0003#orig" in ln)
+    tr3 = next(ln for ln in lines if "seg_0003#tr:zh-CN" in ln)
+    assert "\\kf" not in orig3
+    assert f"\\3c&H{ass_bgr('#144672')}&".upper() in orig3.upper()
+    assert f"\\3c&H{ass_bgr('#144672')}&".upper() in tr3.upper()
+
+    # editable export strips fx, fade, and karaoke tags
+    editable = render_ass(ir, plan, editable=True)["ass_text"]
+    assert "#fx" not in editable
+    assert "\\fad(" not in editable
+    assert "\\kf" not in editable
+
+
+def test_stage_subtitle_files_writes_utf8_bom(tmp_path):
+    from subhue.media.burner import stage_subtitle_files
+
+    staged = stage_subtitle_files(tmp_path / "stage", "[Script Info]\nTitle: 字幕テスト\n")
+    raw = staged["sub"].read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")

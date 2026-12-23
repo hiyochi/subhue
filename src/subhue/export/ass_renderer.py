@@ -10,7 +10,6 @@ from .color_math import (
     ass_style_color,
     contrast_color,
     gradient_color,
-    mix_colors,
 )
 
 ASS_HEADER = """[Script Info]
@@ -51,6 +50,7 @@ def _color_map_for_spans(
     fallback_default: str,
     *,
     outline_mode: str = "outline",
+    outline_color: str = "#101010",
 ) -> tuple[list[str], list[str]]:
     """Return (primary_colors per grapheme, outline_colors per grapheme)."""
     graphemes = split_graphemes(text)
@@ -78,8 +78,52 @@ def _color_map_for_spans(
         if outline_mode == "fill":
             outline.append(contrast_color([primary[idx]]))
         else:
-            outline.append("#101010")
+            outline.append(outline_color)
     return primary, outline
+
+
+def _grapheme_kf_durations(seg: Segment) -> list[int]:
+    """Allocate karaoke \\kf centiseconds across graphemes using aligned words when matching."""
+    graphemes = split_graphemes(seg.text)
+    if not graphemes:
+        return []
+    total_cs = max(len(graphemes), (seg.end_ms - seg.start_ms) // 10)
+    words = seg.words or []
+    if words:
+        norm_text = "".join(g for g in graphemes if not g.isspace()).lower()
+        norm_words = "".join(
+            ch for w in words for ch in w.text if not ch.isspace()
+        ).lower()
+        if norm_text and norm_words == norm_text:
+            cs_out: list[int] = []
+            cursor_g = 0
+            cursor_ms = seg.start_ms
+            for w_idx, w in enumerate(words):
+                while cursor_g < len(graphemes) and graphemes[cursor_g].isspace():
+                    gap_cs = max(0, (w.start_ms - cursor_ms) // 10) if cursor_ms < w.start_ms else 0
+                    cs_out.append(gap_cs)
+                    cursor_ms += gap_cs * 10
+                    cursor_g += 1
+                w_gs = split_graphemes("".join(ch for ch in w.text if not ch.isspace()))
+                w_len = max(len(w_gs), 1)
+                w_end_ms = seg.end_ms if w_idx == len(words) - 1 else w.end_ms
+                span_cs = max(w_len, (max(w_end_ms, cursor_ms) - cursor_ms) // 10)
+                base, rem = divmod(span_cs, w_len)
+                for j in range(w_len):
+                    cs_out.append(base + (1 if j < rem else 0))
+                    cursor_g += 1
+                cursor_ms = max(cursor_ms + span_cs * 10, w.end_ms)
+            while cursor_g < len(graphemes):
+                cs_out.append(0)
+                cursor_g += 1
+            if len(cs_out) == len(graphemes):
+                return cs_out
+    weights = [0.25 if g.isspace() else 1.0 for g in graphemes]
+    weight_sum = sum(weights) or 1.0
+    allocated = [max(1, round(total_cs * w / weight_sum)) for w in weights]
+    diff = total_cs - sum(allocated)
+    allocated[-1] = max(1, allocated[-1] + diff)
+    return allocated
 
 
 def _wrap_runs(
@@ -90,6 +134,8 @@ def _wrap_runs(
     outline_colors: list[str] | None = None,
     outline_field: int = 3,
     reset_outline: bool = False,
+    emit_primary: bool = True,
+    kf_centis: list[int] | None = None,
 ) -> str:
     graphemes = split_graphemes(text)
     if not graphemes:
@@ -101,10 +147,11 @@ def _wrap_runs(
     for idx, g in enumerate(graphemes):
         if idx in break_set:
             parts.append("\\N")
-        primary = colors[idx] if idx < len(colors) else "#FFFFFF"
-        if primary != current_primary:
-            parts.append(ass_color_tag(primary))
-            current_primary = primary
+        if emit_primary:
+            primary = colors[idx] if idx < len(colors) else "#FFFFFF"
+            if primary != current_primary:
+                parts.append(ass_color_tag(primary))
+                current_primary = primary
         if outline_colors is not None:
             outline = outline_colors[idx]
             if outline != current_outline:
@@ -112,6 +159,8 @@ def _wrap_runs(
                 current_outline = outline
         elif reset_outline and idx == 0:
             pass
+        if kf_centis is not None and idx < len(kf_centis):
+            parts.append(f"{{\\kf{kf_centis[idx]}}}")
         parts.append(_escape_ass_text(g))
     return "".join(parts)
 
@@ -349,6 +398,20 @@ def render_ass(
         orig_lines_n = _text_width_lines(seg.text, seg.layout.orig_breaks)
         y_block_top = (play_y - margin_v_orig - metrics["orig_line_h"] * orig_lines_n) if not is_top else margin_v_orig
         y_block_bottom = y_block_top + metrics["orig_line_h"] * orig_lines_n
+        is_spoken = seg.kind in {"speech", "mc"}
+        active_outline = (
+            plan.mc_outline_color
+            if (is_spoken and plan.mc_outline_color and plan.orig_style.outline_mode == "outline")
+            else plan.orig_style.outline_color
+        )
+        fad_tag = (
+            f"{{\\fad({plan.fade_in_ms},{plan.fade_out_ms})}}"
+            if (not editable and (plan.fade_in_ms > 0 or plan.fade_out_ms > 0))
+            else ""
+        )
+        use_karaoke = plan.karaoke and not editable and not is_spoken
+        kf_centis = _grapheme_kf_durations(seg) if use_karaoke else None
+        kf_prefix = "{\\2c&H00FFFFFF&}" if use_karaoke else ""
 
         if plan.display_mode in {"bilingual", "original_only"}:
             primary, outline = _color_map_for_spans(
@@ -357,17 +420,21 @@ def render_ass(
                 fallback,
                 fallback[0],
                 outline_mode=plan.orig_style.outline_mode,
+                outline_color=active_outline,
             )
             if plan.render_mode == "clip" and not editable:
                 gradient_full = _gradient_sequence(seg.color_spans, fallback, len(split_graphemes(seg.text)))
                 if _has_multi_color(gradient_full):
                     plain_text = _wrap_runs(seg.text, ["#FFFFFF"] * len(primary), seg.layout.orig_breaks)
-                    outline_color = contrast_color(gradient_full) if plan.orig_style.outline_mode == "fill" else "#101010"
+                    outline_color = (
+                        contrast_color(gradient_full) if plan.orig_style.outline_mode == "fill" else active_outline
+                    )
                     for x1, x2, color in _clip_strips(
                         play_x, max(0, y_block_top - 4), min(play_y, y_block_bottom + 4), gradient_full, plan.clip_steps
                     ):
                         text = (
                             orig_pos_tag
+                            + fad_tag
                             + f"{{\\clip({x1},{max(0, y_block_top - 4)},{x2},{min(play_y, y_block_bottom + 4)})"
                             f"\\c&H{ass_bgr(color)}&\\3c&H{ass_bgr(outline_color)}&}}{plain_text}"
                         )
@@ -387,7 +454,18 @@ def render_ass(
                         stats["clip_strips"] += 1
                     stats["orig_lines"] += 1
                 else:
-                    text = orig_pos_tag + _wrap_runs(seg.text, primary, seg.layout.orig_breaks, outline_colors=outline)
+                    text = (
+                        orig_pos_tag
+                        + fad_tag
+                        + kf_prefix
+                        + _wrap_runs(
+                            seg.text,
+                            primary,
+                            seg.layout.orig_breaks,
+                            outline_colors=outline,
+                            kf_centis=kf_centis,
+                        )
+                    )
                     lines.append(
                         _dialogue(
                             plan.layer("orig"),
@@ -403,7 +481,18 @@ def render_ass(
                     )
                     stats["orig_lines"] += 1
             else:
-                text = orig_pos_tag + _wrap_runs(seg.text, primary, seg.layout.orig_breaks, outline_colors=outline)
+                text = (
+                    orig_pos_tag
+                    + fad_tag
+                    + kf_prefix
+                    + _wrap_runs(
+                        seg.text,
+                        primary,
+                        seg.layout.orig_breaks,
+                        outline_colors=outline,
+                        kf_centis=kf_centis,
+                    )
+                )
                 lines.append(
                     _dialogue(
                         plan.layer("orig"),
@@ -419,11 +508,19 @@ def render_ass(
                 )
                 stats["orig_lines"] += 1
             if plan.glow_fx and not editable:
-                glow_color = mix_colors(fallback)
+                blur_str = f"{plan.glow_blur:g}"
+                glow_body = _wrap_runs(
+                    seg.text,
+                    primary,
+                    seg.layout.orig_breaks,
+                    outline_colors=primary,
+                    outline_field=3,
+                    emit_primary=False,
+                )
                 text = (
                     orig_pos_tag
-                    + f"{{\\alpha&HA0&\\bord{plan.orig_style.outline_width + 8}\\3c&H{ass_bgr(glow_color)}&"
-                    f"\\1c&H{ass_bgr(glow_color)}&}}{_escape_ass_text(seg.text)}"
+                    + fad_tag
+                    + f"{{\\1a&HFF&\\3a&H50&\\bord{plan.orig_style.outline_width + 8:g}\\blur{blur_str}}}{glow_body}"
                 )
                 lines.append(
                     _dialogue(
@@ -459,7 +556,12 @@ def render_ass(
                     fallback[0],
                     outline_mode="outline",
                 )
-                tr_outline = [plan.translation_style.outline_color] * len(tr_primary)
+                tr_outline_hex = (
+                    plan.mc_outline_color
+                    if (is_spoken and plan.mc_outline_color)
+                    else plan.translation_style.outline_color
+                )
+                tr_outline = [tr_outline_hex] * len(tr_primary)
             tr_margin = margin_v_tr
             tr_style = style_tr
             tr_tag = tr_pos_tag
@@ -467,11 +569,20 @@ def render_ass(
                 tr_style = "Orig"
                 tr_margin = metrics["orig_margin_v"]
                 tr_tag = _pos_tag(play_x, play_y, tr_margin, top=False)
-            text = tr_tag + _wrap_runs(
-                tr_text,
-                tr_primary,
-                tr_breaks,
-                outline_colors=tr_outline if plan.translation_style.color_mode == "subtle_outline" or plan.orig_style.outline_mode == "fill" else None,
+            include_tr_outline = (
+                plan.translation_style.color_mode == "subtle_outline"
+                or plan.orig_style.outline_mode == "fill"
+                or (is_spoken and plan.mc_outline_color is not None)
+            )
+            text = (
+                tr_tag
+                + fad_tag
+                + _wrap_runs(
+                    tr_text,
+                    tr_primary,
+                    tr_breaks,
+                    outline_colors=tr_outline if include_tr_outline else None,
+                )
             )
             tr_margin_h_raw = getattr(plan.translation_style, "margin_h", 40)
             tr_margin_h = tr_margin_h_raw if isinstance(tr_margin_h_raw, int) else 40

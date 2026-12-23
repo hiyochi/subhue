@@ -69,7 +69,7 @@ def stage_subtitle_files(
         shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
     sub_path = stage_dir / "sub.ass"
-    sub_path.write_text(ass_text, encoding="utf-8")
+    sub_path.write_text(ass_text, encoding="utf-8-sig")
     fonts_dir = stage_dir / "fonts"
     fonts_dir.mkdir(exist_ok=True)
     for idx, font in enumerate(font_files or []):

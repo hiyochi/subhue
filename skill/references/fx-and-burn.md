@@ -37,6 +37,11 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
   "layers": {"fx": 0, "tr": 1, "orig": 2, "harmony": 3},
   "collision_avoidance": true,
   "glow_fx": true,
+  "glow_blur": 6.0,
+  "fade_in_ms": 0,
+  "fade_out_ms": 0,
+  "karaoke": false,
+  "mc_outline_color": null,
   "translation_language": "zh-CN"
 }
 ```
@@ -44,8 +49,14 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
 ### Rendering Rules
 - **Display mode**: `bilingual` | `translated_only` | `original_only`.
 - **Oklab gradients**: multi-color spans interpolate in Oklab (no muddy gray midpoints).
-  - `render_mode: "char"` (default): per-grapheme inline color tags; resilient to font fallback.
+  - `render_mode: "char"` (default): per-grapheme standard `\c` / `\3c` tags; renders reliably in `libass` (`mpv`, `VLC`, `ffmpeg`, `MPC-BE` / `XySubFilter with libass`), unlike VSFilterMod-only `\1vc` / `\3vc` which `libass` ignores.
   - `render_mode: "clip"`: fixed `clip_steps` vertical strips with outer edges clamped to `x = 0` and `x = PlayResX`. Missing fonts/glyphs degrade `clip` → `char` with a warning.
+- **Soft outer glow**: `glow_fx: true` renders a matching wrapped layer with transparent fill (`\1a&HFF&`), soft alpha (`\3a&H50&`), Gaussian blur (`\blur<glow_blur>`, default `6.0`), and per-grapheme `\3c` matching singer colors.
+- **Fade, Karaoke & MC distinction** (all opt-in, stripped in `--editable` exports):
+  - `fade_in_ms` / `fade_out_ms`: prepends `\fad(in,out)` on `orig`, `fx`, and `tr` lines.
+  - `karaoke: true` (`char` mode, non-`speech`/`mc` lines): emits `\2c&H00FFFFFF&` and `\kf<cs>` sweeps using aligned `words` timestamps when matching `seg.text`, or proportional durations when `words` are romanized/absent.
+  - `mc_outline_color`: tints `speech`/`mc` line outlines (both `orig` and `tr`) so spoken MC visually separates from sung lyrics.
+- **Encoding**: all exported/staged `.ass` files are written with **UTF-8 BOM (`utf-8-sig`)** for reliable CJK decoding in Windows players.
 - **Outline vs fill**: `outline` keeps crisp contrast for neon stage colors; `fill` uses colored fill with luminance-aware outline.
 - **Translation color**: `mirror` uses `translation_color_spans` when present, or auto-degrades to a smooth whole-line gradient across speaker colors (safe for inverted word order). `subtle_outline` uses white fill with tinted outline.
 - **Multi-track collision avoidance**: `track == 0` sits at bottom (above translation and `safe_zones.bottom`). `track >= 1` renders at top (`\an8`) with reserved vertical slots per concurrent line.
@@ -60,7 +71,7 @@ subhue preview-frame --for <video> --fx-plan fx_plan.json --at 00:45
 subhue preview-frame --for <video> --fx-plan fx_plan.json --times 00:10,00:45,01:20 --contact-sheet 3x1
 ```
 
-Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation`, `min_margin_px`, `font_fallback`, and bbox coordinates; top-level `telemetry_ok` summarizes pass/fail.
+Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation`, `min_margin_px`, `font_fallback`, and bbox coordinates; top-level `telemetry_ok` summarizes pass/fail. If running ad-hoc `ffmpeg` frame checks outside `preview-frame`, always pass `-copyts -ss <T>` **before** `-i` so frame timestamps match the ASS timeline instead of resetting to `0:00`.
 - **Vision agent**: inspect `contact_sheet` directly for legibility, color contrast, and collisions.
 - **Text-only agent**: confirm `telemetry_ok: true` first, then send the `contact_sheet` path to the user for quick visual sign-off before burning.
 
