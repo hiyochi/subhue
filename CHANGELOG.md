@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-24
+
 ### Added
 - 新增 `.env.example` 密钥配置模板；增强 `parse_dotenv` 支持 `export ` 前缀与未加引号的行尾 `#` 注释；`get_secret` 增加全局用户 `.env`（`global_config_path().with_name(".env")`）回退。
 - 零依赖阿拉伯语（`ar`）简易辅音/元音罗马化转写，自动剥离变音符（tashkeel），补齐 `reconcile` 与 `MMS_FA` CTC 脚本覆盖。
@@ -61,7 +63,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/hiyochi/subhue/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/hiyochi/subhue/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/hiyochi/subhue/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/hiyochi/subhue/releases/tag/v0.1.0
