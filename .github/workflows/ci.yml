@@ -5,6 +5,9 @@ on:
     branches: [master, main]
   pull_request:
 
+env:
+  FFMPEG_WIN_VERSION: "9.1"
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -44,20 +47,45 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
 
-      - name: Install FFmpeg full build (Windows)
+      - name: Cache FFmpeg full build (Windows)
+        id: ffmpeg-win-cache
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: C:\tools\ffmpeg-${{ env.FFMPEG_WIN_VERSION }}-full_build
+          key: ffmpeg-win-${{ env.FFMPEG_WIN_VERSION }}-full-build-v1
+
+      - name: Install pinned FFmpeg full build (Windows)
+        if: runner.os == 'Windows' && steps.ffmpeg-win-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ver = $env:FFMPEG_WIN_VERSION
+          $url = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$ver-full_build.7z"
+          $archive = Join-Path $env:RUNNER_TEMP "ffmpeg-$ver-full_build.7z"
+          New-Item -ItemType Directory -Force -Path "C:\tools" | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing
+          7z x $archive -o"C:\tools" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z extraction failed with code $LASTEXITCODE" }
+          Remove-Item -Force $archive
+
+      - name: Expose FFmpeg bin on PATH (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install ffmpeg-full -y --no-progress
-          $ff = Get-ChildItem -Path "C:\ProgramData\chocolatey\lib\ffmpeg-full\tools" -Recurse -Filter "ffmpeg.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($ff) {
-            Add-Content -Path $env:GITHUB_PATH -Value $ff.DirectoryName
+          $bin = "C:\tools\ffmpeg-$env:FFMPEG_WIN_VERSION-full_build\bin"
+          if (-not (Test-Path (Join-Path $bin "ffmpeg.exe"))) {
+            throw "Expected ffmpeg.exe at $bin"
           }
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
 
-      - name: Verify FFmpeg filters
+      - name: Verify required FFmpeg filters
+        shell: bash
         run: |
-          ffmpeg -version
-          ffmpeg -hide_banner -filters
+          ffmpeg -version | head -n 1
+          filters="$(ffmpeg -hide_banner -filters 2>&1)"
+          for f in ass zscale; do
+            echo "$filters" | grep -qE "[[:space:]]${f}[[:space:]]" || { echo "Missing FFmpeg filter: $f"; exit 1; }
+          done
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -69,3 +97,6 @@ jobs:
 
       - name: Run pytest
         run: uv run pytest -q
+
+      - name: Run synthetic smoke check
+        run: uv run python scripts/smoke_repro.py --with-ffmpeg
