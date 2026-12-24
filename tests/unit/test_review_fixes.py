@@ -369,3 +369,23 @@ def test_find_silero_onnx_model_prefers_hf_onnx_model(tmp_path: Path) -> None:
     model_fp32.write_bytes(b"fp32")
     model_bnb4.write_bytes(b"bnb4")
     assert _find_silero_onnx_model(tmp_path) == model_fp32
+
+
+def test_safe_zone_detects_blurred_poster_bottom_seam() -> None:
+    from PIL import Image, ImageDraw
+
+    from subhue.media.safe_zone import detect_safe_zones_from_images
+
+    frames: list[Image.Image] = []
+    for base_color in ((120, 80, 100), (60, 20, 40), (150, 90, 95)):
+        img = Image.new("RGB", (180, 320), base_color)
+        draw = ImageDraw.Draw(img)
+        # Mildly textured interior between 22% (y=70) and 72.5% (y=232)
+        draw.rectangle([0, 70, 180, 232], fill=(160, 155, 148))
+        for y in range(74, 230, 8):
+            draw.line([(0, y), (180, y)], fill=(150, 145, 138), width=2)
+        frames.append(img)
+    res = detect_safe_zones_from_images(frames, 1080, 1920)
+    assert res["detected"] is True
+    assert 0.25 <= res["bottom_band_ratio"] <= 0.30
+    assert res["recommended_safe_zones"]["bottom"] >= 500

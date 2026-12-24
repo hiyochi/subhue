@@ -14,9 +14,9 @@
   },
   "orig_style": {
     "alignment": 2,
-    "margin_v": 520,
+    "margin_v": 40,
     "margin_h": 60,
-    "font_size": 82,
+    "font_size": 68,
     "outline_mode": "fill",
     "outline_color": "#101010",
     "outline_width": 4.0,
@@ -27,11 +27,11 @@
   "translation_style": {
     "color_mode": "mirror",
     "fallback_color": "#FFFFFF",
-    "font_size": 58,
+    "font_size": 48,
     "outline_color": "#101010",
     "outline_width": 3.0,
-    "margin_v": 400,
-    "gap": 18
+    "margin_v": 0,
+    "gap": 14
   },
   "layers": {
     "fx": 0,
@@ -40,5 +40,5 @@
     "harmony": 3
   },
   "collision_avoidance": true,
-  "glow_fx": true
+  "glow_fx": false
 }

@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 零依赖阿拉伯语（`ar`）简易辅音/元音罗马化转写，自动剥离变音符（tashkeel），补齐 `reconcile` 与 `MMS_FA` CTC 脚本覆盖。
 
 ### Fixed
+- 修复 `skill/templates/styles/portrait.json` 中 `safe_zones.bottom`（`520`）与 `orig_style.margin_v`（`520`）双重相加导致竖屏字幕顶到画面中央的问题，调整为 `margin_v: 40`、`font_size: 68`、`glow_fx: false`（双语译文 `margin_v: 0`）。
+- 增强 `media/safe_zone.py` 持久水平接缝检测：可精准识别随画面变色的模糊海报/信箱带及静态大字覆盖区（真实 `1080×1920` 竖屏短视频实测 `bottom_band_ratio: 0.2746`、`recommended_safe_zones.bottom: 555`）。
 - 修复 `detect_speech_intervals_silero` 仅匹配 `*silero*.onnx` 导致无法发现 HF 缓存 `models--onnx-community--silero-vad/snapshots/*/onnx/model.onnx` 的 bug；已在本机合成语音上真机复测通过（确认命中真实 Silero ONNX，未回退 RMS）。
 
 ### Changed
