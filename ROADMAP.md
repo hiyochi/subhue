@@ -19,11 +19,11 @@
 | **云端 ASR / 多模态** | `gemini` | 🟡 Mock / 单测 | 尚未做真实 Key 端到端回归（含策略拦截与分片续跑） |
 | **云端 ASR / 多模态** | `deepgram` | 🟡 Mock / 单测 | 尚未做真实 Key 端到端回归 |
 | **云端 ASR / 多模态** | `assemblyai` | 🟡 Mock / 单测 | 尚未做真实 Key 端到端回归 |
-| **宿主反转控制** | `host_agent` | 🟢 合成端到端 | `prepare` → `ingest`（含 `--local-fallback`）→ `assemble` 跑通；待真实复杂多模态长片回归 |
+| **宿主反转控制** | `host_agent` | ✅ 真片实测（本地回退） | 160 秒日语访谈切为 3 片，已验证关键帧、续跑、换轨、合并、对齐和 SRT 导出。宿主模型独立生成多模态草稿仍待验收。 |
 | **本地离线 ASR** | `qwen3-asr`（0.6B / 1.7B） | ✅ 真片实测 | 默认 15s `energy_valley` 切分 + 塌缩二分重试，需显式传入 `--language` |
 | **本地离线 ASR** | `faster-whisper`（`small` / `large-v3`） | 🟢 合成 + 对照实测 | 主歌/MC 准确率好，但长歌高能副歌易漏识；适合语音与快速草稿 |
-| **本地离线 ASR** | `funasr`（`paraformer-zh` + `fsmn-vad`） | 🟢 合成端到端 | 含 5.1 中置声道中文识别；待真实复杂噪声/多语种验证 |
-| **声学对齐** | `ctc`（`torchaudio` `MMS_FA`，20ms） | ✅ 真片实测 | `live_concert` / `studio_mv` 默认首选；支持日/中/英/韩/俄/拉丁重音罗马化 |
+| **本地离线 ASR** | `funasr`（`paraformer-zh` + `fsmn-vad`） | ✅ 真实录音对照 | 中文样本的干净 / 加噪字符错误率为 0% / 4.5%。韩、俄、阿拉伯、法语对照表现差，不应把当前中文模型用于这些语种。 |
+| **声学对齐** | `ctc`（`torchaudio` `MMS_FA`，20 ms） | ✅ 真片和多语种录音 | 日语访谈 89 段精对齐、4 段插值。另有 8 种语言的 FLEURS 短样本对齐记录。 |
 | **声学对齐** | `qwen3`（`Qwen3-ForcedAligner-0.6B`，80ms） | 🟢 合成 + 分窗回归 | `podcast` / `variety_drama` / `screencast` / `short_clip` 默认首选 |
 | **声学对齐** | `anchor` / `dtw` | 🟢 合成端到端 | 基于 `faster-whisper` 词锚点 + 字符级加权 DTW（非 Cross-Attention 矩阵） |
 | **人声分离** | `demucs`（`htdemucs`） | ✅ 真片实测 | 默认引擎，速度快约 1.8× |
@@ -48,7 +48,7 @@
 - 本地纯声纹分离（`campplus` / `wespeaker-resnet293`）不支持重叠说话分离；多人音色相近且含笑声抢话时建议显式传 `--num-speakers` 或使用 `gemini` / `host_agent` 多模态角色锚定。
 
 ### 下一步计划
-- **多形态真实素材回归**：真实竖屏短视频已完成回归（`1080×1920` `opus` 口播：`short_clip` + `safe_zone_detect` + Silero VAD + `qwen3` 20/20 对齐 + `h264_nvenc` MP4/AAC 转码试烧）；待补真实 5.1 环绕声访谈/综艺（`center_channel=auto` + `qwen3` 对齐）、纯 `host_agent` 多模态长片。
-- **云端链路实测**：补齐 `gemini` / `deepgram` / `assemblyai` 真实 API Key 回归测试。
-- **多语种实测**：验证 `ko` / `ru` / `ar` / 带重音拉丁语种（`fr`/`de`/`es`/`pt`）在真实音频上的 `phonetic` 与 `MMS_FA` CTC 对齐效果。
-- **预览与采样进一步优化**：评估对长视频的批量帧采样与 `funasr` 真实多语种/噪声验证。
+- **多形态真实素材回归**。由真实对白构造的双音轨 5.1 测试已跑通中置提取与 Qwen3 对齐。还需原生 5.1 混音素材，以及由支持音视频输入的宿主模型独立生成多分片草稿的验收。
+- **云端链路实测**。为 Gemini、Deepgram 和 AssemblyAI 配置凭据后，使用获准上传的语音运行 [云端冒烟检查](./docs/benchmarks.md#云端冒烟检查)。真实策略拦截只有在服务实际返回时才能验收。
+- **多语种精度**。韩、俄、阿拉伯、法、德、西、葡、中语音已验证能生成 CTC 时间戳。下一步需要人工时间标注来量化误差，并补更多说话人和真实背景噪声。
+- **预览与采样**。关键帧拼图已改为单次 FFmpeg 调用，可继续测量超长视频和不同编码格式的表现。
