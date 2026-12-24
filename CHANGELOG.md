@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-24
+
+### Added
+- 支持三层自定义主题预设发现（`./.subhue/styles/` > `~/.config/subhue/styles/` > 内置 `skill/templates/styles/`），新增 `subhue style list`、`subhue style save --name <name> --from <fx_plan.json> --scope project|global`（自动剥离 `title_card`、`calls`、`segment_roles` 等单视频字段）与 `suggest-fx --preset <name>`。
+- `analyze_palette()` 新增 `cyan_ratio`、`crimson_ratio` 与量化主色 `dominant_colors`，便于针对视频氛围定制主题。
+- `suggest-fx` 新增 `_karaoke_recommendation()`，在词级时间戳缺失/不健康（> 25%）或快节奏英日混唱场景下默认自动建议 `karaoke: false`。
+
+### Fixed
+- 修复 `align_with_qwen` / `align_with_ctc` 仅在 `provider == "reference"` 时替换粗略段边界的问题，扩大至 `reference` / `host_agent` / `gemini` / `moss`，避免多模态粗稿字幕提前出现或句尾被 VAD 钳制压扁；`ctc` 同步补齐相邻重叠中点切分。
+- `align --aligner auto` 在 `provider == "reference"` 且原本解析为 `ctc` 时自动路由至 `qwen3`（前置 `qwen3-asr` 锚定分块），并将 `qwen3` 锚定分块 padding 从 `1000 ms` 提升至 `3000 ms`，避免跨块截断长音与辅音闭塞尾音。
+- 修复 `Workspace.refresh_stale()` 未传递 `upstream_stale` 导致下游 `07_formatted` 未联动标脏的问题；`view`（`--with-ref` / `--compact`）与 `patch` 通过 `_pick_fresh_stage()` 跳过过期阶段并回退至新鲜上游快照。
+- 修复 `import-sub` 在 `07_formatted` 上导入时误写回 `07_formatted`（会被后续 `format-layout` 覆盖）的问题，现改写回 `06_translated`；新建拆分段（如 `seg_0002b`）自动继承父段/前驱段的 `kind`、`language`、`speaker_ids`、`track`、`chapter_id`。
+- `format-layout` 两行字幕优先复用 `_balanced_two_line_break()` 避免在英文词组或双字词中间硬折行。
+
+### Changed
+- 横屏默认单行阈值 `LINE_LIMITS["landscape"]` 从 `18.0` 提升至 `24.0`（口播放宽上限 `SPEECH_MAX_UNITS["landscape"]` 从 `26.0` 提升至 `30.0`）。
+- 更新 `skill/SKILL.md`、`skill/references/fx-and-burn.md` 与 `skill/references/providers-and-profiles.md`，补充无衬线字体优先、自定义主题复用、卡拉 OK 启用策略、人声干声 QA 与黑边安全区核查规范。
+
 ## [0.1.4] - 2026-12-24
 
 ### Added
