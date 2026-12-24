@@ -128,7 +128,7 @@ def align_with_qwen(
                     grouped: dict[int, list[dict[str, Any]]] = {}
                     for seg_item, chunk_idx in zip(payload_items, assign):
                         grouped.setdefault(chunk_idx, []).append(seg_item)
-                    pad_ms = 1000
+                    pad_ms = 3000
                     multi_windows_payload = []
                     for chunk_idx in sorted(grouped):
                         ch = win_chunks[chunk_idx]

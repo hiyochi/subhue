@@ -191,6 +191,18 @@ def _remap_words(seg: Segment, new_start: int, new_end: int) -> None:
         word.end_ms = min(new_end, max(word.start_ms, we))
 
 
+def _find_parent_segment(
+    seg_id: str, start_ms: int, by_id: dict[str, Segment], segments: list[Segment]
+) -> Segment | None:
+    m = re.match(r"^(seg_\d+)[A-Za-z]+$", seg_id)
+    if m and m.group(1) in by_id:
+        return by_id[m.group(1)]
+    prior = [s for s in segments if s.start_ms <= start_ms]
+    if prior:
+        return max(prior, key=lambda s: (s.start_ms, s.end_ms))
+    return segments[0] if segments else None
+
+
 def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[TranscriptIR, dict[str, Any]]:
     if events and all(ev.get("kind") == "unmarked" for ev in events):
         events = _match_plain_events(ir, events)
@@ -227,12 +239,18 @@ def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[Trans
         if seg is None:
             s_ms = max(0, int(evs[0]["start_ms"]))
             e_ms = max(s_ms, int(evs[0]["end_ms"]))
+            parent = _find_parent_segment(seg_id, s_ms, by_id, new_ir.segments)
             seg = Segment(
                 id=seg_id,
+                chapter_id=parent.chapter_id if parent else None,
                 start_ms=s_ms,
                 end_ms=e_ms,
                 text=evs[0]["text"],
+                language=parent.language if parent else None,
+                kind=parent.kind if parent else "speech",
                 text_source="manual",
+                speaker_ids=list(parent.speaker_ids) if parent else [],
+                track=parent.track if parent else 0,
                 ext={"imported": True},
             )
             new_ir.segments.append(seg)

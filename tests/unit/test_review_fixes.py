@@ -548,3 +548,70 @@ def test_style_presets_three_tier_save_palette_and_karaoke_heuristic(tmp_path: P
     want_k, reason = _karaoke_recommendation(ir_no_words)
     assert want_k is False
     assert reason and "word timing" in reason
+
+
+def test_import_events_inherits_parent_metadata_on_split_id() -> None:
+    from subhue.export.importer import import_events
+
+    ir = _make_ir(
+        [
+            Segment(
+                id="seg_0002",
+                start_ms=1000,
+                end_ms=4000,
+                text="長いようで一瞬 それなりには成長しました",
+                kind="singing",
+                language="ja",
+                speaker_ids=["spk_1"],
+                track=1,
+            )
+        ]
+    )
+    events = [
+        {"seg_id": "seg_0002", "kind": "orig", "start_ms": 1000, "end_ms": 2400, "text": "長いようで一瞬"},
+        {
+            "seg_id": "seg_0002b",
+            "kind": "orig",
+            "start_ms": 2400,
+            "end_ms": 4000,
+            "text": "それなりには成長しました",
+        },
+    ]
+    new_ir, report = import_events(ir, events)
+    assert report["new_segments"] == ["seg_0002b"]
+    split_seg = next(s for s in new_ir.segments if s.id == "seg_0002b")
+    assert split_seg.kind == "singing"
+    assert split_seg.language == "ja"
+    assert split_seg.speaker_ids == ["spk_1"]
+    assert split_seg.track == 1
+
+
+def test_align_auto_routes_reference_to_qwen3_and_pads_chunks(monkeypatch) -> None:
+    from subhue.align import qwen3
+
+    s1 = Segment(id="seg_0001", start_ms=0, end_ms=10000, text="line one", kind="singing", language="en")
+    s2 = Segment(id="seg_0002", start_ms=10000, end_ms=20000, text="line two", kind="singing", language="en")
+    s3 = Segment(id="seg_0003", start_ms=20000, end_ms=30000, text="line three", kind="singing", language="en")
+    ir = _make_ir([s1, s2, s3], duration_ms=40_000)
+    ir.source.provider = "reference"
+    ir.media.duration_ms = 40000
+
+    captured: dict[str, object] = {}
+
+    def fake_worker(extra, task, payload, cfg, timeout=3600):
+        if task == "transcribe_qwen_asr_chunks":
+            return {
+                "chunks": [
+                    {"start_ms": 5000, "end_ms": 20000, "text": "line one line two"},
+                    {"start_ms": 20000, "end_ms": 35000, "text": "line three"},
+                ]
+            }
+        captured.update(payload)
+        return {"results": [{"segment_id": s.id, "words": []} for s in [s1, s2, s3]]}
+
+    monkeypatch.setattr(qwen3, "run_worker", fake_worker)
+    qwen3.align_with_qwen(ir, {}, audio_path="fake.wav")
+    multi = captured.get("multi_windows")
+    assert isinstance(multi, list) and len(multi) == 2
+    assert multi[0]["start_ms"] == 2000  # 5000 - 3000
+    assert multi[0]["end_ms"] == 23000  # 20000 + 3000

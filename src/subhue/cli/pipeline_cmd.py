@@ -444,8 +444,13 @@ def _impl_align(
             aligner = default_aligner
         elif profile.get("aligner"):
             aligner = str(profile["aligner"])
+            if aligner == "ctc" and ir.source.provider == "reference":
+                # Equal-weight reference lyrics need qwen3-asr anchor chunking before forced alignment.
+                aligner = "qwen3"
         elif manifest_align_mode == "anchor":
             aligner = "anchor"
+        elif ir.source.provider == "reference":
+            aligner = "qwen3"
         else:
             aligner = "auto"
     if vocal_sep is None:
