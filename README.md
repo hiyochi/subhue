@@ -242,6 +242,14 @@ uv run pytest -q
 
 > 项目目前处于 `0.x` Alpha 阶段；高频功能打磨期间将尽量按批次发版或使用预发布标签（`rc`），详见 [ROADMAP.md](./ROADMAP.md)。
 
+## Acknowledgements / 鸣谢
+
+以下开源与社区项目在 ASS 卡拉 OK 特效设计、转场节奏与双语排版算法上给予了本项目重要启发（本项目仅借鉴其视觉设计与数学思路，所有功能均在 Python 中独立重写，兼容 `libass` 且未复制其源码或矢量路径常量）：
+
+- [Seekladoom/Seekladoom-ASS-Effect](https://github.com/Seekladoom/Seekladoom-ASS-Effect) — 三段式主边换色卡拉 OK、逐字交错淡入淡出、遮罩分色与中日字体搭配经验。
+- [Seekladoom/Aegisub-Karaoke-Effect-481-Templates](https://github.com/Seekladoom/Aegisub-Karaoke-Effect-481-Templates)（原整理自 `huyhuu.com`）— 音节弹性高亮、粒子闪烁与音乐符号矢量效果思路。
+- [matsuzakasatou01/geometry](https://github.com/matsuzakasatou01/geometry)（库与脚本 GPL-3.0，模板与文档 CC BY-NC-SA 4.0）— 连续句淡入淡出抑制、双语渐变宽度对齐、散景对焦模糊转场、分层随机分布与双语字面框等重匹配公式思路。
+
 ## License
 
 `MIT OR Apache-2.0` — 详见 [LICENSE-MIT](./LICENSE-MIT) 与 [LICENSE-APACHE](./LICENSE-APACHE)。
