@@ -5,7 +5,7 @@
   "clip_steps": 20,
   "font": "Source Han Sans JP",
   "translation_font": "Source Han Sans CN",
-  "accent_font": "FOT-Yuruka Std UB",
+  "accent_font": null,
   "accent_color": "#FFE066",
   "accent_outline_color": "#CC2288",
   "bold": true,
