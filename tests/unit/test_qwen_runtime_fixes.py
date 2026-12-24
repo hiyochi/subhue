@@ -252,3 +252,70 @@ def test_trim_singing_tail_and_ctc_romanization(tmp_path):
     res = lint_ir(make_ir(segments=[s_col, s_long, s_slow]))
     codes = {i["code"] for i in res["issues"]}
     assert {"ALIGN_COLLAPSED", "ALIGN_LONG_CUE", "LOW_CPS"}.issubset(codes)
+
+
+def test_align_with_qwen_snaps_coarse_multimodal_bounds(monkeypatch):
+    # host_agent / gemini / moss drafts carry rough segment bounds without alignment_status="coarse".
+    s1 = make_segment("seg_0001", 26700, 28500, "渡瀬からは、ズバリ", language="ja")
+    s2 = make_segment("seg_0002", 28500, 30800, "「序章」です。", language="ja")
+    ir = make_ir(segments=[s1, s2])
+    ir.source.provider = "host_agent"
+    ir.media.duration_ms = 35000
+
+    def fake_run_worker(extra, task, payload, cfg, timeout=3600):
+        return {
+            "results": [
+                {
+                    "segment_id": "seg_0001",
+                    "words": [
+                        {"text": "渡瀬からは", "start_ms": 27200, "end_ms": 27968},
+                        {"text": "ズバリ", "start_ms": 28608, "end_ms": 28960},
+                    ],
+                },
+                {
+                    "segment_id": "seg_0002",
+                    "words": [
+                        {"text": "序章", "start_ms": 30144, "end_ms": 30560},
+                        {"text": "です", "start_ms": 30560, "end_ms": 30800},
+                    ],
+                },
+            ]
+        }
+
+    monkeypatch.setattr(qwen3, "run_worker", fake_run_worker)
+    # Speech intervals cover the actual spoken words (not the rough draft gap).
+    report = qwen3.align_with_qwen(
+        ir,
+        {},
+        audio_path="fake.wav",
+        speech_intervals=[(27200, 28000), (28600, 28980), (30140, 30820)],
+    )
+    assert report["aligned"] == 2
+    assert (s1.start_ms, s1.end_ms) == (27200, 28960)
+    assert (s2.start_ms, s2.end_ms) == (30144, 30800)
+    # Word past rough draft end_ms (28500) must not be crushed back.
+    assert (s1.words[-1].start_ms, s1.words[-1].end_ms) == (28608, 28960)
+
+
+def test_align_with_ctc_snaps_coarse_bounds_and_splits_overlaps(monkeypatch):
+    from subhue.align import ctc
+
+    s1 = make_segment("seg_0001", 0, 2000, "abc", language="en")
+    s2 = make_segment("seg_0002", 2000, 4000, "def", language="en")
+    ir = make_ir(segments=[s1, s2])
+    ir.source.provider = "moss"
+    ir.media.duration_ms = 5000
+
+    def fake_run_worker(extra, task, payload, cfg, timeout=3600):
+        return {
+            "results": [
+                {"segment_id": "seg_0001", "words": [{"text": "abc", "start_ms": 400, "end_ms": 2200}]},
+                {"segment_id": "seg_0002", "words": [{"text": "def", "start_ms": 1800, "end_ms": 3400}]},
+            ]
+        }
+
+    monkeypatch.setattr(ctc, "run_worker", fake_run_worker)
+    report = ctc.align_with_ctc(ir, {}, audio_path="fake.wav")
+    assert report["aligned"] == 2
+    assert (s1.start_ms, s1.end_ms) == (400, 2000)
+    assert (s2.start_ms, s2.end_ms) == (2000, 3400)

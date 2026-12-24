@@ -19,6 +19,7 @@ from .helpers import (
 )
 
 QWEN3_LANGUAGES = {"zh", "en", "ja", "ko", "yue", "fr", "de", "es", "ru", "ar", "pt"}
+COARSE_BOUND_PROVIDERS = {"reference", "host_agent", "gemini", "moss"}
 
 __all__ = [
     "QWEN3_LANGUAGES",
@@ -61,6 +62,7 @@ def align_with_qwen(
     by_seg: dict[Any, Any] = {}
     window_count = 0
     is_coarse_ref = ir.source.provider == "reference"
+    is_coarse_bounds = is_coarse_ref or ir.source.provider in COARSE_BOUND_PROVIDERS
     media_duration_ms = int(ir.media.duration_ms or 0)
     anchored_chunks = 0
     warnings: list[str] = []
@@ -192,8 +194,8 @@ def align_with_qwen(
             collapsed_indices.append(idx)
             interpolated += 1
             continue
-        if is_coarse_ref or seg.ext.get("alignment_status") == "coarse":
-            # Replace coarse equal-weight placeholder bounds with real aligned word span.
+        if is_coarse_bounds or seg.ext.get("alignment_status") == "coarse":
+            # Replace coarse placeholder / multimodal draft bounds with real aligned word span.
             seg.start_ms = raw_start
             seg.end_ms = raw_end
         # Speech-oriented Silero VAD drops sustained singing vowels; only clamp non-singing segments.
@@ -204,7 +206,7 @@ def align_with_qwen(
                 seg_end_ms=seg.end_ms,
                 speech_intervals=speech_intervals,
             )
-            if is_coarse_ref and words:
+            if (is_coarse_bounds or seg.ext.get("alignment_status") == "coarse") and words:
                 seg.start_ms = min(w.start_ms for w in words)
                 seg.end_ms = max(w.end_ms for w in words)
         seg.words = words
@@ -216,7 +218,7 @@ def align_with_qwen(
     trimmed_tail_ms = 0
     for track_segs in tracks.values():
         track_collapsed = {i for i, s in enumerate(track_segs) if s.id in collapsed_ids}
-        if is_coarse_ref:
+        if is_coarse_bounds:
             for i in range(1, len(track_segs)):
                 prev_s = track_segs[i - 1]
                 cur_s = track_segs[i]
