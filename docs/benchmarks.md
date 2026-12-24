@@ -1,5 +1,10 @@
 # Benchmarks & Compatibility Notes
 
+> [!WARNING]
+> 以下真片数据为**作者单机参考记录（`n = 1` 硬件、`2` 个私有样本）**，仅用于记录选型过程与量级参考，**不构成跨设备、跨曲风或统计意义上的性能承诺**。私有演唱素材受版权限制不随仓库分发，因此这部分表格不可直接复现。
+>
+> 如需在自己机器上运行零私有素材依赖、完全可复现的基准检查，见下方 [可复现合成基准（`scripts/bench_repro.py`）](#可复现合成基准)。
+
 本文档记录 `subhue` 在公开参考硬件上的脱敏基准测试摘要与跨平台兼容性说明，供评估模型选型、硬件需求与故障排查参考。测试媒体为私有演唱素材，仅列出规格指标而不随仓库分发。
 
 ## 参考测试环境
@@ -63,3 +68,20 @@
 3. **FunASR 与镜像下载**：模型统一走 Hugging Face 缓存（`hub="hf", disable_update=True`），`models pull` 默认设置 `HF_HUB_DISABLE_XET=1` 以兼容 `hf-mirror` 等第三方镜像端点。
 4. **Windows 系统默认字体**：`msyh.ttc` 缺少 `♪` 等符号字形，建议在项目 `./fonts/` 中放入完整 CJK+符号字体（如 Source Han Sans / Noto Sans CJK）并通过 `subhue lint --fx-plan --strict` 验证。
 5. **FFmpeg 9.x `-filters` 输出格式**：部分构建第一列 flags 为 2 位字符（如 `..`、`TS`、`.S`），`check_capabilities()` 已兼容 2~3 位 flags 解析。
+
+---
+
+## 可复现合成基准
+
+为弥补私有素材无法随仓库分发的局限，仓库提供零外部素材、零网络依赖的合成基准脚本 [scripts/bench_repro.py](../scripts/bench_repro.py)，可在任意机器上复现多语种（日 / 英 / 韩 / 俄 / 中）重复副歌 `reconcile` 召回率、ASS 渲染耗时与可选的 FFmpeg 合成检查：
+
+```bash
+uv run python scripts/bench_repro.py
+uv run python scripts/bench_repro.py --with-ffmpeg
+```
+
+端到端黄金回归（WER / CER / 边界 MAE、旋转/SAR、HDR10 203 nits PQ 叠加、5.1 中置声道提取、`host_agent` 三段式与 `studio_mv` 全流程）同样全部基于测试时生成的合成素材，可直接运行：
+
+```bash
+uv run pytest -q tests/golden
+```

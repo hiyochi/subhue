@@ -1,7 +1,9 @@
 # `subhue` Agent 安装说明
 
-本文件专为 AI Coding Agent 编写，用于指导完成 `subhue` CLI、Agent Skill 及可选推理环境的安全安装与验收。
+本文件面向用户审阅后的 AI Coding Agent 辅助安装场景，用于指导完成 `subhue` CLI、Agent Skill 及可选推理环境的配置与验收。
 
+> **安全边界说明**：本文件中的约束为辅助操作约定，不替代宿主环境的权限隔离；`subhue` CLI 本身对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单与凭据脱敏实施代码级硬拦截。
+>
 > **通用协议**：`subhue` 每条命令在 `stdout` 输出单个 JSON 对象，日志输出到 `stderr`。执行下一步前务必先检查退出码与返回 JSON。
 
 ---
@@ -112,8 +114,8 @@ subhue models pull funasr-fsmn-vad --async       # FunASR VAD
 ## 5. 可选配置与字体检查
 
 1. **配置文件**：需要自定义策略时，复制 `config.example.toml` 为 `config.toml`（不要往里写密钥）。
-2. **中/日文 + `♪` 字体**：Windows 默认 `msyh.ttc` 缺少 `♪` 字形；制作中日混排或 Live 歌词时，提示用户准备完整字形字体放入 `./fonts/`（如 `SourceHanSansCN-Bold.otf`），或在系统安装 `Source Han Sans JP` / `Source Han Sans CN`。`live_concert_starry.json` 默认引用商用字体 `FOT-Yuruka Std UB` 作为强调字体；未安装时请替换为本机粗圆体或设 `accent_font: null`（否则触发 `FONT_MISSING`）。
-3. **云端密钥**：如用户要走云端后端，仅提示其自行配置环境变量或项目根目录 `.env`（如 `MOSS_API_KEY=...`、`GEMINI_API_KEY=...`），不要索要明文密钥。
+2. **中/日文 + `♪` 字体**：Windows 默认 `msyh.ttc` 缺少 `♪` 字形；制作中日混排或 Live 歌词时，提示用户准备完整字形字体放入 `./fonts/`（如 `SourceHanSansCN-Bold.otf`），或在系统安装 `Source Han Sans JP` / `Source Han Sans CN`。所有内置预设默认 `accent_font: null`（回退主字体，无商用字体依赖）；如用户显式填入强调字体但本机未安装，将触发 `FONT_MISSING`。
+3. **云端密钥与隐私**：如用户要走云端后端，仅提示其自行配置环境变量或 `.env`（如 `MOSS_API_KEY=...`、`GEMINI_API_KEY=...`），不要索要明文密钥。若用户要求禁止任何媒体上传，在 `config.toml` 中设置 `[policies]` `allow_cloud_upload = false` 或运行命令时加 `--offline`。数据上传矩阵与第三方条款说明见 `README.md`“隐私与数据流向”一节。
 
 ---
 
@@ -142,6 +144,6 @@ subhue models status
 | 现象 / 退出码 | 原因与处理 |
 | --- | --- |
 | `exit 10`（`DEPENDENCY_MISSING` / `BINARY_MISSING`） | 缺 `ffmpeg`、托管环境、模型权重或字体；按返回 JSON 的 `options` 安装或降级。 |
-| `exit 20`（网络 / 限流 / TLS 超时） | 重试或检查代理；Hugging Face 可切 `HF_ENDPOINT=https://hf-mirror.com`；**MOSS API（`api.mosi.cn`）建议直连不走代理**。 |
+| `exit 20`（网络 / 限流 / TLS 超时） | 重试或检查代理；Hugging Face 可切 `HF_ENDPOINT=https://hf-mirror.com`；上传 `api.mosi.cn` 时如遇代理导致的 TLS 断连，可排查代理规则或改用 `--offline` 本地引擎。 |
 | Windows 下 `vocal-sep` 安装失败 | `audio-separator` 依赖的 `diffq-fixed` 仅提供 `cp310–cp313` 轮子；请直接使用 `subhue env install vocal-sep`（内部已自动固定 Python `3.13`）。 |
 | `ffmpeg` 缺 `libass` / `zscale` | 运行 `subhue env install ffmpeg --async` 安装托管完整静态版，无需管理员权限。 |

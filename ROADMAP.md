@@ -33,8 +33,9 @@
 
 ## 质量基线
 
-- 测试套件：`uv run pytest -q`（`192` 条，含黄金集指标与真实 FFmpeg/`libass`/`zscale` 回归）
-- 静态与格式检查：GitHub Actions 执行 `ruff check .`、`ruff format --check .`、`ty check`、`pytest -q`
+- 测试套件：`uv run pytest -q`（含单元测试、黄金集指标与真实 FFmpeg/`libass`/`zscale` 回归；为避免文档数字漂移，具体条数以 CI 实时运行输出为准）
+- 静态与格式检查：GitHub Actions 在 `ubuntu-latest` 执行 `ruff check .`、`ruff format --check .`、`ty check`，并在 `ubuntu-latest` 与 `windows-latest` 双平台执行 `pytest -q`
+- 发版约定：项目处于 `0.y.z` Alpha 阶段；后续尽量将修复与功能按批聚合发版，重大改动先发 `rc` 预发布验证，避免在单日内连续推送多个正式 patch 版本。
 
 ## 已知限制与待办
 

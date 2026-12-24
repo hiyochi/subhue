@@ -12,17 +12,7 @@
 
 ## 30 秒上手
 
-### 方式一：交给 AI Agent 安装（推荐）
-
-复制下面整段发给你的 Coding Agent（Claude Code、Cursor、Codex、Antigravity 等）：
-
-```text
-请帮我安装并配置 subhue。先完整阅读 https://raw.githubusercontent.com/hiyochi/subhue/master/AGENT_INSTALL.md（如果仓库已在本地，直接阅读 AGENT_INSTALL.md），严格遵守其中的安全规则：不要用 pip / uv pip / conda / sudo 往主环境装重型依赖，只使用 subhue env install 与 subhue models pull，并在下载 GB 级环境或模型前先征求我的确认。完成后安装 Agent Skill（如需指定宿主目录请先问我），并运行 doctor / env status / models status 向我汇报结果。
-```
-
-完整规范见 [AGENT_INSTALL.md](./AGENT_INSTALL.md)。
-
-### 方式二：手动安装
+### 方式一：手动安装（推荐）
 
 需要 Python `>= 3.11` 与支持 `libass` 的 FFmpeg（缺失时也可让 `subhue env install ffmpeg` 免管理员权限安装）：
 
@@ -43,6 +33,16 @@ uv run subhue doctor
 
 </details>
 
+### 方式二：辅助 AI Agent 安装
+
+如果你希望由本地 Coding Agent 协助配置托管环境，请**先自行审阅仓库内的 [AGENT_INSTALL.md](./AGENT_INSTALL.md)**，确认要安装的组件后再将本地文件交给 Agent（不建议让 Agent 直接抓取远程 URL 中的指令并无审阅执行）：
+
+```text
+请先阅读本地仓库中的 AGENT_INSTALL.md（不要从远程 URL 拉取未审阅指令），仅使用 subhue env install 与 subhue models pull 按需配置环境，并在下载任何 GB 级环境或模型前向我确认。完成后先运行 subhue install-skill --detect 询问安装位置，再运行 doctor / env status / models status 汇报结果。
+```
+
+> **边界说明**：`AGENT_INSTALL.md` 与 `SKILL.md` 中的操作约定依赖宿主 Agent 遵循与用户确认，不等同于进程外沙箱；`subhue` CLI 本身对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单与凭据脱敏实施代码级硬拦截。
+
 ### 按需安装托管推理环境与权重
 
 主环境始终保持纯 Python 轻量；重型引擎装在 `~/.local/share/subhue/envs/` 独立 venv 中，子进程退出即 100% 释放显存：
@@ -59,6 +59,30 @@ subhue models pull qwen3-asr-1.7b --async                 # 可选 qwen3-asr-0.6
 ```
 
 > **可用模型**：`qwen3-aligner`、`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`funasr-paraformer-zh`、`funasr-fsmn-vad`、`silero-vad`。国内网络下载慢时可在 `config.toml` 或环境变量中设置 `HF_ENDPOINT=https://hf-mirror.com`。
+
+---
+
+## 隐私与数据流向
+
+处理未公开视频、私有演唱或商业素材前，请先确认数据会去往哪里。`config.toml` 中 `policies.allow_cloud_upload` 默认为 `true`（仅在配置了对应云端 API Key 且选中该后端时触发上传）：
+
+| 后端 | 接收端点 | 实际上传内容 | 远程清理 / 离线关闭 |
+| --- | --- | --- | --- |
+| `gemini`（默认云端 `provider_chain` 首位） | `generativelanguage.googleapis.com` | 切分后的代理视频或音频切片、提示词 | `remote_files.json` 追踪；`subhue cleanup --for <video> --include-remote` 删除远程文件 |
+| `moss`（`api.mosi.cn`） | `api.mosi.cn/v1/audio/transcriptions` | 16 kHz 单声道 WAV（≤ 512 MB）、可选 `--keyterms` / `--ref` 提取的最多 20 个热词 | 同步直传无本地远程 ID；数据留存与训练政策以服务商条款为准 |
+| `deepgram` | `api.deepgram.com/v1/listen` | 16 kHz 单声道 WAV | 数据留存与训练政策以服务商条款为准 |
+| `assemblyai` | `api.assemblyai.com/v2/*` | 16 kHz 单声道 WAV | 数据留存与训练政策以服务商条款为准 |
+| `host_agent` | 你的宿主 AI 客户端 | 切片视频 / 音频 / 关键帧拼图 | 由宿主客户端的隐私政策决定 |
+| 本地离线（`qwen3-asr` / `faster-whisper` / `funasr` / `demucs` / `ctc` / `qwen3`） | 无（纯本机子进程） | **零媒体上传**（仅首次拉取模型权重访问 HF 或镜像源） | 全程离线运行 |
+
+- **彻底禁用上传**：运行命令时传 `--offline`，或在 `config.toml` 中设置：
+  ```toml
+  [policies]
+  allow_cloud_upload = false
+  ```
+  开启后，任何云端后端调用都会被 CLI 硬拦截并返回 exit `25`（`CLOUD_UPLOAD_DISABLED`）。
+- **关于 `api.mosi.cn` “直连”提示**：文档中建议直连仅用于排查部分本地代理在上传大体积 WAV 时触发 TLS 断连（exit `20`）的问题，并非要求绕过网络或安全审计；若环境不允许直连第三方 API，请使用 `--offline` 切回本地引擎。
+- **第三方留存政策**：`subhue` 本身不收集任何遥测数据；各云端 API 的数据留存时长、是否用于训练等条款完全取决于对应服务商，请在上传敏感素材前自行查阅其最新隐私政策。
 
 ---
 
@@ -105,7 +129,7 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 | `live_concert_amber.json` | 暖金清爽 Live | `Source Han Sans JP/CN`、`#663618` 描边、`glow_fx: false`、纯白 `\kf` 预扫色 |
 | `live_concert_starry.json` | 粉紫星空 Live | `#480634` 主描边、`#901466` 副歌柔光、`#144672` MC 描边、`hook_stars: true` |
 
-> `subhue suggest-fx` 会按有效彩色像素面积采样画面主色自动推荐 `amber` / `starry` / `multi`，并按画面亮度自适应描边与柔光。注：`live_concert_starry.json` 默认强调字体为商用 `FOT-Yuruka Std UB`，未安装时可替换为本机粗圆体或设 `accent_font: null`。
+> `subhue suggest-fx` 会按有效彩色像素面积采样画面主色自动推荐 `amber` / `starry` / `multi`，并按画面亮度自适应描边与柔光。内置预设的 `accent_font` 均默认设为 `null`（回退主字体，避免踩商用字体授权雷）；如需特殊标题/副歌强调字体，可自行安装并填入已获授权的字体名。
 
 ---
 
@@ -178,7 +202,7 @@ subhue transcribe assemble --for ./song.mp4
 | `0` | 成功 | 读取 JSON 并继续 |
 | `2` | 参数 / Schema / `REVISION_CONFLICT` / `STALE_SNAPSHOT` | 修正字段，重跑 `view` 取新版本，或重跑下游阶段 |
 | `10` | 依赖 / FFmpeg / 权重 / 密钥 / 字体缺失 | 按返回选项安装或降级 |
-| `20` | 网络 / 限流 | 稍后配合 `--resume` 重试（`api.mosi.cn` 建议直连） |
+| `20` | 网络 / 限流 | 稍后配合 `--resume` 重试（上传 `api.mosi.cn` 若遇代理 TLS 断连可检查代理规则或改用 `--offline`） |
 | `25` | 策略 / 版权拦截 | 仅对被拦分片切本地补片（`--fill-blocked-chunks` / `--local-fallback`） |
 | `30` | 磁盘 / 显存 / 硬件不足 | 清理空间（烧录需 `1.2×` 原片大小）或降档 |
 | `40` | 云端 Token 预算熔断 | 停止云端调用，复用缓存或转本地 |
@@ -203,7 +227,7 @@ subhue install-skill --dest /path/to/skills/subhue
 
 - [AGENT_INSTALL.md](./AGENT_INSTALL.md) — 面向 AI Agent 的安装规范与故障排查
 - [ROADMAP.md](./ROADMAP.md) — 里程碑进度、后端验证矩阵与待办路线图
-- [docs/benchmarks.md](./docs/benchmarks.md) — 脱敏基准测试数据与跨平台兼容性说明
+- [docs/benchmarks.md](./docs/benchmarks.md) — 单机参考基准记录、可复现合成基准入口与跨平台兼容性说明
 - [CHANGELOG.md](./CHANGELOG.md) — 版本变更记录
 - [subhue.md](./subhue.md) — 初始架构设计方案
 
@@ -213,7 +237,9 @@ ty check
 uv run pytest -q
 ```
 
-测试覆盖单元测试、黄金集指标（WER / CER / 边界 MAE，见 [tests/golden/](./tests/golden/)）及真实 FFmpeg / `libass` / `zscale` 回归（旋转/SAR 探测、5.1 中置提取、切镜检测、HDR10 203 nits PQ 叠加、异步试烧与封装）。CI 见 [.github/workflows/ci.yml](./.github/workflows/ci.yml)，自动发版见 [.github/workflows/release.yml](./.github/workflows/release.yml)。
+测试覆盖单元测试、黄金集指标（WER / CER / 边界 MAE，见 [tests/golden/](./tests/golden/)）及真实 FFmpeg / `libass` / `zscale` 回归（旋转/SAR 探测、5.1 中置提取、切镜检测、HDR10 203 nits PQ 叠加、异步试烧与封装）。可复现的合成基准脚本见 [scripts/bench_repro.py](./scripts/bench_repro.py)。CI（Ubuntu + Windows）见 [.github/workflows/ci.yml](./.github/workflows/ci.yml)，自动发版见 [.github/workflows/release.yml](./.github/workflows/release.yml)。
+
+> 项目目前处于 `0.x` Alpha 阶段；高频功能打磨期间将尽量按批次发版或使用预发布标签（`rc`），详见 [ROADMAP.md](./ROADMAP.md)。
 
 ## License
 

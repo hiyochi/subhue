@@ -21,7 +21,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
   - Keep normal `lyric` lines crisp (`glow_fx: false`, or `segment_roles[id] = "lyric"`).
   - Reserve soft glow + slight size bump for `chorus` and `hook`.
   - Leave `title_card` and `calls` off unless you have verified timestamps and text (do not guess crowd calls).
-- **CJK + `♪` font check**: `msyh.ttc` lacks `♪`; prefer full-coverage fonts such as `Source Han Sans JP` + `Source Han Sans CN` (or `./fonts/SourceHanSansCN-Bold.otf`). `accent_font` (e.g. commercial `FOT-Yuruka Std UB` in `live_concert_starry.json`) is validated only against `title_card`, `hook`, and `call` texts; if not installed, substitute a local rounded bold font or set `accent_font: null`.
+- **CJK + `♪` font check**: `msyh.ttc` lacks `♪`; prefer full-coverage fonts such as `Source Han Sans JP` + `Source Han Sans CN` (or `./fonts/SourceHanSansCN-Bold.otf`). `accent_font` defaults to `null` across built-in presets to avoid commercial font licensing issues; it is validated only against `title_card`, `hook`, and `call` texts when explicitly set (for example, to an installed rounded bold font).
 
 ```json
 {
@@ -88,7 +88,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
   - `karaoke: true` (`char` mode, non-`speech`/`mc` lines): emits `\2c&H<karaoke_pre_color>&` (6-hex BGR, default `#FFFFFF`, e.g. `#FFE8B8` warm pre-sweep) and `\kf<cs>` sweeps using aligned `words` timestamps when healthy (automatically falling back to smooth proportional durations if any word is `< 20ms` or a gap exceeds `max(350ms, 25% × line_duration)`), or when `words` are romanized/absent.
   - `mc_outline_color`: tints `speech`/`mc` line outlines (both `orig` and `tr`) so spoken MC visually separates from sung lyrics.
 - **Declarative concert stage FX** (optional, all stripped in `--editable` exports):
-  - `accent_font` / `accent_color` / `accent_outline_color`: display font (e.g. `FOT-Yuruka Std UB`) and colors for `title_card`, `hook`, and `call` badges (font check routes only those texts to `accent_font`).
+  - `accent_font` / `accent_color` / `accent_outline_color`: optional display font (defaults to `null`; falls back to main font) and colors for `title_card`, `hook`, and `call` badges (font check routes only those texts to `accent_font`).
   - `segment_roles`: maps `seg_id` → `"lyric" | "chorus" | "hook" | "call" | "mc"` (or per-segment `fx.role`):
     - `lyric`: crisp line with **no** outer glow halo even when global `glow_fx: true`.
     - `chorus`: slightly larger font (`+2px` at 1080p), `chorus_outline_color`, selective soft glow (`chorus_glow_blur`), `\fad(180,180)`, keeps `\kf`.
