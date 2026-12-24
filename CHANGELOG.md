@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- 新增本地离线说话人分离支持（复用 `local-asr` 环境，免 HF Token）：
+  - `MODEL_REGISTRY` 新增 `funasr-campplus`（~28 MB，中文轻量默认）与 `wespeaker-resnet293`（`Wespeaker/wespeaker-voxceleb-resnet293-LM` ONNX，~109 MB，`CC-BY-4.0`，通过 `allow_patterns` 仅下载 `config.yaml` 与 `.onnx`）。
+  - `local-asr` 环境组补充 `onnxruntime`；新增 `diarize_campplus` / `diarize_speakers` Worker 与独立命令 `subhue diarize`。
+  - `subhue transcribe` 与 `subhue diarize` 新增 `--diarize/--no-diarize`、`--diarize-model campplus|wespeaker-resnet293`、`--cluster-method ward|spectral|kmeans|agglomerative`、`--num-speakers` 与 `--auto-color`（内置 8 色高对比度默认调色板，不覆盖 `palette.json` 与已有自定义颜色）。
+  - `Ward` 默认聚类新增基于段落质心余弦轮廓系数（Silhouette Score）的自动说话人数量估计，避免重叠子窗膨胀与单一说话人误切。
+- 说话人分离统一优先使用未分离/中置 16 kHz 音轨（`resolve_diarize_audio()`），避免 Demucs 干声削弱声纹区分度；`funasr` 原生路径针对 `< 20` 段默认坍缩增加回退重聚类。
+
+### Changed
+- 更新 `ROADMAP.md`、`README.md` 与 `skill/references/providers-and-profiles.md`，补充本地说话人分离验证矩阵与已知边界（4 人日语访谈实测：`wespeaker-resnet293` 在 `aoi(30s) ↔ ayana(135s)` 上的余弦相似度从 `campplus` 的 `0.445` 降至 `0.022`，自动人数估出 6 人而非坍缩为 1 人，并完成 `00:00–00:35` 四色字幕 `h264_nvenc` 试烧验收）。
+
 ## [0.1.5] - 2026-12-24
 
 ### Added

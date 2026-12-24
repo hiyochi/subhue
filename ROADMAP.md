@@ -28,6 +28,8 @@
 | **声学对齐** | `anchor` / `dtw` | 🟢 合成端到端 | 基于 `faster-whisper` 词锚点 + 字符级加权 DTW（非 Cross-Attention 矩阵） |
 | **人声分离** | `demucs`（`htdemucs`） | ✅ 真片实测 | 默认引擎，速度快约 1.8× |
 | **人声分离** | `audio-separator`（`UVR-MDX-NET-Voc_FT.onnx`） | ✅ 真片实测 | 可选 `--vocal-sep-engine audio-separator` |
+| **本地说话人分离** | `wespeaker-resnet293`（ONNX） | ✅ 真片实测 | `CC-BY-4.0` 免门禁 ~109 MB；4 人日语访谈 + `ward` 聚类 + `h264_nvenc` 试烧跑通 |
+| **本地说话人分离** | `funasr-campplus`（`cam++`） | ✅ 真片实测 | 中文轻量默认（~28 MB，免门禁）；日语相近女声区分度弱于 `wespeaker-resnet293` |
 
 图例：`✅` 真实复杂媒体实测 ｜ `🟢` 合成媒体端到端验证 ｜ `🟡` Mock / 单元测试覆盖
 
@@ -43,6 +45,7 @@
 - 部分系统默认 CJK 字体（如 Windows `msyh.ttc`）缺少 `♪` 等符号字形，交付前建议配合 `subhue lint --fx-plan --strict` 检查并提供完整字形字体。
 - `dtw` 当前为「词锚点 + 字符级加权 DTW」，尚未直接读取 Whisper Cross-Attention 权重。
 - 长歌 Live 个别拖音/互动句在自动 CTC 对齐后仍可能出现 `ALIGN_LONG_CUE`，可通过 `subhue patch`（`set_timing`）按需精修。
+- 本地纯声纹分离（`campplus` / `wespeaker-resnet293`）不支持重叠说话分离；多人音色相近且含笑声抢话时建议显式传 `--num-speakers` 或使用 `gemini` / `host_agent` 多模态角色锚定。
 
 ### 下一步计划
 - **多形态真实素材回归**：真实竖屏短视频已完成回归（`1080×1920` `opus` 口播：`short_clip` + `safe_zone_detect` + Silero VAD + `qwen3` 20/20 对齐 + `h264_nvenc` MP4/AAC 转码试烧）；待补真实 5.1 环绕声访谈/综艺（`center_channel=auto` + `qwen3` 对齐）、纯 `host_agent` 多模态长片。

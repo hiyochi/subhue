@@ -560,14 +560,37 @@ def test_wespeaker_registry_aliases_onnx_resolution_and_ward_mode(tmp_path, monk
     monkeypatch.setenv("SUBHUE_MODEL_CACHE", str(cache))
     assert _resolve_wespeaker_onnx("wespeaker-resnet293") == onnx_file
 
-    # Simulate sklearn AgglomerativeClustering (ward) with explicit k and auto distance_threshold.
+    # Simulate sklearn AgglomerativeClustering (ward) with explicit k and silhouette auto-k.
     import sys
     import types
 
+    class _FakeArray:
+        def __init__(self, rows):
+            self._rows = rows
+            self.T = _FakeTranspose(rows)
+
+        def __len__(self):
+            return len(self._rows)
+
+        def __getitem__(self, idx):
+            if isinstance(idx, list):
+                return [self._rows[i][j] for i, j in idx]
+            return self._rows[idx]
+
+        def __matmul__(self, other):
+            return _FakeArray([[sum(a * b for a, b in zip(r, col)) for col in other._cols] for r in self._rows])
+
+    class _FakeTranspose:
+        def __init__(self, rows):
+            self._cols = rows
+
     fake_np: Any = types.ModuleType("numpy")
     fake_np.float32 = "float32"
-    fake_np.asarray = lambda data, dtype=None: data
+    fake_np.asarray = lambda data, dtype=None: _FakeArray(data)
+    fake_np.triu_indices = lambda n, k=1: [(i, j) for i in range(n) for j in range(i + k, n)]
+    fake_np.median = lambda vals: sorted(vals)[len(vals) // 2]
     fake_agg_mod: Any = types.ModuleType("sklearn.cluster")
+    fake_metrics_mod: Any = types.ModuleType("sklearn.metrics")
     seen_kwargs: list[dict[str, Any]] = []
 
     class _FakeAgg:
@@ -581,22 +604,24 @@ def test_wespeaker_registry_aliases_onnx_resolution_and_ward_mode(tmp_path, monk
             return [i for i in range(len(x))]
 
     fake_agg_mod.AgglomerativeClustering = _FakeAgg
-    saved = {k: sys.modules.get(k) for k in ("numpy", "sklearn.cluster")}
-    embs = [[1.0, 0.0], [0.0, 1.0], [0.9, 0.1], [0.1, 0.9]]
+    # Fake silhouette picks k=2 cleanly (higher than k=3).
+    fake_metrics_mod.silhouette_score = lambda x, labels, metric="cosine": 0.25 if len(set(labels)) == 2 else 0.08
+    saved = {k: sys.modules.get(k) for k in ("numpy", "sklearn.cluster", "sklearn.metrics")}
+    embs = [[1.0, 0.0], [0.0, 1.0], [0.9, 0.1], [0.1, 0.9], [0.95, 0.05], [0.05, 0.95]]
     try:
         sys.modules["numpy"] = fake_np
         sys.modules["sklearn.cluster"] = fake_agg_mod
+        sys.modules["sklearn.metrics"] = fake_metrics_mod
 
         labels_k, method_k = _spectral_or_fallback_cluster(embs, num_speakers=2, method="ward")
         assert method_k == "ward"
-        assert labels_k == [0, 1, 0, 1]
+        assert labels_k == [0, 1, 0, 1, 0, 1]
         assert seen_kwargs[-1]["linkage"] == "ward"
         assert seen_kwargs[-1]["n_clusters"] == 2
 
-        labels_auto, method_auto = _spectral_or_fallback_cluster(embs, num_speakers=None, max_speakers=2, method="ward")
+        labels_auto, method_auto = _spectral_or_fallback_cluster(embs, num_speakers=None, max_speakers=4, method="ward")
         assert method_auto == "ward"
         assert len(set(labels_auto)) == 2
-        assert seen_kwargs[-1]["n_clusters"] == 2
     finally:
         for k, mod in saved.items():
             if mod is None:

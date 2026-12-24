@@ -341,6 +341,82 @@ def _extract_embedding_vector(res: Any) -> list[float] | None:
     return [float(x) for x in emb]
 
 
+def _segment_centroids(
+    core_vecs: list[list[float]],
+    core_seg_ids: list[int] | None,
+) -> list[list[float]]:
+    """Average window embeddings per segment so overlapping sub-windows do not inflate auto-k."""
+    if not core_seg_ids or len(core_seg_ids) != len(core_vecs):
+        return [_l2_normalize(v) for v in core_vecs]
+    grouped: dict[int, list[list[float]]] = {}
+    for seg_id, vec in zip(core_seg_ids, core_vecs):
+        grouped.setdefault(seg_id, []).append(_l2_normalize(vec))
+    return [_mean_normalized(grouped[seg_id]) for seg_id in sorted(grouped)]
+
+
+def _ward_auto_labels(
+    x: Any,
+    *,
+    max_speakers: int,
+    similarity_threshold: float,
+    min_silhouette: float = 0.055,
+    seg_x: Any = None,
+) -> list[int]:
+    """Select Ward cluster count automatically using cosine silhouette score on segment centroids."""
+    import numpy as np  # ty: ignore[import-not-found]
+    from sklearn.cluster import AgglomerativeClustering  # ty: ignore[import-not-found]
+
+    probe = seg_x if seg_x is not None and len(seg_x) >= 2 else x
+    n_probe = len(probe)
+    if n_probe <= 1:
+        return [0] * len(x)
+    if n_probe == 2:
+        sim_01 = float((probe[0] * probe[1]).sum())
+        target_k = 1 if sim_01 >= similarity_threshold else 2
+        if target_k == 1:
+            return [0] * len(x)
+        raw = AgglomerativeClustering(n_clusters=2, linkage="ward").fit_predict(x)
+        return reindex_speakers_by_order([int(lbl) for lbl in raw])
+    sim = probe @ probe.T
+    tri = sim[np.triu_indices(n_probe, k=1)]
+    if float(np.median(tri)) >= 0.72:
+        return [0] * len(x)
+    try:
+        from sklearn.metrics import silhouette_score  # ty: ignore[import-not-found]
+    except Exception:
+        dist_thr = math.sqrt(max(0.0, 2.0 * (1.0 - max(-1.0, min(1.0, similarity_threshold)))))
+        raw = AgglomerativeClustering(n_clusters=None, distance_threshold=dist_thr, linkage="ward").fit_predict(x)
+        labels = [int(lbl) for lbl in raw]
+        if len(set(labels)) > max_speakers:
+            raw_capped = AgglomerativeClustering(
+                n_clusters=max(1, min(max_speakers, len(x))), linkage="ward"
+            ).fit_predict(x)
+            labels = [int(lbl) for lbl in raw_capped]
+        return reindex_speakers_by_order(labels)
+
+    upper = min(max_speakers, n_probe - 1, max(2, n_probe // 4) if n_probe >= 12 else n_probe - 1)
+    upper = max(2, min(upper, n_probe - 1))
+    best_k = 1
+    best_score = min_silhouette
+    for k in range(2, upper + 1):
+        raw = AgglomerativeClustering(n_clusters=k, linkage="ward").fit_predict(probe)
+        labels = [int(lbl) for lbl in raw]
+        if n_probe >= 12:
+            counts: dict[int, int] = {}
+            for lbl in labels:
+                counts[lbl] = counts.get(lbl, 0) + 1
+            if min(counts.values()) < 2:
+                continue
+        score = float(silhouette_score(probe, labels, metric="cosine"))
+        if score >= min_silhouette and (best_k == 1 or score > best_score):
+            best_score = score
+            best_k = k
+    if best_k == 1:
+        return [0] * len(x)
+    final_raw = AgglomerativeClustering(n_clusters=min(best_k, len(x)), linkage="ward").fit_predict(x)
+    return reindex_speakers_by_order([int(lbl) for lbl in final_raw])
+
+
 def _spectral_or_fallback_cluster(
     core_vecs: list[list[float]],
     *,
@@ -348,6 +424,7 @@ def _spectral_or_fallback_cluster(
     similarity_threshold: float = 0.55,
     max_speakers: int = 12,
     method: str = "ward",
+    core_seg_ids: list[int] | None = None,
 ) -> tuple[list[int], str]:
     """Cluster L2-normalized speaker embeddings using Ward/Spectral/KMeans when available."""
     n = len(core_vecs)
@@ -380,15 +457,18 @@ def _spectral_or_fallback_cluster(
             if target_k is not None:
                 raw = AgglomerativeClustering(n_clusters=target_k, linkage="ward").fit_predict(x)
                 return reindex_speakers_by_order([int(lbl) for lbl in raw]), "ward"
-            dist_thr = math.sqrt(max(0.0, 2.0 * (1.0 - max(-1.0, min(1.0, similarity_threshold)))))
-            raw = AgglomerativeClustering(n_clusters=None, distance_threshold=dist_thr, linkage="ward").fit_predict(x)
-            labels = [int(lbl) for lbl in raw]
-            if len(set(labels)) > max_speakers:
-                raw_capped = AgglomerativeClustering(
-                    n_clusters=max(1, min(max_speakers, n)), linkage="ward"
-                ).fit_predict(x)
-                labels = [int(lbl) for lbl in raw_capped]
-            return reindex_speakers_by_order(labels), "ward"
+            seg_x = None
+            if core_seg_ids:
+                seg_x = np.asarray(_segment_centroids(normed, core_seg_ids), dtype=np.float32)
+            return (
+                _ward_auto_labels(
+                    x,
+                    max_speakers=max_speakers,
+                    similarity_threshold=similarity_threshold,
+                    seg_x=seg_x,
+                ),
+                "ward",
+            )
         if method_norm == "kmeans" and target_k is not None:
             from sklearn.cluster import KMeans  # ty: ignore[import-not-found]
 
@@ -502,12 +582,14 @@ def _task_diarize_campplus(payload: dict[str, Any]) -> dict[str, Any]:
         core_indices = list(range(len(window_embs)))
 
     core_vecs = [window_embs[i][3] for i in core_indices]
+    core_seg_ids = [window_embs[i][0] for i in core_indices]
     core_labels, used_method = _spectral_or_fallback_cluster(
         core_vecs,
         num_speakers=num_speakers,
         similarity_threshold=similarity_threshold,
         max_speakers=max_speakers,
         method=cluster_method,
+        core_seg_ids=core_seg_ids,
     )
 
     k = max(core_labels) + 1
