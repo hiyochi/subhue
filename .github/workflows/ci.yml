@@ -6,15 +6,10 @@ on:
   pull_request:
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install FFmpeg and fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -32,6 +27,45 @@ jobs:
 
       - name: Type check with ty
         run: uvx ty check
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg and fonts (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+
+      - name: Install FFmpeg full build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install ffmpeg-full -y --no-progress
+          $ff = Get-ChildItem -Path "C:\ProgramData\chocolatey\lib\ffmpeg-full\tools" -Recurse -Filter "ffmpeg.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($ff) {
+            Add-Content -Path $env:GITHUB_PATH -Value $ff.DirectoryName
+          }
+
+      - name: Verify FFmpeg filters
+        run: |
+          ffmpeg -version
+          ffmpeg -hide_banner -filters
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --dev
 
       - name: Run pytest
         run: uv run pytest -q
