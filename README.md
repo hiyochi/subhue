@@ -163,7 +163,7 @@ subhue transcribe assemble --for ./song.mp4
 
 ## 命令与退出码速查
 
-配置优先级：`CLI 参数 > ./config.toml > ~/.config/subhue/config.toml > 内置默认`（模板见 [config.example.toml](./config.example.toml)）。密钥仅走环境变量或 `.env`（`GEMINI_API_KEY`、`MOSS_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY`），严禁写入 `config.toml`。
+配置优先级：`CLI 参数 > ./config.toml > ~/.config/subhue/config.toml > 内置默认`（模板见 [config.example.toml](./config.example.toml)）。密钥仅走环境变量、项目 `./.env` 或全局用户 `.env`（Windows：`%APPDATA%\subhue\.env`；Linux/macOS：`~/.config/subhue/.env`；模板见 [.env.example](./.env.example)），严禁写入 `config.toml`。
 
 | 类别 | 命令 |
 | --- | --- |

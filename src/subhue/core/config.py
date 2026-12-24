@@ -186,12 +186,20 @@ def parse_dotenv(path: Path) -> dict[str, str]:
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
+        if line.startswith("export "):
+            line = line[len("export ") :].strip()
+            if "=" not in line:
+                continue
         key, _, val = line.partition("=")
         key = key.strip()
         val = val.strip()
         if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
             val = val[1:-1]
-        values[key] = val
+        elif "#" in val:
+            # Strip unquoted inline comments (e.g. `KEY=abc # note`).
+            val = val.split("#", 1)[0].rstrip()
+        if key:
+            values[key] = val
     return values
 
 
@@ -200,7 +208,10 @@ def get_secret(name: str, project_dir: str | Path | None = None) -> str | None:
     if env_val:
         return env_val
     root = project_root(str(project_dir) if project_dir else None)
-    return parse_dotenv(root / ".env").get(name)
+    local_val = parse_dotenv(root / ".env").get(name)
+    if local_val:
+        return local_val
+    return parse_dotenv(global_config_path().with_name(".env")).get(name)
 
 
 def expand_path(value: str | Path) -> Path:

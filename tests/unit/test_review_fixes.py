@@ -389,3 +389,29 @@ def test_safe_zone_detects_blurred_poster_bottom_seam() -> None:
     assert res["detected"] is True
     assert 0.25 <= res["bottom_band_ratio"] <= 0.30
     assert res["recommended_safe_zones"]["bottom"] >= 500
+
+
+def test_parse_dotenv_export_inline_comments_and_global_fallback(tmp_path: Path, monkeypatch) -> None:
+    from subhue.core.config import get_secret, parse_dotenv
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        'export FOO=bar # trailing comment\nQUOTED="has # hash"\nEMPTY=\n',
+        encoding="utf-8",
+    )
+    parsed = parse_dotenv(env_file)
+    assert parsed["FOO"] == "bar"
+    assert parsed["QUOTED"] == "has # hash"
+
+    global_dir = tmp_path / "global"
+    global_dir.mkdir()
+    (global_dir / ".env").write_text("TEST_SUBHUE_KEY=from-global\n", encoding="utf-8")
+    proj_dir = tmp_path / "proj"
+    proj_dir.mkdir()
+    monkeypatch.delenv("TEST_SUBHUE_KEY", raising=False)
+    monkeypatch.setattr("subhue.core.config.global_config_path", lambda: global_dir / "config.toml")
+    assert get_secret("TEST_SUBHUE_KEY", proj_dir) == "from-global"
+    (proj_dir / ".env").write_text("TEST_SUBHUE_KEY=from-project\n", encoding="utf-8")
+    assert get_secret("TEST_SUBHUE_KEY", proj_dir) == "from-project"
+    monkeypatch.setenv("TEST_SUBHUE_KEY", "from-env")
+    assert get_secret("TEST_SUBHUE_KEY", proj_dir) == "from-env"

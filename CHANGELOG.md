@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- 新增 `.env.example` 密钥配置模板；增强 `parse_dotenv` 支持 `export ` 前缀与未加引号的行尾 `#` 注释；`get_secret` 增加全局用户 `.env`（`global_config_path().with_name(".env")`）回退。
 - 零依赖阿拉伯语（`ar`）简易辅音/元音罗马化转写，自动剥离变音符（tashkeel），补齐 `reconcile` 与 `MMS_FA` CTC 脚本覆盖。
 
 ### Fixed
