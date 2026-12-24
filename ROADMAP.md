@@ -33,7 +33,7 @@
 
 ## 质量基线
 
-- 测试套件：`uv run pytest -q`（`191` 条，含黄金集指标与真实 FFmpeg/`libass`/`zscale` 回归）
+- 测试套件：`uv run pytest -q`（`192` 条，含黄金集指标与真实 FFmpeg/`libass`/`zscale` 回归）
 - 静态与格式检查：GitHub Actions 执行 `ruff check .`、`ruff format --check .`、`ty check`、`pytest -q`
 
 ## 已知限制与待办

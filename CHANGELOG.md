@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- 交付与体检命令（`suggest-fx`、`lint`、`export`、`preview-frame`、`burn`、`mux`）统一支持可选 `--display-mode bilingual|original_only|translated_only` 临时覆盖 `fx_plan.json`。
+- 在 `skill/SKILL.md` 与 `skill/references/translation-and-reconcile.md` 补充自然语言字幕模式判定规则（区分同源语种/纯目标语种/双语及模糊请求的门禁确认）。
+
+### Fixed
+- 修复 `translated_only` 模式下 `ass_renderer` 将译文样式强制改为 `Orig` 导致错用 `plan.font` 而非 `plan.translation_font` 的问题。
+- 统一 `translated_only` 缺译文行为：`srt_vtt` 与 `ass_renderer` 均跳过不输出，不再静默回退原文。
+- `lint --fx-plan` / `lint --display-mode` 在 `original_only` 模式下跳过 `MISSING_TRANSLATION` 告警。
+
 ## [0.1.3] - 2026-12-24
 
 ### Added

@@ -48,6 +48,8 @@ Run `align` on `03_resolved`, then `refine-timing` (which locks `singing` line b
 
 ## Strict 1:1 Translation
 
+Skip this step when the inferred `display_mode` is `original_only` (e.g., user wants same-language subtitles such as English captions for an English video). If the user only says "make subtitles" and the source language differs from the user's language, confirm `bilingual` vs `original_only` vs `translated_only` at the transcription gate before translating.
+
 Fetch 30–50 segments per batch:
 
 ```text
