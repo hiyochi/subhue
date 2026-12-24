@@ -274,12 +274,14 @@ class Workspace:
         self.load_manifest()
         stages = self.manifest.setdefault("stages", {})
         prev_hash: str | None = None
+        upstream_stale = False
         changed = False
         for stage in STAGE_ORDER:
             path = self.stage_path(stage)
             entry = stages.get(stage)
             if not path.is_file():
                 prev_hash = None
+                upstream_stale = False
                 if entry is not None and not entry.get("stale"):
                     entry["stale"] = True
                     changed = True
@@ -297,6 +299,8 @@ class Workspace:
                 stages[stage] = entry
                 changed = True
             stale = False
+            if upstream_stale:
+                stale = True
             if entry.get("sha256") != actual:
                 stale = True
             if entry.get("upstream_hash") != prev_hash:
@@ -305,6 +309,7 @@ class Workspace:
                 entry["stale"] = stale
                 changed = True
             prev_hash = actual
+            upstream_stale = stale
         if changed:
             self.save_manifest()
         return stages

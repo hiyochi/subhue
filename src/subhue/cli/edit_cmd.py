@@ -23,15 +23,29 @@ from .common import (
 )
 
 
+def _pick_fresh_stage(ws: Workspace, candidates: tuple[str, ...]) -> str | None:
+    ws.refresh_stale()
+    stages = ws.manifest.get("stages", {})
+    first_existing: str | None = None
+    for candidate in candidates:
+        if not ws.has_stage(candidate):
+            continue
+        if first_existing is None:
+            first_existing = candidate
+        if not stages.get(candidate, {}).get("stale"):
+            return candidate
+    return first_existing
+
+
 def _find_seg_stage(ws: Workspace, *, with_ref: bool = False, compact: bool = False) -> str:
     if with_ref:
-        for stage in ("02_proposed", "03_resolved"):
-            if ws.has_stage(stage):
-                return stage
+        chosen = _pick_fresh_stage(ws, ("02_proposed", "03_resolved"))
+        if chosen:
+            return chosen
     if compact:
-        for stage in ("06_translated", "05_timed", "03_resolved", "02_proposed", "01_raw"):
-            if ws.has_stage(stage):
-                return stage
+        chosen = _pick_fresh_stage(ws, ("06_translated", "05_timed", "03_resolved", "02_proposed", "01_raw"))
+        if chosen:
+            return chosen
     ws.refresh_stale()
     stages = ws.manifest.get("stages", {})
     for candidate in reversed(STAGE_ORDER):
@@ -215,20 +229,14 @@ def _impl_patch(
         raise SubhueError("PATCH_INVALID", f"invalid patch: {exc}") from exc
     mode = request.mode
     if mode == "reconcile_resolve":
-        for candidate in ("03_resolved", "02_proposed", "01_raw"):
-            if ws.has_stage(candidate):
-                base_stage = candidate
-                break
-        else:
+        base_stage = _pick_fresh_stage(ws, ("03_resolved", "02_proposed", "01_raw"))
+        if base_stage is None:
             raise SubhueError("STAGE_MISSING", "no stage available for reconcile_resolve")
         target_stage = "03_resolved"
     else:
         if mode == "translate_only":
-            for candidate in ("06_translated", "05_timed"):
-                if ws.has_stage(candidate):
-                    base_stage = candidate
-                    break
-            else:
+            base_stage = _pick_fresh_stage(ws, ("06_translated", "05_timed"))
+            if base_stage is None:
                 raise SubhueError(
                     "STRUCTURE_NOT_FROZEN",
                     "translate_only requires refine-timing to complete first (05_timed)",
@@ -236,11 +244,8 @@ def _impl_patch(
                 )
             target_stage = "06_translated"
         else:
-            for candidate in ("06_translated", "05_timed", "03_resolved", "02_proposed", "01_raw"):
-                if ws.has_stage(candidate):
-                    base_stage = candidate
-                    break
-            else:
+            base_stage = _pick_fresh_stage(ws, ("06_translated", "05_timed", "03_resolved", "02_proposed", "01_raw"))
+            if base_stage is None:
                 raise SubhueError("STAGE_MISSING", "no stage available for proofread")
             if base_stage in {"06_translated", "05_timed"}:
                 target_stage = "06_translated"
