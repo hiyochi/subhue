@@ -535,7 +535,6 @@ def render_ass(
             tr_style = style_tr
             tr_tag = tr_pos_tag
             if plan.display_mode == "translated_only" and not is_top:
-                tr_style = "Orig"
                 tr_margin = metrics["orig_margin_v"]
                 tr_tag = _pos_tag(play_x, play_y, tr_margin, top=False)
             include_tr_outline = (

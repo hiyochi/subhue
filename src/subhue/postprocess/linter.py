@@ -34,6 +34,7 @@ def lint_ir(
     font_check: dict[str, Any] | None = None,
     max_cps_speech: float = 10.0,
     max_cps_singing: float = 16.0,
+    display_mode: str | None = None,
 ) -> dict[str, Any]:
     issues: list[dict[str, Any]] = []
     seen_translations = any(seg.translations for seg in ir.segments)
@@ -116,7 +117,7 @@ def lint_ir(
         for span in seg.color_spans:
             if span.end_grapheme > orig_len:
                 issues.append(_issue("error", "COLOR_SPAN_OUT_OF_RANGE", "color span exceeds text length", seg.id))
-        if seen_translations:
+        if seen_translations and display_mode != "original_only":
             for lang in translation_langs:
                 tr = seg.translations.get(lang)
                 if not tr or not tr.strip():

@@ -415,3 +415,36 @@ def test_parse_dotenv_export_inline_comments_and_global_fallback(tmp_path: Path,
     assert get_secret("TEST_SUBHUE_KEY", proj_dir) == "from-project"
     monkeypatch.setenv("TEST_SUBHUE_KEY", "from-env")
     assert get_secret("TEST_SUBHUE_KEY", proj_dir) == "from-env"
+
+
+def test_monolingual_display_mode_consistency_and_cli_override(tmp_path: Path) -> None:
+    from subhue.cli.common import load_fx_plan
+    from subhue.export.srt_vtt import render_srt, render_vtt
+    from subhue.postprocess.linter import lint_ir
+
+    segs = [
+        Segment(id="seg_0001", start_ms=0, end_ms=1500, text="Hello", translations={"zh-CN": "你好"}),
+        Segment(id="seg_0002", start_ms=2000, end_ms=3500, text="World", translations={}),
+    ]
+    ir = _make_ir(segs)
+    plan = FxPlan(font="JPFont", translation_font="CNFont", display_mode="translated_only")
+    ass_text = render_ass(ir, plan)["ass_text"]
+    tr_lines = [ln for ln in ass_text.splitlines() if "seg_0001#tr:zh-CN" in ln]
+    assert len(tr_lines) == 1
+    assert ",Trans," in tr_lines[0]
+    assert "seg_0002#tr:" not in ass_text
+    assert "World" not in render_srt(ir, plan)
+    assert "World" not in render_vtt(ir, plan)
+    assert "你好" in render_srt(ir, plan)
+
+    lint_orig = lint_ir(ir, display_mode="original_only")
+    assert all(i["code"] != "MISSING_TRANSLATION" for i in lint_orig["issues"])
+    lint_bi = lint_ir(ir, display_mode="bilingual")
+    assert any(i["code"] == "MISSING_TRANSLATION" for i in lint_bi["issues"])
+
+    fx_path = tmp_path / "fx.json"
+    fx_path.write_text('{"display_mode": "bilingual"}', encoding="utf-8")
+    assert load_fx_plan(str(fx_path), display_mode="original_only").display_mode == "original_only"
+    with pytest.raises(SubhueError) as bad_exc:
+        load_fx_plan(str(fx_path), display_mode="invalid_mode")
+    assert bad_exc.value.error_code == "BAD_DISPLAY_MODE"

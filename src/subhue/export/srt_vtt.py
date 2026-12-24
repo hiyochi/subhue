@@ -26,7 +26,7 @@ def _segment_lines(seg: Segment, plan: FxPlan) -> list[str]:
     if mode == "original_only":
         return [orig] if orig else []
     if mode == "translated_only":
-        return [tr] if tr else ([orig] if orig else [])
+        return [tr] if tr else []
     lines: list[str] = []
     if orig:
         lines.append(orig)

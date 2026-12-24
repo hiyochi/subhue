@@ -409,6 +409,7 @@ def _impl_lint(
     strict: bool = False,
     font: str | None = None,
     fx_plan: str | None = None,
+    display_mode: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     stage, ir = load_latest(ws)
@@ -416,13 +417,19 @@ def _impl_lint(
     cfg = load_config(project_dir())
     dirs = font_search_dirs(cfg, ws.project_dir)
     all_text = "".join([s.text for s in ir.segments] + [t for s in ir.segments for t in s.translations.values()])
+    effective_display_mode = display_mode
     font_check = None
     try:
-        if fx_plan:
+        if fx_plan or display_mode is not None:
             from .common import check_plan_fonts, load_fx_plan, plan_font_families
 
-            plan = load_fx_plan(fx_plan)
-            font_check = check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
+            plan = load_fx_plan(fx_plan, display_mode=display_mode)
+            effective_display_mode = plan.display_mode
+            if fx_plan:
+                font_check = check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
+            else:
+                font_name = font or "Noto Sans CJK SC"
+                font_check = check_fonts([font_name], all_text, dirs)
         else:
             font_name = font or "Noto Sans CJK SC"
             font_check = check_fonts([font_name], all_text, dirs)
@@ -434,6 +441,7 @@ def _impl_lint(
         ir,
         manifest_stages=ws.manifest.get("stages"),
         font_check=font_check,
+        display_mode=effective_display_mode,
     )
     out = {
         "ok": result["ok"],
@@ -504,8 +512,9 @@ def lint_cmd(
     strict: bool = typer.Option(False, "--strict"),
     font: str | None = typer.Option(None, "--font"),
     fx_plan: str | None = typer.Option(None, "--fx-plan", help="validate fonts/glyphs against an fx_plan.json"),
+    display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
 ) -> None:
-    return guarded(_impl_lint)(video, work_dir, strict, font, fx_plan)
+    return guarded(_impl_lint)(video, work_dir, strict, font, fx_plan, display_mode)
 
 
 def register(app: typer.Typer) -> None:

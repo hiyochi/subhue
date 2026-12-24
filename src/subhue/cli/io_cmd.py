@@ -90,12 +90,13 @@ def _impl_export(
     fx_plan: str | None = None,
     editable: bool = False,
     out: str | None = None,
+    display_mode: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
-    plan = _load_plan(fx_plan)
+    plan = _load_plan(fx_plan, display_mode=display_mode)
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir, editable=editable)
     fmt = format.lower()
     if fmt not in {"ass", "srt", "vtt", "all"}:
@@ -189,6 +190,7 @@ def _impl_preview_frame(
     contact_sheet: str | None = None,
     out: str | None = None,
     detect_safe_zones: bool | None = None,
+    display_mode: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -199,7 +201,7 @@ def _impl_preview_frame(
             "AUDIO_ONLY",
             "preview-frame requires a video stream; audio-only source needs a cover",
         )
-    plan = _load_plan(fx_plan)
+    plan = _load_plan(fx_plan, display_mode=display_mode)
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir)
     return run_preview_frame(
         ws,
@@ -232,6 +234,7 @@ def _impl_burn(
     editable: bool = False,
     out: str | None = None,
     async_: bool = False,
+    display_mode: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -243,6 +246,8 @@ def _impl_burn(
             args += ["-w", work_dir]
         if fx_plan:
             args += ["--fx-plan", fx_plan]
+        if display_mode:
+            args += ["--display-mode", display_mode]
         if quality:
             args += ["--quality", quality]
         if hwaccel:
@@ -293,7 +298,7 @@ def _impl_burn(
             "audio-only source requires --cover IMAGE_PATH for burn",
             hint="provide a cover image or use `subhue mux`",
         )
-    plan = _load_plan(fx_plan)
+    plan = _load_plan(fx_plan, display_mode=display_mode)
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir, editable=editable)
     font_check = rendered_info["font_check"]
     if (font_check.get("missing_fonts") or font_check.get("missing_glyphs")) and not allow_font_fallback:
@@ -380,12 +385,13 @@ def _impl_mux(
     fx_plan: str | None = None,
     editable: bool = False,
     out: str | None = None,
+    display_mode: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
-    plan = _load_plan(fx_plan)
+    plan = _load_plan(fx_plan, display_mode=display_mode)
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir, editable=editable)
     font_check = rendered_info["font_check"]
     if font_check.get("missing_fonts"):
@@ -472,8 +478,9 @@ def export_cmd(
     fx_plan: str | None = typer.Option(None, "--fx-plan"),
     editable: bool = typer.Option(False, "--editable"),
     out: str | None = typer.Option(None, "--out"),
+    display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
 ) -> None:
-    return guarded(_impl_export)(video, work_dir, format, fx_plan, editable, out)
+    return guarded(_impl_export)(video, work_dir, format, fx_plan, editable, out, display_mode)
 
 
 def import_sub_cmd(
@@ -494,9 +501,10 @@ def preview_frame_cmd(
     contact_sheet: str | None = typer.Option(None, "--contact-sheet"),
     out: str | None = typer.Option(None, "--out"),
     detect_safe_zones: bool | None = typer.Option(None, "--detect-safe-zones/--no-detect-safe-zones"),
+    display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
 ) -> None:
     return guarded(_impl_preview_frame)(
-        video, work_dir, fx_plan, at, times, scale, contact_sheet, out, detect_safe_zones
+        video, work_dir, fx_plan, at, times, scale, contact_sheet, out, detect_safe_zones, display_mode
     )
 
 
@@ -516,6 +524,7 @@ def burn_cmd(
     editable: bool = typer.Option(False, "--editable"),
     out: str | None = typer.Option(None, "--out"),
     async_: bool = typer.Option(False, "--async"),
+    display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
 ) -> None:
     return guarded(_impl_burn)(
         video,
@@ -533,6 +542,7 @@ def burn_cmd(
         editable,
         out,
         async_,
+        display_mode,
     )
 
 
@@ -542,8 +552,9 @@ def mux_cmd(
     fx_plan: str | None = typer.Option(None, "--fx-plan"),
     editable: bool = typer.Option(False, "--editable"),
     out: str | None = typer.Option(None, "--out"),
+    display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
 ) -> None:
-    return guarded(_impl_mux)(video, work_dir, fx_plan, editable, out)
+    return guarded(_impl_mux)(video, work_dir, fx_plan, editable, out, display_mode)
 
 
 def _impl_suggest_fx(
@@ -554,6 +565,7 @@ def _impl_suggest_fx(
     out: str | None = None,
     title: str | None = None,
     subtitle: str = "",
+    display_mode: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -570,6 +582,16 @@ def _impl_suggest_fx(
         title=title,
         subtitle=subtitle,
     )
+    if display_mode is not None:
+        from .common import VALID_DISPLAY_MODES
+
+        if display_mode not in VALID_DISPLAY_MODES:
+            raise SubhueError(
+                "BAD_DISPLAY_MODE",
+                f"unsupported display mode: {display_mode!r}",
+                details={"options": sorted(VALID_DISPLAY_MODES)},
+            )
+        result["fx_plan"]["display_mode"] = display_mode
     plan = FxPlan.model_validate(result["fx_plan"])
     dirs = font_search_dirs(cfg, ws.project_dir)
     font_check = _check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
@@ -609,8 +631,9 @@ def suggest_fx_cmd(
     out: str | None = typer.Option(None, "--out"),
     title: str | None = typer.Option(None, "--title", help="optional song title for title_card"),
     subtitle: str = typer.Option("", "--subtitle", help="optional subtitle for title_card"),
+    display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
 ) -> None:
-    return guarded(_impl_suggest_fx)(video, work_dir, sample_frames, samples, out, title, subtitle)
+    return guarded(_impl_suggest_fx)(video, work_dir, sample_frames, samples, out, title, subtitle, display_mode)
 
 
 def register(app: typer.Typer) -> None:

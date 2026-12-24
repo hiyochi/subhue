@@ -160,19 +160,32 @@ def stale_summary(ws: Workspace) -> list[str]:
     return [stage for stage, info in ws.manifest.get("stages", {}).items() if info.get("stale")]
 
 
-def load_fx_plan(file: str | None):
+VALID_DISPLAY_MODES = {"bilingual", "original_only", "translated_only"}
+
+
+def load_fx_plan(file: str | None, *, display_mode: str | None = None):
     from ..core.workspace import read_json
     from ..schema.fx_plan import FxPlan
 
+    if display_mode is not None and display_mode not in VALID_DISPLAY_MODES:
+        raise SubhueError(
+            "BAD_DISPLAY_MODE",
+            f"unsupported display mode: {display_mode!r}",
+            details={"options": sorted(VALID_DISPLAY_MODES)},
+        )
     if not file:
-        return FxPlan()
-    path = Path(file).expanduser()
-    if not path.is_file():
-        raise SubhueError("FX_PLAN_NOT_FOUND", f"fx plan not found: {path}")
-    try:
-        return FxPlan.model_validate(read_json(path))
-    except Exception as exc:
-        raise SubhueError("FX_PLAN_INVALID", f"invalid fx plan: {exc}") from exc
+        plan = FxPlan()
+    else:
+        path = Path(file).expanduser()
+        if not path.is_file():
+            raise SubhueError("FX_PLAN_NOT_FOUND", f"fx plan not found: {path}")
+        try:
+            plan = FxPlan.model_validate(read_json(path))
+        except Exception as exc:
+            raise SubhueError("FX_PLAN_INVALID", f"invalid fx plan: {exc}") from exc
+    if display_mode is not None:
+        plan = plan.model_copy(update={"display_mode": display_mode})
+    return plan
 
 
 def all_ir_text(ir) -> str:
