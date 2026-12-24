@@ -24,6 +24,7 @@ from ..schema.response import (
 from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
 from .gemini_prompts import (
     COPYRIGHT_MARKERS,
+    DEFAULT_GEMINI_MODEL,
     TIME_RE,
     GeminiPolicyBlock,
     build_request_body,
@@ -39,6 +40,7 @@ API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 __all__ = [
     "API_BASE",
     "COPYRIGHT_MARKERS",
+    "DEFAULT_GEMINI_MODEL",
     "TIME_RE",
     "GeminiPolicyBlock",
     "GeminiProvider",
@@ -573,7 +575,7 @@ class GeminiProvider(Provider):
                 "allow_cloud_upload is false in config; use live_concert_local or enable upload",
                 exit_code=EXIT_POLICY,
             )
-        model = ctx.profile.get("model") or "gemini-2.5-pro"
+        model = ctx.profile.get("model") or DEFAULT_GEMINI_MODEL
         palette = load_palette(ctx.project_dir)
         known = known_speakers_from_palette(palette)
         system_prompt = build_system_prompt(palette, known)
@@ -674,7 +676,7 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
             "no gemini_state.json found; run transcribe first to capture blocked chunks",
         )
     state = read_json(state_path)
-    model = state.get("model", "gemini-2.5-pro")
+    model = state.get("model", DEFAULT_GEMINI_MODEL)
     provider = GeminiProvider()
     chunk_paths = {int(c["index"]): c for c in state.get("chunks", [])}
     fingerprint = ctx.media.get("fingerprint")

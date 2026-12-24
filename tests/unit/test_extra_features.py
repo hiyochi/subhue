@@ -16,6 +16,7 @@ from subhue.core.workspace import Workspace
 from subhue.media.burner import build_burn_command, retime_ass
 from subhue.media.chunker import chunk_ranges
 from subhue.providers.gemini import (
+    DEFAULT_GEMINI_MODEL,
     GeminiPolicyBlock,
     build_request_body,
     extract_response_payload,
@@ -142,6 +143,7 @@ def test_retime_ass_clips_and_shifts():
 
 
 def test_gemini_protocol_helpers():
+    assert DEFAULT_GEMINI_MODEL == "gemini-helium"
     assert parse_timestamp_ms("01:02.500") == 62_500
     assert parse_timestamp_ms("00:05") == 5_000
     assert parse_timestamp_ms("75.5") == 75_500

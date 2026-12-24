@@ -9,6 +9,7 @@ from ..core.workspace import read_json
 from ..schema.response import EXIT_NETWORK, SubhueError
 
 TIME_RE = re.compile(r"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?")
+DEFAULT_GEMINI_MODEL = "gemini-helium"
 COPYRIGHT_MARKERS = {"RECITATION", "SAFETY", "PROHIBITED_CONTENT"}
 
 
@@ -127,7 +128,7 @@ def build_request_body(
     system_prompt: str,
     chunk_index: int,
     *,
-    model: str = "gemini-2.5-pro",
+    model: str = DEFAULT_GEMINI_MODEL,
 ) -> dict[str, Any]:
     return {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
