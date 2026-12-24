@@ -1,9 +1,127 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
 
-from .common import _fail, _load_wav_mono16, _resolve_funasr_model
+from .common import _fail, _load_wav_mono16, _resolve_funasr_model, _resolve_hf_model_path
+
+_WESPEAKER_REPOS = {
+    "wespeaker-resnet293": ("Wespeaker/wespeaker-voxceleb-resnet293-LM", "voxceleb_resnet293_LM.onnx"),
+    "resnet293": ("Wespeaker/wespeaker-voxceleb-resnet293-LM", "voxceleb_resnet293_LM.onnx"),
+    "wespeaker": ("Wespeaker/wespeaker-voxceleb-resnet293-LM", "voxceleb_resnet293_LM.onnx"),
+    "wespeaker/wespeaker-voxceleb-resnet293-lm": (
+        "Wespeaker/wespeaker-voxceleb-resnet293-LM",
+        "voxceleb_resnet293_LM.onnx",
+    ),
+}
+_CAMPPLUS_ALIASES = {"", "cam++", "campplus", "funasr-campplus"}
+_VALID_CLUSTER_METHODS = {"ward", "spectral", "kmeans", "agglomerative"}
+
+
+def normalize_diarize_model(value: str | None) -> str:
+    low = str(value or "").strip().lower()
+    if low in _CAMPPLUS_ALIASES:
+        return "cam++"
+    if low in _WESPEAKER_REPOS:
+        return "wespeaker-resnet293"
+    return str(value).strip()
+
+
+def _is_wespeaker_model(model_name: str) -> bool:
+    low = model_name.strip().lower()
+    return low in _WESPEAKER_REPOS or low.endswith(".onnx")
+
+
+def _resolve_wespeaker_onnx(model_name: str) -> Path:
+    path = Path(model_name)
+    if path.is_file() and path.suffix.lower() == ".onnx":
+        return path
+    spec = _WESPEAKER_REPOS.get(model_name.strip().lower())
+    if spec is None:
+        _fail("UNKNOWN_DIARIZE_MODEL", f"unknown speaker diarization model: {model_name!r}")
+    repo_id, filename = spec
+    snap_dir = Path(_resolve_hf_model_path(repo_id, required=True))
+    onnx_path = snap_dir / filename
+    if not onnx_path.is_file():
+        _fail(
+            "MODEL_NOT_CACHED",
+            f"{filename} missing in snapshot {snap_dir}; run `subhue models pull wespeaker-resnet293`",
+        )
+    return onnx_path
+
+
+def _extract_wespeaker_embeddings(
+    samples: Any,
+    sr: int,
+    windows: list[tuple[int, int, int, bool]],
+    model_name: str,
+) -> list[tuple[int, int, int, list[float], bool]]:
+    try:
+        import numpy as np  # ty: ignore[import-not-found]
+        import onnxruntime as ort  # ty: ignore[import-not-found]
+        import torch  # ty: ignore[import-not-found]
+        import torchaudio  # ty: ignore[import-not-found]
+    except Exception as exc:
+        _fail(
+            "DEPENDENCY_MISSING",
+            f"wespeaker-resnet293 requires onnxruntime, torch, torchaudio in local-asr: {exc}",
+        )
+
+    onnx_path = _resolve_wespeaker_onnx(model_name)
+    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    in_name = sess.get_inputs()[0].name
+    out_name = sess.get_outputs()[0].name
+    total_samples = len(samples)
+
+    out: list[tuple[int, int, int, list[float], bool]] = []
+    for seg_idx, ws, we, is_core in windows:
+        s_idx = max(0, min(total_samples, int(ws / 1000.0 * sr)))
+        e_idx = max(s_idx, min(total_samples, int(we / 1000.0 * sr)))
+        wav_slice = np.asarray(samples[s_idx:e_idx], dtype=np.float32) * 32768.0
+        wav_tensor = torch.from_numpy(wav_slice).unsqueeze(0)
+        feat = torchaudio.compliance.kaldi.fbank(
+            wav_tensor,
+            num_mel_bins=80,
+            frame_length=25,
+            frame_shift=10,
+            dither=0.0,
+            sample_frequency=sr,
+            window_type="hamming",
+            use_energy=False,
+        )
+        feat = feat - feat.mean(dim=0, keepdim=True)
+        emb = sess.run([out_name], {in_name: feat.numpy().astype(np.float32)[None, :, :]})[0][0]
+        vec = [float(x) for x in emb.reshape(-1).tolist()]
+        if vec:
+            out.append((seg_idx, ws, we, vec, is_core))
+    return out
+
+
+def _extract_campplus_embeddings(
+    samples: Any,
+    sr: int,
+    windows: list[tuple[int, int, int, bool]],
+    model_name: str,
+) -> list[tuple[int, int, int, list[float], bool]]:
+    try:
+        from funasr import AutoModel  # ty: ignore[import-not-found]
+    except Exception as exc:
+        _fail("DEPENDENCY_MISSING", f"funasr unavailable for diarization: {exc}")
+
+    model_path = _resolve_funasr_model(model_name)
+    model = AutoModel(model=model_path, hub="hf", disable_update=True)
+    total_samples = len(samples)
+    out: list[tuple[int, int, int, list[float], bool]] = []
+    for seg_idx, ws, we, is_core in windows:
+        s_idx = max(0, min(total_samples, int(ws / 1000.0 * sr)))
+        e_idx = max(s_idx, min(total_samples, int(we / 1000.0 * sr)))
+        wav_slice = samples[s_idx:e_idx]
+        res = model.generate(input=wav_slice, fs=sr, disable_pbar=True)
+        vec = _extract_embedding_vector(res)
+        if vec:
+            out.append((seg_idx, ws, we, vec, is_core))
+    return out
 
 
 def _l2_normalize(vec: list[float]) -> list[float]:
@@ -229,15 +347,18 @@ def _spectral_or_fallback_cluster(
     num_speakers: int | None = None,
     similarity_threshold: float = 0.55,
     max_speakers: int = 12,
-    method: str = "spectral",
+    method: str = "ward",
 ) -> tuple[list[int], str]:
-    """Cluster L2-normalized speaker embeddings using SpectralCluster/KMeans when available."""
+    """Cluster L2-normalized speaker embeddings using Ward/Spectral/KMeans when available."""
     n = len(core_vecs)
     if n == 0:
         return [], "none"
     if n == 1 or (num_speakers is not None and num_speakers <= 1):
         return [0] * n, "trivial"
-    if method == "agglomerative":
+    method_norm = method.strip().lower() if method else "ward"
+    if method_norm not in _VALID_CLUSTER_METHODS:
+        method_norm = "ward"
+    if method_norm == "agglomerative":
         return (
             cluster_embeddings(
                 core_vecs,
@@ -253,7 +374,22 @@ def _spectral_or_fallback_cluster(
         import numpy as np  # ty: ignore[import-not-found]
 
         x = np.asarray(normed, dtype=np.float32)
-        if method == "kmeans" and target_k is not None:
+        if method_norm == "ward":
+            from sklearn.cluster import AgglomerativeClustering  # ty: ignore[import-not-found]
+
+            if target_k is not None:
+                raw = AgglomerativeClustering(n_clusters=target_k, linkage="ward").fit_predict(x)
+                return reindex_speakers_by_order([int(lbl) for lbl in raw]), "ward"
+            dist_thr = math.sqrt(max(0.0, 2.0 * (1.0 - max(-1.0, min(1.0, similarity_threshold)))))
+            raw = AgglomerativeClustering(n_clusters=None, distance_threshold=dist_thr, linkage="ward").fit_predict(x)
+            labels = [int(lbl) for lbl in raw]
+            if len(set(labels)) > max_speakers:
+                raw_capped = AgglomerativeClustering(
+                    n_clusters=max(1, min(max_speakers, n)), linkage="ward"
+                ).fit_predict(x)
+                labels = [int(lbl) for lbl in raw_capped]
+            return reindex_speakers_by_order(labels), "ward"
+        if method_norm == "kmeans" and target_k is not None:
             from sklearn.cluster import KMeans  # ty: ignore[import-not-found]
 
             raw = KMeans(n_clusters=target_k, n_init=20, random_state=0).fit_predict(x)
@@ -283,24 +419,20 @@ def _spectral_or_fallback_cluster(
 
 
 def _task_diarize_campplus(payload: dict[str, Any]) -> dict[str, Any]:
-    try:
-        from funasr import AutoModel  # ty: ignore[import-not-found]
-    except Exception as exc:
-        _fail("DEPENDENCY_MISSING", f"funasr unavailable for diarization: {exc}")
-
     audio_path = str(payload.get("audio_path") or "")
     raw_segments = payload.get("segments") or []
+    model_name = normalize_diarize_model(payload.get("model"))
+    engine = "wespeaker" if _is_wespeaker_model(model_name) else "campplus"
     if not audio_path or not raw_segments:
         return {
             "segment_speakers": [],
             "turns": [],
             "speakers": {},
             "num_speakers_detected": 0,
-            "engine": "campplus",
+            "engine": engine,
+            "model": model_name,
         }
 
-    model_name = str(payload.get("model") or "cam++")
-    model_path = _resolve_funasr_model(model_name)
     num_speakers_raw = payload.get("num_speakers")
     num_speakers = int(num_speakers_raw) if num_speakers_raw is not None else None
     if num_speakers is not None and num_speakers < 1:
@@ -309,7 +441,7 @@ def _task_diarize_campplus(payload: dict[str, Any]) -> dict[str, Any]:
     similarity_threshold = float(payload.get("similarity_threshold") or 0.55)
     min_embed_ms = int(payload.get("min_embed_ms") or 300)
     min_cluster_ms = int(payload.get("min_cluster_ms") or 1000)
-    cluster_method = str(payload.get("cluster_method") or "spectral").strip().lower()
+    cluster_method = str(payload.get("cluster_method") or "ward").strip().lower()
 
     samples = _load_wav_mono16(audio_path)
     sr = 16000
@@ -328,15 +460,12 @@ def _task_diarize_campplus(payload: dict[str, Any]) -> dict[str, Any]:
             "turns": [{"start_ms": s, "end_ms": e, "speaker_id": "spk_0"}],
             "speakers": {"spk_0": {"name": "Speaker 0", "style": {"color": "#FFFFFF"}}},
             "num_speakers_detected": 1,
-            "engine": "campplus",
+            "cluster_method": "trivial",
+            "engine": engine,
             "model": model_name,
         }
 
-    model = AutoModel(model=model_path, hub="hf", disable_update=True)
-
-    # Extract embeddings for every usable sub-window.
-    # Each entry: (seg_idx, win_start_ms, win_end_ms, embedding, is_core)
-    window_embs: list[tuple[int, int, int, list[float], bool]] = []
+    pending_windows: list[tuple[int, int, int, bool]] = []
     for seg_idx, (s, e) in enumerate(segments):
         for ws, we in split_segment_windows(s, e):
             dur = we - ws
@@ -346,11 +475,12 @@ def _task_diarize_campplus(payload: dict[str, Any]) -> dict[str, Any]:
             e_idx = max(s_idx, min(total_samples, int(we / 1000.0 * sr)))
             if e_idx - s_idx < int(min_embed_ms / 1000.0 * sr):
                 continue
-            wav_slice = samples[s_idx:e_idx]
-            res = model.generate(input=wav_slice, fs=sr, disable_pbar=True)
-            vec = _extract_embedding_vector(res)
-            if vec:
-                window_embs.append((seg_idx, ws, we, vec, dur >= min_cluster_ms))
+            pending_windows.append((seg_idx, ws, we, dur >= min_cluster_ms))
+
+    if _is_wespeaker_model(model_name):
+        window_embs = _extract_wespeaker_embeddings(samples, sr, pending_windows, model_name)
+    else:
+        window_embs = _extract_campplus_embeddings(samples, sr, pending_windows, model_name)
 
     if not window_embs:
         return {
@@ -362,7 +492,8 @@ def _task_diarize_campplus(payload: dict[str, Any]) -> dict[str, Any]:
             ],
             "speakers": {"spk_0": {"name": "Speaker 0", "style": {"color": "#FFFFFF"}}},
             "num_speakers_detected": 1,
-            "engine": "campplus",
+            "cluster_method": "trivial",
+            "engine": engine,
             "model": model_name,
         }
 
@@ -447,6 +578,6 @@ def _task_diarize_campplus(payload: dict[str, Any]) -> dict[str, Any]:
         "speakers": speakers,
         "num_speakers_detected": len(speakers),
         "cluster_method": used_method,
-        "engine": "campplus",
+        "engine": engine,
         "model": model_name,
     }

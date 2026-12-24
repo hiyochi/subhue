@@ -54,6 +54,7 @@ _MODEL_PULL_NAMES = {
     "funasr/paraformer-zh": "funasr-paraformer-zh",
     "funasr/fsmn-vad": "funasr-fsmn-vad",
     "funasr/campplus": "funasr-campplus",
+    "Wespeaker/wespeaker-voxceleb-resnet293-LM": "wespeaker-resnet293",
     "onnx-community/silero-vad": "silero-vad",
 }
 

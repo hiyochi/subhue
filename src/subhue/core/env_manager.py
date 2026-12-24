@@ -449,7 +449,10 @@ def pull_model(cfg: dict[str, Any], name: str) -> dict[str, Any]:
         )
     script = (
         "import sys, json; from huggingface_hub import snapshot_download; "
-        "p = snapshot_download(repo_id=sys.argv[1], cache_dir=sys.argv[2]); "
+        "kw = {'repo_id': sys.argv[1], 'cache_dir': sys.argv[2]}; "
+        "patterns = json.loads(sys.argv[3]); "
+        "if_p = kw.__setitem__('allow_patterns', patterns) if patterns else None; "
+        "p = snapshot_download(**kw); "
         "print(json.dumps({'path': p}))"
     )
     cache = model_cache_dir(cfg)
@@ -462,8 +465,9 @@ def pull_model(cfg: dict[str, Any], name: str) -> dict[str, Any]:
     env["HF_HOME"] = str(cache)
     env["HF_HUB_CACHE"] = str(cache)
     env["PYTHONIOENCODING"] = "utf-8"
+    allow_patterns = list(spec.get("allow_patterns") or [])
     proc = subprocess.run(
-        [str(python), "-c", script, spec["repo_id"], str(cache)],
+        [str(python), "-c", script, spec["repo_id"], str(cache), json.dumps(allow_patterns)],
         capture_output=True,
         text=True,
         encoding="utf-8",

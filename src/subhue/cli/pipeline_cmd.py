@@ -160,6 +160,8 @@ def _impl_transcribe(
     diarize: bool | None = None,
     num_speakers: int | None = None,
     auto_color: bool = False,
+    diarize_model: str | None = None,
+    cluster_method: str | None = None,
 ) -> dict[str, Any]:
     ws = _workspace_for_transcribe(video, work_dir)
     cfg = load_config(project_dir())
@@ -192,6 +194,8 @@ def _impl_transcribe(
                 *(["--diarize"] if diarize is True else (["--no-diarize"] if diarize is False else [])),
                 *(["--num-speakers", str(num_speakers)] if num_speakers is not None else []),
                 *(["--auto-color"] if auto_color else []),
+                *(["--diarize-model", diarize_model] if diarize_model else []),
+                *(["--cluster-method", cluster_method] if cluster_method else []),
             ],
             workspace=ws,
             description=f"transcribe {ws.manifest.get('video', {}).get('name')}",
@@ -264,6 +268,10 @@ def _impl_transcribe(
         ctx_extra["num_speakers"] = num_speakers
     if auto_color:
         ctx_extra["auto_color"] = True
+    if diarize_model:
+        ctx_extra["diarize_model"] = diarize_model
+    if cluster_method:
+        ctx_extra["cluster_method"] = cluster_method
     ctx = ProviderContext(
         cfg=cfg,
         profile=profile,
@@ -606,6 +614,8 @@ def diarize_cmd(
     auto_color: bool = typer.Option(
         False, "--auto-color/--no-auto-color", help="assign default high-contrast colors to uncolored speakers"
     ),
+    diarize_model: str = typer.Option("cam++", "--diarize-model", help="campplus | wespeaker-resnet293"),
+    cluster_method: str = typer.Option("ward", "--cluster-method", help="ward | spectral | kmeans | agglomerative"),
     async_: bool = typer.Option(False, "--async"),
 ) -> None:
     if async_:
@@ -620,6 +630,10 @@ def diarize_cmd(
                 str(threshold),
                 "--max-speakers",
                 str(max_speakers),
+                "--diarize-model",
+                diarize_model,
+                "--cluster-method",
+                cluster_method,
                 *(["--auto-color"] if auto_color else []),
             ],
             workspace=ws,
@@ -633,6 +647,8 @@ def diarize_cmd(
         threshold=threshold,
         max_speakers=max_speakers,
         auto_color=auto_color,
+        diarize_model=diarize_model,
+        cluster_method=cluster_method,
     )
 
 
@@ -682,6 +698,12 @@ def _build_transcribe_app() -> typer.Typer:
         auto_color: bool = typer.Option(
             False, "--auto-color/--no-auto-color", help="assign default high-contrast colors to uncolored speakers"
         ),
+        diarize_model: str | None = typer.Option(
+            None, "--diarize-model", help="campplus | wespeaker-resnet293 (defaults to campplus)"
+        ),
+        cluster_method: str | None = typer.Option(
+            None, "--cluster-method", help="ward | spectral | kmeans | agglomerative (defaults to ward)"
+        ),
     ) -> None:
         if ctx.invoked_subcommand is not None:
             return
@@ -707,6 +729,8 @@ def _build_transcribe_app() -> typer.Typer:
             diarize,
             num_speakers,
             auto_color,
+            diarize_model,
+            cluster_method,
         )
 
     make_transcribe_subcommands(sub, _resolve_profile_cfg)

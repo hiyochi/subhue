@@ -8,11 +8,14 @@ from subhue.core import worker
 from subhue.core.config import DEFAULTS
 from subhue.core.runner import MODEL_REGISTRY
 from subhue.core.workers.diarize import (
+    _is_wespeaker_model,
+    _resolve_wespeaker_onnx,
     _spectral_or_fallback_cluster,
     aggregate_segment_speaker,
     assign_speaker_for_word,
     cluster_embeddings,
     merge_speaker_turns,
+    normalize_diarize_model,
     reindex_speakers_by_order,
     split_segment_windows,
 )
@@ -532,3 +535,123 @@ def test_funasr_and_whisper_auto_color(tmp_path, monkeypatch):
     assert out_w.speakers["spk_0"]["style"]["color"] == DEFAULT_SPEAKER_PALETTE[0]
     assert out_w.speakers["spk_1"]["style"]["color"] == DEFAULT_SPEAKER_PALETTE[1]
     assert out_w.report["diarization"]["cluster_method"] == "spectral"
+
+
+def test_wespeaker_registry_aliases_onnx_resolution_and_ward_mode(tmp_path, monkeypatch):
+    spec = MODEL_REGISTRY["wespeaker-resnet293"]
+    assert spec["repo_id"] == "Wespeaker/wespeaker-voxceleb-resnet293-LM"
+    assert spec["env"] == "local-asr"
+    assert spec["kind"] == "diarize"
+    assert "voxceleb_resnet293_LM.onnx" in spec["allow_patterns"]
+    assert worker._MODEL_PULL_NAMES["Wespeaker/wespeaker-voxceleb-resnet293-LM"] == "wespeaker-resnet293"
+
+    assert normalize_diarize_model(None) == "cam++"
+    assert normalize_diarize_model("campplus") == "cam++"
+    assert normalize_diarize_model("wespeaker-resnet293") == "wespeaker-resnet293"
+    assert normalize_diarize_model("resnet293") == "wespeaker-resnet293"
+    assert _is_wespeaker_model("wespeaker-resnet293") is True
+    assert _is_wespeaker_model("cam++") is False
+
+    cache = tmp_path / "cache"
+    snap = cache / "models--Wespeaker--wespeaker-voxceleb-resnet293-LM" / "snapshots" / "rev1"
+    snap.mkdir(parents=True)
+    onnx_file = snap / "voxceleb_resnet293_LM.onnx"
+    onnx_file.write_bytes(b"onnx")
+    monkeypatch.setenv("SUBHUE_MODEL_CACHE", str(cache))
+    assert _resolve_wespeaker_onnx("wespeaker-resnet293") == onnx_file
+
+    # Simulate sklearn AgglomerativeClustering (ward) with explicit k and auto distance_threshold.
+    import sys
+    import types
+
+    fake_np: Any = types.ModuleType("numpy")
+    fake_np.float32 = "float32"
+    fake_np.asarray = lambda data, dtype=None: data
+    fake_agg_mod: Any = types.ModuleType("sklearn.cluster")
+    seen_kwargs: list[dict[str, Any]] = []
+
+    class _FakeAgg:
+        def __init__(self, **kwargs):
+            seen_kwargs.append(kwargs)
+            self.n_clusters = kwargs.get("n_clusters")
+
+        def fit_predict(self, x):
+            if self.n_clusters is not None:
+                return [i % self.n_clusters for i in range(len(x))]
+            return [i for i in range(len(x))]
+
+    fake_agg_mod.AgglomerativeClustering = _FakeAgg
+    saved = {k: sys.modules.get(k) for k in ("numpy", "sklearn.cluster")}
+    embs = [[1.0, 0.0], [0.0, 1.0], [0.9, 0.1], [0.1, 0.9]]
+    try:
+        sys.modules["numpy"] = fake_np
+        sys.modules["sklearn.cluster"] = fake_agg_mod
+
+        labels_k, method_k = _spectral_or_fallback_cluster(embs, num_speakers=2, method="ward")
+        assert method_k == "ward"
+        assert labels_k == [0, 1, 0, 1]
+        assert seen_kwargs[-1]["linkage"] == "ward"
+        assert seen_kwargs[-1]["n_clusters"] == 2
+
+        labels_auto, method_auto = _spectral_or_fallback_cluster(embs, num_speakers=None, max_speakers=2, method="ward")
+        assert method_auto == "ward"
+        assert len(set(labels_auto)) == 2
+        assert seen_kwargs[-1]["n_clusters"] == 2
+    finally:
+        for k, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = mod
+
+
+def test_funasr_with_wespeaker_uses_post_pass_instead_of_native_campplus(tmp_path, monkeypatch):
+    video = tmp_path / "talk.mp4"
+    video.write_bytes(b"v")
+    ctx = _make_ctx(
+        tmp_path,
+        video,
+        extra={"diarize": True, "diarize_model": "wespeaker-resnet293", "cluster_method": "ward", "auto_color": True},
+    )
+    asr_payloads: list[dict[str, Any]] = []
+    diar_payloads: list[dict[str, Any]] = []
+
+    def fake_funasr(extra, task, payload, cfg, *, timeout=3600.0):
+        asr_payloads.append(payload)
+        return {
+            "raw": [
+                {"text": "你 好", "timestamp": [[0, 500], [500, 1000]]},
+                {"text": "很 好", "timestamp": [[1200, 1700], [1700, 2200]]},
+            ]
+        }
+
+    def fake_diarize(extra, task, payload, cfg, *, timeout=3600.0):
+        diar_payloads.append(payload)
+        return {
+            "segment_speakers": [
+                {"index": 0, "start_ms": 0, "end_ms": 1000, "speaker_id": "spk_0"},
+                {"index": 1, "start_ms": 1200, "end_ms": 2200, "speaker_id": "spk_1"},
+            ],
+            "turns": [
+                {"start_ms": 0, "end_ms": 1000, "speaker_id": "spk_0"},
+                {"start_ms": 1200, "end_ms": 2200, "speaker_id": "spk_1"},
+            ],
+            "speakers": {
+                "spk_0": {"name": "Speaker 0", "style": {"color": "#FFFFFF"}},
+                "spk_1": {"name": "Speaker 1", "style": {"color": "#FFFFFF"}},
+            },
+            "engine": "wespeaker",
+            "model": "wespeaker-resnet293",
+            "cluster_method": "ward",
+        }
+
+    monkeypatch.setattr("subhue.providers.funasr.run_worker", fake_funasr)
+    monkeypatch.setattr("subhue.providers.diarize.run_worker", fake_diarize)
+    out = FunAsrProvider().transcribe(ctx)
+    assert "diarize" not in asr_payloads[0]
+    assert len(diar_payloads) == 1
+    assert diar_payloads[0]["model"] == "wespeaker-resnet293"
+    assert diar_payloads[0]["cluster_method"] == "ward"
+    assert out.report["diarization"]["engine"] == "wespeaker"
+    assert out.speakers["spk_0"]["style"]["color"] == DEFAULT_SPEAKER_PALETTE[0]
+    assert out.speakers["spk_1"]["style"]["color"] == DEFAULT_SPEAKER_PALETTE[1]

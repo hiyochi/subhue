@@ -32,7 +32,7 @@ ENV_GROUPS: dict[str, dict[str, Any]] = {
         "degrade": "linear interpolation with coarse timestamps",
     },
     "local-asr": {
-        "packages": ["torch", "torchaudio", "faster-whisper", "funasr"],
+        "packages": ["torch", "torchaudio", "faster-whisper", "funasr", "onnxruntime"],
         "size_mb": "4000",
         "extra_index": "torch",
         "degrade": "cloud provider requiring an API key",
@@ -46,7 +46,7 @@ ENV_GROUPS: dict[str, dict[str, Any]] = {
     },
 }
 
-MODEL_REGISTRY: dict[str, dict[str, str]] = {
+MODEL_REGISTRY: dict[str, dict[str, Any]] = {
     "qwen3-aligner": {
         "repo_id": "Qwen/Qwen3-ForcedAligner-0.6B",
         "env": "align-qwen",
@@ -79,6 +79,12 @@ MODEL_REGISTRY: dict[str, dict[str, str]] = {
         "repo_id": "funasr/campplus",
         "env": "local-asr",
         "kind": "diarize",
+    },
+    "wespeaker-resnet293": {
+        "repo_id": "Wespeaker/wespeaker-voxceleb-resnet293-LM",
+        "env": "local-asr",
+        "kind": "diarize",
+        "allow_patterns": ["config.yaml", "voxceleb_resnet293_LM.onnx"],
     },
     "silero-vad": {
         "repo_id": "onnx-community/silero-vad",

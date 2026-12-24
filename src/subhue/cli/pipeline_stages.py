@@ -227,6 +227,8 @@ def impl_diarize(
     threshold: float = 0.55,
     max_speakers: int = 12,
     auto_color: bool = False,
+    diarize_model: str = "cam++",
+    cluster_method: str = "ward",
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -253,6 +255,8 @@ def impl_diarize(
         num_speakers=num_speakers,
         max_speakers=max_speakers,
         similarity_threshold=threshold,
+        model=diarize_model,
+        cluster_method=cluster_method,
     )
     seg_speakers = diar.get("segment_speakers") or []
     turns = diar.get("turns") or []

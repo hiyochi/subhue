@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.runner import run_worker
-from ..core.workers.diarize import assign_speaker_for_word
+from ..core.workers.diarize import assign_speaker_for_word, normalize_diarize_model
 from ..media.ffmpeg import extract_audio
 from ..schema.response import SubhueError
 from .base import ProviderContext, ProviderOutput
@@ -52,6 +52,16 @@ def requested_num_speakers(ctx: ProviderContext) -> int | None:
         return None
     val = int(raw)
     return val if val >= 1 else None
+
+
+def requested_diarize_model(ctx: ProviderContext) -> str:
+    raw = ctx.extra.get("diarize_model") or ctx.profile.get("diarize_model") or "cam++"
+    return normalize_diarize_model(str(raw))
+
+
+def requested_cluster_method(ctx: ProviderContext) -> str:
+    raw = ctx.extra.get("cluster_method") or ctx.profile.get("cluster_method") or "ward"
+    return str(raw).strip().lower()
 
 
 def assign_default_speaker_colors(
@@ -151,11 +161,13 @@ def diarize_segments(
     max_speakers: int = 12,
     similarity_threshold: float = 0.55,
     model: str = "cam++",
+    cluster_method: str = "ward",
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "audio_path": str(audio_path),
         "segments": segments,
-        "model": model,
+        "model": normalize_diarize_model(model),
+        "cluster_method": cluster_method,
         "max_speakers": max_speakers,
         "similarity_threshold": similarity_threshold,
     }
@@ -230,5 +242,7 @@ def diarize_provider_output(
         num_speakers=requested_num_speakers(ctx),
         max_speakers=int(ctx.profile.get("max_speakers") or 12),
         similarity_threshold=float(ctx.profile.get("diarize_threshold") or 0.55),
+        model=requested_diarize_model(ctx),
+        cluster_method=requested_cluster_method(ctx),
     )
     return apply_diarization_to_output(output, diar_result, auto_color=should_auto_color(ctx))

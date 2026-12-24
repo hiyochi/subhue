@@ -8,6 +8,7 @@ from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment, pr
 from .diarize import (
     assign_default_speaker_colors,
     diarize_provider_output,
+    requested_diarize_model,
     requested_num_speakers,
     should_auto_color,
     should_diarize,
@@ -104,12 +105,14 @@ class FunAsrProvider(Provider):
     def transcribe(self, ctx: ProviderContext) -> ProviderOutput:
         audio, _using_stems = prepare_analysis_audio(ctx)
         want_diarize = should_diarize(ctx)
+        diarize_model = requested_diarize_model(ctx) if want_diarize else "cam++"
+        use_native_spk = want_diarize and diarize_model == "cam++"
         num_speakers = requested_num_speakers(ctx)
         payload: dict[str, Any] = {
             "audio_path": str(audio),
             "model": ctx.profile.get("model", "paraformer-zh"),
         }
-        if want_diarize:
+        if use_native_spk:
             payload["diarize"] = True
             if num_speakers is not None:
                 payload["num_speakers"] = num_speakers

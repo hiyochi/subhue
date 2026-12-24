@@ -57,6 +57,7 @@ TASKS = {
     "transcribe_qwen_asr_chunks": _task_qwen_asr_chunks,
     "silero_vad": _task_silero_vad,
     "diarize_campplus": _task_diarize_campplus,
+    "diarize_speakers": _task_diarize_campplus,
 }
 
 
