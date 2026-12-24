@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from conftest import make_ir, make_segment
 
 from subhue.align import qwen3
@@ -319,3 +320,28 @@ def test_align_with_ctc_snaps_coarse_bounds_and_splits_overlaps(monkeypatch):
     assert report["aligned"] == 2
     assert (s1.start_ms, s1.end_ms) == (400, 2000)
     assert (s2.start_ms, s2.end_ms) == (2000, 3400)
+
+
+@pytest.mark.parametrize("backend", ["qwen", "ctc"])
+def test_alignment_worker_loads_backend_once_for_multiple_windows(monkeypatch, backend):
+    from subhue.core.workers import align_media
+
+    calls = []
+    loads = []
+
+    def align(window):
+        calls.append(window)
+        return {"results": [{"segment_id": window["items"][0]["segment_id"], "words": []}]}
+
+    def load(*args):
+        loads.append(args)
+        return align
+
+    monkeypatch.setattr(align_media, f"_load_{backend}_aligner", load)
+    task = align_media._task_align_qwen if backend == "qwen" else align_media._task_ctc_align
+    windows = [{"items": [{"segment_id": segment_id}]} for segment_id in ("s0", "s1", "s2")]
+    assert task({"windows": windows})["results"] == [
+        {"segment_id": segment_id, "words": []} for segment_id in ("s0", "s1", "s2")
+    ]
+    assert len(loads) == 1
+    assert calls == windows

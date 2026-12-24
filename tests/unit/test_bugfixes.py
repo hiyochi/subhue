@@ -454,9 +454,10 @@ def test_torch_index_numeric_version_comparison():
     assert torch_index_for("cpu", detected) == "https://download.pytorch.org/whl/cpu"
 
 
-def test_align_with_qwen_groups_tracks_and_windows(tmp_path, monkeypatch):
+def test_aligners_batch_tracks_and_windows(tmp_path, monkeypatch):
     from conftest import make_ir, make_media, make_segment
 
+    from subhue.align.ctc import align_with_ctc
     from subhue.align.qwen3 import align_with_qwen
 
     calls: list[dict[str, Any]] = []
@@ -469,11 +470,13 @@ def test_align_with_qwen_groups_tracks_and_windows(tmp_path, monkeypatch):
                     "segment_id": item["segment_id"],
                     "words": [{"text": item["text"], "start_ms": item["offset_ms"], "end_ms": item["offset_ms"] + 500}],
                 }
-                for item in payload["items"]
+                for window in payload["windows"]
+                for item in window["items"]
             ]
         }
 
     monkeypatch.setattr("subhue.align.qwen3.run_worker", fake_worker)
+    monkeypatch.setattr("subhue.align.ctc.run_worker", fake_worker)
     ir = make_ir(
         media=make_media(duration_ms=300_000),
         segments=[
@@ -482,17 +485,19 @@ def test_align_with_qwen_groups_tracks_and_windows(tmp_path, monkeypatch):
             make_segment("seg_0003", 260_000, 262_000, "c", track=0),
         ],
     )
-    report = align_with_qwen(ir, copy.deepcopy(DEFAULTS), audio_path=tmp_path / "a.wav")
-    assert report["tracks"] == 2
-    assert report["windows"] == 3
-    assert report["overlapping_tracks"] == 2
-    assert len(calls) == 3
-    assert calls[0]["payload"]["track"] == 0
-    assert calls[1]["payload"]["track"] == 0
-    assert calls[2]["payload"]["track"] == 1
-    assert ir.segments[0].ext["overlapping_tracks"] is True
-    assert ir.segments[1].ext["overlapping_tracks"] is True
-    assert not ir.segments[2].ext.get("overlapping_tracks")
+    for align in (align_with_qwen, align_with_ctc):
+        calls.clear()
+        candidate = ir.model_copy(deep=True)
+        report = align(candidate, copy.deepcopy(DEFAULTS), audio_path=tmp_path / "a.wav")
+        assert report["aligned"] == 3
+        assert report["tracks"] == 2
+        assert report["windows"] == 3
+        assert report["overlapping_tracks"] == 2
+        assert len(calls) == 1
+        assert [window["track"] for window in calls[0]["payload"]["windows"]] == [0, 0, 1]
+        assert candidate.segments[0].ext["overlapping_tracks"] is True
+        assert candidate.segments[1].ext["overlapping_tracks"] is True
+        assert not candidate.segments[2].ext.get("overlapping_tracks")
 
 
 def test_resolve_center_channel_validation():

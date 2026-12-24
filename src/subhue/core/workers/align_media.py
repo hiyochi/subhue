@@ -4,6 +4,7 @@ import os
 import shutil
 import struct
 import wave
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,17 @@ def _align_items_to_dicts(aligned_result: Any, *, offset_ms: int = 0) -> list[di
     return words
 
 
-def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
+def _align_window_batch(align: Callable[[dict[str, Any]], dict[str, Any]], payload: dict[str, Any]) -> dict[str, Any]:
+    windows = payload.get("windows")
+    if windows is None:
+        return align(payload)
+    results = []
+    for window in windows:
+        results.extend(align(window)["results"])
+    return {"results": results}
+
+
+def _load_qwen_aligner(model_path_override: str | None) -> Callable[[dict[str, Any]], dict[str, Any]]:
     try:
         import numpy as np  # ty: ignore[import-not-found]
         import soundfile as sf  # ty: ignore[import-not-found]
@@ -47,14 +58,12 @@ def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
         from qwen_asr import Qwen3ForcedAligner  # type: ignore
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
-    repo_or_path = payload.get("model_path") or "Qwen/Qwen3-ForcedAligner-0.6B"
+    repo_or_path = model_path_override or "Qwen/Qwen3-ForcedAligner-0.6B"
     model_path = _resolve_hf_model_path(repo_or_path, required=True)
     load_kwargs: dict[str, Any] = (
         {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
     )
     aligner = Qwen3ForcedAligner.from_pretrained(model_path, **load_kwargs)
-    items = payload.get("items", [])
-    results: list[dict[str, Any]] = []
     audio_cache: dict[str, tuple[Any, int]] = {}
 
     def _load_audio(path: str) -> tuple[Any, int]:
@@ -108,40 +117,49 @@ def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
             out.append({"segment_id": item["segment_id"], "words": seg_words})
         return out
 
-    multi_windows = payload.get("multi_windows")
-    if multi_windows and payload.get("audio_path"):
-        win_path = str(payload["audio_path"])
-        default_lang = _qwen_language_name(payload.get("language")) or "Japanese"
-        for win in multi_windows:
-            w_items = win.get("items") or []
-            if not w_items:
-                continue
-            w_start = int(win.get("start_ms", 0))
-            w_end_raw = win.get("end_ms")
-            w_end = int(w_end_raw) if w_end_raw is not None else None
-            w_lang = _qwen_language_name(win.get("language") or w_items[0].get("language")) or default_lang
-            results.extend(_align_joint_items(win_path, w_start, w_end, w_items, w_lang))
-        return {"results": results, "aligner": "qwen3", "multi_windows": len(multi_windows)}
+    def align(payload: dict[str, Any]) -> dict[str, Any]:
+        items = payload.get("items", [])
+        results: list[dict[str, Any]] = []
+        multi_windows = payload.get("multi_windows")
+        if multi_windows and payload.get("audio_path"):
+            win_path = str(payload["audio_path"])
+            default_lang = _qwen_language_name(payload.get("language")) or "Japanese"
+            for win in multi_windows:
+                w_items = win.get("items") or []
+                if not w_items:
+                    continue
+                w_start = int(win.get("start_ms", 0))
+                w_end_raw = win.get("end_ms")
+                w_end = int(w_end_raw) if w_end_raw is not None else None
+                w_lang = _qwen_language_name(win.get("language") or w_items[0].get("language")) or default_lang
+                results.extend(_align_joint_items(win_path, w_start, w_end, w_items, w_lang))
+            return {"results": results, "aligner": "qwen3", "multi_windows": len(multi_windows)}
 
-    if payload.get("joint_window") and items and payload.get("audio_path"):
-        win_path = str(payload["audio_path"])
-        win_start = int(payload.get("window_start_ms", 0))
-        win_end_raw = payload.get("window_end_ms")
-        win_end = int(win_end_raw) if win_end_raw is not None else None
-        lang = _qwen_language_name(payload.get("language") or items[0].get("language")) or "Japanese"
-        results = _align_joint_items(win_path, win_start, win_end, items, lang)
-        return {"results": results, "aligner": "qwen3", "joint_window": True, "language": lang}
+        if payload.get("joint_window") and items and payload.get("audio_path"):
+            win_path = str(payload["audio_path"])
+            win_start = int(payload.get("window_start_ms", 0))
+            win_end_raw = payload.get("window_end_ms")
+            win_end = int(win_end_raw) if win_end_raw is not None else None
+            lang = _qwen_language_name(payload.get("language") or items[0].get("language")) or "Japanese"
+            results = _align_joint_items(win_path, win_start, win_end, items, lang)
+            return {"results": results, "aligner": "qwen3", "joint_window": True, "language": lang}
 
-    for item in items:
-        lang = _qwen_language_name(item.get("language") or payload.get("language")) or "Japanese"
-        a_path = item.get("audio_path") or payload.get("audio_path")
-        offset_ms = int(item.get("offset_ms", 0))
-        end_ms_raw = item.get("end_ms")
-        clip = _slice_audio(str(a_path), offset_ms, int(end_ms_raw) if end_ms_raw is not None else None)
-        res = aligner.align(audio=clip, text=str(item.get("text", "")), language=lang)
-        words = _align_items_to_dicts(res[0], offset_ms=offset_ms) if res else []
-        results.append({"segment_id": item["segment_id"], "words": words})
-    return {"results": results, "aligner": "qwen3"}
+        for item in items:
+            lang = _qwen_language_name(item.get("language") or payload.get("language")) or "Japanese"
+            a_path = item.get("audio_path") or payload.get("audio_path")
+            offset_ms = int(item.get("offset_ms", 0))
+            end_ms_raw = item.get("end_ms")
+            clip = _slice_audio(str(a_path), offset_ms, int(end_ms_raw) if end_ms_raw is not None else None)
+            res = aligner.align(audio=clip, text=str(item.get("text", "")), language=lang)
+            words = _align_items_to_dicts(res[0], offset_ms=offset_ms) if res else []
+            results.append({"segment_id": item["segment_id"], "words": words})
+        return {"results": results, "aligner": "qwen3"}
+
+    return align
+
+
+def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
+    return _align_window_batch(_load_qwen_aligner(payload.get("model_path")), payload)
 
 
 def _separate_with_audio_separator(input_path: str, output_path: str, model_filename: str | None) -> dict[str, Any]:
@@ -216,7 +234,7 @@ def _task_vocal_sep(payload: dict[str, Any]) -> dict[str, Any]:
     return {"output_path": payload["output_path"], "engine": "demucs", "model": "htdemucs"}
 
 
-def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
+def _load_ctc_aligner() -> Callable[[dict[str, Any]], dict[str, Any]]:
     try:
         import numpy as np  # ty: ignore[import-not-found]
         import soundfile as sf  # ty: ignore[import-not-found]
@@ -289,116 +307,129 @@ def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
                 t_chars.append(ch)
         return t_ids, t_chars
 
-    items = payload.get("items", [])
-    results: list[dict[str, Any]] = []
+    def align(payload: dict[str, Any]) -> dict[str, Any]:
+        items = payload.get("items", [])
+        results: list[dict[str, Any]] = []
 
-    if payload.get("joint_window") and items and payload.get("audio_path"):
-        try:
-            waveform = _load_wave(str(payload["audio_path"]))
-            total_samples = waveform.shape[-1]
-            win_start_ms = max(0, int(payload.get("window_start_ms", 0)))
-            win_end_raw = payload.get("window_end_ms")
-            win_end_ms = (
-                int(win_end_raw) if win_end_raw is not None else round(total_samples / bundle.sample_rate * 1000.0)
-            )
-            s_sample = max(0, min(total_samples, int(win_start_ms / 1000.0 * bundle.sample_rate)))
-            e_sample = max(s_sample + 1, min(total_samples, int(win_end_ms / 1000.0 * bundle.sample_rate)))
-            clip = waveform[:, s_sample:e_sample]
-            if clip.shape[-1] < 400:
+        if payload.get("joint_window") and items and payload.get("audio_path"):
+            try:
+                waveform = _load_wave(str(payload["audio_path"]))
+                total_samples = waveform.shape[-1]
+                win_start_ms = max(0, int(payload.get("window_start_ms", 0)))
+                win_end_raw = payload.get("window_end_ms")
+                win_end_ms = (
+                    int(win_end_raw) if win_end_raw is not None else round(total_samples / bundle.sample_rate * 1000.0)
+                )
+                s_sample = max(0, min(total_samples, int(win_start_ms / 1000.0 * bundle.sample_rate)))
+                e_sample = max(s_sample + 1, min(total_samples, int(win_end_ms / 1000.0 * bundle.sample_rate)))
+                clip = waveform[:, s_sample:e_sample]
+                if clip.shape[-1] < 400:
+                    return {
+                        "results": [{"segment_id": it["segment_id"], "words": []} for it in items],
+                        "aligner": "ctc",
+                        "model": "mms-fa",
+                    }
+                all_ids: list[int] = []
+                all_chars: list[str] = []
+                seg_ranges: list[tuple[str, int, int]] = []
+                for it in items:
+                    seg_text = str(it.get("roman_text") or it.get("text") or "")
+                    t_ids, t_chars = _tokenize(seg_text)
+                    lo = len(all_ids)
+                    all_ids.extend(t_ids)
+                    all_chars.extend(t_chars)
+                    seg_ranges.append((str(it["segment_id"]), lo, len(all_ids)))
+                if not all_ids:
+                    return {
+                        "results": [{"segment_id": it["segment_id"], "words": []} for it in items],
+                        "aligner": "ctc",
+                        "model": "mms-fa",
+                    }
+                with torch.inference_mode():
+                    emission, _ = model(clip.to(device))
+                log_probs = torch.log_softmax(emission, dim=-1)
+                targets = torch.tensor([all_ids], dtype=torch.int32, device=log_probs.device)
+                aligned, _scores = torchaudio.functional.forced_align(log_probs, targets, blank=0)
+                labels = [int(v) for v in aligned[0].tolist()]
+                spans = spans_from_frame_labels(labels, all_ids, blank=0)
+                frame_count = max(log_probs.shape[1], 1)
+                clip_duration_ms = clip.shape[-1] / bundle.sample_rate * 1000.0
+                frame_ms = clip_duration_ms / frame_count
+                for seg_id, lo, hi in seg_ranges:
+                    words: list[dict[str, Any]] = []
+                    for k in range(lo, hi):
+                        span = spans[k] if k < len(spans) else None
+                        if span is None or span[1] <= span[0]:
+                            continue
+                        start_ms = max(win_start_ms, round(win_start_ms + span[0] * frame_ms))
+                        end_ms = min(win_end_ms, round(win_start_ms + span[1] * frame_ms))
+                        words.append({"text": all_chars[k], "start_ms": start_ms, "end_ms": max(start_ms, end_ms)})
+                    results.append({"segment_id": seg_id, "words": words})
                 return {
-                    "results": [{"segment_id": it["segment_id"], "words": []} for it in items],
+                    "results": results,
                     "aligner": "ctc",
                     "model": "mms-fa",
+                    "joint_window": True,
+                    "frame_ms": frame_ms,
                 }
-            all_ids: list[int] = []
-            all_chars: list[str] = []
-            seg_ranges: list[tuple[str, int, int]] = []
-            for it in items:
-                seg_text = str(it.get("roman_text") or it.get("text") or "")
-                t_ids, t_chars = _tokenize(seg_text)
-                lo = len(all_ids)
-                all_ids.extend(t_ids)
-                all_chars.extend(t_chars)
-                seg_ranges.append((str(it["segment_id"]), lo, len(all_ids)))
-            if not all_ids:
-                return {
-                    "results": [{"segment_id": it["segment_id"], "words": []} for it in items],
-                    "aligner": "ctc",
-                    "model": "mms-fa",
-                }
-            with torch.inference_mode():
-                emission, _ = model(clip.to(device))
-            log_probs = torch.log_softmax(emission, dim=-1)
-            targets = torch.tensor([all_ids], dtype=torch.int32, device=log_probs.device)
-            aligned, _scores = torchaudio.functional.forced_align(log_probs, targets, blank=0)
-            labels = [int(v) for v in aligned[0].tolist()]
-            spans = spans_from_frame_labels(labels, all_ids, blank=0)
-            frame_count = max(log_probs.shape[1], 1)
-            clip_duration_ms = clip.shape[-1] / bundle.sample_rate * 1000.0
-            frame_ms = clip_duration_ms / frame_count
-            for seg_id, lo, hi in seg_ranges:
+            except Exception as exc:
+                _fail("WORKER_FAILED", f"MMS_FA joint alignment failed: {type(exc).__name__}: {exc}")
+
+        for item in items:
+            seg_id = item.get("segment_id")
+            text = str(item.get("roman_text") or item.get("text") or "")
+            audio_path = item.get("audio_path") or payload.get("audio_path")
+            if not text or not audio_path:
+                results.append({"segment_id": seg_id, "words": []})
+                continue
+            try:
+                waveform = _load_wave(str(audio_path))
+                offset_ms = int(item.get("offset_ms", 0))
+                window_ms = int(item.get("window_ms") or 30_000)
+                total_samples = waveform.shape[-1]
+                start_sample = max(0, min(total_samples, int(offset_ms / 1000 * bundle.sample_rate)))
+                end_sample = min(total_samples, start_sample + int(window_ms / 1000 * bundle.sample_rate))
+                clip = waveform[:, start_sample:end_sample]
+                if clip.shape[-1] < 400:
+                    results.append({"segment_id": seg_id, "words": []})
+                    continue
+                token_ids, token_chars = _tokenize(text)
+                if not token_ids:
+                    results.append({"segment_id": seg_id, "words": []})
+                    continue
+                with torch.inference_mode():
+                    emission, _ = model(clip.to(device))
+                log_probs = torch.log_softmax(emission, dim=-1)
+                targets = torch.tensor([token_ids], dtype=torch.int32, device=log_probs.device)
+                if log_probs.shape[-1] <= max(token_ids):
+                    results.append({"segment_id": seg_id, "words": []})
+                    continue
+                aligned, _scores = torchaudio.functional.forced_align(log_probs, targets, blank=0)
+                labels = [int(v) for v in aligned[0].tolist()]
+                spans = spans_from_frame_labels(labels, token_ids, blank=0)
+                frame_count = max(log_probs.shape[1], 1)
+                clip_duration_ms = clip.shape[-1] / bundle.sample_rate * 1000.0
+                frame_ms = clip_duration_ms / frame_count
                 words: list[dict[str, Any]] = []
-                for k in range(lo, hi):
-                    span = spans[k] if k < len(spans) else None
+                for k, span in enumerate(spans):
                     if span is None or span[1] <= span[0]:
                         continue
-                    start_ms = max(win_start_ms, round(win_start_ms + span[0] * frame_ms))
-                    end_ms = min(win_end_ms, round(win_start_ms + span[1] * frame_ms))
-                    words.append({"text": all_chars[k], "start_ms": start_ms, "end_ms": max(start_ms, end_ms)})
+                    char = token_chars[k] if k < len(token_chars) else ""
+                    if not char:
+                        continue
+                    start_ms = round(offset_ms + span[0] * frame_ms)
+                    end_ms = round(offset_ms + span[1] * frame_ms)
+                    words.append({"text": char, "start_ms": start_ms, "end_ms": max(start_ms, end_ms)})
                 results.append({"segment_id": seg_id, "words": words})
-            return {"results": results, "aligner": "ctc", "model": "mms-fa", "joint_window": True, "frame_ms": frame_ms}
-        except Exception as exc:
-            _fail("WORKER_FAILED", f"MMS_FA joint alignment failed: {type(exc).__name__}: {exc}")
+            except Exception as exc:
+                results.append({"segment_id": seg_id, "words": [], "error": str(exc)})
+        return {"results": results, "aligner": "ctc", "model": "mms-fa"}
 
-    for item in items:
-        seg_id = item.get("segment_id")
-        text = str(item.get("roman_text") or item.get("text") or "")
-        audio_path = item.get("audio_path") or payload.get("audio_path")
-        if not text or not audio_path:
-            results.append({"segment_id": seg_id, "words": []})
-            continue
-        try:
-            waveform = _load_wave(str(audio_path))
-            offset_ms = int(item.get("offset_ms", 0))
-            window_ms = int(item.get("window_ms") or 30_000)
-            total_samples = waveform.shape[-1]
-            start_sample = max(0, min(total_samples, int(offset_ms / 1000 * bundle.sample_rate)))
-            end_sample = min(total_samples, start_sample + int(window_ms / 1000 * bundle.sample_rate))
-            clip = waveform[:, start_sample:end_sample]
-            if clip.shape[-1] < 400:
-                results.append({"segment_id": seg_id, "words": []})
-                continue
-            token_ids, token_chars = _tokenize(text)
-            if not token_ids:
-                results.append({"segment_id": seg_id, "words": []})
-                continue
-            with torch.inference_mode():
-                emission, _ = model(clip.to(device))
-            log_probs = torch.log_softmax(emission, dim=-1)
-            targets = torch.tensor([token_ids], dtype=torch.int32, device=log_probs.device)
-            if log_probs.shape[-1] <= max(token_ids):
-                results.append({"segment_id": seg_id, "words": []})
-                continue
-            aligned, _scores = torchaudio.functional.forced_align(log_probs, targets, blank=0)
-            labels = [int(v) for v in aligned[0].tolist()]
-            spans = spans_from_frame_labels(labels, token_ids, blank=0)
-            frame_count = max(log_probs.shape[1], 1)
-            clip_duration_ms = clip.shape[-1] / bundle.sample_rate * 1000.0
-            frame_ms = clip_duration_ms / frame_count
-            words: list[dict[str, Any]] = []
-            for k, span in enumerate(spans):
-                if span is None or span[1] <= span[0]:
-                    continue
-                char = token_chars[k] if k < len(token_chars) else ""
-                if not char:
-                    continue
-                start_ms = round(offset_ms + span[0] * frame_ms)
-                end_ms = round(offset_ms + span[1] * frame_ms)
-                words.append({"text": char, "start_ms": start_ms, "end_ms": max(start_ms, end_ms)})
-            results.append({"segment_id": seg_id, "words": words})
-        except Exception as exc:
-            results.append({"segment_id": seg_id, "words": [], "error": str(exc)})
-    return {"results": results, "aligner": "ctc", "model": "mms-fa"}
+    return align
+
+
+def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
+    return _align_window_batch(_load_ctc_aligner(), payload)
 
 
 def _task_silero_vad(payload: dict[str, Any]) -> dict[str, Any]:

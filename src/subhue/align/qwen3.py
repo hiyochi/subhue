@@ -60,7 +60,7 @@ def align_with_qwen(
     python_env = "align-qwen"
     tracks = group_by_track(targets)
     by_seg: dict[Any, Any] = {}
-    window_count = 0
+    worker_windows: list[dict[str, Any]] = []
     is_coarse_ref = ir.source.provider == "reference"
     is_coarse_bounds = is_coarse_ref or ir.source.provider in COARSE_BOUND_PROVIDERS
     media_duration_ms = int(ir.media.duration_ms or 0)
@@ -91,7 +91,6 @@ def align_with_qwen(
     for track_id, track_segs in tracks.items():
         windows = window_segments(track_segs, max_window_ms=240_000)
         for win_idx, win_segs in enumerate(windows):
-            window_count += 1
             win_start = 0 if (is_coarse_ref and len(windows) == 1) else max(0, min(s.start_ms for s in win_segs) - 300)
             win_end = (
                 (media_duration_ms or max(s.end_ms for s in win_segs))
@@ -155,17 +154,13 @@ def align_with_qwen(
                 worker_payload["joint_window"] = bool(audio_path and len(win_segs) > 1)
                 worker_payload["window_start_ms"] = win_start
                 worker_payload["window_end_ms"] = win_end
-            result = run_worker(
-                python_env,
-                "align_qwen",
-                worker_payload,
-                cfg,
-                timeout=3600,
-            )
-            for r in result.get("results", []):
-                if r.get("error"):
-                    warnings.append(f"segment {r.get('segment_id')}: {r['error']}")
-                by_seg[r.get("segment_id")] = r.get("words")
+            worker_windows.append(worker_payload)
+    batch = worker_windows[0] if len(worker_windows) == 1 else {"windows": worker_windows}
+    result = run_worker(python_env, "align_qwen", batch, cfg, timeout=3600 * max(1, len(worker_windows)))
+    for r in result.get("results", []):
+        if r.get("error"):
+            warnings.append(f"segment {r.get('segment_id')}: {r['error']}")
+        by_seg[r.get("segment_id")] = r.get("words")
     aligned = 0
     interpolated = 0
     collapsed_indices: list[int] = []
@@ -257,7 +252,7 @@ def align_with_qwen(
         "interpolated": interpolated,
         "aligner": "qwen3",
         "tracks": len(tracks),
-        "windows": window_count,
+        "windows": len(worker_windows),
         "anchored_chunks": anchored_chunks,
         "bridged_singing_gaps": bridged_gaps,
         "trimmed_tail_ms": trimmed_tail_ms,
