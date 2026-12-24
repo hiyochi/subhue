@@ -448,3 +448,103 @@ def test_monolingual_display_mode_consistency_and_cli_override(tmp_path: Path) -
     with pytest.raises(SubhueError) as bad_exc:
         load_fx_plan(str(fx_path), display_mode="invalid_mode")
     assert bad_exc.value.error_code == "BAD_DISPLAY_MODE"
+
+
+def test_refresh_stale_propagates_transitively_and_patch_skips_stale_translated(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from subhue.cli.edit_cmd import _find_seg_stage, _impl_patch
+    from subhue.core.workspace import Workspace
+
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"CLIP" + b"0" * 32)
+    ws = Workspace.create(tmp_path, video)
+    ir_timed = _make_ir([Segment(id="seg_0001", start_ms=500, end_ms=1500, text="Hello")])
+    ws.write_stage("05_timed", ir_timed)
+    ir_tr = ir_timed.model_copy(deep=True)
+    ir_tr.segments[0].translations = {"zh-CN": "旧译文"}
+    ws.write_stage("06_translated", ir_tr)
+    ws.write_stage("07_formatted", ir_tr)
+
+    # Re-writing 05_timed must transitively mark BOTH 06_translated and 07_formatted stale.
+    ir_timed_v2 = _make_ir([Segment(id="seg_0001", start_ms=800, end_ms=1800, text="Hello")])
+    ws.write_stage("05_timed", ir_timed_v2)
+    stages = ws.refresh_stale()
+    assert stages["05_timed"]["stale"] is False
+    assert stages["06_translated"]["stale"] is True
+    assert stages["07_formatted"]["stale"] is True
+
+    # view --compact and patch(translate_only) should fall back to fresh 05_timed.
+    monkeypatch.setattr("subhue.cli.edit_cmd.workspace_required", lambda *a, **k: ws)
+    assert _find_seg_stage(ws, compact=True) == "05_timed"
+    patch_file = tmp_path / "tr.json"
+    patch_file.write_text(
+        json.dumps(
+            {
+                "base_revision": 0,
+                "mode": "translate_only",
+                "operations": [{"op": "set_translation", "seg_id": "seg_0001", "lang": "zh-CN", "text": "新译文"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    res = _impl_patch(None, str(ws.run_dir), str(patch_file), dry_run=True)
+    assert res["ok"] is True
+    assert res["base_stage"] == "05_timed"
+    res_apply = _impl_patch(None, str(ws.run_dir), str(patch_file), dry_run=False)
+    assert res_apply["base_stage"] == "05_timed"
+    assert res_apply["target_stage"] == "06_translated"
+    reloaded = ws.load_stage("06_translated")
+    assert reloaded.segments[0].start_ms == 800
+    assert reloaded.segments[0].translations["zh-CN"] == "新译文"
+
+
+def test_style_presets_three_tier_save_palette_and_karaoke_heuristic(tmp_path: Path, monkeypatch) -> None:
+    from subhue.export.fx_suggest import (
+        _karaoke_recommendation,
+        analyze_palette,
+        list_style_presets,
+        load_style_preset,
+        save_style_preset,
+    )
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    glob_cfg = tmp_path / "global" / "config.toml"
+    monkeypatch.setattr("subhue.export.fx_suggest.global_config_path", lambda: glob_cfg)
+
+    base_plan = {
+        "version": "1.0.0",
+        "font": "Source Han Sans JP",
+        "translation_font": "Source Han Sans CN",
+        "karaoke": False,
+        "title_card": {"start_ms": 500, "end_ms": 4000, "title": "Song"},
+        "calls": [{"start_ms": 1000, "end_ms": 2000, "text": "Hey!"}],
+        "segment_roles": {"seg_0001": "chorus"},
+    }
+    g_path = save_style_preset("custom_stage", {**base_plan, "glow_blur": 4.0}, scope="global", project_dir=proj)
+    assert g_path.is_file()
+    loaded_g, _ = load_style_preset("custom_stage", project_dir=proj)
+    assert "title_card" not in loaded_g and "calls" not in loaded_g and "segment_roles" not in loaded_g
+    assert loaded_g["glow_blur"] == 4.0
+
+    # Project scope overrides global scope.
+    p_path = save_style_preset("custom_stage", {**base_plan, "glow_blur": 7.0}, scope="project", project_dir=proj)
+    assert p_path.is_file()
+    loaded_p, resolved_p = load_style_preset("custom_stage", project_dir=proj)
+    assert loaded_p["glow_blur"] == 7.0
+    assert resolved_p == p_path.resolve()
+    entries = {e["name"]: e["scope"] for e in list_style_presets(proj)}
+    assert entries["custom_stage"] == "project"
+
+    # Palette analysis reports cyan/crimson ratios and dominant hex colors.
+    pal = analyze_palette([(20, 180, 210)] * 4 + [(160, 20, 30)] * 2)
+    assert pal["cyan_ratio"] > 0.6
+    assert pal["crimson_ratio"] > 0.25
+    assert len(pal["dominant_colors"]) >= 2
+
+    # Karaoke auto-disabled when singing segments lack word timestamps.
+    ir_no_words = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=3000, text="歌う", kind="singing")])
+    want_k, reason = _karaoke_recommendation(ir_no_words)
+    assert want_k is False
+    assert reason and "word timing" in reason

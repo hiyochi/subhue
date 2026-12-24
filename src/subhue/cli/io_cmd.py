@@ -14,7 +14,7 @@ from ..export.fonts import (
     resolve_font_files,
     subset_font,
 )
-from ..export.fx_suggest import build_fx_suggestion
+from ..export.fx_suggest import build_fx_suggestion, list_style_presets, save_style_preset
 from ..export.importer import import_events, parse_subtitle_file
 from ..export.srt_vtt import render_srt, render_vtt
 from ..media.burner import QUALITY_CRF
@@ -158,6 +158,7 @@ def _impl_import_sub(
     except Exception as exc:
         raise SubhueError("SUBTITLE_PARSE_ERROR", f"failed to parse subtitle: {exc}") from exc
     new_ir, report = import_events(ir, events)
+    target_stage = "06_translated" if stage == "07_formatted" else stage
     rev = len(ws.list_patch_revs()) + 1
     with ws.lock():
         ws.load_manifest()
@@ -166,13 +167,13 @@ def _impl_import_sub(
             {"mode": "import_sub", "base_revision": ir.revision, "operations": [], "source_file": str(path)},
             ir,
             new_ir,
-            target_stage=stage,
+            target_stage=target_stage,
         )
-        ws.write_stage(stage, new_ir)
+        ws.write_stage(target_stage, new_ir)
     return {
         "ok": True,
         "workspace": str(ws.run_dir),
-        "stage": stage,
+        "stage": target_stage,
         "revision": new_ir.revision,
         "patch_rev": rev,
         "report": report,
@@ -566,9 +567,11 @@ def _impl_suggest_fx(
     title: str | None = None,
     subtitle: str = "",
     display_mode: str | None = None,
+    preset: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
-    cfg = load_config(project_dir())
+    proj = project_dir()
+    cfg = load_config(proj)
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
     raw_vpath = (ws.manifest.get("video") or {}).get("path")
@@ -581,6 +584,8 @@ def _impl_suggest_fx(
         sample_count=samples,
         title=title,
         subtitle=subtitle,
+        preset=preset,
+        project_dir=ws.project_dir,
     )
     if display_mode is not None:
         from .common import VALID_DISPLAY_MODES
@@ -632,8 +637,42 @@ def suggest_fx_cmd(
     title: str | None = typer.Option(None, "--title", help="optional song title for title_card"),
     subtitle: str = typer.Option("", "--subtitle", help="optional subtitle for title_card"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
+    preset: str | None = typer.Option(None, "--preset", help="explicit preset name (project > global > builtin)"),
 ) -> None:
-    return guarded(_impl_suggest_fx)(video, work_dir, sample_frames, samples, out, title, subtitle, display_mode)
+    return guarded(_impl_suggest_fx)(
+        video, work_dir, sample_frames, samples, out, title, subtitle, display_mode, preset
+    )
+
+
+style_app = typer.Typer(name="style", add_completion=False, no_args_is_help=True, help="Manage reusable FX themes")
+
+
+@style_app.command("list")
+def style_list_cmd() -> None:
+    def _run() -> dict[str, Any]:
+        proj = project_dir()
+        return {"ok": True, "project_dir": str(proj), "styles": list_style_presets(proj)}
+
+    return guarded(_run)()
+
+
+@style_app.command("save")
+def style_save_cmd(
+    name: str = typer.Option(..., "--name", help="theme preset name (lowercase letters, digits, '_' or '-')"),
+    from_file: str = typer.Option(..., "--from", help="source fx_plan.json file"),
+    scope: str = typer.Option("project", "--scope", help="project (.subhue/styles) | global (~/.config/subhue/styles)"),
+) -> None:
+    def _run() -> dict[str, Any]:
+        from ..core.workspace import read_json
+
+        src = Path(from_file).expanduser()
+        if not src.is_file():
+            raise SubhueError("FX_PLAN_NOT_FOUND", f"fx plan file not found: {src}")
+        proj = project_dir()
+        saved = save_style_preset(name, read_json(src), scope=scope, project_dir=proj)
+        return {"ok": True, "name": name, "scope": scope, "path": str(saved)}
+
+    return guarded(_run)()
 
 
 def register(app: typer.Typer) -> None:
@@ -643,3 +682,4 @@ def register(app: typer.Typer) -> None:
     app.command("burn")(burn_cmd)
     app.command("mux")(mux_cmd)
     app.command("suggest-fx")(suggest_fx_cmd)
+    app.add_typer(style_app, name="style")

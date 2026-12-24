@@ -11,20 +11,26 @@ from typing import Any
 
 from rapidfuzz import fuzz
 
-from ..core.workspace import read_json
+from ..core.config import global_config_path
+from ..core.workspace import read_json, write_json_atomic
 from ..media.ffmpeg import find_binary
-from ..schema.fx_plan import SegmentRole
+from ..schema.fx_plan import FxPlan, SegmentRole
 from ..schema.ir import Segment, TranscriptIR, grapheme_len
 from ..schema.response import SubhueError
+from .ass_fx import words_timing_healthy
 
 _STRIP_PARENS_RE = re.compile(r"\([^)]*\)|（[^）]*）")
 _PUNCT_RE = re.compile(r"[\s♪♫★☆!！?？.,。、・「」『』【】〜～…—\-_:：;；\"'`]")
 _VOCALIZE_RE = re.compile(r"^(?:la|ra|na|oh|wo+|yeah|hey|ら|ラ|な|ナ|わ|ワ|おー|おお)+$", re.IGNORECASE)
 
 _WARM_RANGE = (12.0, 72.0)
-_STARRY_RANGE = (240.0, 355.0)
+_CYAN_RANGE = (160.0, 225.0)
+_STARRY_RANGE = (240.0, 340.0)
+_CRIMSON_LOW = 340.0
 _DOMINANCE_MIN_RATIO = 0.25
 _DOMINANCE_LEAD_FACTOR = 1.25
+_EPHEMERAL_PLAN_KEYS = ("title_card", "calls", "segment_roles")
+_PRESET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
 def find_styles_dir() -> Path | None:
@@ -38,17 +44,79 @@ def find_styles_dir() -> Path | None:
     return next((p for p in candidates if p.is_dir()), None)
 
 
-def load_style_preset(preset_name: str) -> tuple[dict[str, Any], Path]:
-    if not re.fullmatch(r"[a-z0-9_]+", preset_name or ""):
+def project_styles_dir(project_dir: Path | None = None) -> Path:
+    base = Path(project_dir).resolve() if project_dir is not None else Path.cwd().resolve()
+    return base / ".subhue" / "styles"
+
+
+def global_styles_dir() -> Path:
+    return global_config_path().parent / "styles"
+
+
+def _style_search_roots(project_dir: Path | None = None) -> list[tuple[str, Path]]:
+    roots: list[tuple[str, Path]] = []
+    if project_dir is not None:
+        roots.append(("project", project_styles_dir(project_dir)))
+    roots.append(("global", global_styles_dir()))
+    builtin = find_styles_dir()
+    if builtin is not None:
+        roots.append(("builtin", builtin))
+    return roots
+
+
+def list_style_presets(project_dir: Path | None = None) -> list[dict[str, str]]:
+    seen: dict[str, dict[str, str]] = {}
+    for scope, root in _style_search_roots(project_dir):
+        if not root.is_dir():
+            continue
+        for path in sorted(root.glob("*.json")):
+            name = path.stem
+            if name not in seen and _PRESET_NAME_RE.fullmatch(name):
+                seen[name] = {"name": name, "scope": scope, "path": str(path)}
+    return [seen[k] for k in sorted(seen)]
+
+
+def load_style_preset(preset_name: str, *, project_dir: Path | None = None) -> tuple[dict[str, Any], Path]:
+    if not _PRESET_NAME_RE.fullmatch(preset_name or ""):
         raise SubhueError("STYLE_PRESET_NOT_FOUND", f"invalid style preset name: {preset_name!r}")
-    styles_dir = find_styles_dir()
-    if styles_dir is None:
+    roots = _style_search_roots(project_dir)
+    if not roots:
         raise SubhueError("STYLES_DIR_NOT_FOUND", "templates/styles directory not found")
-    base = styles_dir.resolve()
-    path = (base / f"{preset_name}.json").resolve()
-    if not path.is_relative_to(base) or not path.is_file():
-        raise SubhueError("STYLE_PRESET_NOT_FOUND", f"style preset not found: {preset_name}")
-    return read_json(path), path
+    for _scope, root in roots:
+        if not root.is_dir():
+            continue
+        base = root.resolve()
+        path = (base / f"{preset_name}.json").resolve()
+        if path.is_relative_to(base) and path.is_file():
+            return read_json(path), path
+    raise SubhueError("STYLE_PRESET_NOT_FOUND", f"style preset not found: {preset_name}")
+
+
+def save_style_preset(
+    name: str,
+    plan_data: dict[str, Any],
+    *,
+    scope: str = "project",
+    project_dir: Path | None = None,
+) -> Path:
+    if not _PRESET_NAME_RE.fullmatch(name or ""):
+        raise SubhueError(
+            "BAD_STYLE_NAME",
+            f"invalid style preset name: {name!r} (use lowercase letters, digits, '_' or '-')",
+        )
+    if scope not in {"project", "global"}:
+        raise SubhueError(
+            "BAD_STYLE_SCOPE", f"unsupported style scope: {scope!r}", details={"options": ["project", "global"]}
+        )
+    cleaned = {k: v for k, v in plan_data.items() if k not in _EPHEMERAL_PLAN_KEYS}
+    FxPlan.model_validate(cleaned)
+    target_dir = project_styles_dir(project_dir) if scope == "project" else global_styles_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_path = (target_dir / f"{name}.json").resolve()
+    if not target_path.is_relative_to(target_dir.resolve()):
+        raise SubhueError("BAD_STYLE_NAME", f"unsafe style preset path for {name!r}")
+    write_json_atomic(target_path, cleaned)
+    return target_path
 
 
 def _normalize_lyric(text: str) -> str:
@@ -152,9 +220,12 @@ def sample_video_palette(
 def analyze_palette(palette_rgb: list[tuple[int, int, int]]) -> dict[str, Any]:
     total_weight = 0.0
     warm_weight = 0.0
+    cyan_weight = 0.0
     starry_weight = 0.0
+    crimson_weight = 0.0
     v_sum = 0.0
     hue_bins: Counter[int] = Counter()
+    color_bins: Counter[tuple[int, int, int]] = Counter()
     chromatic_pixels = 0
     for r, g, b in palette_rgb:
         h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
@@ -165,10 +236,16 @@ def analyze_palette(palette_rgb: list[tuple[int, int, int]]) -> dict[str, Any]:
         total_weight += 1.0
         chromatic_pixels += 1
         hue_bins[int(deg // 15) * 15] += 1
+        q_rgb = (min(255, (r // 32) * 32 + 16), min(255, (g // 32) * 32 + 16), min(255, (b // 32) * 32 + 16))
+        color_bins[q_rgb] += 1
         if _WARM_RANGE[0] <= deg < _WARM_RANGE[1]:
             warm_weight += 1.0
-        elif _STARRY_RANGE[0] <= deg <= _STARRY_RANGE[1]:
+        elif _CYAN_RANGE[0] <= deg <= _CYAN_RANGE[1]:
+            cyan_weight += 1.0
+        elif _STARRY_RANGE[0] <= deg < _CRIMSON_LOW:
             starry_weight += 1.0
+        elif deg >= _CRIMSON_LOW or deg < _WARM_RANGE[0]:
+            crimson_weight += 1.0
     mean_v = round(v_sum / len(palette_rgb), 3) if palette_rgb else None
     if mean_v is None:
         brightness = "unknown"
@@ -183,18 +260,25 @@ def analyze_palette(palette_rgb: list[tuple[int, int, int]]) -> dict[str, Any]:
             "sampled_pixels": len(palette_rgb),
             "chromatic_pixels": 0,
             "warm_ratio": 0.0,
+            "cyan_ratio": 0.0,
             "starry_ratio": 0.0,
+            "crimson_ratio": 0.0,
             "dominant_hue_bin": None,
+            "dominant_colors": [],
             "mean_v": mean_v,
             "stage_brightness": brightness,
         }
     dominant_bin = hue_bins.most_common(1)[0][0] if hue_bins else None
+    dominant_colors = [f"#{r:02X}{g:02X}{b:02X}" for (r, g, b), _ in color_bins.most_common(4)]
     return {
         "sampled_pixels": len(palette_rgb),
         "chromatic_pixels": chromatic_pixels,
         "warm_ratio": round(warm_weight / total_weight, 3),
+        "cyan_ratio": round(cyan_weight / total_weight, 3),
         "starry_ratio": round(starry_weight / total_weight, 3),
+        "crimson_ratio": round(crimson_weight / total_weight, 3),
         "dominant_hue_bin": dominant_bin,
+        "dominant_colors": dominant_colors,
         "mean_v": mean_v,
         "stage_brightness": brightness,
     }
@@ -367,6 +451,41 @@ def collect_review_items(ir: TranscriptIR, *, long_cue_ms: int = 7000) -> list[d
     return items
 
 
+def _karaoke_recommendation(ir: TranscriptIR) -> tuple[bool, str | None]:
+    singing = [s for s in ir.segments if s.kind == "singing" and s.text.strip()]
+    if not singing:
+        return False, None
+    unhealthy = 0
+    missing_words = 0
+    latin_chars = 0
+    total_chars = 0
+    cps_samples: list[float] = []
+    for seg in singing:
+        dur_s = max(0.05, (seg.end_ms - seg.start_ms) / 1000.0)
+        compact = "".join(ch for ch in seg.text if not ch.isspace())
+        total_chars += len(compact)
+        latin_chars += sum(1 for ch in compact if "a" <= ch.lower() <= "z")
+        cps_samples.append(len(compact) / dur_s)
+        if not seg.words:
+            missing_words += 1
+        elif not words_timing_healthy(seg):
+            unhealthy += 1
+    n = len(singing)
+    if (missing_words + unhealthy) / n > 0.25:
+        return (
+            False,
+            f"word timing incomplete/unhealthy on {missing_words + unhealthy}/{n} singing lines; disabled karaoke sweep",
+        )
+    avg_cps = sum(cps_samples) / n
+    latin_ratio = latin_chars / max(total_chars, 1)
+    if avg_cps >= 9.0 and latin_ratio >= 0.12:
+        return (
+            False,
+            f"fast mixed-language singing detected (avg_cps={avg_cps:.1f}, latin_ratio={latin_ratio:.2f}); disabled karaoke sweep",
+        )
+    return True, None
+
+
 def build_fx_suggestion(
     ir: TranscriptIR,
     cfg: dict[str, Any],
@@ -376,6 +495,8 @@ def build_fx_suggestion(
     sample_count: int = 6,
     title: str | None = None,
     subtitle: str = "",
+    preset: str | None = None,
+    project_dir: Path | None = None,
 ) -> dict[str, Any]:
     warnings: list[str] = []
     adjustments: list[str] = []
@@ -401,10 +522,15 @@ def build_fx_suggestion(
         has_multi_color=has_multi_color,
         palette_rgb=palette_rgb,
     )
-    preset_name = theme["preset"]
-    plan_data, preset_path = load_style_preset(preset_name)
+    if preset:
+        preset_name = preset
+        reason = f"explicit style preset {preset!r} selected"
+    else:
+        preset_name = theme["preset"]
+        reason = theme["reason"]
+    plan_data, preset_path = load_style_preset(preset_name, project_dir=project_dir)
     brightness = theme["palette"].get("stage_brightness")
-    if has_singing and preset_name.startswith("live_concert_"):
+    if not preset and has_singing and preset_name.startswith("live_concert_"):
         if brightness == "bright":
             orig_style = dict(plan_data.get("orig_style") or {})
             tr_style = dict(plan_data.get("translation_style") or {})
@@ -416,6 +542,12 @@ def build_fx_suggestion(
         elif brightness == "dark" and float(plan_data.get("chorus_glow_blur", 6.0)) > 5.0:
             plan_data["chorus_glow_blur"] = 5.0
             adjustments.append("dark stage detected: capped chorus_glow_blur at 5.0 for crisp readability")
+
+    if not preset and plan_data.get("karaoke"):
+        want_k, k_reason = _karaoke_recommendation(ir)
+        if not want_k and k_reason:
+            plan_data["karaoke"] = False
+            adjustments.append(k_reason)
 
     roles, role_stats = suggest_segment_roles(ir)
     if roles:
@@ -437,7 +569,7 @@ def build_fx_suggestion(
     return {
         "recommended_preset": preset_name,
         "preset_path": str(preset_path),
-        "reason": theme["reason"],
+        "reason": reason,
         "palette": theme["palette"],
         "segment_roles": roles,
         "role_stats": role_stats,
