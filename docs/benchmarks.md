@@ -3,7 +3,7 @@
 > [!WARNING]
 > 以下真片数据为**作者单机参考记录（`n = 1` 硬件、`2` 个私有样本）**，仅用于记录选型过程与量级参考，**不构成跨设备、跨曲风或统计意义上的性能承诺**。私有演唱素材受版权限制不随仓库分发，因此这部分表格不可直接复现。
 >
-> 如需在自己机器上运行零私有素材依赖、完全可复现的基准检查，见下方 [可复现合成基准（`scripts/bench_repro.py`）](#可复现合成基准)。
+> 如需在自己机器上验证核心确定性链路可运行（冒烟检查，**非性能基准**），见下方 [可复现合成冒烟检查（`scripts/smoke_repro.py`）](#可复现合成冒烟检查)。
 
 本文档记录 `subhue` 在公开参考硬件上的脱敏基准测试摘要与跨平台兼容性说明，供评估模型选型、硬件需求与故障排查参考。测试媒体为私有演唱素材，仅列出规格指标而不随仓库分发。
 
@@ -71,13 +71,14 @@
 
 ---
 
-## 可复现合成基准
+## 可复现合成冒烟检查
 
-为弥补私有素材无法随仓库分发的局限，仓库提供零外部素材、零网络依赖的合成基准脚本 [scripts/bench_repro.py](../scripts/bench_repro.py)，可在任意机器上复现多语种（日 / 英 / 韩 / 俄 / 中）重复副歌 `reconcile` 召回率、ASS 渲染耗时与可选的 FFmpeg 合成检查：
+> [!NOTE]
+> `scripts/smoke_repro.py` 是零外部素材、零网络依赖的**冒烟检查（smoke test），不是性能基准**；它不覆盖 Demucs 耗时、ASR 召回、MMS_FA 对齐误差或 HDR 烧录。它已纳入 Ubuntu 与 Windows 双平台 CI，用于断言多语种（日 / 英 / 韩 / 俄 / 中）`reconcile` 对账不误吞 MC 干扰句、Oklab 渐变 ASS 导出及可选的 FFmpeg 合成视频生成链路可正常工作：
 
 ```bash
-uv run python scripts/bench_repro.py
-uv run python scripts/bench_repro.py --with-ffmpeg
+uv run python scripts/smoke_repro.py
+uv run python scripts/smoke_repro.py --with-ffmpeg
 ```
 
 端到端黄金回归（WER / CER / 边界 MAE、旋转/SAR、HDR10 203 nits PQ 叠加、5.1 中置声道提取、`host_agent` 三段式与 `studio_mv` 全流程）同样全部基于测试时生成的合成素材，可直接运行：

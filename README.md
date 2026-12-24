@@ -227,7 +227,7 @@ subhue install-skill --dest /path/to/skills/subhue
 
 - [AGENT_INSTALL.md](./AGENT_INSTALL.md) — 面向 AI Agent 的安装规范与故障排查
 - [ROADMAP.md](./ROADMAP.md) — 里程碑进度、后端验证矩阵与待办路线图
-- [docs/benchmarks.md](./docs/benchmarks.md) — 单机参考基准记录、可复现合成基准入口与跨平台兼容性说明
+- [docs/benchmarks.md](./docs/benchmarks.md) — 单机参考记录、可复现冒烟检查入口与跨平台兼容性说明
 - [CHANGELOG.md](./CHANGELOG.md) — 版本变更记录
 - [subhue.md](./subhue.md) — 初始架构设计方案
 
@@ -237,7 +237,7 @@ ty check
 uv run pytest -q
 ```
 
-测试覆盖单元测试、黄金集指标（WER / CER / 边界 MAE，见 [tests/golden/](./tests/golden/)）及真实 FFmpeg / `libass` / `zscale` 回归（旋转/SAR 探测、5.1 中置提取、切镜检测、HDR10 203 nits PQ 叠加、异步试烧与封装）。可复现的合成基准脚本见 [scripts/bench_repro.py](./scripts/bench_repro.py)。CI（Ubuntu + Windows）见 [.github/workflows/ci.yml](./.github/workflows/ci.yml)，自动发版见 [.github/workflows/release.yml](./.github/workflows/release.yml)。
+测试覆盖单元测试、黄金集指标（WER / CER / 边界 MAE，见 [tests/golden/](./tests/golden/)）及真实 FFmpeg / `libass` / `zscale` 回归（旋转/SAR 探测、5.1 中置提取、切镜检测、HDR10 203 nits PQ 叠加、异步试烧与封装）。可复现的合成冒烟检查见 [scripts/smoke_repro.py](./scripts/smoke_repro.py)（已纳入 CI，不等同于性能基准）。CI（Ubuntu + Windows，均已实跑通过）见 [.github/workflows/ci.yml](./.github/workflows/ci.yml)，自动发版见 [.github/workflows/release.yml](./.github/workflows/release.yml)。
 
 > 项目目前处于 `0.x` Alpha 阶段；高频功能打磨期间将尽量按批次发版或使用预发布标签（`rc`），详见 [ROADMAP.md](./ROADMAP.md)。
 
