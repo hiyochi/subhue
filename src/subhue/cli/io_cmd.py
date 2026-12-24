@@ -52,10 +52,21 @@ def _render_with_font_check(
     *,
     editable: bool = False,
 ) -> dict[str, Any]:
-    families: list[str] = []
-    rendered = render_ass(ir, plan, editable=editable, font_families_out=families)
     dirs = font_search_dirs(cfg, project)
-    font_check = _check_plan_fonts(ir, plan, rendered["font_families"], dirs)
+    font_families_guess = plan_font_families(plan)
+    pre_check = _check_plan_fonts(ir, plan, font_families_guess, dirs)
+    resolved_map = {
+        fam: (info["path"], int(info.get("font_number", 0)))
+        for fam, info in (pre_check.get("resolved") or {}).items()
+        if isinstance(info, dict) and info.get("path")
+    }
+    families: list[str] = []
+    rendered = render_ass(ir, plan, editable=editable, font_families_out=families, font_files=resolved_map)
+    font_check = (
+        pre_check
+        if set(rendered["font_families"]) == set(font_families_guess)
+        else _check_plan_fonts(ir, plan, rendered["font_families"], dirs)
+    )
     warnings: list[str] = []
     degraded = False
     if (
@@ -65,7 +76,7 @@ def _render_with_font_check(
     ):
         plan = plan.model_copy(update={"render_mode": "char"})
         families = []
-        rendered = render_ass(ir, plan, editable=editable, font_families_out=families)
+        rendered = render_ass(ir, plan, editable=editable, font_families_out=families, font_files=resolved_map)
         degraded = True
         warnings.append("clip render degraded to char due to missing font/glyph coverage")
     if font_check.get("missing_fonts"):

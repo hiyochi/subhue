@@ -1,6 +1,14 @@
 from __future__ import annotations
 
+import functools
+import math
+import random
+import zlib
+from pathlib import Path
 from typing import Any
+
+from fontTools.ttLib import TTFont
+from PIL import ImageFont
 
 from ..schema.fx_plan import FxPlan
 from ..schema.ir import Segment, split_graphemes
@@ -117,25 +125,524 @@ def grapheme_kf_durations(seg: Segment) -> list[int]:
     return allocated
 
 
-def star_drawing(size: int = 28) -> str:
-    """Return ASS vector drawing commands for a 5-pointed star."""
+def vector_shape(shape: str = "star5", size: int = 28) -> str:
+    """Return libass-compatible ASS vector drawing commands centered at (0, 0)."""
     scale = size / 100.0
-    pts = [
-        (0, -50),
-        (14, -16),
-        (50, -15),
-        (22, 8),
-        (32, 44),
-        (0, 23),
-        (-32, 44),
-        (-22, 8),
-        (-50, -15),
-        (-14, -16),
-    ]
+    if shape == "sparkle4":
+        pts = [
+            (0, -50),
+            (11, -11),
+            (50, 0),
+            (11, 11),
+            (0, 50),
+            (-11, 11),
+            (-50, 0),
+            (-11, -11),
+        ]
+    elif shape == "diamond":
+        pts = [(0, -50), (34, 0), (0, 50), (-34, 0)]
+    elif shape == "note8":
+        # Stylized filled eighth note with oval head, stem, and curved flag.
+        def _sc(v: float) -> int:
+            return round(v * scale)
+
+        return (
+            rf"{{\p1}}"
+            f"m {_sc(4)} {_sc(-44)} l {_sc(14)} {_sc(-44)} "
+            f"b {_sc(26)} {_sc(-30)} {_sc(40)} {_sc(-20)} {_sc(34)} {_sc(2)} "
+            f"b {_sc(30)} {_sc(-12)} {_sc(22)} {_sc(-20)} {_sc(14)} {_sc(-24)} "
+            f"l {_sc(14)} {_sc(24)} "
+            f"b {_sc(14)} {_sc(38)} {_sc(0)} {_sc(46)} {_sc(-16)} {_sc(44)} "
+            f"b {_sc(-32)} {_sc(42)} {_sc(-38)} {_sc(28)} {_sc(-30)} {_sc(16)} "
+            f"b {_sc(-22)} {_sc(4)} {_sc(-6)} {_sc(4)} {_sc(4)} {_sc(12)} "
+            f"l {_sc(4)} {_sc(-44)}"
+            rf"{{\p0}}"
+        )
+    elif shape == "snowflake":
+        pts = []
+        for i in range(6):
+            ang = math.radians(i * 60 - 90)
+            left = math.radians(i * 60 - 90 - 9)
+            right = math.radians(i * 60 - 90 + 9)
+            mid_l = math.radians(i * 60 - 90 - 20)
+            mid_r = math.radians(i * 60 - 90 + 20)
+            valley = math.radians(i * 60 - 90 + 30)
+            pts.extend(
+                [
+                    (22 * math.cos(mid_l), 22 * math.sin(mid_l)),
+                    (34 * math.cos(left), 34 * math.sin(left)),
+                    (50 * math.cos(ang), 50 * math.sin(ang)),
+                    (34 * math.cos(right), 34 * math.sin(right)),
+                    (22 * math.cos(mid_r), 22 * math.sin(mid_r)),
+                    (12 * math.cos(valley), 12 * math.sin(valley)),
+                ]
+            )
+    else:
+        pts = [
+            (0, -50),
+            (14, -16),
+            (50, -15),
+            (22, 8),
+            (32, 44),
+            (0, 23),
+            (-32, 44),
+            (-22, 8),
+            (-50, -15),
+            (-14, -16),
+        ]
     scaled = [(round(x * scale), round(y * scale)) for x, y in pts]
     first = scaled[0]
     rest = " ".join(f"l {x} {y}" for x, y in scaled[1:])
     return f"{{\\p1}}m {first[0]} {first[1]} {rest}{{\\p0}}"
+
+
+def star_drawing(size: int = 28) -> str:
+    """Return ASS vector drawing commands for a 5-pointed star."""
+    return vector_shape("star5", size)
+
+
+@functools.lru_cache(maxsize=32)
+def _font_libass_metrics(font_path: str, font_number: int) -> tuple[float, float]:
+    """Return (upm / win_height_scale, line_height_multiplier) matching libass OS/2 scaling.
+
+    libass scales fonts so that (usWinAscent + usWinDescent) == ASS Fontsize, whereas
+    Pillow/FreeType scale so that unitsPerEm == pixel size.
+    """
+    try:
+        with TTFont(font_path, lazy=True, fontNumber=font_number) as tt:
+            head = tt.get("head", None)
+            upm = float(getattr(head, "unitsPerEm", 0) or 0)
+            if upm <= 0:
+                return 1.0, 1.0
+            os2 = tt.get("OS/2", None)
+            if os2 is not None:
+                win_h = float((getattr(os2, "usWinAscent", 0) or 0) + (getattr(os2, "usWinDescent", 0) or 0))
+                if win_h > 0:
+                    return upm / win_h, 1.0
+            hhea = tt.get("hhea", None)
+            if hhea is not None:
+                hhea_h = float((getattr(hhea, "ascent", 0) or 0) - (getattr(hhea, "descent", 0) or 0))
+                if hhea_h > 0:
+                    return upm / hhea_h, 1.0
+    except Exception:
+        pass
+    return 1.0, 1.0
+
+
+@functools.lru_cache(maxsize=32)
+def _load_pil_font(font_path: str, font_number: int, font_size: float) -> ImageFont.FreeTypeFont | None:
+    try:
+        return ImageFont.truetype(font_path, size=max(1.0, font_size), index=font_number)
+    except Exception:
+        return None
+
+
+def _heuristic_grapheme_width(g: str, font_size: int) -> float:
+    if g.isspace():
+        return font_size * 0.35
+    if ord(g[0]) < 128:
+        return font_size * 0.62
+    return font_size * 1.02
+
+
+def measure_grapheme_positions(
+    text: str,
+    breaks: list[int],
+    *,
+    play_x: int,
+    play_y: int,
+    margin_v: int,
+    font_size: int,
+    spacing: float = 0.0,
+    top: bool = False,
+    font_info: tuple[str | Path, int] | None = None,
+) -> list[dict[str, float]]:
+    """Compute per-grapheme (x, y) centers matching ASS \\an2 / \\an8 block layout."""
+    graphemes = split_graphemes(text)
+    if not graphemes:
+        return []
+    break_set = {b for b in breaks if 0 < b < len(graphemes)}
+    lines_idx: list[list[int]] = [[]]
+    for idx in range(len(graphemes)):
+        if idx in break_set:
+            lines_idx.append([])
+        lines_idx[-1].append(idx)
+    n_lines = len(lines_idx)
+    if font_info is not None:
+        win_scale, lh_mult = _font_libass_metrics(str(font_info[0]), int(font_info[1]))
+        line_h = float(font_size) * lh_mult
+        pil_font = _load_pil_font(str(font_info[0]), int(font_info[1]), font_size * win_scale)
+    else:
+        line_h = float(int(font_size * 1.25))
+        pil_font = None
+    y_block_top = margin_v if top else play_y - margin_v - n_lines * line_h
+    positions: list[dict[str, float]] = [{} for _ in graphemes]
+    for li, idxs in enumerate(lines_idx):
+        line_gs = [graphemes[i] for i in idxs]
+        widths: list[float] = []
+        if pil_font is not None:
+            try:
+                prev = 0.0
+                for k in range(len(line_gs)):
+                    cum = float(pil_font.getlength("".join(line_gs[: k + 1])))
+                    widths.append(max(0.0, cum - prev))
+                    prev = cum
+            except Exception:
+                widths = [_heuristic_grapheme_width(g, font_size) for g in line_gs]
+        else:
+            widths = [_heuristic_grapheme_width(g, font_size) for g in line_gs]
+        total_w = sum(widths) + max(0, len(line_gs) - 1) * spacing
+        x_cursor = play_x / 2.0 - total_w / 2.0
+        y_center = y_block_top + (li + 0.5) * line_h
+        for pos_i, g_idx in enumerate(idxs):
+            w = widths[pos_i]
+            positions[g_idx] = {
+                "x": round(x_cursor + w / 2.0, 1),
+                "y": round(y_center, 1),
+                "w": round(w, 1),
+                "h": float(line_h),
+                "line": float(li),
+            }
+            x_cursor += w + spacing
+    return positions
+
+
+def _grapheme_timings(seg: Segment, kf_centis: list[int]) -> list[tuple[int, int]]:
+    cursor = seg.start_ms
+    out: list[tuple[int, int]] = []
+    for idx, cs in enumerate(kf_centis):
+        s_ms = cursor
+        e_ms = seg.end_ms if idx == len(kf_centis) - 1 else min(seg.end_ms, cursor + max(0, cs) * 10)
+        out.append((s_ms, max(s_ms, e_ms)))
+        cursor = e_ms
+    return out
+
+
+def render_wipe_clip_tag(
+    x_center: int,
+    est_width: float,
+    y_top: int,
+    y_bottom: int,
+    duration_ms: int,
+    *,
+    play_x: int,
+    play_y: int,
+    wipe_ms: int | None = None,
+) -> str:
+    """Return an animated horizontal \\clip wipe reveal tag (libass-native)."""
+    half = max(12, round(est_width / 2.0) + 18)
+    x0 = max(0, x_center - half)
+    x1 = min(play_x, x_center + half)
+    y0 = max(0, y_top - 8)
+    y1 = min(play_y, y_bottom + 8)
+    dur = wipe_ms if wipe_ms is not None else min(420, max(120, int(duration_ms * 0.25)))
+    dur = max(1, min(dur, max(1, duration_ms)))
+    return rf"{{\clip({x0},{y0},{x0},{y1})\t(0,{dur},\clip({x0},{y0},{x1},{y1}))}}"
+
+
+def render_char_karaoke_lines(
+    seg: Segment,
+    plan: FxPlan,
+    style_name: str,
+    speaker_name: str,
+    *,
+    primary: list[str],
+    outline: list[str],
+    positions: list[dict[str, float]],
+    kf_centis: list[int],
+    margin_v: int,
+    base_blur: float,
+    layer: int,
+) -> list[str]:
+    """Render 3-phase per-character karaoke highlights (swap / pop) within [seg.start_ms, seg.end_ms]."""
+    graphemes = split_graphemes(seg.text)
+    if not graphemes or len(positions) != len(graphemes) or len(kf_centis) != len(graphemes):
+        return []
+    timings = _grapheme_timings(seg, kf_centis)
+    n = len(graphemes)
+    dur_total = max(1, seg.end_ms - seg.start_ms)
+    lead_in = max(0, plan.fade_in_ms or 160)
+    lead_out = max(0, plan.fade_out_ms or 160)
+    stagger = min(plan.char_stagger_ms, max(0, dur_total // max(n * 4, 1)))
+    pre_bgr = ass_bgr(plan.karaoke_pre_color)
+    blur_base = f"\\blur{base_blur:g}" if base_blur > 0 else ""
+    out: list[str] = []
+    mode = plan.karaoke_style
+
+    for idx, g in enumerate(graphemes):
+        if g.isspace():
+            continue
+        p = positions[idx]
+        pos_tag = f"\\an5\\pos({p['x']:g},{p['y']:g})"
+        p_bgr = ass_bgr(primary[idx] if idx < len(primary) else "#FFFFFF")
+        o_bgr = ass_bgr(outline[idx] if idx < len(outline) else plan.orig_style.outline_color)
+        syl_s, syl_e = timings[idx]
+        sdur = max(1, syl_e - syl_s)
+        in_start = min(syl_s, seg.start_ms + idx * stagger)
+        out_end = max(syl_e, min(seg.end_ms, seg.end_ms - (n - 1 - idx) * stagger))
+        ch = escape_ass_text(g)
+
+        if mode == "swap":
+            # Primary <-> outline color-swap (Bandori S3 OP1 / Little Busters! pattern).
+            # If the glyph fill matches karaoke_pre_color (e.g. uncolored white text),
+            # swap against its outline color so fill and border always stay readable.
+            theme_bgr = o_bgr if p_bgr.upper() == pre_bgr.upper() else p_bgr
+            if in_start < syl_s:
+                fi = min(lead_in, syl_s - in_start)
+                out.append(
+                    dialogue(
+                        layer,
+                        in_start,
+                        syl_s,
+                        style_name,
+                        speaker_name,
+                        margin_v,
+                        f"{seg.id}#fx",
+                        rf"{{{pos_tag}\1c&H{theme_bgr}&\3c&H{pre_bgr}&{blur_base}\fad({fi},0)}}{ch}",
+                        plan.orig_style.margin_h,
+                    )
+                )
+            fi_syl = min(lead_in, max(1, sdur // 2)) if in_start >= syl_s else 0
+            fo_syl = min(lead_out, max(1, sdur // 2)) if syl_e >= out_end else 0
+            fad_syl = f"\\fad({fi_syl},{fo_syl})" if (fi_syl or fo_syl) else ""
+            out.append(
+                dialogue(
+                    layer,
+                    syl_s,
+                    max(syl_s + 1, syl_e),
+                    style_name,
+                    speaker_name,
+                    margin_v,
+                    f"{seg.id}#fx",
+                    rf"{{{pos_tag}{blur_base}\1c&H{theme_bgr}&\3c&H{pre_bgr}&{fad_syl}"
+                    rf"\t(0,{sdur},\1c&H{pre_bgr}&\3c&H{theme_bgr}&)}}{ch}",
+                    plan.orig_style.margin_h,
+                )
+            )
+            if syl_e < out_end:
+                fo = min(lead_out, out_end - syl_e)
+                out.append(
+                    dialogue(
+                        layer,
+                        syl_e,
+                        out_end,
+                        style_name,
+                        speaker_name,
+                        margin_v,
+                        f"{seg.id}#fx",
+                        rf"{{{pos_tag}\1c&H{pre_bgr}&\3c&H{theme_bgr}&{blur_base}\fad(0,{fo})}}{ch}",
+                        plan.orig_style.margin_h,
+                    )
+                )
+        else:
+            # Glow + scale pop highlight (wav.ass pattern).
+            hit_ms = min(100, max(20, sdur // 3))
+            glow_bord = plan.orig_style.outline_width + min(3.0, plan.glow_outline_add * 0.6)
+            glow_blur = max(3.0, base_blur + 3.0)
+            if in_start < syl_s:
+                fi = min(lead_in, syl_s - in_start)
+                out.append(
+                    dialogue(
+                        layer,
+                        in_start,
+                        syl_s,
+                        style_name,
+                        speaker_name,
+                        margin_v,
+                        f"{seg.id}#fx",
+                        rf"{{{pos_tag}\1c&H{p_bgr}&\3c&H{o_bgr}&{blur_base}\fad({fi},0)}}{ch}",
+                        plan.orig_style.margin_h,
+                    )
+                )
+            fi_syl = min(lead_in, max(1, sdur // 2)) if in_start >= syl_s else 0
+            fo_syl = min(lead_out, max(1, sdur // 2)) if syl_e >= out_end else 0
+            fad_syl = f"\\fad({fi_syl},{fo_syl})" if (fi_syl or fo_syl) else ""
+            out.append(
+                dialogue(
+                    layer + 1,
+                    syl_s,
+                    max(syl_s + 1, syl_e),
+                    style_name,
+                    speaker_name,
+                    margin_v,
+                    f"{seg.id}#fx",
+                    rf"{{{pos_tag}\1c&H{p_bgr}&\3c&H{o_bgr}&\bord{glow_bord:g}\blur{glow_blur:g}{fad_syl}"
+                    rf"\t(0,{hit_ms},\3c&H{pre_bgr}&\fscx124\fscy124)"
+                    rf"\t({hit_ms},{sdur},\3c&H{o_bgr}&\fscx100\fscy100\bord{plan.orig_style.outline_width:g}\blur{base_blur:g})}}{ch}",
+                    plan.orig_style.margin_h,
+                )
+            )
+            if syl_e < out_end:
+                fo = min(lead_out, out_end - syl_e)
+                out.append(
+                    dialogue(
+                        layer,
+                        syl_e,
+                        out_end,
+                        style_name,
+                        speaker_name,
+                        margin_v,
+                        f"{seg.id}#fx",
+                        rf"{{{pos_tag}\1c&H{p_bgr}&\3c&H{o_bgr}&{blur_base}\fad(0,{fo})}}{ch}",
+                        plan.orig_style.margin_h,
+                    )
+                )
+    return out
+
+
+def render_char_fade_lines(
+    seg: Segment,
+    plan: FxPlan,
+    style_name: str,
+    speaker_name: str,
+    *,
+    primary: list[str],
+    outline: list[str],
+    positions: list[dict[str, float]],
+    margin_v: int,
+    base_blur: float,
+    layer: int,
+) -> list[str]:
+    """Render staggered per-character lead-in / lead-out transition lines within [seg.start_ms, seg.end_ms]."""
+    graphemes = split_graphemes(seg.text)
+    if not graphemes or len(positions) != len(graphemes):
+        return []
+    n = len(graphemes)
+    dur_total = max(1, seg.end_ms - seg.start_ms)
+    lead_in = max(80, plan.fade_in_ms or 180)
+    lead_out = max(80, plan.fade_out_ms or 180)
+    stagger = min(plan.char_stagger_ms, max(0, dur_total // max(n * 3, 1)))
+    blur_base = f"\\blur{base_blur:g}" if base_blur > 0 else ""
+    out: list[str] = []
+    for idx, g in enumerate(graphemes):
+        if g.isspace():
+            continue
+        p = positions[idx]
+        p_bgr = ass_bgr(primary[idx] if idx < len(primary) else "#FFFFFF")
+        o_bgr = ass_bgr(outline[idx] if idx < len(outline) else plan.orig_style.outline_color)
+        s_ms = min(seg.end_ms - 1, seg.start_ms + idx * stagger)
+        e_ms = max(s_ms + 1, seg.end_ms - (n - 1 - idx) * stagger)
+        span = max(1, e_ms - s_ms)
+        fi = min(lead_in, max(1, span // 2))
+        fo = min(lead_out, max(1, span - fi))
+        out.append(
+            dialogue(
+                layer,
+                s_ms,
+                e_ms,
+                style_name,
+                speaker_name,
+                margin_v,
+                f"{seg.id}#fx",
+                rf"{{\an5\pos({p['x']:g},{p['y']:g})\1c&H{p_bgr}&\3c&H{o_bgr}&{blur_base}\fad({fi},{fo})}}{escape_ass_text(g)}",
+                plan.orig_style.margin_h,
+            )
+        )
+    return out
+
+
+def render_sparkle_particles(
+    seg: Segment,
+    plan: FxPlan,
+    speaker_name: str,
+    *,
+    play_x: int,
+    play_y: int,
+    y_block_top: int,
+    y_block_bottom: int,
+    est_width: float,
+    primary_colors: list[str],
+    scale_y: float,
+    layer: int,
+) -> list[str]:
+    """Emit deterministic seeded glitter/note/snowflake particles (KE AutoTags glitter pattern)."""
+    dur_ms = seg.end_ms - seg.start_ms
+    if dur_ms < 250:
+        return []
+    seed = zlib.crc32(seg.id.encode("utf-8")) & 0xFFFFFFFF
+    rng = random.Random(seed)
+    count = min(14, max(2, int(plan.sparkle_density * max(1.0, est_width / (260.0 * max(scale_y, 0.25))))))
+    half_w = max(40.0, est_width / 2.0 + 18.0 * scale_y)
+    cx = play_x / 2.0
+    cy = (y_block_top + y_block_bottom) / 2.0
+    shape_cmd = vector_shape(plan.sparkle_shape, max(14, round(20 * scale_y)))
+    palette = list({c.upper() for c in primary_colors if c}) or [plan.accent_color]
+    out: list[str] = []
+    for _ in range(count):
+        p_dur = rng.randint(420, min(950, max(450, dur_ms)))
+        offset = rng.randint(0, max(0, dur_ms - p_dur))
+        ps = seg.start_ms + offset
+        pe = min(seg.end_ms, ps + p_dur)
+        if pe - ps < 150:
+            continue
+        x0 = max(12, min(play_x - 12, round(cx + rng.uniform(-half_w, half_w))))
+        y0 = max(12, min(play_y - 12, round(cy + rng.uniform(-22 * scale_y, 16 * scale_y))))
+        dx = rng.uniform(-26 * scale_y, 26 * scale_y)
+        dy = rng.uniform(-64 * scale_y, -24 * scale_y)
+        x1 = max(12, min(play_x - 12, round(x0 + dx)))
+        y1 = max(12, min(play_y - 12, round(y0 + dy)))
+        col = rng.choice(palette)
+        col_bgr = ass_bgr(col)
+        s_init = rng.randint(55, 95)
+        s_peak = rng.randint(105, 145)
+        s_end = rng.randint(40, 75)
+        span = pe - ps
+        t1 = max(40, span // 3)
+        t2 = max(t1 + 40, (span * 2) // 3)
+        rot = rng.randint(-45, 45)
+        rot_tag = rf"\frz{rot}" if plan.sparkle_shape != "note8" else ""
+        out.append(
+            dialogue(
+                layer,
+                ps,
+                pe,
+                "CardVector",
+                speaker_name,
+                0,
+                f"{seg.id}#fx",
+                rf"{{\an5\move({x0},{y0},{x1},{y1})\bord0\shad0\blur0.8\1c&H{col_bgr}&{rot_tag}"
+                rf"\fscx{s_init}\fscy{s_init}\fad(40,120)"
+                rf"\t(0,{t1},\1a&H90&\fscx{s_peak}\fscy{s_peak})"
+                rf"\t({t1},{t2},\1a&H10&\fscx{s_init}\fscy{s_init})"
+                rf"\t({t2},{span},\1a&HD0&\fscx{s_end}\fscy{s_end})}}{shape_cmd}",
+                0,
+            )
+        )
+    return out
+
+
+def render_hook_split_tone(
+    seg: Segment,
+    plan: FxPlan,
+    style_name: str,
+    speaker_name: str,
+    *,
+    orig_pos_tag: str,
+    fad_tag: str,
+    pop_tag: str,
+    wrapped_text: str,
+    margin_v: int,
+    play_x: int,
+    y_block_top: int,
+    y_block_bottom: int,
+    layer: int,
+) -> str:
+    """Render an upper-half bright split-tone overlay using \\iclip (Seekladoom 黑白clip-上下 pattern)."""
+    y_mid = round((y_block_top + y_block_bottom) / 2.0)
+    top_col = ass_bgr(plan.accent_color)
+    out_col = ass_bgr(plan.accent_outline_color)
+    return dialogue(
+        layer,
+        seg.start_ms,
+        seg.end_ms,
+        style_name,
+        speaker_name,
+        margin_v,
+        f"{seg.id}#fx",
+        f"{orig_pos_tag}{fad_tag}{pop_tag}"
+        rf"{{\clip(0,{max(0, y_block_top - 12)},{play_x},{y_mid})\1c&H{top_col}&\3c&H{out_col}&}}{wrapped_text}",
+        plan.orig_style.margin_h,
+    )
 
 
 def segment_role(seg: Segment, plan: FxPlan) -> str | None:
@@ -248,7 +755,7 @@ def build_extra_styles(
                     spacing=1.0,
                 )
             )
-    if (plan.title_card or ("hook" in roles_used and plan.hook_stars)) and not editable:
+    if (plan.title_card or plan.sparkle_fx or ("hook" in roles_used and plan.hook_stars)) and not editable:
         vec_outline = plan.title_card.outline_color if plan.title_card else plan.accent_outline_color
         extra_styles.append(
             style_line("CardVector", "Arial", 40, "#FFFFFF", vec_outline, 2.0, 0.0, alignment=5, bold=False)
@@ -292,7 +799,7 @@ def render_title_card(plan: FxPlan, *, scale_y: float) -> list[str]:
             "title_card#fx",
             rf"{{\an5\pos({star_x},{star_y})\1c&H{ass_bgr(tc.star_color)}&\3c&H{ass_bgr(tc.accent_color)}&\bord2\blur1.5\fad(300,450)"
             r"\t(0,600,\frz360)\t(600,1200,\fscx118\fscy118)\t(1200,1800,\fscx100\fscy100)}"
-            + star_drawing(max(18, round(34 * scale_y))),
+            + vector_shape(plan.hook_shape, max(18, round(34 * scale_y))),
             0,
         ),
         dialogue(
@@ -387,6 +894,11 @@ def render_hook_stars(
     star_col = plan.title_card.accent_color if plan.title_card else plan.accent_outline_color
     out: list[str] = []
     for sx in sx_pair:
+        anim_tag = (
+            rf"\t(0,{mid_ms},\frz-12\fscx120\fscy120)\t({mid_ms},{dur_ms},\frz10\fscx96\fscy96)"
+            if plan.hook_shape == "note8"
+            else rf"\t(0,{mid_ms},\frz180\fscx125\fscy125)\t({mid_ms},{dur_ms},\frz360\fscx95\fscy95)"
+        )
         out.append(
             dialogue(
                 plan.layer("orig"),
@@ -397,8 +909,7 @@ def render_hook_stars(
                 0,
                 f"{seg.id}#fx",
                 rf"{{\an5\pos({sx},{star_y})\1c&H{ass_bgr(plan.accent_color)}&\3c&H{ass_bgr(star_col)}&\bord2\blur1.5\fad(150,180)"
-                rf"\t(0,{mid_ms},\frz180\fscx125\fscy125)\t({mid_ms},{dur_ms},\frz360\fscx95\fscy95)}}"
-                + star_drawing(max(16, round(28 * scale_y))),
+                f"{anim_tag}}}" + vector_shape(plan.hook_shape, max(16, round(28 * scale_y))),
                 0,
             )
         )

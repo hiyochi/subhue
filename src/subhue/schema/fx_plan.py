@@ -7,6 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .ir import validate_hex_color
 
 SegmentRole = Literal["lyric", "chorus", "hook", "call", "mc"]
+KaraokeStyle = Literal["kf", "swap", "pop"]
+CharTransition = Literal["none", "fade", "wipe"]
+VectorShape = Literal["star5", "sparkle4", "diamond", "note8", "snowflake"]
 
 
 class TitleCard(BaseModel):
@@ -109,11 +112,19 @@ class FxPlan(BaseModel):
     chorus_glow_blur: float = Field(default=6.0, ge=0.0)
     chorus_outline_color: str | None = None
     hook_stars: bool = True
+    hook_shape: VectorShape = "star5"
+    hook_split_tone: bool = False
     text_blur: float = Field(default=0.0, ge=0.0)
     fade_in_ms: int = Field(default=0, ge=0)
     fade_out_ms: int = Field(default=0, ge=0)
     karaoke: bool = False
+    karaoke_style: KaraokeStyle = "kf"
     karaoke_pre_color: str = "#FFFFFF"
+    char_transition: CharTransition = "none"
+    char_stagger_ms: int = Field(default=30, ge=0, le=120)
+    sparkle_fx: bool = False
+    sparkle_shape: VectorShape = "sparkle4"
+    sparkle_density: int = Field(default=3, ge=1, le=8)
     mc_outline_color: str | None = None
     title_card: TitleCard | None = None
     segment_roles: dict[str, SegmentRole] = Field(default_factory=dict)

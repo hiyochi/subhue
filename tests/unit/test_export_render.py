@@ -562,3 +562,103 @@ def test_per_segment_orig_margin_does_not_inflate_from_other_two_line_translatio
     m2 = int(next(ln for ln in lines if "seg_0002#orig" in ln).split(",")[7])
     assert m1 == 32 + int(52 * 1.25)  # 97px (1-line translation)
     assert m2 == 32 + 2 * int(52 * 1.25)  # 162px (2-line translation)
+
+
+def test_seekladoom_kfx_swap_pop_char_fade_wipe_sparkles_and_split_tone():
+    from pathlib import Path
+
+    from subhue.export.ass_fx import vector_shape
+
+    # Vector shapes render valid libass drawing commands centered near (0, 0).
+    for shape in ("star5", "sparkle4", "diamond", "note8", "snowflake"):
+        cmd = vector_shape(shape, 28)
+        assert cmd.startswith("{\\p1}m ")
+        assert cmd.endswith("{\\p0}")
+
+    segs = [
+        make_segment(
+            "seg_0001",
+            1000,
+            3000,
+            "輝き",
+            kind="singing",
+            speaker_ids=["spk_0"],
+            color_spans=[{"start_grapheme": 0, "end_grapheme": 2, "colors": ["#FF3366", "#3399FF"]}],
+            words=[{"text": "輝", "start_ms": 1000, "end_ms": 2000}, {"text": "き", "start_ms": 2000, "end_ms": 3000}],
+        ),
+        make_segment(
+            "seg_0002",
+            3200,
+            5200,
+            "響け！",
+            kind="singing",
+            speaker_ids=["spk_1"],
+            color_spans=[{"start_grapheme": 0, "end_grapheme": 3, "colors": ["#FFAA00"]}],
+        ),
+        make_segment("seg_0003", 5400, 7000, "白文字", kind="singing", speaker_ids=[]),
+    ]
+    ir = make_ir(segments=segs)
+
+    # 1. Color-swap karaoke (Bandori S3 OP1 / Little Busters! pattern) + sparkle particles + split-tone hook
+    swap_plan = FxPlan(
+        font="TestFont",
+        karaoke=True,
+        karaoke_style="swap",
+        karaoke_pre_color="#FFFFFF",
+        char_stagger_ms=30,
+        orig_style={"outline_color": "#203B8E"},
+        sparkle_fx=True,
+        sparkle_shape="sparkle4",
+        hook_shape="note8",
+        hook_split_tone=True,
+        segment_roles={"seg_0001": "chorus", "seg_0002": "hook", "seg_0003": "lyric"},
+    )
+    out_swap = render_ass(ir, swap_plan)
+    text_swap = out_swap["ass_text"]
+    lines_swap = text_swap.splitlines()
+    # swap emits 3-phase #fx lines with \t color-swap and suppresses static #orig for sung lines
+    assert not any("seg_0001#orig" in ln for ln in lines_swap)
+    seg1_swaps = [ln for ln in lines_swap if "seg_0001#fx" in ln and "\\t(0," in ln and "\\3c&H" in ln]
+    assert len(seg1_swaps) == 2
+    expected_g0 = ass_bgr(gradient_color(["#FF3366", "#3399FF"], 0.25))
+    assert f"\\1c&H{expected_g0}&\\3c&HFFFFFF&" in seg1_swaps[0]
+    # uncolored white text swaps against outline_color instead of white-on-white
+    seg3_swap = next(ln for ln in lines_swap if "seg_0003#fx" in ln and "\\t(0," in ln and "\\3c&H" in ln)
+    assert f"\\1c&H{ass_bgr('#203B8E')}&".upper() in seg3_swap.upper()
+    # hook gets note8 flanking shapes + split-tone midline \clip + sparkles
+    hook_lines = [ln for ln in lines_swap if "seg_0002#fx" in ln]
+    assert any("\\clip(0," in ln and "\\1c&H" in ln for ln in hook_lines)
+    assert any("\\p1" in ln and " b " in ln for ln in hook_lines)  # note8 uses cubic Bezier
+    assert any("\\move(" in ln and "\\1a&H90&" in ln for ln in lines_swap)  # glitter sparkles
+    # deterministic across calls
+    assert render_ass(ir, swap_plan)["ass_text"] == text_swap
+    # editable export strips ALL derived FX cleanly
+    ed = render_ass(ir, swap_plan, editable=True)["ass_text"]
+    assert "#fx" not in ed
+    assert "\\p1" not in ed
+    assert "\\clip(" not in ed
+    assert "seg_0001#orig" in ed
+
+    # 2. Pop highlight karaoke (wav.ass pattern)
+    pop_plan = FxPlan(font="TestFont", karaoke=True, karaoke_style="pop", glow_fx=False)
+    pop_text = render_ass(ir, pop_plan)["ass_text"]
+    assert "\\fscx124\\fscy124" in pop_text
+
+    # 3. Staggered per-character fade transition (non-karaoke)
+    fade_plan = FxPlan(font="TestFont", karaoke=False, char_transition="fade", char_stagger_ms=30, glow_fx=False)
+    fade_lines = render_ass(ir, fade_plan)["ass_text"].splitlines()
+    assert not any("seg_0001#orig" in ln for ln in fade_lines)
+    seg1_fades = [ln for ln in fade_lines if "seg_0001#fx" in ln and "\\fad(" in ln]
+    assert len(seg1_fades) == 2
+
+    # 4. Animated horizontal \clip wipe transition
+    wipe_plan = FxPlan(font="TestFont", karaoke=True, karaoke_style="kf", char_transition="wipe", glow_fx=False)
+    wipe_lines = render_ass(ir, wipe_plan)["ass_text"].splitlines()
+    seg1_wipe = next(ln for ln in wipe_lines if "seg_0001#orig" in ln)
+    assert "\\clip(" in seg1_wipe and "\\t(0," in seg1_wipe
+
+    # 5. Built-in live_concert_kfx preset validates and renders cleanly
+    preset_path = Path(__file__).resolve().parents[2] / "skill" / "templates" / "styles" / "live_concert_kfx.json"
+    kfx_plan = FxPlan.model_validate_json(preset_path.read_text(encoding="utf-8"))
+    kfx_out = render_ass(ir, kfx_plan)["ass_text"]
+    assert "\\t(0," in kfx_out and "\\3c&H" in kfx_out

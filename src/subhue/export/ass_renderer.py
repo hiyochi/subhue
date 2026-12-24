@@ -10,11 +10,18 @@ from .ass_fx import (
     compute_gradient_sequence,
     dialogue,
     escape_ass_text,
+    estimate_text_px,
     grapheme_kf_durations,
+    measure_grapheme_positions,
     render_call_segment,
     render_calls,
+    render_char_fade_lines,
+    render_char_karaoke_lines,
+    render_hook_split_tone,
     render_hook_stars,
+    render_sparkle_particles,
     render_title_card,
+    render_wipe_clip_tag,
     segment_role,
     style_line,
 )
@@ -183,6 +190,19 @@ def _text_width_lines(text: str, breaks: list[int]) -> int:
     return len([b for b in breaks if 0 < b < len(graphemes)]) + 1
 
 
+def _split_lines(text: str, breaks: list[int]) -> list[str]:
+    graphemes = split_graphemes(text)
+    if not graphemes:
+        return []
+    break_set = {b for b in breaks if 0 < b < len(graphemes)}
+    out: list[list[str]] = [[]]
+    for idx, g in enumerate(graphemes):
+        if idx in break_set:
+            out.append([])
+        out[-1].append(g)
+    return ["".join(chunk) for chunk in out]
+
+
 def _has_multi_color(colors: list[str]) -> bool:
     return len({c.upper() for c in colors}) > 1
 
@@ -193,6 +213,7 @@ def render_ass(
     *,
     editable: bool = False,
     font_families_out: list[str] | None = None,
+    font_files: dict[str, tuple[str | Any, int]] | None = None,
 ) -> dict[str, Any]:
     plan = plan or FxPlan()
     editable = editable or plan.editable
@@ -387,9 +408,46 @@ def render_ass(
             r"{\t(0,150,\fscx108\fscy108)\t(150,350,\fscx100\fscy100)}" if (role == "hook" and not editable) else ""
         )
         use_karaoke = plan.karaoke and not editable and not is_spoken and role != "hook"
+        use_char_karaoke = use_karaoke and plan.karaoke_style in {"swap", "pop"}
+        use_kf_karaoke = use_karaoke and plan.karaoke_style == "kf"
+        use_char_fade = (
+            not editable and not is_spoken and not use_karaoke and role != "hook" and plan.char_transition == "fade"
+        )
         kf_centis = grapheme_kf_durations(seg) if use_karaoke else None
-        kf_prefix = f"{{\\2c&H{ass_bgr(plan.karaoke_pre_color)}&}}" if use_karaoke else ""
+        kf_prefix = f"{{\\2c&H{ass_bgr(plan.karaoke_pre_color)}&}}" if use_kf_karaoke else ""
         want_glow = (not editable) and ((role in {"chorus", "hook"}) or (role is None and plan.glow_fx))
+        active_font_size = (
+            hook_size
+            if role == "hook"
+            else (
+                plan.orig_style.font_size + max(1, round(2 * scale_y))
+                if role == "chorus"
+                else plan.orig_style.font_size
+            )
+        )
+        active_spacing = max(plan.orig_style.spacing, 1.5) if role == "hook" else plan.orig_style.spacing
+        active_font_family = plan.accent_font if (role == "hook" and plan.accent_font) else plan.font
+        active_font_info = font_files.get(active_font_family) if font_files else None
+        est_line_w = max(
+            (
+                estimate_text_px(part, active_font_size, active_spacing)
+                for part in _split_lines(seg.text, seg.layout.orig_breaks)
+            ),
+            default=0.0,
+        )
+        wipe_tag = (
+            render_wipe_clip_tag(
+                play_x // 2,
+                est_line_w,
+                y_block_top,
+                y_block_bottom,
+                seg.end_ms - seg.start_ms,
+                play_x=play_x,
+                play_y=play_y,
+            )
+            if (not editable and plan.char_transition == "wipe" and not use_char_karaoke and plan.render_mode != "clip")
+            else ""
+        )
 
         if plan.display_mode in {"bilingual", "original_only"}:
             primary, outline = _color_map_for_spans(
@@ -401,7 +459,65 @@ def render_ass(
                 outline_color=active_outline,
             )
             emitted_clip = False
-            if plan.render_mode == "clip" and not editable:
+            emitted_char_fx = False
+            if use_char_karaoke and kf_centis is not None:
+                positions = measure_grapheme_positions(
+                    seg.text,
+                    seg.layout.orig_breaks,
+                    play_x=play_x,
+                    play_y=play_y,
+                    margin_v=margin_v_orig,
+                    font_size=active_font_size,
+                    spacing=active_spacing,
+                    top=is_top,
+                    font_info=active_font_info,
+                )
+                kfx_lines = render_char_karaoke_lines(
+                    seg,
+                    plan,
+                    style_orig,
+                    speaker_name,
+                    primary=primary,
+                    outline=outline,
+                    positions=positions,
+                    kf_centis=kf_centis,
+                    margin_v=margin_v_orig,
+                    base_blur=plan.text_blur if role != "hook" else 0.0,
+                    layer=plan.layer("orig"),
+                )
+                if kfx_lines:
+                    lines.extend(kfx_lines)
+                    stats["fx_lines"] += len(kfx_lines)
+                    emitted_char_fx = True
+            elif use_char_fade:
+                positions = measure_grapheme_positions(
+                    seg.text,
+                    seg.layout.orig_breaks,
+                    play_x=play_x,
+                    play_y=play_y,
+                    margin_v=margin_v_orig,
+                    font_size=active_font_size,
+                    spacing=active_spacing,
+                    top=is_top,
+                    font_info=active_font_info,
+                )
+                fade_lines = render_char_fade_lines(
+                    seg,
+                    plan,
+                    style_orig,
+                    speaker_name,
+                    primary=primary,
+                    outline=outline,
+                    positions=positions,
+                    margin_v=margin_v_orig,
+                    base_blur=plan.text_blur if role != "hook" else 0.0,
+                    layer=plan.layer("orig"),
+                )
+                if fade_lines:
+                    lines.extend(fade_lines)
+                    stats["fx_lines"] += len(fade_lines)
+                    emitted_char_fx = True
+            if not emitted_char_fx and plan.render_mode == "clip" and not editable:
                 gradient_full = compute_gradient_sequence(
                     seg.color_spans, fallback, len(split_graphemes(seg.text)), gradient_color
                 )
@@ -435,14 +551,21 @@ def render_ass(
                         stats["clip_strips"] += 1
                     stats["orig_lines"] += 1
                     emitted_clip = True
-            if not emitted_clip:
+            if not emitted_clip and not emitted_char_fx:
                 text = (
                     orig_pos_tag
                     + fad_tag
                     + pop_tag
+                    + wipe_tag
                     + blur_tag
                     + kf_prefix
-                    + _wrap_runs(seg.text, primary, seg.layout.orig_breaks, outline_colors=outline, kf_centis=kf_centis)
+                    + _wrap_runs(
+                        seg.text,
+                        primary,
+                        seg.layout.orig_breaks,
+                        outline_colors=outline,
+                        kf_centis=kf_centis if use_kf_karaoke else None,
+                    )
                 )
                 lines.append(
                     dialogue(
@@ -458,6 +581,28 @@ def render_ass(
                     )
                 )
                 stats["orig_lines"] += 1
+            if role == "hook" and plan.hook_split_tone and not editable:
+                plain_hook = _wrap_runs(
+                    seg.text, ["#FFFFFF"] * len(primary), seg.layout.orig_breaks, emit_primary=False
+                )
+                lines.append(
+                    render_hook_split_tone(
+                        seg,
+                        plan,
+                        style_orig,
+                        speaker_name,
+                        orig_pos_tag=orig_pos_tag,
+                        fad_tag=fad_tag,
+                        pop_tag=pop_tag,
+                        wrapped_text=plain_hook,
+                        margin_v=margin_v_orig,
+                        play_x=play_x,
+                        y_block_top=y_block_top,
+                        y_block_bottom=y_block_bottom,
+                        layer=plan.layer("orig") + 1,
+                    )
+                )
+                stats["fx_lines"] += 1
             if want_glow:
                 glow_blur = (
                     plan.chorus_glow_blur + 1.0
@@ -477,6 +622,7 @@ def render_ass(
                     orig_pos_tag
                     + fad_tag
                     + pop_tag
+                    + wipe_tag
                     + f"{{\\1a&HFF&\\3a&H50&\\bord{glow_bord:g}\\blur{glow_blur:g}}}{glow_body}"
                 )
                 glow_style = "Hook" if role == "hook" else ("Chorus" if role == "chorus" else "Glow")
@@ -507,6 +653,22 @@ def render_ass(
                 )
                 lines.extend(star_lines)
                 stats["fx_lines"] += len(star_lines)
+            if plan.sparkle_fx and role in {"chorus", "hook"} and not editable:
+                sp_lines = render_sparkle_particles(
+                    seg,
+                    plan,
+                    speaker_name,
+                    play_x=play_x,
+                    play_y=play_y,
+                    y_block_top=y_block_top,
+                    y_block_bottom=y_block_bottom,
+                    est_width=est_line_w,
+                    primary_colors=primary,
+                    scale_y=scale_y,
+                    layer=plan.layer("harmony"),
+                )
+                lines.extend(sp_lines)
+                stats["fx_lines"] += len(sp_lines)
 
         tr_text = seg.translations.get(lang)
         if plan.display_mode in {"bilingual", "translated_only"} and tr_text:
