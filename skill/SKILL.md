@@ -36,9 +36,10 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
    - **Live concert quick guardrails**: never use `--skip-transcribe` on live recordings with MC talk; always run `align --aligner ctc` after `moss` (no word timestamps); prefer direct network (no proxy) for `api.mosi.cn`; review `suggest-fx`'s `review_items` (`mc_verify` / `long_cue` / `vocalization`) instead of manually scanning every line.
 5. **Declarative FX & dual-mode acceptance.**
    - Never write `&HBBGGRR&`, `\clip`, `\1vc`/`\3vc`, or soft `\n` into IR or `fx_plan.json`. Multi-color spans preserve declaration order and render via `libass`-compatible per-grapheme Oklab gradients (`.ass` writes include UTF-8 BOM). Optional `fx_plan.json` polish & stage fields: `accent_font`, `text_blur`, `glow_blur`, `glow_outline_add`, `fade_in_ms` / `fade_out_ms`, `karaoke` (`\kf` with collapsed-word fallback), `karaoke_pre_color`, `mc_outline_color`, `title_card`, `calls`, and `segment_roles` (`lyric` / `chorus` / `hook` / `call` / `mc`).
-   - **Theme & stage FX selection**: Run `subhue suggest-fx --for <video> --out fx_plan.json` (add `--title` / `--subtitle` for an opening card) to get a draft preset + brightness adjustments + `segment_roles` + `review_items` (`mc_verify`, `long_cue`, `vocalization`). For `moss` / non-word-timestamp providers, always run `subhue align --aligner ctc` after `reconcile` so karaoke `\kf` follows real singing timing. Enable `glow_fx` only selectively on `chorus`/`hook` (keep normal `lyric` crisp); keep `karaoke: true` for sung lines; assign `mc` (`kind: "speech"`) to spoken talk so `mc_outline_color` separates it from lyrics.
+   - **Theme & stage FX selection**: Run `subhue suggest-fx --for <video> --out fx_plan.json` (add `--title` / `--subtitle` for an opening card, or `--preset <name>` to reuse a saved theme from `./.subhue/styles/` or `~/.config/subhue/styles/`). Built-in presets cover only `amber`/`starry`/`multi`, so inspect sampled frames plus `palette.dominant_colors` / `cyan_ratio` / `crimson_ratio`—if the video's palette/mood differs (e.g. crimson-and-gold retro theater), craft a bespoke `fx_plan.json` and save it via `subhue style save`. **Prefer sans-serif fonts** by default for readability unless the video strongly calls for serif/display. Keep `glow_fx` selective on `chorus`/`hook`; keep `karaoke: false` when word timings are unhealthy/missing, for fast mixed-language/cinematic MVs, or after manual `set_timing` nudges. Assign `mc` (`kind: "speech"`) to spoken talk so `mc_outline_color` separates it from lyrics.
+   - **Coarse reference & vocal-stem QA**: `--skip-transcribe --ref` with `align --aligner auto` routes to `qwen3` (with `qwen3-asr` anchor chunking + 3 s padding). Never blindly trust `aligned: N/N`—check the isolated vocal stem (`chunks/align_16k_vocals.wav`) for long held notes/consonant closures near chunk seams and for unlisted backing chants/hooks (add verified chants as `calls` badges in `fx_plan.json`).
    - For ambiguous live MC, English hooks, or crowd calls, never trust raw ASR blindly—clip short audio snippets to verify before finalizing subtitles.
-   - Run `subhue preview-frame --contact-sheet 2x2` before burning. Vision agents inspect the image; **text-only agents** require `telemetry_ok: true` (`overflow_lines: false`, `safe_zone_violation: false`) and hand the sheet path to the user for visual sign-off.
+   - Run `subhue preview-frame --contact-sheet 2x2` before burning (on letterboxed MVs, check that `safe_zones` keep subtitles cleanly inside the matte bars). Vision agents inspect the image; **text-only agents** require `telemetry_ok: true` (`overflow_lines: false`, `safe_zone_violation: false`) and hand the sheet path to the user for visual sign-off.
    - Stale downstream snapshots block `export`/`burn`/`mux`/`patch` (exit 2, `STALE_SNAPSHOT`). Re-run the affected stage rather than editing `manifest.json`.
 
 ## Standard Pipeline
@@ -70,9 +71,11 @@ subhue refine-timing --for song.mp4
 subhue view  --for song.mp4 --compact --window 0:40
 subhue patch --for song.mp4 --file tr_patch.json
 
-# 6. Non-destructive layout (override width cap with --max-units), FX suggestion & strict lint
+# 6. Non-destructive layout (landscape default 24 units; override with --max-units), FX suggestion & strict lint
 subhue format-layout --for song.mp4
-subhue suggest-fx    --for song.mp4 --out fx_plan.json [--title "Song Title" --subtitle "Artist"]
+subhue suggest-fx    --for song.mp4 --out fx_plan.json [--title "Song Title" --subtitle "Artist"] [--preset my_theme]
+subhue style list
+subhue style save    --name my_theme --from fx_plan.json --scope project|global
 subhue lint          --for song.mp4 --fx-plan fx_plan.json --strict
 
 # 7. Export, preview, trial burn, deliver

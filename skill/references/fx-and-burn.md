@@ -2,17 +2,21 @@
 
 ## Declarative `fx_plan.json`
 
-Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset from `templates/styles/` (`landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`), or generate a draft with `subhue suggest-fx --for <video> --out fx_plan.json [--title "Song Title" --subtitle "Artist"]`:
-- Samples keyframe hues (equal-weight chromatic pixel area) to recommend `amber` / `starry` / `multi`, and adapts to stage brightness (`bright` bumps outline `+0.4`, `dark` caps `chorus_glow_blur` at `5.0`).
+Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset via three-tier lookup (`./.subhue/styles/` project > `~/.config/subhue/styles/` global > built-in `templates/styles/`: `landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`), or generate a draft with `subhue suggest-fx --for <video> --out fx_plan.json [--title "Song Title" --subtitle "Artist"] [--preset <name>]`:
+- Samples keyframe hues (equal-weight chromatic pixel area) to report `warm_ratio`, `cyan_ratio`, `starry_ratio`, `crimson_ratio`, and quantized `dominant_colors` (`#RRGGBB`), recommends `amber` / `starry` / `multi`, and adapts to stage brightness (`bright` bumps outline `+0.4`, `dark` caps `chorus_glow_blur` at `5.0`).
+- Auto-disables `karaoke` (recording the reason in `adjustments`) when > 25% of singing lines lack healthy word timing or on fast mixed-language singing.
 - Detects repeated `chorus` lines (bridging short 1–2 line gaps), labels `speech` as `mc`, filters `lalala` vocalizations, and conservatively flags a short ending climax line as `hook`.
 - Emits `review_items` (`mc_verify`, `long_cue` > 7s, `vocalization`) for targeted verification, and reports `adjustments` + `font_check` (pass `--no-sample` for IR-only mode).
+- Manage reusable themes with `subhue style list` and `subhue style save --name <name> --from fx_plan.json --scope project|global` (automatically strips per-video `title_card`, `calls`, and `segment_roles`).
 
 ### Preset & Stage FX Selection Guide
 - **Non-singing content**: choose by `aspect_profile` (`portrait` / `square` / `landscape`).
-- **Singing / live concert (landscape)**:
+- **Singing / live concert / MV (landscape)**:
   - Warm amber/gold stage palette (or clean warm style) → `live_concert_amber.json`.
   - Cool pink/purple/magenta stage palette → `live_concert_starry.json`.
   - Mixed/neutral palette or heavy multi-singer switching → `live_concert_multi.json`.
+  - **Custom video-matched theme**: when sampled frames show a distinct aesthetic not covered by those 3 presets (e.g. crimson-and-gold retro theater or cyan/chrome), build a tailored `fx_plan.json` and save it with `subhue style save`. **Prefer sans-serif fonts** (e.g. `Source Han Sans JP` + `Source Han Sans CN`) for crisp subtitle legibility unless the user requests serif/display.
+- **Karaoke `\kf` guidance**: enable only on clear solo slow/mid-tempo tracks with healthy word timing; turn off (`karaoke: false`) for fast English-mixed MVs, cinematic/retro styles, choral overlaps, or lines whose bounds were manually adjusted with `set_timing`.
 - **Stage FX opt-in**:
   - Keep normal `lyric` lines crisp (`glow_fx: false`, or `segment_roles[id] = "lyric"`).
   - Reserve soft glow + slight size bump for `chorus` and `hook`.
@@ -146,5 +150,5 @@ subhue import-sub --for <video> --file edited.ass
 Import reconciliation contract:
 - **Time-only edits**: shift/scale internal `words` timestamps; `color_spans` stay valid.
 - **Text edits**: migrate `color_spans` via char diff; if an edit crosses a color boundary, flags `ext.color_spans_dirty = true` and `ext.alignment_status = "stale"`.
-- **Splits / new lines**: assign new `seg_id`s and report them for color/alignment review.
+- **Splits / new lines**: assign new `seg_id`s (preserving IDs like `seg_0002b` and inheriting `kind`, `speaker_ids`, `language`, and `track` from the parent/nearest segment), write back to `06_translated` when imported from `07_formatted` (so a follow-up `format-layout` preserves your edits), and report them for alignment review.
 - **Deletions**: record deleted IDs and mark downstream snapshots `stale`.
