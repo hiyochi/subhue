@@ -662,3 +662,89 @@ def test_seekladoom_kfx_swap_pop_char_fade_wipe_sparkles_and_split_tone():
     kfx_plan = FxPlan.model_validate_json(preset_path.read_text(encoding="utf-8"))
     kfx_out = render_ass(ir, kfx_plan)["ass_text"]
     assert "\\t(0," in kfx_out and "\\3c&H" in kfx_out
+
+
+def test_geometry_inspired_continuity_gradient_align_focus_and_stratified_sparkles():
+    import re
+
+    from subhue.export.ass_fx import compute_continuity_map, render_focus_blur_tag, vector_shape
+
+    # 1. Continuous-segment fade suppression (gap <= 80ms)
+    s1 = make_segment("seg_0001", 1000, 3000, "第一句", kind="singing")
+    s2 = make_segment("seg_0002", 3040, 5000, "紧接句", kind="singing")
+    s3 = make_segment("seg_0003", 5500, 7500, "隔开句", kind="singing")
+    cmap = compute_continuity_map([s1, s2, s3], gap_ms=80)
+    assert cmap["seg_0001"] == (False, True)
+    assert cmap["seg_0002"] == (True, False)
+    assert cmap["seg_0003"] == (False, False)
+
+    ir_cont = make_ir(segments=[s1, s2, s3])
+    cont_plan = FxPlan(
+        font="TestFont",
+        fade_in_ms=200,
+        fade_out_ms=200,
+        glow_fx=False,
+        suppress_continuous_fade=True,
+        continuous_gap_ms=80,
+    )
+    lines = render_ass(ir_cont, cont_plan)["ass_text"].splitlines()
+    l1 = next(ln for ln in lines if "seg_0001#orig" in ln)
+    l2 = next(ln for ln in lines if "seg_0002#orig" in ln)
+    l3 = next(ln for ln in lines if "seg_0003#orig" in ln)
+    assert "\\fad(200,0)" in l1
+    assert "\\fad(0,200)" in l2
+    assert "\\fad(200,200)" in l3
+
+    # 2. Bilingual gradient width alignment: shorter line samples centered sub-range
+    long_orig = make_segment(
+        "seg_0001",
+        0,
+        3000,
+        "あいうえおかきくけこ",
+        speaker_ids=["spk_0", "spk_1"],
+        translations={"zh-CN": "短译"},
+    )
+    ir_bi = make_ir(segments=[long_orig])
+    a2 = render_ass(ir_bi, FxPlan(font="TestFont", bilingual_gradient_align=True, glow_fx=False))["ass_text"]
+    u2 = render_ass(ir_bi, FxPlan(font="TestFont", bilingual_gradient_align=False, glow_fx=False))["ass_text"]
+    tr_a2 = next(ln for ln in a2.splitlines() if "#tr:zh-CN" in ln)
+    tr_u2 = next(ln for ln in u2.splitlines() if "#tr:zh-CN" in ln)
+    assert tr_a2 != tr_u2
+
+    # 3. Focus bokeh blur transition (single-line, respects continuity)
+    f_tag = render_focus_blur_tag(2000, base_blur=0.5, fade_in_ms=300, fade_out_ms=300, peak_blur=24.0)
+    assert f_tag == "{\\blur24\\t(0,300,\\blur0.5)\\t(1700,2000,\\blur24)}"
+    focus_plan = FxPlan(
+        font="TestFont",
+        char_transition="focus",
+        text_blur=0.5,
+        focus_blur_max=20.0,
+        fade_in_ms=250,
+        fade_out_ms=250,
+        glow_fx=False,
+    )
+    flines = render_ass(ir_cont, focus_plan)["ass_text"].splitlines()
+    assert any("seg_0001#orig" in ln and "\\blur20\\t(0,250,\\blur0.5)" in ln for ln in flines)
+    # seg_0002 has suppressed fade-in so it starts crisp at \blur0.5
+    assert any("seg_0002#orig" in ln and "\\blur0.5\\t(" in ln for ln in flines)
+
+    # 4. Bezier 4-point star + stratified sparkles
+    b4 = vector_shape("bezier_star4", 24)
+    assert b4.startswith("{\\p1}m ") and " b " in b4 and b4.endswith("{\\p0}")
+    sp_plan = FxPlan(
+        font="TestFont",
+        sparkle_fx=True,
+        sparkle_shape="bezier_star4",
+        sparkle_density=4,
+        glow_fx=False,
+        segment_roles={"seg_0001": "chorus"},
+    )
+    sp_lines = [
+        ln
+        for ln in render_ass(make_ir(segments=[long_orig]), sp_plan)["ass_text"].splitlines()
+        if "\\move(" in ln and "seg_0001#fx" in ln
+    ]
+    assert len(sp_lines) >= 4
+    xs = sorted(int(m.group(1)) for ln in sp_lines if (m := re.search(r"\\move\((\d+),", ln)) is not None)
+    # Stratified buckets guarantee particles span across a healthy horizontal range.
+    assert xs[-1] - xs[0] > 120

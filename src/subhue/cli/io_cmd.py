@@ -579,6 +579,8 @@ def _impl_suggest_fx(
     subtitle: str = "",
     display_mode: str | None = None,
     preset: str | None = None,
+    match_bilingual: bool = False,
+    match_area_ratio: float = 1.0,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     proj = project_dir()
@@ -612,6 +614,35 @@ def _impl_suggest_fx(
     dirs = font_search_dirs(cfg, ws.project_dir)
     font_check = _check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
     warnings = list(result["warnings"])
+    adjustments = list(result["adjustments"])
+    bilingual_match: dict[str, Any] | None = None
+    if match_bilingual:
+        from ..export.style_match import apply_bilingual_match_to_plan
+
+        resolved = font_check.get("resolved") or {}
+        ref_info = resolved.get(plan.font)
+        tr_fam = plan.translation_font or plan.font
+        tr_info = resolved.get(tr_fam)
+        if isinstance(ref_info, dict) and isinstance(tr_info, dict) and ref_info.get("path") and tr_info.get("path"):
+            ref_lang = next((s.language for s in ir.segments if s.language), "ja")
+            matched_out = apply_bilingual_match_to_plan(
+                result["fx_plan"],
+                (ref_info["path"], int(ref_info.get("font_number", 0))),
+                (tr_info["path"], int(tr_info.get("font_number", 0))),
+                ref_lang=ref_lang,
+                target_lang=plan.translation_language,
+                area_ratio=match_area_ratio,
+                play_res_y=int(ir.media.display_height or 1080),
+            )
+            result["fx_plan"] = matched_out["plan"]
+            plan = FxPlan.model_validate(result["fx_plan"])
+            bilingual_match = matched_out["match"]
+            adjustments.append(
+                f"matched translation_style optically (font_size={bilingual_match['font_size']}, "
+                f"outline_width={bilingual_match['outline_width']}, spacing={bilingual_match['spacing']})"
+            )
+        else:
+            warnings.append("bilingual style match skipped: orig/translation font files not resolved locally")
     if font_check.get("missing_fonts") or font_check.get("missing_glyphs"):
         warnings.append("recommended preset has missing fonts/glyphs; update font fields before burn")
     out_path_str: str | None = None
@@ -631,7 +662,8 @@ def _impl_suggest_fx(
         "segment_roles": result["segment_roles"],
         "role_stats": result["role_stats"],
         "review_items": result["review_items"],
-        "adjustments": result["adjustments"],
+        "adjustments": adjustments,
+        "bilingual_match": bilingual_match,
         "font_check": font_check,
         "output": out_path_str,
         "fx_plan": result["fx_plan"],
@@ -649,9 +681,25 @@ def suggest_fx_cmd(
     subtitle: str = typer.Option("", "--subtitle", help="optional subtitle for title_card"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
     preset: str | None = typer.Option(None, "--preset", help="explicit preset name (project > global > builtin)"),
+    match_bilingual: bool = typer.Option(
+        False, "--match-bilingual", help="optically balance translation_style via fontTools ink metrics"
+    ),
+    match_area_ratio: float = typer.Option(
+        1.0, "--match-area-ratio", min=0.25, max=4.0, help="target/reference glyph ink area ratio"
+    ),
 ) -> None:
     return guarded(_impl_suggest_fx)(
-        video, work_dir, sample_frames, samples, out, title, subtitle, display_mode, preset
+        video,
+        work_dir,
+        sample_frames,
+        samples,
+        out,
+        title,
+        subtitle,
+        display_mode,
+        preset,
+        match_bilingual,
+        match_area_ratio,
     )
 
 

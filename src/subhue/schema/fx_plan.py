@@ -8,8 +8,8 @@ from .ir import validate_hex_color
 
 SegmentRole = Literal["lyric", "chorus", "hook", "call", "mc"]
 KaraokeStyle = Literal["kf", "swap", "pop"]
-CharTransition = Literal["none", "fade", "wipe"]
-VectorShape = Literal["star5", "sparkle4", "diamond", "note8", "snowflake"]
+CharTransition = Literal["none", "fade", "wipe", "focus"]
+VectorShape = Literal["star5", "sparkle4", "bezier_star4", "diamond", "note8", "snowflake"]
 
 
 class TitleCard(BaseModel):
@@ -117,6 +117,10 @@ class FxPlan(BaseModel):
     text_blur: float = Field(default=0.0, ge=0.0)
     fade_in_ms: int = Field(default=0, ge=0)
     fade_out_ms: int = Field(default=0, ge=0)
+    suppress_continuous_fade: bool = True
+    continuous_gap_ms: int = Field(default=80, ge=0, le=500)
+    bilingual_gradient_align: bool = True
+    focus_blur_max: float = Field(default=24.0, ge=0.0, le=60.0)
     karaoke: bool = False
     karaoke_style: KaraokeStyle = "kf"
     karaoke_pre_color: str = "#FFFFFF"

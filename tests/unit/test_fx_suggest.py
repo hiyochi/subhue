@@ -180,3 +180,41 @@ def test_build_fx_suggestion_and_cli_impl(tmp_path: Path, monkeypatch):
     assert out_file.is_file()
     parsed = FxPlan.model_validate(json.loads(out_file.read_text(encoding="utf-8")))
     assert parsed.segment_roles["seg_0004"] == "hook"
+
+
+def test_bilingual_style_match_math_and_ink_metrics():
+    from subhue.export.style_match import match_bilingual_styles, visual_top_margin_compensation
+
+    ref_m = {"ink_w": 0.65, "ink_h": 0.65, "aspect": 1.0, "advance": 0.69, "sidebearing": 0.02}
+    tgt_m = {"ink_w": 0.58, "ink_h": 0.62, "aspect": 0.9355, "advance": 0.66, "sidebearing": 0.04}
+    res = match_bilingual_styles(
+        ref_m,
+        tgt_m,
+        ref_font_size=50,
+        ref_outline_width=3.0,
+        ref_shadow=1.5,
+        ref_spacing=1.0,
+        area_ratio=1.0,
+        play_res_y=1080,
+        opposing_edges=True,
+        ref_margin_v=40,
+    )
+    # Smaller ink box needs larger Fontsize to hit equal ink area.
+    assert res["font_size"] > 50
+    # area_ratio=1.0 -> stroke_scale == 1.0 -> outline/shadow unchanged.
+    assert res["outline_width"] == 3.0
+    assert res["shadow"] == 1.5
+    assert 92.0 <= res["scale_y"] <= 108.0
+    assert res["opposing_margin_compensation_px"] == visual_top_margin_compensation(40, 1080)
+
+    # S=2.0 -> stroke scales by 2^(1/6) ~= 1.1225
+    bigger = match_bilingual_styles(
+        ref_m,
+        ref_m,
+        ref_font_size=50,
+        ref_outline_width=3.0,
+        ref_shadow=1.0,
+        area_ratio=2.0,
+    )
+    assert bigger["font_size"] == round(50 * (2.0**0.5))
+    assert abs(bigger["outline_width"] - round(3.0 * (2.0 ** (1.0 / 6.0)), 2)) < 1e-6

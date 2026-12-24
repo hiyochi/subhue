@@ -7,6 +7,7 @@ from ..schema.ir import ColorSpan, Segment, Speaker, TranscriptIR, split_graphem
 from .ass_fx import (
     ass_time,
     build_extra_styles,
+    compute_continuity_map,
     compute_gradient_sequence,
     dialogue,
     escape_ass_text,
@@ -17,6 +18,7 @@ from .ass_fx import (
     render_calls,
     render_char_fade_lines,
     render_char_karaoke_lines,
+    render_focus_blur_tag,
     render_hook_split_tone,
     render_hook_stars,
     render_sparkle_particles,
@@ -57,27 +59,29 @@ def _color_map_for_spans(
     *,
     outline_mode: str = "outline",
     outline_color: str = "#101010",
+    gradient_range: tuple[float, float] = (0.0, 1.0),
 ) -> tuple[list[str], list[str]]:
     """Return (primary_colors per grapheme, outline_colors per grapheme)."""
     graphemes = split_graphemes(text)
     n = len(graphemes)
     if not fallback_colors:
         fallback_colors = [fallback_default]
+    g_lo, g_hi = gradient_range
+    align_full = len(spans) == 1 and spans[0].start_grapheme == 0 and spans[0].end_grapheme >= n
     primary: list[str] = []
     for idx in range(n):
         color: str | None = None
         for span in spans:
             if span.start_grapheme <= idx < span.end_grapheme:
                 length = max(span.end_grapheme - span.start_grapheme, 1)
-                t = (idx - span.start_grapheme + 0.5) / length
+                local_t = (idx - span.start_grapheme + 0.5) / length
+                t = g_lo + local_t * (g_hi - g_lo) if align_full else local_t
                 color = gradient_color(span.colors, t)
                 break
         if color is None:
-            color = (
-                fallback_colors[0]
-                if len(fallback_colors) == 1
-                else gradient_color(fallback_colors, (idx + 0.5) / max(n, 1))
-            )
+            local_t = (idx + 0.5) / max(n, 1)
+            t = g_lo + local_t * (g_hi - g_lo)
+            color = fallback_colors[0] if len(fallback_colors) == 1 else gradient_color(fallback_colors, t)
         primary.append(color.upper())
     outline = [contrast_color([c]) if outline_mode == "fill" else outline_color for c in primary]
     return primary, outline
@@ -237,6 +241,10 @@ def render_ass(
 
     max_orig_lines = 1
     max_tr_lines = 1
+    continuity = (
+        compute_continuity_map(segments, gap_ms=plan.continuous_gap_ms) if plan.suppress_continuous_fade else {}
+    )
+
     for seg in segments:
         max_orig_lines = max(max_orig_lines, _text_width_lines(seg.text, seg.layout.orig_breaks))
         tr_text = seg.translations.get(lang, "")
@@ -347,6 +355,10 @@ def render_ass(
             lane_ends.append(seg.end_ms)
         top_index_by_seg[seg.id] = placed
 
+    continuity = (
+        compute_continuity_map(segments, gap_ms=plan.continuous_gap_ms) if plan.suppress_continuous_fade else {}
+    )
+
     for seg in segments:
         fallback = _segment_fallback_colors(seg, ir.speakers) or ["#FFFFFF"]
         speaker_name = " / ".join(ir.speakers[s].name for s in seg.speaker_ids if s in ir.speakers) or "Default"
@@ -395,15 +407,35 @@ def render_ass(
             active_outline = plan.mc_outline_color
         else:
             active_outline = plan.orig_style.outline_color
+        has_prev, has_next = continuity.get(seg.id, (False, False))
         if role == "chorus" and not editable:
-            fad_tag = r"{\fad(180,180)}"
+            raw_fi, raw_fo = 180, 180
         elif role == "hook" and not editable:
-            fad_tag = r"{\fad(150,180)}"
+            raw_fi, raw_fo = 150, 180
         elif not editable and (plan.fade_in_ms > 0 or plan.fade_out_ms > 0):
-            fad_tag = f"{{\\fad({plan.fade_in_ms},{plan.fade_out_ms})}}"
+            raw_fi, raw_fo = plan.fade_in_ms, plan.fade_out_ms
         else:
-            fad_tag = ""
-        blur_tag = f"{{\\blur{plan.text_blur:g}}}" if (not editable and plan.text_blur > 0 and role != "hook") else ""
+            raw_fi, raw_fo = 0, 0
+        eff_fi = 0 if (plan.suppress_continuous_fade and has_prev) else raw_fi
+        eff_fo = 0 if (plan.suppress_continuous_fade and has_next) else raw_fo
+        fad_tag = f"{{\\fad({eff_fi},{eff_fo})}}" if (not editable and (eff_fi > 0 or eff_fo > 0)) else ""
+        use_focus_blur = not editable and plan.char_transition == "focus" and role != "hook"
+        if use_focus_blur:
+            focus_fi = eff_fi if eff_fi > 0 else (0 if (plan.suppress_continuous_fade and has_prev) else 320)
+            focus_fo = eff_fo if eff_fo > 0 else (0 if (plan.suppress_continuous_fade and has_next) else 320)
+            blur_tag = render_focus_blur_tag(
+                seg.end_ms - seg.start_ms,
+                base_blur=plan.text_blur,
+                fade_in_ms=focus_fi,
+                fade_out_ms=focus_fo,
+                peak_blur=plan.focus_blur_max,
+            )
+            if not fad_tag and (focus_fi > 0 or focus_fo > 0):
+                fad_tag = f"{{\\fad({focus_fi},{focus_fo})}}"
+        else:
+            blur_tag = (
+                f"{{\\blur{plan.text_blur:g}}}" if (not editable and plan.text_blur > 0 and role != "hook") else ""
+            )
         pop_tag = (
             r"{\t(0,150,\fscx108\fscy108)\t(150,350,\fscx100\fscy100)}" if (role == "hook" and not editable) else ""
         )
@@ -435,6 +467,26 @@ def render_ass(
             ),
             default=0.0,
         )
+        est_tr_w = (
+            max(
+                (
+                    estimate_text_px(part, plan.translation_style.font_size, plan.translation_style.spacing)
+                    for part in _split_lines(seg_tr_text, seg.layout.tr_breaks.get(lang, []))
+                ),
+                default=0.0,
+            )
+            if (plan.display_mode == "bilingual" and seg_tr_text)
+            else 0.0
+        )
+        if plan.bilingual_gradient_align and plan.display_mode == "bilingual" and est_line_w > 0 and est_tr_w > 0:
+            max_bw = max(est_line_w, est_tr_w)
+            orig_pad = (1.0 - est_line_w / max_bw) * 0.5
+            tr_pad = (1.0 - est_tr_w / max_bw) * 0.5
+            orig_grad_range = (orig_pad, 1.0 - orig_pad)
+            tr_grad_range = (tr_pad, 1.0 - tr_pad)
+        else:
+            orig_grad_range = (0.0, 1.0)
+            tr_grad_range = (0.0, 1.0)
         wipe_tag = (
             render_wipe_clip_tag(
                 play_x // 2,
@@ -457,6 +509,7 @@ def render_ass(
                 fallback[0],
                 outline_mode=plan.orig_style.outline_mode,
                 outline_color=active_outline,
+                gradient_range=orig_grad_range,
             )
             emitted_clip = False
             emitted_char_fx = False
@@ -484,6 +537,8 @@ def render_ass(
                     margin_v=margin_v_orig,
                     base_blur=plan.text_blur if role != "hook" else 0.0,
                     layer=plan.layer("orig"),
+                    fade_in_ms=0 if (plan.suppress_continuous_fade and has_prev) else None,
+                    fade_out_ms=0 if (plan.suppress_continuous_fade and has_next) else None,
                 )
                 if kfx_lines:
                     lines.extend(kfx_lines)
@@ -512,6 +567,8 @@ def render_ass(
                     margin_v=margin_v_orig,
                     base_blur=plan.text_blur if role != "hook" else 0.0,
                     layer=plan.layer("orig"),
+                    fade_in_ms=0 if (plan.suppress_continuous_fade and has_prev) else None,
+                    fade_out_ms=0 if (plan.suppress_continuous_fade and has_next) else None,
                 )
                 if fade_lines:
                     lines.extend(fade_lines)
@@ -684,9 +741,23 @@ def render_ass(
                 tr_outline = [tr_outline_hex] * len(tr_primary)
             elif plan.translation_style.color_mode == "subtle_outline":
                 tr_primary = ["#FFFFFF"] * len(split_graphemes(tr_text))
-                tr_outline, _ = _color_map_for_spans(tr_text, tr_spans, fallback, fallback[0], outline_mode="outline")
+                tr_outline, _ = _color_map_for_spans(
+                    tr_text,
+                    tr_spans,
+                    fallback,
+                    fallback[0],
+                    outline_mode="outline",
+                    gradient_range=tr_grad_range,
+                )
             else:
-                tr_primary, _ = _color_map_for_spans(tr_text, tr_spans, fallback, fallback[0], outline_mode="outline")
+                tr_primary, _ = _color_map_for_spans(
+                    tr_text,
+                    tr_spans,
+                    fallback,
+                    fallback[0],
+                    outline_mode="outline",
+                    gradient_range=tr_grad_range,
+                )
                 tr_outline_hex = (
                     plan.mc_outline_color
                     if (is_spoken and plan.mc_outline_color)

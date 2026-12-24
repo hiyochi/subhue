@@ -139,6 +139,23 @@ def vector_shape(shape: str = "star5", size: int = 28) -> str:
             (-50, 0),
             (-11, -11),
         ]
+    elif shape == "bezier_star4":
+        # Symmetric concave cubic-Bezier 4-point star derived from polar axis pull.
+        r = 50.0 * scale
+        c = 10.0 * scale
+
+        def _f(v: float) -> str:
+            return f"{round(v, 1):g}"
+
+        return (
+            rf"{{\p1}}"
+            f"m 0 {_f(-r)} "
+            f"b 0 {_f(-c)} {_f(c)} 0 {_f(r)} 0 "
+            f"b {_f(c)} 0 0 {_f(c)} 0 {_f(r)} "
+            f"b 0 {_f(c)} {_f(-c)} 0 {_f(-r)} 0 "
+            f"b {_f(-c)} 0 0 {_f(-c)} 0 {_f(-r)}"
+            rf"{{\p0}}"
+        )
     elif shape == "diamond":
         pts = [(0, -50), (34, 0), (0, 50), (-34, 0)]
     elif shape == "note8":
@@ -340,6 +357,52 @@ def render_wipe_clip_tag(
     return rf"{{\clip({x0},{y0},{x0},{y1})\t(0,{dur},\clip({x0},{y0},{x1},{y1}))}}"
 
 
+def compute_continuity_map(segments: list[Segment], *, gap_ms: int = 80) -> dict[str, tuple[bool, bool]]:
+    """Return {seg_id: (has_prev, has_next)} for segments touching within gap_ms on the same track."""
+    by_track: dict[int, list[Segment]] = {}
+    for seg in segments:
+        by_track.setdefault(seg.track, []).append(seg)
+    result: dict[str, tuple[bool, bool]] = {seg.id: (False, False) for seg in segments}
+    tol = max(0, int(gap_ms))
+    for segs in by_track.values():
+        ordered = sorted(segs, key=lambda s: (s.start_ms, s.end_ms, s.id))
+        for i in range(len(ordered) - 1):
+            prev_s = ordered[i]
+            cur_s = ordered[i + 1]
+            if cur_s.start_ms - prev_s.end_ms <= tol:
+                p_prev, _ = result[prev_s.id]
+                _, c_next = result[cur_s.id]
+                result[prev_s.id] = (p_prev, True)
+                result[cur_s.id] = (True, c_next)
+    return result
+
+
+def render_focus_blur_tag(
+    duration_ms: int,
+    *,
+    base_blur: float = 0.0,
+    fade_in_ms: int = 0,
+    fade_out_ms: int = 0,
+    peak_blur: float = 24.0,
+) -> str:
+    """Return a single-line bokeh focus-in / focus-out ASS blur transform tag (libass-native)."""
+    dur = max(1, int(duration_ms))
+    fi = max(0, min(int(fade_in_ms), dur // 2))
+    fo = max(0, min(int(fade_out_ms), dur - fi))
+    base = max(0.0, float(base_blur))
+    peak = max(base, float(peak_blur))
+    if peak <= base or (fi <= 0 and fo <= 0):
+        return f"{{\\blur{base:g}}}" if base > 0 else ""
+    parts: list[str] = []
+    if fi > 0:
+        parts.append(f"\\blur{peak:g}\\t(0,{fi},\\blur{base:g})")
+    elif base > 0:
+        parts.append(f"\\blur{base:g}")
+    if fo > 0:
+        parts.append(f"\\t({dur - fo},{dur},\\blur{peak:g})")
+    return "{" + "".join(parts) + "}"
+
+
 def render_char_karaoke_lines(
     seg: Segment,
     plan: FxPlan,
@@ -353,6 +416,8 @@ def render_char_karaoke_lines(
     margin_v: int,
     base_blur: float,
     layer: int,
+    fade_in_ms: int | None = None,
+    fade_out_ms: int | None = None,
 ) -> list[str]:
     """Render 3-phase per-character karaoke highlights (swap / pop) within [seg.start_ms, seg.end_ms]."""
     graphemes = split_graphemes(seg.text)
@@ -361,8 +426,8 @@ def render_char_karaoke_lines(
     timings = _grapheme_timings(seg, kf_centis)
     n = len(graphemes)
     dur_total = max(1, seg.end_ms - seg.start_ms)
-    lead_in = max(0, plan.fade_in_ms or 160)
-    lead_out = max(0, plan.fade_out_ms or 160)
+    lead_in = max(0, plan.fade_in_ms or 160) if fade_in_ms is None else max(0, int(fade_in_ms))
+    lead_out = max(0, plan.fade_out_ms or 160) if fade_out_ms is None else max(0, int(fade_out_ms))
     stagger = min(plan.char_stagger_ms, max(0, dur_total // max(n * 4, 1)))
     pre_bgr = ass_bgr(plan.karaoke_pre_color)
     blur_base = f"\\blur{base_blur:g}" if base_blur > 0 else ""
@@ -502,6 +567,8 @@ def render_char_fade_lines(
     margin_v: int,
     base_blur: float,
     layer: int,
+    fade_in_ms: int | None = None,
+    fade_out_ms: int | None = None,
 ) -> list[str]:
     """Render staggered per-character lead-in / lead-out transition lines within [seg.start_ms, seg.end_ms]."""
     graphemes = split_graphemes(seg.text)
@@ -509,8 +576,8 @@ def render_char_fade_lines(
         return []
     n = len(graphemes)
     dur_total = max(1, seg.end_ms - seg.start_ms)
-    lead_in = max(80, plan.fade_in_ms or 180)
-    lead_out = max(80, plan.fade_out_ms or 180)
+    lead_in = max(80, plan.fade_in_ms or 180) if fade_in_ms is None else max(0, int(fade_in_ms))
+    lead_out = max(80, plan.fade_out_ms or 180) if fade_out_ms is None else max(0, int(fade_out_ms))
     stagger = min(plan.char_stagger_ms, max(0, dur_total // max(n * 3, 1)))
     blur_base = f"\\blur{base_blur:g}" if base_blur > 0 else ""
     out: list[str] = []
@@ -568,14 +635,20 @@ def render_sparkle_particles(
     shape_cmd = vector_shape(plan.sparkle_shape, max(14, round(20 * scale_y)))
     palette = list({c.upper() for c in primary_colors if c}) or [plan.accent_color]
     out: list[str] = []
-    for _ in range(count):
+    # Stratified horizontal bucketing prevents particle clumping across the line width.
+    bucket_w = (2.0 * half_w) / count
+    strata = list(range(count))
+    rng.shuffle(strata)
+    for b_idx in strata:
         p_dur = rng.randint(420, min(950, max(450, dur_ms)))
         offset = rng.randint(0, max(0, dur_ms - p_dur))
         ps = seg.start_ms + offset
         pe = min(seg.end_ms, ps + p_dur)
         if pe - ps < 150:
             continue
-        x0 = max(12, min(play_x - 12, round(cx + rng.uniform(-half_w, half_w))))
+        x_lo = -half_w + b_idx * bucket_w
+        x_hi = x_lo + bucket_w
+        x0 = max(12, min(play_x - 12, round(cx + rng.uniform(x_lo, x_hi))))
         y0 = max(12, min(play_y - 12, round(cy + rng.uniform(-22 * scale_y, 16 * scale_y))))
         dx = rng.uniform(-26 * scale_y, 26 * scale_y)
         dy = rng.uniform(-64 * scale_y, -24 * scale_y)
