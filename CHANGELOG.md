@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-24
+
 ### Added
 - 交付与体检命令（`suggest-fx`、`lint`、`export`、`preview-frame`、`burn`、`mux`）统一支持可选 `--display-mode bilingual|original_only|translated_only` 临时覆盖 `fx_plan.json`。
 - 在 `skill/SKILL.md` 与 `skill/references/translation-and-reconcile.md` 补充自然语言字幕模式判定规则（区分同源语种/纯目标语种/双语及模糊请求的门禁确认）。
@@ -72,7 +74,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/hiyochi/subhue/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/hiyochi/subhue/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/hiyochi/subhue/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/hiyochi/subhue/compare/v0.1.0...v0.1.1
