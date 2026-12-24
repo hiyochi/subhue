@@ -15,7 +15,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 说话人分离统一优先使用未分离/中置 16 kHz 音轨（`resolve_diarize_audio()`），避免 Demucs 干声削弱声纹区分度；`funasr` 原生路径针对 `< 20` 段默认坍缩增加回退重聚类。
 
 ### Changed
+- Qwen3 与 CTC 在同一个进程内依次对齐多个窗口，共享已加载的模型和音频。
+- 关键帧拼图通过一次 FFmpeg 调用提取多个采样点。
 - 更新 `ROADMAP.md`、`README.md` 与 `skill/references/providers-and-profiles.md`，补充本地说话人分离验证矩阵与已知边界（4 人日语访谈实测：`wespeaker-resnet293` 在 `aoi(30s) ↔ ayana(135s)` 上的余弦相似度从 `campplus` 的 `0.445` 降至 `0.022`，自动人数估出 6 人而非坍缩为 1 人，并完成 `00:00–00:35` 四色字幕 `h264_nvenc` 试烧验收）。
+
+### Fixed
+- 所有媒体分片均遵守配置的时长上限，包括最后一个分片。
+- 工作区刷新阶段状态时，在同一把锁内读取和回写清单，避免覆盖并发更新。
+- `host_agent` 根据准备时的媒体输入和分片范围复用草稿，避免把过期草稿合并到新的时间轴。
+- Gemini 代理媒体和模型响应按各自的输入配置缓存，编码失败时不会发布部分产物。
 
 ## [0.1.5] - 2026-12-24
 

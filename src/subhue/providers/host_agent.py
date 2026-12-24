@@ -5,6 +5,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from ..core.cache import atomic_media_output, cache_id
 from ..core.workspace import read_json, write_json_atomic
 from ..media.chunker import (
     chunk_ranges,
@@ -26,6 +27,7 @@ from .host_agent_schema import (
     host_agent_dir,
     host_agent_progress,
     ingested_chunk_path,
+    load_ingested_chunk,
     parse_draft_timestamp_ms,
     plan_path,
 )
@@ -80,39 +82,26 @@ def prepare_host_agent(
     max_mb = float(max_chunk_mb if max_chunk_mb is not None else (ctx.profile.get("max_chunk_mb") or 12.0))
     chosen_fps = float(fps if fps is not None else (ctx.profile.get("fps") or 1.0))
     use_center = bool(ctx.extra.get("center_channel"))
-    prev_plan: dict[str, Any] = {}
-    p_path = plan_path(ctx.workspace_dir)
-    if p_path.is_file():
-        try:
-            prev_plan = read_json(p_path)
-        except Exception:
-            prev_plan = {}
-    plan_changed = bool(prev_plan) and (
-        prev_plan.get("modality") != chosen_modality
-        or int(prev_plan.get("chunk_minutes") or 0) != target_min
-        or float(prev_plan.get("max_chunk_mb") or 0.0) != max_mb
-        or float(prev_plan.get("fps") or 1.0) != chosen_fps
-        or bool(prev_plan.get("center_channel")) != use_center
-    )
-    wav_name = "analysis_16k_center.wav" if use_center else "analysis_16k.wav"
-    fallback_wav = ctx.workspace_dir / "chunks" / wav_name
-    fallback_wav.parent.mkdir(parents=True, exist_ok=True)
+    media_input = ctx.media_input()
+    analysis_id = cache_id("host-agent-analysis-v1", media_input)
+    fallback_wav = ctx.workspace_dir / "chunks" / f"host_agent_analysis_{analysis_id}.wav"
     if not fallback_wav.is_file():
-        extract_audio(
-            ctx.media_path,
-            fallback_wav,
-            ctx.cfg,
-            sample_rate=16000,
-            mono=True,
-            audio_stream_index=media.get("audio_stream_index") or 0,
-            offset_ms=media.get("audio_start_offset_ms") or 0,
-            center=use_center,
-            dynaudnorm=True,
-        )
+        with atomic_media_output(fallback_wav) as staged:
+            extract_audio(
+                ctx.media_path,
+                staged,
+                ctx.cfg,
+                sample_rate=16000,
+                mono=True,
+                audio_stream_index=media.get("audio_stream_index") or 0,
+                offset_ms=media.get("audio_start_offset_ms") or 0,
+                center=use_center,
+                dynaudnorm=True,
+            )
     speech = detect_speech_intervals_auto(fallback_wav, ctx.cfg)
     duration_ms = int(media.get("duration_ms") or 0)
     target_ms = target_min * 60_000
-    min_ms = max(60_000, int(target_ms * 0.75))
+    min_ms = int(target_ms * 0.75)
     max_ms = max(min_ms + 30_000, int(target_ms * 1.25))
     shot_cuts: list[int] | None = None
     if media.get("has_video") and not media.get("is_vfr") and duration_ms > max_ms:
@@ -141,100 +130,60 @@ def prepare_host_agent(
             if pos + 1 < len(ranges) and int(ranges[pos + 1]["start_ms"]) < end_ms
             else 0
         )
-        already_ingested = ingested_chunk_path(ctx.workspace_dir, idx).is_file()
+        input_id = cache_id(
+            "host-agent-chunk-v1",
+            media_input,
+            start_ms,
+            end_ms,
+            chosen_modality,
+            max_mb,
+            chosen_fps if chosen_modality == "video" else None,
+        )
         entry: dict[str, Any] = {
             "index": idx,
+            "input_id": input_id,
             "start_ms": start_ms,
             "end_ms": end_ms,
             "overlap_ms": overlap_ms,
             "modality": chosen_modality,
-            "ingested": already_ingested,
         }
-        if already_ingested:
-            if chosen_modality == "video":
-                vid_path = out_dir / f"chunk_{idx:03d}.mp4"
-                if vid_path.is_file():
-                    entry["media_path"] = str(vid_path)
-                    entry["size_bytes"] = vid_path.stat().st_size
-            elif chosen_modality == "audio":
-                aud_path = out_dir / f"chunk_{idx:03d}.m4a"
-                if aud_path.is_file():
-                    entry["audio_path"] = str(aud_path)
-                    entry["size_bytes"] = aud_path.stat().st_size
-            else:
-                aud_path = out_dir / f"chunk_{idx:03d}.m4a"
-                kf_path = out_dir / f"chunk_{idx:03d}_keyframes.png"
-                if aud_path.is_file():
-                    entry["audio_path"] = str(aud_path)
-                if kf_path.is_file():
-                    entry["keyframes_path"] = str(kf_path)
-                entry["size_bytes"] = (aud_path.stat().st_size if aud_path.is_file() else 0) + (
-                    kf_path.stat().st_size if kf_path.is_file() else 0
-                )
-            skipped.append(idx)
-            chunks_meta.append(entry)
-            continue
+        already_ingested = load_ingested_chunk(ctx.workspace_dir, entry) is not None
+        entry["ingested"] = already_ingested
+        stem = f"chunk_{idx:03d}_{input_id}"
         if chosen_modality == "video":
-            vid_path = out_dir / f"chunk_{idx:03d}.mp4"
-            if plan_changed or not vid_path.is_file() or vid_path.stat().st_size == 0:
-                encode_proxy_chunk_capped(
-                    ctx.media_path,
-                    vid_path,
-                    ctx.cfg,
-                    start_ms=start_ms,
-                    end_ms=end_ms,
-                    max_chunk_mb=max_mb,
-                    fps=chosen_fps,
-                    center=use_center,
-                    offset_ms=int(ctx.media.get("audio_start_offset_ms") or 0),
-                    audio_stream_index=ctx.media.get("audio_stream_index"),
-                )
-            entry["media_path"] = str(vid_path)
-            entry["size_bytes"] = vid_path.stat().st_size if vid_path.is_file() else 0
-        elif chosen_modality == "audio":
-            aud_path = out_dir / f"chunk_{idx:03d}.m4a"
-            if plan_changed or not aud_path.is_file() or aud_path.stat().st_size == 0:
-                encode_audio_chunk_capped(
-                    ctx.media_path,
-                    aud_path,
-                    ctx.cfg,
-                    start_ms=start_ms,
-                    end_ms=end_ms,
-                    max_chunk_mb=max_mb,
-                    center=use_center,
-                    offset_ms=int(ctx.media.get("audio_start_offset_ms") or 0),
-                    audio_stream_index=ctx.media.get("audio_stream_index"),
-                )
-            entry["audio_path"] = str(aud_path)
-            entry["size_bytes"] = aud_path.stat().st_size if aud_path.is_file() else 0
+            proxy = out_dir / f"{stem}.mp4"
+            encoder = encode_proxy_chunk_capped
+            options = {"fps": chosen_fps}
+            entry["media_path"] = str(proxy)
         else:
-            aud_path = out_dir / f"chunk_{idx:03d}.m4a"
-            if plan_changed or not aud_path.is_file() or aud_path.stat().st_size == 0:
-                encode_audio_chunk_capped(
+            proxy = out_dir / f"{stem}.m4a"
+            encoder = encode_audio_chunk_capped
+            options = {}
+            entry["audio_path"] = str(proxy)
+        if not already_ingested and (not proxy.is_file() or proxy.stat().st_size == 0):
+            with atomic_media_output(proxy) as staged:
+                encoder(
                     ctx.media_path,
-                    aud_path,
+                    staged,
                     ctx.cfg,
                     start_ms=start_ms,
                     end_ms=end_ms,
                     max_chunk_mb=max_mb,
                     center=use_center,
-                    offset_ms=int(ctx.media.get("audio_start_offset_ms") or 0),
-                    audio_stream_index=ctx.media.get("audio_stream_index"),
+                    offset_ms=media_input[3],
+                    audio_stream_index=media_input[2],
+                    **options,
                 )
-            kf_path = out_dir / f"chunk_{idx:03d}_keyframes.png"
-            if plan_changed or not kf_path.is_file() or kf_path.stat().st_size == 0:
-                make_keyframe_sheet(
-                    ctx.media_path,
-                    kf_path,
-                    ctx.cfg,
-                    start_ms=start_ms,
-                    end_ms=end_ms,
-                )
-            entry["audio_path"] = str(aud_path)
-            entry["keyframes_path"] = str(kf_path)
-            entry["size_bytes"] = (aud_path.stat().st_size if aud_path.is_file() else 0) + (
-                kf_path.stat().st_size if kf_path.is_file() else 0
-            )
+        entry["size_bytes"] = proxy.stat().st_size if proxy.is_file() else 0
+        if chosen_modality == "audio+keyframes":
+            sheet = out_dir / f"{stem}_keyframes.png"
+            if not already_ingested and (not sheet.is_file() or sheet.stat().st_size == 0):
+                with atomic_media_output(sheet) as staged:
+                    make_keyframe_sheet(ctx.media_path, staged, ctx.cfg, start_ms=start_ms, end_ms=end_ms)
+            entry["keyframes_path"] = str(sheet)
+            entry["size_bytes"] += sheet.stat().st_size if sheet.is_file() else 0
+        if already_ingested:
+            skipped.append(idx)
         chunks_meta.append(entry)
     plan = {
         "provider": "host_agent",
@@ -350,6 +299,7 @@ def ingest_host_agent_chunk(
         )
     record = {
         "chunk_index": int(chunk_index),
+        "input_id": chunk.get("input_id"),
         "start_ms": int(chunk["start_ms"]),
         "end_ms": int(chunk["end_ms"]),
         "overlap_ms": int(chunk.get("overlap_ms") or 0),
@@ -360,7 +310,7 @@ def ingest_host_agent_chunk(
         },
         "source": "host_agent",
     }
-    target = ingested_chunk_path(ctx.workspace_dir, int(chunk_index))
+    target = ingested_chunk_path(ctx.workspace_dir, int(chunk_index), chunk.get("input_id"))
     write_json_atomic(target, record)
     progress = host_agent_progress(ctx.workspace_dir)
     return {
@@ -397,9 +347,10 @@ def ingest_local_fallback_chunk(
         raise SubhueError("CHUNK_MEDIA_MISSING", f"no prepared media for chunk {chunk_index}", exit_code=EXIT_USAGE)
     from .base import ensure_wav_16k
 
+    input_suffix = f"_{chunk['input_id']}" if chunk.get("input_id") else ""
     wav_path = ensure_wav_16k(
         media_file,
-        host_agent_dir(ctx.workspace_dir) / f"chunk_{int(chunk_index):03d}_fallback_16k.wav",
+        host_agent_dir(ctx.workspace_dir) / f"chunk_{int(chunk_index):03d}{input_suffix}_fallback_16k.wav",
         ctx.cfg,
     )
     chosen_fb = str(fallback_provider or ctx.profile.get("local_fallback_provider") or "faster-whisper").lower()
@@ -457,6 +408,7 @@ def ingest_local_fallback_chunk(
     ]
     record = {
         "chunk_index": int(chunk_index),
+        "input_id": chunk.get("input_id"),
         "start_ms": int(chunk["start_ms"]),
         "end_ms": int(chunk["end_ms"]),
         "overlap_ms": int(chunk.get("overlap_ms") or 0),
@@ -468,7 +420,7 @@ def ingest_local_fallback_chunk(
         "source": "local_fallback",
         "fallback_provider": chosen_fb,
     }
-    target = ingested_chunk_path(ctx.workspace_dir, int(chunk_index))
+    target = ingested_chunk_path(ctx.workspace_dir, int(chunk_index), chunk.get("input_id"))
     write_json_atomic(target, record)
     return {
         "chunk_index": int(chunk_index),
@@ -498,9 +450,9 @@ def assemble_host_agent(
     local_filled: list[int] = []
     for ch in plan.get("chunks", []):
         idx = int(ch["index"])
-        c_path = ingested_chunk_path(ctx.workspace_dir, idx)
-        if c_path.is_file():
-            rec = read_json(c_path)
+        rec = load_ingested_chunk(ctx.workspace_dir, ch)
+        if rec is not None:
+            rec = {**rec, "overlap_ms": int(ch.get("overlap_ms") or 0)}
             results.append(rec)
             if rec.get("source") == "local_fallback":
                 local_filled.append(idx)

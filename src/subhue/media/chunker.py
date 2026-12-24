@@ -3,6 +3,7 @@ from __future__ import annotations
 import array
 import math
 import sys
+import tempfile
 import wave
 from pathlib import Path
 from typing import Any
@@ -189,16 +190,12 @@ def chunk_ranges(
     shot_cuts: list[int] | None = None,
     shot_bonus_ms: int = 30_000,
 ) -> list[dict[str, int]]:
-    if duration_ms <= max_chunk_ms:
-        return [{"index": 0, "start_ms": 0, "end_ms": duration_ms}]
-    gaps: list[tuple[int, int]] = []
     if duration_ms <= 0:
         return []
-    if max_chunk_ms <= 0 or min_chunk_ms < 0:
-        raise ValueError("chunk durations must be positive")
-    if overlap_ms >= min_chunk_ms > 0:
-        overlap_ms = max(0, min_chunk_ms - 1)
-    overlap_ms = min(overlap_ms, max(0, max_chunk_ms - 1))
+    if not 0 <= min_chunk_ms <= target_chunk_ms <= max_chunk_ms or target_chunk_ms == 0 or overlap_ms < 0:
+        raise ValueError("expected 0 <= min_chunk_ms <= target_chunk_ms <= max_chunk_ms and non-negative overlap")
+    overlap_ms = min(overlap_ms, max(0, (min_chunk_ms or target_chunk_ms) - 1))
+    gaps: list[tuple[int, int]] = []
     prev_end = 0
     for start, end in speech_intervals:
         if start > prev_end:
@@ -212,7 +209,7 @@ def chunk_ranges(
     index = 0
     while cursor < duration_ms:
         target_end = min(cursor + target_chunk_ms, duration_ms)
-        if duration_ms - target_end <= max_chunk_ms - overlap_ms:
+        if duration_ms - cursor <= max_chunk_ms:
             chunks.append({"index": index, "start_ms": cursor, "end_ms": duration_ms})
             break
         best: int | None = None
@@ -351,7 +348,7 @@ def encode_proxy_chunk_capped(
 
     out = Path(dst)
     out.parent.mkdir(parents=True, exist_ok=True)
-    duration_ms = max(end_ms - start_ms, 1000)
+    duration_ms = max(end_ms - start_ms, 1)
     video_bps, audio_bps = _target_bitrates(duration_ms, max_chunk_mb, include_video=True)
     height = 360 if video_bps < 220_000 else 480
     v_kbps = max(64, video_bps // 1000)
@@ -424,7 +421,7 @@ def encode_audio_chunk_capped(
 
     out = Path(dst)
     out.parent.mkdir(parents=True, exist_ok=True)
-    duration_ms = max(end_ms - start_ms, 1000)
+    duration_ms = max(end_ms - start_ms, 1)
     _, audio_bps = _target_bitrates(duration_ms, max_chunk_mb, include_video=False)
     a_kbps = max(24, audio_bps // 1000)
     eff_start_ms = max(0, start_ms + offset_ms)
@@ -472,38 +469,36 @@ def make_keyframe_sheet(
 
     out = Path(dst)
     out.parent.mkdir(parents=True, exist_ok=True)
-    count = max(1, cols * rows)
-    duration_ms = max(end_ms - start_ms, 1000)
-    tmp_dir = out.parent / f".kf_{out.stem}"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    tiles: list[tuple[Image.Image, str]] = []
-    try:
-        for i in range(count):
-            rel_ms = int(duration_ms * (i + 0.5) / count)
-            abs_ms = start_ms + rel_ms
-            frame_path = tmp_dir / f"f_{i:02d}.png"
-            run_binary(
-                cfg,
-                "ffmpeg",
-                [
-                    "-y",
-                    "-v",
-                    "error",
-                    "-ss",
-                    f"{abs_ms / 1000:.3f}",
-                    "-i",
-                    str(src),
-                    "-frames:v",
-                    "1",
-                    "-vf",
-                    f"scale={tile_width}:-2",
-                    str(frame_path),
-                ],
-                timeout=120,
-            )
+    if cols <= 0 or rows <= 0 or end_ms <= start_ms:
+        raise ValueError("keyframe sheet requires a positive grid and time range")
+    count = cols * rows
+    timestamps = [int((end_ms - start_ms) * (i + 0.5) / count) for i in range(count)]
+    with tempfile.TemporaryDirectory(prefix=".kf_", dir=out.parent) as temp:
+        tmp_dir = Path(temp)
+        frames = [tmp_dir / f"f_{i:02d}.png" for i in range(count)]
+        args = ["-y", "-v", "error", "-filter_threads", "1"]
+        for rel_ms in timestamps:
+            args += ["-ss", f"{(start_ms + rel_ms) / 1000:.3f}", "-threads", "1", "-i", str(src)]
+        for i, frame_path in enumerate(frames):
+            args += [
+                "-map",
+                f"{i}:V:0",
+                "-frames:v",
+                "1",
+                "-vf",
+                f"scale={tile_width}:-2",
+                "-threads",
+                "1",
+                "-update",
+                "1",
+                str(frame_path),
+            ]
+        run_binary(cfg, "ffmpeg", args, timeout=120 * count)
+        tiles: list[tuple[Image.Image, str]] = []
+        for frame_path, rel_ms in zip(frames, timestamps, strict=True):
             if frame_path.is_file():
                 with Image.open(frame_path) as im:
-                    tiles.append((im.convert("RGB").copy(), _fmt_mmss(rel_ms)))
+                    tiles.append((im.convert("RGB"), _fmt_mmss(rel_ms)))
         if not tiles:
             raise RuntimeError("no keyframes extracted")
         tile_w = max(im.width for im, _ in tiles)
@@ -517,8 +512,4 @@ def make_keyframe_sheet(
             draw.rectangle([cx + 4, cy + 4, cx + 64, cy + 24], fill=(0, 0, 0))
             draw.text((cx + 8, cy + 8), label, fill=(255, 255, 255))
         sheet.save(out, format="PNG")
-    finally:
-        import shutil
-
-        shutil.rmtree(tmp_dir, ignore_errors=True)
     return out

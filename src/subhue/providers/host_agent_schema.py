@@ -68,8 +68,24 @@ def plan_path(workspace_dir: Path) -> Path:
     return host_agent_dir(workspace_dir) / "plan.json"
 
 
-def ingested_chunk_path(workspace_dir: Path, chunk_index: int) -> Path:
-    return host_agent_dir(workspace_dir) / f"chunk_{chunk_index:03d}.ingested.json"
+def ingested_chunk_path(workspace_dir: Path, chunk_index: int, input_id: str | None = None) -> Path:
+    suffix = f"_{input_id}" if input_id else ""
+    return host_agent_dir(workspace_dir) / f"chunk_{chunk_index:03d}{suffix}.ingested.json"
+
+
+def load_ingested_chunk(workspace_dir: Path, chunk: dict[str, Any]) -> dict[str, Any] | None:
+    path = ingested_chunk_path(workspace_dir, int(chunk["index"]), chunk.get("input_id"))
+    try:
+        record = read_json(path)
+    except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    if record.get("chunk_index") != chunk["index"] or not isinstance(record.get("payload"), dict):
+        return None
+    if any(record.get(name) != chunk.get(name) for name in ("input_id", "start_ms", "end_ms")):
+        return None
+    return record
 
 
 def parse_draft_timestamp_ms(value: str | float) -> int:
@@ -120,7 +136,7 @@ def host_agent_progress(workspace_dir: Path) -> dict[str, Any] | None:
     pending: list[int] = []
     for ch in chunks:
         idx = int(ch["index"])
-        if ingested_chunk_path(workspace_dir, idx).is_file():
+        if load_ingested_chunk(workspace_dir, ch) is not None:
             ingested.append(idx)
         else:
             pending.append(idx)

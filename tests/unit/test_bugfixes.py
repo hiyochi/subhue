@@ -87,12 +87,10 @@ def test_gemini_overlap_ms_is_positive(tmp_path, monkeypatch):
     video = tmp_path / "v.mp4"
     video.write_bytes(b"v")
     ctx = _make_ctx(tmp_path, video)
-    audio_dir = ctx.workspace_dir / "chunks"
-    audio_dir.mkdir(parents=True, exist_ok=True)
-    (audio_dir / "analysis_16k.wav").write_bytes(b"RIFF")
-    for idx in (0, 1):
-        (audio_dir / f"audio_chunk_{idx:03d}.m4a").write_bytes(b"m4a")
-
+    monkeypatch.setattr("subhue.providers.gemini.extract_audio", lambda src, dst, cfg, **kw: dst.write_bytes(b"RIFF"))
+    monkeypatch.setattr(
+        "subhue.media.ffmpeg.run_binary", lambda cfg, tool, args, **kw: Path(args[-1]).write_bytes(b"m4a")
+    )
     monkeypatch.setattr("subhue.providers.gemini.detect_speech_intervals", lambda _p: [(0, 20_000)])
     monkeypatch.setattr(
         "subhue.providers.gemini.chunk_ranges",

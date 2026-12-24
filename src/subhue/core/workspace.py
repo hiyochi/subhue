@@ -87,6 +87,7 @@ class Workspace:
     def __init__(self, project_dir: Path, run_dir: Path) -> None:
         self.project_dir = project_dir
         self.run_dir = run_dir
+        self._lock = FileLock(str(run_dir / ".lock"))
         self.manifest_path = run_dir / "manifest.json"
         self.manifest = read_json(self.manifest_path) if self.manifest_path.is_file() else {}
 
@@ -200,28 +201,18 @@ class Workspace:
 
     @contextmanager
     def lock(self, timeout: float = 30.0) -> Generator[None, None, None]:
-        if getattr(self, "_lock_depth", 0) > 0:
-            self._lock_depth += 1
-            try:
-                yield
-            finally:
-                self._lock_depth -= 1
-            return
-        fl = FileLock(str(self.run_dir / ".lock"), timeout=timeout)
         try:
-            fl.acquire()
+            self._lock.acquire(timeout=timeout)
         except Timeout as exc:
             raise SubhueError(
                 "WORKSPACE_LOCKED",
                 f"workspace busy: {self.run_dir}",
                 hint="another subhue process is writing this workspace; wait or run `subhue status`",
             ) from exc
-        self._lock_depth = 1
         try:
             yield
         finally:
-            self._lock_depth = 0
-            fl.release()
+            self._lock.release()
 
     @property
     def media(self) -> dict[str, Any] | None:
@@ -271,6 +262,10 @@ class Workspace:
         return None
 
     def refresh_stale(self) -> dict[str, Any]:
+        with self.lock():
+            return self._refresh_stale_locked()
+
+    def _refresh_stale_locked(self) -> dict[str, Any]:
         self.load_manifest()
         stages = self.manifest.setdefault("stages", {})
         prev_hash: str | None = None

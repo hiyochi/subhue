@@ -6,12 +6,14 @@ import shutil
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from typer.testing import CliRunner
 
 from subhue.cli.main import app
 from subhue.cli.workspace_cmd import _ws_brief
 from subhue.core.config import DEFAULTS
 from subhue.core.workspace import Workspace, write_json_atomic
+from subhue.media import chunker
 from subhue.media.ffmpeg import probe_media
 from subhue.providers.base import ProviderContext
 from subhue.providers.host_agent import (
@@ -198,6 +200,61 @@ def test_host_agent_prepare_ingest_assemble_and_resume(tmp_path, monkeypatch):
     assert brief["host_agent"]["ingested_chunks"] == [0, 1]
 
 
+def test_host_agent_resume_binds_drafts_to_chunk_ranges_and_audio_track(tmp_path, monkeypatch):
+    video = tmp_path / "live.mp4"
+    video.write_bytes(b"video")
+    ws = Workspace.create(tmp_path, video)
+    media = {"duration_ms": 600_000, "fingerprint": "fp", "audio_stream_index": 0}
+    ctx = _make_ctx(tmp_path, ws, _cfg(tmp_path), video, media)
+    monkeypatch.setattr(
+        "subhue.providers.host_agent.extract_audio", lambda src, dst, cfg, **kw: dst.write_bytes(b"wav")
+    )
+    monkeypatch.setattr(
+        "subhue.providers.host_agent.encode_audio_chunk_capped", lambda src, dst, cfg, **kw: dst.write_bytes(b"aac")
+    )
+    monkeypatch.setattr("subhue.providers.host_agent.detect_speech_intervals_auto", lambda *_: [(0, 600_000)])
+    draft = tmp_path / "draft.json"
+    write_json_atomic(draft, [{"start": 5000, "end": 6000, "text": "old draft"}])
+
+    old = prepare_host_agent(ctx, modality="audio", chunk_minutes=4)
+    for chunk in old["chunks"]:
+        ingest_host_agent_chunk(ctx, chunk_index=chunk["index"], input_path=draft)
+    previous = assemble_host_agent(ctx)
+    assert previous.segments[1].start_ms == 238_000
+    records = list((ws.run_dir / "chunks" / "host_agent").glob("*.ingested.json"))
+    assert len(records) == old["total_chunks"]
+
+    changed = prepare_host_agent(ctx, modality="audio", chunk_minutes=2)
+    assert changed["chunks"][1]["start_ms"] == 113_000
+    assert changed["chunks"][1]["audio_path"] != old["chunks"][1]["audio_path"]
+    assert changed["skipped_ingested"] == []
+    changed_progress = host_agent_progress(ws.run_dir)
+    assert changed_progress is not None
+    assert changed_progress["ingested_chunks"] == []
+    with pytest.raises(SubhueError, match="missing"):
+        assemble_host_agent(ctx)
+    assert all(record.is_file() for record in records)
+
+    restored = prepare_host_agent(ctx, modality="audio", chunk_minutes=4)
+    assert restored["skipped_ingested"] == list(range(old["total_chunks"]))
+    assert assemble_host_agent(ctx).segments == previous.segments
+
+    media["audio_stream_index"] = 1
+    alternate = prepare_host_agent(ctx, modality="audio", chunk_minutes=4)
+    assert alternate["chunks"][0]["audio_path"] != old["chunks"][0]["audio_path"]
+    assert alternate["skipped_ingested"] == []
+
+    media["audio_stream_index"] = 0
+    records[0].write_text("{", encoding="utf-8")
+    repaired = prepare_host_agent(ctx, modality="audio", chunk_minutes=4)
+    progress = host_agent_progress(ws.run_dir)
+    assert progress is not None
+    assert len(repaired["skipped_ingested"]) == old["total_chunks"] - 1
+    assert len(progress["pending_chunks"]) == 1
+    ingest_host_agent_chunk(ctx, chunk_index=progress["pending_chunks"][0], input_path=draft)
+    assert assemble_host_agent(ctx).segments == previous.segments
+
+
 def test_host_agent_local_fallback_ingest(tmp_path, monkeypatch):
     project = tmp_path / "proj"
     project.mkdir()
@@ -257,6 +314,15 @@ def test_host_agent_cli_audio_keyframes_real_ffmpeg(tmp_path, monkeypatch, sampl
     project.mkdir()
     monkeypatch.chdir(project)
 
+    original_run_binary = chunker.run_binary
+    sheet_commands = []
+
+    def capture_ffmpeg(cfg, name, args, **kwargs):
+        if args[-1].endswith(".png"):
+            sheet_commands.append(args)
+        return original_run_binary(cfg, name, args, **kwargs)
+
+    monkeypatch.setattr(chunker, "run_binary", capture_ffmpeg)
     p_res = runner.invoke(app, ["probe", str(sample_video)])
     assert p_res.exit_code == 0, p_res.output
 
@@ -286,7 +352,10 @@ def test_host_agent_cli_audio_keyframes_real_ffmpeg(tmp_path, monkeypatch, sampl
     assert prep_json["modality"] == "audio+keyframes"
     chunk0 = prep_json["chunks"][0]
     assert Path(chunk0["audio_path"]).is_file()
-    assert Path(chunk0["keyframes_path"]).is_file()
+    assert len(sheet_commands) == 1
+    assert sheet_commands[0].count("-ss") == 8
+    with Image.open(chunk0["keyframes_path"]) as sheet:
+        assert sheet.size == (1280, 360)
     assert Path(chunk0["audio_path"]).stat().st_size <= 2 * 1024 * 1024
     # Verify real media duration sanity
     assert probe_media(sample_video, _cfg(tmp_path))["duration_ms"] > 0

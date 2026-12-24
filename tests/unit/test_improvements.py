@@ -7,7 +7,9 @@ import re
 import subprocess
 import sys
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import httpx
 import pytest
@@ -190,8 +192,8 @@ def test_gemini_policy_block_tracks_chunk_index_and_fills_locally(tmp_path, monk
     state = json.loads((ctx.workspace_dir / "chunks" / "gemini_state.json").read_text(encoding="utf-8"))
     assert state["completed_chunks"] == [0, 2]
     assert state["blocked_chunks"] == [{"chunk_index": 1, "reason": "RECITATION"}]
-    assert get_cached(ctx.workspace_dir, "gemini_chunk:fp123:0:gemini-test:video/mp4:0:5000:0:0") is not None
-    assert get_cached(ctx.workspace_dir, "gemini_chunk:fp123:2:gemini-test:video/mp4:8000:12000:0:0") is not None
+    for idx in (0, 2):
+        assert get_cached(ctx.workspace_dir, state["chunks"][idx]["cache_key"]) is not None
     assert len(status["deleted"]) == 3
 
     def fake_extract(source, out, cfg, **kwargs):
@@ -226,6 +228,64 @@ def test_gemini_policy_block_tracks_chunk_index_and_fills_locally(tmp_path, monk
     assert merged.report["local_filled_chunks"] == [1]
     local_seg = next(seg for seg in merged.segments if seg.text == "local-blocked")
     assert local_seg.start_ms == 4200 and local_seg.end_ms == 5200
+
+
+def test_gemini_cache_separates_proxy_settings_and_response_prompt(tmp_path, monkeypatch):
+    ctx = _make_ctx(tmp_path)
+    ctx.media.update(duration_ms=10_000, has_video=True, audio_stream_index=0)
+    encoded = []
+
+    def write_proxy(cfg, tool, args, **kwargs):
+        encoded.append(args)
+        Path(args[-1]).write_bytes(b"proxy")
+
+    monkeypatch.setattr(gemini_mod, "extract_audio", lambda src, dst, cfg, **kw: dst.write_bytes(b"wav"))
+    monkeypatch.setattr(gemini_mod, "detect_speech_intervals", lambda _: [(0, 10_000)])
+    monkeypatch.setattr("subhue.media.ffmpeg.run_binary", write_proxy)
+    provider = GeminiProvider()
+    (first,) = provider._prepare_chunks(ctx)
+    assert provider._prepare_chunks(ctx) == [first]
+    key = gemini_mod._chunk_cache_key(ctx, first, "model", "prompt")
+    assert gemini_mod._chunk_cache_key(ctx, first, "other-model", "prompt") != key
+    assert gemini_mod._chunk_cache_key(ctx, first, "model", "other-prompt") != key
+    assert gemini_mod._chunk_cache_key(ctx, {**first, "overlap_ms": 7}, "model", "prompt") != key
+
+    ctx.profile["fps"] = 2
+    (faster,) = provider._prepare_chunks(ctx)
+    assert faster["path"] != first["path"]
+    assert gemini_mod._chunk_cache_key(ctx, faster, "model", "prompt") != key
+    ctx.media["audio_stream_index"] = 1
+    (alternate,) = provider._prepare_chunks(ctx)
+    assert alternate["path"] != faster["path"]
+    assert len(encoded) == 3
+    assert all(Path(chunk["path"]).read_bytes() == b"proxy" for chunk in (first, faster, alternate))
+
+
+def test_gemini_discards_partial_proxy_after_failed_encoding(tmp_path, monkeypatch):
+    ctx = _make_ctx(tmp_path)
+    ctx.media["duration_ms"] = 10_000
+    monkeypatch.setattr(gemini_mod, "extract_audio", lambda src, dst, cfg, **kw: dst.write_bytes(b"wav"))
+    monkeypatch.setattr(gemini_mod, "detect_speech_intervals", lambda _: [(0, 10_000)])
+    attempts = []
+
+    def write_proxy(cfg, tool, args, **kwargs):
+        staged = Path(args[-1])
+        attempts.append(staged)
+        if len(attempts) == 1:
+            staged.write_bytes(b"partial")
+            raise RuntimeError("encoding failed")
+        staged.write_bytes(b"complete")
+
+    monkeypatch.setattr("subhue.media.ffmpeg.run_binary", write_proxy)
+    provider = GeminiProvider()
+    with pytest.raises(RuntimeError, match="encoding failed"):
+        provider._prepare_chunks(ctx)
+    assert not attempts[0].parent.exists()
+    assert not list((ctx.workspace_dir / "chunks").glob("*.m4a"))
+    (chunk,) = provider._prepare_chunks(ctx)
+    assert Path(chunk["path"]).read_bytes() == b"complete"
+    assert provider._prepare_chunks(ctx) == [chunk]
+    assert len(attempts) == 2
 
 
 def test_gemini_budget_cap_and_retry(tmp_path, monkeypatch):
@@ -370,3 +430,44 @@ def test_workspace_cross_process_lock_conflict(tmp_path):
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+@pytest.mark.parametrize("shared_instance", [False, True])
+def test_workspace_stale_refresh_keeps_lock_from_read_to_write(tmp_path, monkeypatch, shared_instance):
+    from conftest import make_ir
+
+    from subhue.core import workspace as workspace_mod
+
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"video")
+    ws = Workspace.create(tmp_path, video)
+    ws.write_stage("01_raw", make_ir())
+    ws.stage_path("01_raw").unlink()
+    writer = ws if shared_instance else Workspace(tmp_path, ws.run_dir)
+    reached_save = Event()
+    release_save = Event()
+    original_write = workspace_mod.write_json_atomic
+
+    def pause_refresh(path, data):
+        reached_save.set()
+        assert release_save.wait(5)
+        original_write(path, data)
+
+    def attempt_write():
+        with writer.lock(timeout=0):
+            writer.set_media({"duration_ms": 2000})
+
+    monkeypatch.setattr(workspace_mod, "write_json_atomic", pause_refresh)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        refresh = executor.submit(ws.refresh_stale)
+        try:
+            assert reached_save.wait(5)
+            with pytest.raises(SubhueError) as exc:
+                attempt_write()
+            assert exc.value.error_code == "WORKSPACE_LOCKED"
+        finally:
+            release_save.set()
+        assert refresh.result(timeout=5)["01_raw"]["stale"] is True
+    attempt_write()
+    assert ws.load_manifest()["media"]["duration_ms"] == 2000
+    assert ws.manifest["stages"]["01_raw"]["stale"] is True

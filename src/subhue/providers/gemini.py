@@ -9,7 +9,7 @@ from typing import Any, ClassVar
 import httpx
 from rapidfuzz import fuzz
 
-from ..core.cache import get_cached, put_cached
+from ..core.cache import atomic_media_output, cache_id, get_cached, put_cached
 from ..core.config import get_secret
 from ..core.sanitize import redact_text
 from ..core.workspace import read_json, write_json_atomic
@@ -53,12 +53,18 @@ __all__ = [
 ]
 
 
-def _chunk_cache_key(ctx: ProviderContext, chunk: dict[str, Any], model: str) -> str:
-    idx = chunk["index"]
-    return (
-        f"gemini_chunk:{ctx.media.get('fingerprint')}:{idx}:{model}:"
-        f"{chunk.get('mime_type')}:{chunk.get('start_ms')}:{chunk.get('end_ms')}:"
-        f"{int(bool(ctx.extra.get('center_channel')))}:{int(bool(ctx.profile.get('vocal_sep')))}"
+def _chunk_cache_key(ctx: ProviderContext, chunk: dict[str, Any], model: str, system_prompt: str) -> str:
+    return "gemini_chunk:" + cache_id(
+        "gemini-response-v2",
+        ctx.media_input(),
+        chunk.get("input_id"),
+        chunk.get("index"),
+        chunk.get("mime_type"),
+        chunk.get("start_ms"),
+        chunk.get("end_ms"),
+        chunk.get("overlap_ms", 0),
+        model,
+        system_prompt,
     )
 
 
@@ -201,22 +207,23 @@ class GeminiProvider(Provider):
 
     def _prepare_chunks(self, ctx: ProviderContext) -> list[dict[str, Any]]:
         media = ctx.media
-        use_center = bool(ctx.extra.get("center_channel"))
-        wav_name = "analysis_16k_center.wav" if use_center else "analysis_16k.wav"
-        fallback_wav = ctx.workspace_dir / "chunks" / wav_name
-        fallback_wav.parent.mkdir(parents=True, exist_ok=True)
+        media_input = ctx.media_input()
+        _, _, audio_stream_index, audio_offset_ms, use_center = media_input
+        analysis_id = cache_id("gemini-analysis-v1", media_input)
+        fallback_wav = ctx.workspace_dir / "chunks" / f"gemini_analysis_{analysis_id}.wav"
         if not fallback_wav.is_file():
-            extract_audio(
-                ctx.media_path,
-                fallback_wav,
-                ctx.cfg,
-                sample_rate=16000,
-                mono=True,
-                audio_stream_index=media.get("audio_stream_index") or 0,
-                offset_ms=media.get("audio_start_offset_ms") or 0,
-                center=use_center,
-                dynaudnorm=True,
-            )
+            with atomic_media_output(fallback_wav) as staged:
+                extract_audio(
+                    ctx.media_path,
+                    staged,
+                    ctx.cfg,
+                    sample_rate=16000,
+                    mono=True,
+                    audio_stream_index=audio_stream_index or 0,
+                    offset_ms=audio_offset_ms,
+                    center=use_center,
+                    dynaudnorm=True,
+                )
         speech = detect_speech_intervals(fallback_wav)
         use_video = ctx.profile.get("modality", "audio") == "video" and media.get("has_video")
         shot_cuts: list[int] | None = None
@@ -233,14 +240,13 @@ class GeminiProvider(Provider):
             ranges = chunk_ranges(int(media.get("duration_ms") or 0), speech)
         chunks: list[dict[str, Any]] = []
         fps = ctx.profile.get("fps", 1)
-        audio_stream_index = media.get("audio_stream_index")
-        audio_offset_ms = int(media.get("audio_start_offset_ms") or 0)
         for rng in ranges:
             idx = rng["index"]
             start, end = rng["start_ms"], rng["end_ms"]
+            input_id = cache_id("gemini-chunk-v1", media_input, start, end, bool(use_video), fps if use_video else None)
             if use_video:
-                clip_src = ctx.workspace_dir / "chunks" / f"clip_{idx:03d}.mp4"
-                if not clip_src.is_file():
+                clip_src = ctx.workspace_dir / "chunks" / f"clip_{idx:03d}_{input_id}.mp4"
+                if not clip_src.is_file() or clip_src.stat().st_size == 0:
                     from ..media.ffmpeg import _audio_filters, run_binary
 
                     v_args = [
@@ -282,10 +288,13 @@ class GeminiProvider(Provider):
                         "64k",
                         str(clip_src),
                     ]
-                    run_binary(ctx.cfg, "ffmpeg", v_args, timeout=3600)
+                    with atomic_media_output(clip_src) as staged:
+                        v_args[-1] = str(staged)
+                        run_binary(ctx.cfg, "ffmpeg", v_args, timeout=3600)
                 chunks.append(
                     {
                         **rng,
+                        "input_id": input_id,
                         "path": str(clip_src),
                         "mime_type": "video/mp4",
                         "overlap_ms": end - ranges[idx + 1]["start_ms"]
@@ -294,8 +303,8 @@ class GeminiProvider(Provider):
                     }
                 )
             else:
-                audio = ctx.workspace_dir / "chunks" / f"audio_chunk_{idx:03d}.m4a"
-                if not audio.is_file():
+                audio = ctx.workspace_dir / "chunks" / f"audio_chunk_{idx:03d}_{input_id}.m4a"
+                if not audio.is_file() or audio.stat().st_size == 0:
                     from ..media.ffmpeg import _audio_filters, run_binary
 
                     eff_start = max(0, start + audio_offset_ms)
@@ -318,10 +327,13 @@ class GeminiProvider(Provider):
                     else:
                         a_args += ["-ac", "1", "-ar", "16000"]
                     a_args += ["-c:a", "aac", "-b:a", "64k", str(audio)]
-                    run_binary(ctx.cfg, "ffmpeg", a_args)
+                    with atomic_media_output(audio) as staged:
+                        a_args[-1] = str(staged)
+                        run_binary(ctx.cfg, "ffmpeg", a_args)
                 chunks.append(
                     {
                         **rng,
+                        "input_id": input_id,
                         "path": str(audio),
                         "mime_type": "audio/mp4",
                         "overlap_ms": end - ranges[idx + 1]["start_ms"]
@@ -342,7 +354,7 @@ class GeminiProvider(Provider):
         budget: dict[str, Any],
     ) -> dict[str, Any]:
         idx = chunk["index"]
-        cache_key = _chunk_cache_key(ctx, chunk, model)
+        cache_key = _chunk_cache_key(ctx, chunk, model, system_prompt)
         if ctx.resume:
             cached = get_cached(ctx.workspace_dir, cache_key)
             if cached is not None:
@@ -618,7 +630,8 @@ class GeminiProvider(Provider):
                         "end_ms": c["end_ms"],
                         "path": c["path"],
                         "mime_type": c.get("mime_type"),
-                        "cache_key": _chunk_cache_key(ctx, c, model),
+                        "input_id": c.get("input_id"),
+                        "cache_key": _chunk_cache_key(ctx, c, model, system_prompt),
                     }
                     for c in chunks
                 ],
@@ -670,7 +683,7 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
         meta = chunk_paths.get(int(idx), {})
         cache_key = meta.get("cache_key")
         cached = get_cached(ctx.workspace_dir, cache_key) if cache_key else None
-        if cached is None:
+        if not cache_key:
             cached = get_cached(ctx.workspace_dir, f"gemini_chunk:{fingerprint}:{idx}:{model}")
         if cached is not None:
             results.append(cached)
@@ -726,9 +739,10 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
         chunk = chunk_paths.get(idx)
         if not chunk:
             continue
+        input_suffix = f"_{chunk['input_id']}" if chunk.get("input_id") else ""
         wav_path = ensure_wav_16k(
             chunk["path"],
-            ctx.workspace_dir / "chunks" / f"gemini_fallback_{idx:03d}_16k.wav",
+            ctx.workspace_dir / "chunks" / f"gemini_fallback_{idx:03d}{input_suffix}_16k.wav",
             ctx.cfg,
         )
         proc = run_worker(

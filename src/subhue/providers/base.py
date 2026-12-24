@@ -6,6 +6,7 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..core.cache import atomic_media_output
 from ..media.ffmpeg import extract_audio
 
 
@@ -55,20 +56,34 @@ class ProviderContext:
     resume: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
+    def media_input(self) -> tuple[str, str | None, int | None, int, bool]:
+        return (
+            str(self.media_path.resolve()),
+            self.media.get("fingerprint"),
+            self.media.get("audio_stream_index"),
+            int(self.media.get("audio_start_offset_ms") or 0),
+            bool(self.extra.get("center_channel")),
+        )
+
 
 def ensure_wav_16k(source: str | Path, out_wav: Path, cfg: dict[str, Any]) -> Path:
     src = Path(source)
     if src.suffix.lower() == ".wav" and not out_wav.is_file():
         return src
-    if not out_wav.is_file() or (src.is_file() and out_wav.stat().st_mtime < src.stat().st_mtime):
-        extract_audio(
-            src,
-            out_wav,
-            cfg,
-            sample_rate=16000,
-            mono=True,
-            dynaudnorm=True,
-        )
+    if (
+        not out_wav.is_file()
+        or out_wav.stat().st_size == 0
+        or (src.is_file() and out_wav.stat().st_mtime < src.stat().st_mtime)
+    ):
+        with atomic_media_output(out_wav) as staged:
+            extract_audio(
+                src,
+                staged,
+                cfg,
+                sample_rate=16000,
+                mono=True,
+                dynaudnorm=True,
+            )
     return out_wav
 
 

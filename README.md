@@ -182,7 +182,7 @@ subhue transcribe ingest  --for ./song.mp4 --chunk 0 --input ./draft_000.json
 subhue transcribe assemble --for ./song.mp4
 ```
 
-某一分片触发策略拦截？加 `--local-fallback` 仅用本地引擎补齐该分片。中断后重跑 `prepare` 自动跳过已入库分片，随时可用 `resume-brief` 查看进度。
+如果某一分片触发策略拦截，可加 `--local-fallback` 用本地引擎补齐该分片。中断后重跑 `prepare` 会复用媒体输入和分片范围均匹配的草稿，可用 `resume-brief` 查看待处理分片。切换音轨或改变分片范围后，受影响的草稿需要重新导入，旧草稿会保留。升级后，旧计划仍可继续使用。首次重跑 `prepare` 时会生成带输入标识的新计划，可能需要重新导入草稿。
 
 ---
 

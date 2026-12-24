@@ -54,6 +54,19 @@ def test_chunk_ranges_uses_silence_valley_and_overlap():
     assert small == [{"index": 0, "start_ms": 0, "end_ms": 100_000}]
 
 
+@pytest.mark.parametrize("duration", [480_000, 480_001, 600_000, 1_200_000])
+def test_chunk_ranges_enforces_maximum_through_final_chunk(duration):
+    chunks = chunk_ranges(duration, [(0, duration)])
+    assert (len(chunks) == 1) == (duration <= 480_000)
+    assert chunks[0]["start_ms"] == 0
+    assert chunks[-1]["end_ms"] == duration
+    for chunk in chunks:
+        assert 0 < chunk["end_ms"] - chunk["start_ms"] <= 480_000
+    for left, right in itertools.pairwise(chunks):
+        assert left["end_ms"] - right["start_ms"] == 7_000
+        assert right["start_ms"] > left["start_ms"]
+
+
 def test_burn_command_hdr_and_audio_paths():
     media = {"is_vfr": True}
     cmd = build_burn_command(
