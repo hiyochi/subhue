@@ -2,12 +2,13 @@
 name = "subhue"
 version = "0.1.5"
 description = "Multi-engine ASR subtitle production and burn-in CLI"
+authors = [{ name = "hiyochi", email = "62633777+hiyochi@users.noreply.github.com" }]
 readme = "README.md"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 requires-python = ">=3.11"
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Intended Audience :: End Users/Desktop",
@@ -37,6 +38,9 @@ dependencies = [
 [project.urls]
 Homepage = "https://github.com/hiyochi/subhue"
 Repository = "https://github.com/hiyochi/subhue"
+Documentation = "https://github.com/hiyochi/subhue#readme"
+Issues = "https://github.com/hiyochi/subhue/issues"
+Changelog = "https://github.com/hiyochi/subhue/blob/master/CHANGELOG.md"
 
 [project.scripts]
 subhue = "subhue.cli.main:app"
