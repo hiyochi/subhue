@@ -37,6 +37,7 @@
   "glow_fx": false,
   "glow_blur": 6.0,
   "glow_outline_add": 4.3,
+  "hook_shape": "note8",
   "text_blur": 0.8,
   "fade_in_ms": 160,
   "fade_out_ms": 160,

@@ -126,9 +126,9 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 | `portrait.json` | 通用竖屏 | `82/58`、`fill` 描边、`bottom: 520` 安全区 |
 | `square.json` | 通用方屏 | `70/48`、`bottom: 160` 安全区 |
 | `live_concert_multi.json` | 通用多人 Live | `render_mode: "clip"`、`68/46`、中性多色 |
-| `live_concert_amber.json` | 暖金清爽 Live | `Source Han Sans JP/CN`、`#663618` 描边、`glow_fx: false`、纯白 `\kf` 预扫色 |
-| `live_concert_starry.json` | 粉紫星空 Live | `#480634` 主描边、`#901466` 副歌柔光、`#144672` MC 描边、`hook_stars: true` |
-| `live_concert_kfx.json` | 番剧 OP / Live 逐字特效 | `karaoke_style: "swap"` 主边换色、`sparkle_fx: true` 四角星粒子、`hook_split_tone: true` |
+| `live_concert_amber.json` | 暖金清爽 Live | `Source Han Sans JP/CN`、`#663618` 描边、`glow_fx: false`、纯白 `\kf` 预扫色、`note8` 音符 |
+| `live_concert_starry.json` | 粉紫星空 Live | `#480634` 主描边、`#901466` 副歌柔光、`#144672` MC 描边、`bezier_star4` 星空粒子 |
+| `live_concert_kfx.json` | 番剧 OP / Live 逐字特效 | `karaoke_style: "swap"` 主边换色、`bezier_star4` 粒子、`hook_split_tone: true` |
 
 > `subhue suggest-fx` 会按有效彩色像素面积采样画面主色自动推荐 `amber` / `starry` / `multi`，并按画面亮度自适应描边与柔光。内置预设的 `accent_font` 均默认设为 `null`（回退主字体，避免踩商用字体授权雷）；如需特殊标题/副歌强调字体，可自行安装并填入已获授权的字体名。
 

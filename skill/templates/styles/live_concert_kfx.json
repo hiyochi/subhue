@@ -43,7 +43,7 @@
   "chorus_glow_blur": 6.0,
   "chorus_outline_color": "#3767E6",
   "hook_stars": true,
-  "hook_shape": "sparkle4",
+  "hook_shape": "bezier_star4",
   "hook_split_tone": true,
   "text_blur": 1.2,
   "fade_in_ms": 180,
@@ -54,7 +54,7 @@
   "char_transition": "none",
   "char_stagger_ms": 30,
   "sparkle_fx": true,
-  "sparkle_shape": "sparkle4",
+  "sparkle_shape": "bezier_star4",
   "sparkle_density": 3,
   "mc_outline_color": "#144672",
   "translation_language": "zh-CN"
