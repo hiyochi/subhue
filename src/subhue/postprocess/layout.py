@@ -9,13 +9,13 @@ from ..schema.ir import TranscriptIR, split_graphemes
 from ..schema.response import EXIT_USAGE, SubhueError
 
 LINE_LIMITS = {
-    "landscape": 18.0,
+    "landscape": 24.0,
     "portrait": 12.0,
     "square": 15.0,
 }
 
 SPEECH_MAX_UNITS = {
-    "landscape": 26.0,
+    "landscape": 30.0,
     "portrait": 16.0,
     "square": 20.0,
 }
@@ -165,6 +165,10 @@ def _layout_for_segment(
 ) -> tuple[list[int], bool]:
     base_limit = explicit_limit if explicit_limit is not None else LINE_LIMITS.get(profile, 18.0)
     breaks = compute_breaks(text, base_limit)
+    if len(breaks) == 1:
+        two_line = _balanced_two_line_break(text, base_limit)
+        if two_line is not None:
+            return two_line, False
     if explicit_limit is None and kind == "speech" and len(breaks) >= 2:
         speech_cap = SPEECH_MAX_UNITS.get(profile, base_limit)
         if speech_cap > base_limit:

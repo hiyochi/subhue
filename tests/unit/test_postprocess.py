@@ -46,8 +46,8 @@ def test_layout_avoids_splitting_katakana_words():
 
 
 def test_format_layout_relaxes_long_speech_mc_to_two_lines():
-    orig = "この最高の景色をここにいる全員で一緒に見たい。マイゴ、アベムチカ、無限大ミュータタイプのみんな。"
-    tr = "我想和在场的所有人一起看到这最棒的景色。MyGO!!!!!、Ave Mujica、梦限大 MewType 的大家！"
+    orig = "この最高の景色をここにいる全員で一緒に見たいんだよね。マイゴ、アベムチカ、無限大ミュータタイプのみんな。"
+    tr = "我想和今天来到这里的每一个人一起看到这最棒的景色啊。MyGO!!!!!、Ave Mujica、梦限大 MewType 的大家！"
     ir = make_ir(
         segments=[
             make_segment("seg_0001", 0, 15000, orig, kind="speech", translations={"zh-CN": tr}),
@@ -56,24 +56,24 @@ def test_format_layout_relaxes_long_speech_mc_to_two_lines():
     )
     report = format_layout(ir, aspect_profile="landscape")
     assert report["relaxed_speech_lines"] == 2
-    assert report["speech_max_units"] == 26.0
+    assert report["speech_max_units"] == 30.0
     orig_g = split_graphemes(orig)
     orig_breaks = ir.segments[0].layout.orig_breaks
     assert len(orig_breaks) == 1
-    assert "".join(orig_g[: orig_breaks[0]]) == "この最高の景色をここにいる全員で一緒に見たい。"
+    assert "".join(orig_g[: orig_breaks[0]]) == "この最高の景色をここにいる全員で一緒に見たいんだよね。"
     assert "".join(orig_g[orig_breaks[0] :]) == "マイゴ、アベムチカ、無限大ミュータタイプのみんな。"
 
     tr_g = split_graphemes(tr)
     tr_breaks = ir.segments[0].layout.tr_breaks["zh-CN"]
     assert len(tr_breaks) == 1
-    assert "".join(tr_g[: tr_breaks[0]]) == "我想和在场的所有人一起看到这最棒的景色。"
+    assert "".join(tr_g[: tr_breaks[0]]) == "我想和今天来到这里的每一个人一起看到这最棒的景色啊。"
     assert "".join(tr_g[tr_breaks[0] :]) == "MyGO!!!!!、Ave Mujica、梦限大 MewType 的大家！"
 
-    # Singing segments keep the standard 18-unit wrapping limit.
+    # Singing segments keep the standard 24-unit wrapping limit.
     assert len(ir.segments[1].layout.orig_breaks) >= 2
 
     # Explicit max_units disables automatic speech relaxation.
-    report_explicit = format_layout(ir, aspect_profile="landscape", max_units=18.0)
+    report_explicit = format_layout(ir, aspect_profile="landscape", max_units=24.0)
     assert report_explicit["relaxed_speech_lines"] == 0
     assert len(ir.segments[0].layout.orig_breaks) >= 2
 
@@ -218,3 +218,20 @@ def test_lint_detects_issues():
     assert "HIGH_CPS" in codes
     assert "STALE_STAGE" in codes
     assert result["ok"] is False
+
+
+def test_format_layout_balances_two_line_breaks_at_phrase_boundaries():
+    text = "那么，剧场版《BanG Dream! Ave Mujica Prima aurora》"
+    ir = make_ir(
+        segments=[
+            make_segment("seg_0001", 0, 4000, text, kind="speech", translations={"zh-CN": text}),
+        ]
+    )
+    format_layout(ir, aspect_profile="portrait", max_units=18.0)
+    breaks = ir.segments[0].layout.tr_breaks["zh-CN"]
+    assert len(breaks) == 1
+    g = split_graphemes(text)
+    line1 = "".join(g[: breaks[0]]).strip()
+    line2 = "".join(g[breaks[0] :]).strip()
+    assert line1 == "那么，剧场版《BanG Dream!"
+    assert line2 == "Ave Mujica Prima aurora》"
