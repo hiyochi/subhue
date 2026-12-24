@@ -68,9 +68,9 @@ No API key required; reuses the exact same stitching math as `gemini`.
 
 - **5.1 / 7.1 Center channel**: pass `--center-channel` on `transcribe` or `align` to extract channel `c2` into a separate `*_center.wav` cache (rejected with `CENTER_CHANNEL_UNAVAILABLE` if fewer than 3 channels).
 - **Vocal separation**: `--vocal-sep` caches `stems/vocals_stereo.wav` and shares it between `transcribe` and `align`. Choose engine via `--vocal-sep-engine demucs|audio-separator` (aliases: `htdemucs`, `audio_separator`, `mdx`, `mdx-net`) and optional `--vocal-sep-model <filename>` (also supported via Profile / `defaults.vocal_sep_engine` and `vocal_sep_model`). Default is `demucs` (`htdemucs`, faster); `audio-separator` defaults to `UVR-MDX-NET-Voc_FT.onnx` cached under `SUBHUE_MODEL_CACHE/audio-separator/`. On Windows, `vocal-sep` is pinned to Python `3.13` to satisfy `diffq-fixed`.
-- **VAD**: `align` and `refine-timing` prefer cached Silero VAD ONNX (`align-qwen`) and transparently fall back to RMS VAD.
+- **VAD**: `align` and `refine-timing` prefer cached Silero VAD ONNX (`onnx-community/silero-vad` `onnx/model.onnx`, via `align-qwen`) and transparently fall back to RMS VAD.
 - **Track-grouped alignment**: `align` processes each `track` independently and chunks windows (`qwen3`: 240s max; `ctc`: 60s max), flagging cross-track overlap with `ext.overlapping_tracks = true`.
-  - `ctc` (default for `singing` segments and `live_concert` / `studio_mv`, plus fallback outside `qwen3`'s 11 languages or ultra-fine timing; 20ms frame Meta `MMS_FA` with automatic romanization via `phonetic_tokens`).
+  - `ctc` (default for `singing` segments and `live_concert` / `studio_mv`, plus fallback outside `qwen3`'s 11 languages or ultra-fine timing; 20ms frame Meta `MMS_FA` with automatic zero-dep romanization via `phonetic_tokens` covering `ja`/`zh`/`en`/`ko`/`ru`/`ar` and accented Latin scripts).
   - `qwen3` (default for `speech` segments in 11 supported languages: `zh`, `en`, `ja`, `ko`, `yue`, `fr`, `de`, `es`, `ru`, `ar`, `pt`).
   - `anchor` (recommended after `gemini` / `host_agent` when `has_word_timestamps = false`).
   - `dtw` (monotonic weighted character DTW against local anchor words).

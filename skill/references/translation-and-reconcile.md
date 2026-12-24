@@ -18,7 +18,7 @@ Plain lines represent spoken/sung lines. Optional markup:
 
 ## Reconciliation (`reconcile --propose`)
 
-`subhue reconcile --for <video> --ref lyrics.txt --propose` writes `02_proposed.json` **without mutating segments**. Matching runs iterative masked Smith-Waterman (up to 3 rounds for repeated choruses) over phonetic tokens (pinyin, kana romaji, English loanword aliases such as `ラヴ` ↔ `love`) with a time-monotonicity / span-jump penalty (`MAX_SPAN_MS = 180s`).
+`subhue reconcile --for <video> --ref lyrics.txt --propose` writes `02_proposed.json` **without mutating segments**. Matching runs iterative masked Smith-Waterman (up to 3 rounds for repeated choruses) over phonetic tokens (pinyin, kana romaji, Hangul RR, Cyrillic/Arabic romanization, accented Latin folding, and English loanword aliases such as `ラヴ` ↔ `love`) with a time-monotonicity / span-jump penalty (`MAX_SPAN_MS = 180s`).
 
 ### Mapping Types & Flags
 

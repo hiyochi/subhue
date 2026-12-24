@@ -33,7 +33,7 @@
 
 ## 质量基线
 
-- 测试套件：`uv run pytest -q`（`188` 条，含黄金集指标与真实 FFmpeg/`libass`/`zscale` 回归）
+- 测试套件：`uv run pytest -q`（`189` 条，含黄金集指标与真实 FFmpeg/`libass`/`zscale` 回归）
 - 静态与格式检查：GitHub Actions 执行 `ruff check .`、`ruff format --check .`、`ty check`、`pytest -q`
 
 ## 已知限制与待办
@@ -46,5 +46,5 @@
 ### 下一步计划
 - **多形态真实素材回归**：真实竖屏短视频（`short_clip` + `safe_zone_detect`）、真实 5.1 环绕声访谈/综艺（`center_channel=auto` + `qwen3` 对齐）、纯 `host_agent` 多模态长片。
 - **云端链路实测**：补齐 `gemini` / `deepgram` / `assemblyai` 真实 API Key 回归测试。
-- **多语种实测**：验证 `ko` / `ru` / 带重音拉丁语种（`fr`/`de`/`es`/`pt`）在真实音频上的 `phonetic` 与 `MMS_FA` CTC 对齐效果；评估是否补充阿拉伯语转写。
+- **多语种实测**：验证 `ko` / `ru` / `ar` / 带重音拉丁语种（`fr`/`de`/`es`/`pt`）在真实音频上的 `phonetic` 与 `MMS_FA` CTC 对齐效果。
 - **预览与采样进一步优化**：评估对长视频的批量帧采样与 `funasr` 真实多语种/噪声验证。

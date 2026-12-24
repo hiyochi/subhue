@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- 零依赖阿拉伯语（`ar`）简易辅音/元音罗马化转写，自动剥离变音符（tashkeel），补齐 `reconcile` 与 `MMS_FA` CTC 脚本覆盖。
+
+### Fixed
+- 修复 `detect_speech_intervals_silero` 仅匹配 `*silero*.onnx` 导致无法发现 HF 缓存 `models--onnx-community--silero-vad/snapshots/*/onnx/model.onnx` 的 bug；已在本机合成语音上真机复测通过（确认命中真实 Silero ONNX，未回退 RMS）。
+
+### Changed
+- 同步 `skill/references/` 中的 `\2c` 6 位格式、HLG 保留与多语种转写说明；更新 `ROADMAP.md` 验证状态。
+
 ## [0.1.2] - 2026-12-24
 
 ### Added

@@ -81,7 +81,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
   - `translation_style.color_mode: "solid"`: renders crisp single-color (`fallback_color`) translations for maximum readability on concerts.
   - `text_blur`: adds soft anti-aliasing `\blur<val>` (e.g. `0.8`) on `orig` and `tr` lines.
   - `fade_in_ms` / `fade_out_ms`: prepends `\fad(in,out)` on `orig`, `fx`, and `tr` lines.
-  - `karaoke: true` (`char` mode, non-`speech`/`mc` lines): emits `\2c&H00<karaoke_pre_color>&` (default `#FFFFFF`, e.g. `#FFE8B8` warm pre-sweep) and `\kf<cs>` sweeps using aligned `words` timestamps when healthy (automatically falling back to smooth proportional durations if any word is `< 20ms` or a gap exceeds `max(350ms, 25% × line_duration)`), or when `words` are romanized/absent.
+  - `karaoke: true` (`char` mode, non-`speech`/`mc` lines): emits `\2c&H<karaoke_pre_color>&` (6-hex BGR, default `#FFFFFF`, e.g. `#FFE8B8` warm pre-sweep) and `\kf<cs>` sweeps using aligned `words` timestamps when healthy (automatically falling back to smooth proportional durations if any word is `< 20ms` or a gap exceeds `max(350ms, 25% × line_duration)`), or when `words` are romanized/absent.
   - `mc_outline_color`: tints `speech`/`mc` line outlines (both `orig` and `tr`) so spoken MC visually separates from sung lyrics.
 - **Declarative concert stage FX** (optional, all stripped in `--editable` exports):
   - `accent_font` / `accent_color` / `accent_outline_color`: display font (e.g. `FOT-Yuruka Std UB`) and colors for `title_card`, `hook`, and `call` badges (font check routes only those texts to `accent_font`).
@@ -120,7 +120,7 @@ Flags: `--fx-plan`, `--quality archival|high|balanced|web`, `--hwaccel auto|cpu|
 - **Quality presets**: `archival` CRF 16 · `high` CRF 18 (default) · `balanced` CRF 21 · `web` CRF 23 + `+faststart`.
 - **HDR10 / HLG** (requires explicit choice):
   - `--hdr-tonemap`: `zscale` + Hable tonemap to BT.709 SDR.
-  - `--preserve-hdr`: 10-bit HEVC with explicit BT.2020/PQ metadata; subtitles render on a separate `alpha=1` transparent layer, attenuate SDR white to `hdr_reference_white_nits` (default 203 nits) via `zscale`, and `alphamerge` + `overlay` onto the untouched HDR video.
+  - `--preserve-hdr`: 10-bit HEVC (uses available `hevc_*` hardware encoder or falls back to `libx265`) preserving source transfer (`smpte2084` PQ or `arib-std-b67` HLG) with explicit BT.2020 metadata; subtitles render on a separate `alpha=1` transparent layer, attenuate SDR white to `hdr_reference_white_nits` (default 203 nits) via `zscale`, and `alphamerge` + `overlay` onto the untouched HDR video.
 - **Audio & container**: `-c:a copy`, `-map_chapters 0`, `-map_metadata 0` by default. Incompatible MP4 codecs (DTS/TrueHD/PCM) auto-transcode to AAC 320k with a warning.
 - **VFR / audio-only / safety**: VFR defaults to `-fps_mode passthrough` (override with `--cfr`). Audio-only requires `--cover`. Writes `.part` first, checks output duration, requires 1.2× source disk space, and refuses to overwrite the source file.
 - **Recommended flow**: `--range` 15s trial burn → inspect → full burn with `--async`.
