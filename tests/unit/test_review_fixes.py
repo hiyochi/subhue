@@ -314,6 +314,8 @@ def test_multilingual_phonetic_hangul_cyrillic_and_accented_latin() -> None:
     assert ru == ["privet", "mir"]
     fr = [t.phonetic for t in phonetic_tokens("café résumé", language="fr")]
     assert fr == ["cafe", "resume"]
+    ar = [t.phonetic for t in phonetic_tokens("مرحبا سلام", language="ar")]
+    assert ar == ["mrhba", "slam"]
 
 
 def test_chunk_encoders_pass_audio_sync_and_center_params(tmp_path: Path, monkeypatch) -> None:

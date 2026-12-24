@@ -234,6 +234,46 @@ _CYRILLIC_MAP: dict[str, str] = {
     "є": "ye",
     "ґ": "g",
 }
+_ARABIC_MAP: dict[str, str] = {
+    "ا": "a",
+    "أ": "a",
+    "إ": "i",
+    "آ": "aa",
+    "ء": "",
+    "ؤ": "u",
+    "ئ": "i",
+    "ب": "b",
+    "ت": "t",
+    "ث": "th",
+    "ج": "j",
+    "ح": "h",
+    "خ": "kh",
+    "د": "d",
+    "ذ": "dh",
+    "ر": "r",
+    "ز": "z",
+    "س": "s",
+    "ش": "sh",
+    "ص": "s",
+    "ض": "d",
+    "ط": "t",
+    "ظ": "z",
+    "ع": "a",
+    "غ": "gh",
+    "ف": "f",
+    "ق": "q",
+    "ك": "k",
+    "ل": "l",
+    "م": "m",
+    "ن": "n",
+    "ه": "h",
+    "ة": "a",
+    "و": "w",
+    "ي": "y",
+    "ى": "a",
+    "ـ": "",
+}
+_ARABIC_DIACRITICS_RE = rex.compile(r"[\u064B-\u065F\u0670]")
 
 
 def _is_hangul_syllable(ch: str) -> bool:
@@ -253,6 +293,18 @@ def _hangul_to_romaji(ch: str) -> str:
 
 def _is_cyrillic(ch: str) -> bool:
     return len(ch) == 1 and ch.lower() in _CYRILLIC_MAP
+
+
+def _is_arabic(ch: str) -> bool:
+    if not ch:
+        return False
+    base = _ARABIC_DIACRITICS_RE.sub("", ch)
+    return bool(base) and all(c in _ARABIC_MAP for c in base)
+
+
+def _arabic_to_romaji(text: str) -> str:
+    clean = _ARABIC_DIACRITICS_RE.sub("", text)
+    return "".join(_ARABIC_MAP.get(c, "") for c in clean)
 
 
 def _latin_ascii_fold(ch: str) -> str:
@@ -292,6 +344,14 @@ def phonetic_tokens(text: str, language: str | None = None) -> list[PhoneticToke
             while j < n and _is_cyrillic(graphemes[j]):
                 j += 1
             word = "".join(_CYRILLIC_MAP.get(ch.lower(), "") for ch in graphemes[i:j])
+            if word:
+                tokens.append(PhoneticToken(i, j, normalize_phonetic(word)))
+            i = j
+        elif _is_arabic(g):
+            j = i
+            while j < n and _is_arabic(graphemes[j]):
+                j += 1
+            word = _arabic_to_romaji("".join(graphemes[i:j]))
             if word:
                 tokens.append(PhoneticToken(i, j, normalize_phonetic(word)))
             i = j
