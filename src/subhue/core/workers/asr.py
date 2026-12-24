@@ -57,9 +57,23 @@ def _task_asr_funasr(payload: dict[str, Any]) -> dict[str, Any]:
         _fail("DEPENDENCY_MISSING", f"funasr unavailable: {exc}")
     model_path = _resolve_funasr_model(str(payload.get("model") or "paraformer-zh"))
     vad_path = _resolve_funasr_model(str(payload.get("vad_model") or "fsmn-vad"))
-    model = AutoModel(model=model_path, vad_model=vad_path, hub="hf", disable_update=True)
-    res = model.generate(input=payload["audio_path"], pred_timestamp=True)
-    return {"raw": res}
+    diarize = bool(payload.get("diarize"))
+    model_kwargs: dict[str, Any] = {
+        "model": model_path,
+        "vad_model": vad_path,
+        "hub": "hf",
+        "disable_update": True,
+    }
+    gen_kwargs: dict[str, Any] = {"input": payload["audio_path"], "pred_timestamp": True}
+    if diarize:
+        spk_path = _resolve_funasr_model(str(payload.get("spk_model") or "cam++"))
+        model_kwargs["spk_model"] = spk_path
+        model_kwargs["spk_mode"] = str(payload.get("spk_mode") or "vad_segment")
+        if payload.get("num_speakers") is not None:
+            gen_kwargs["preset_spk_num"] = max(1, int(payload["num_speakers"]))
+    model = AutoModel(**model_kwargs)
+    res = model.generate(**gen_kwargs)
+    return {"raw": res, "diarized": diarize}
 
 
 def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:

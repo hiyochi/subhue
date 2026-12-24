@@ -5,6 +5,7 @@ from typing import Any, ClassVar
 
 from ..core.runner import run_worker
 from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment, prepare_analysis_audio
+from .diarize import diarize_provider_output
 
 DEFAULT_QWEN_ASR_MODEL = "Qwen/Qwen3-ASR-0.6B"
 QWEN_ASR_MODELS = {
@@ -107,7 +108,7 @@ class QwenAsrProvider(Provider):
                     speaker_ids=list(seg.get("speaker_ids") or []),
                 )
             )
-        return ProviderOutput(
+        output = ProviderOutput(
             provider="qwen3-asr",
             model=model,
             modality="audio",
@@ -116,6 +117,7 @@ class QwenAsrProvider(Provider):
             capabilities=self.capabilities,
             report={"raw_segments": len(raw_segments)},
         )
+        return diarize_provider_output(ctx, audio, output)
 
     def _transcribe_chunked(self, ctx: ProviderContext, audio: Path, duration_ms: int, model: str) -> ProviderOutput:
         chunk_ms = max(4_000, int(ctx.profile.get("asr_chunk_ms") or 15_000))
@@ -160,7 +162,7 @@ class QwenAsrProvider(Provider):
             report["collapsed_chunks"] = result["collapsed_chunks"]
         if warnings:
             report["warnings"] = warnings
-        return ProviderOutput(
+        output = ProviderOutput(
             provider="qwen3-asr",
             model=model,
             modality="audio",
@@ -169,3 +171,4 @@ class QwenAsrProvider(Provider):
             capabilities=self.capabilities,
             report=report,
         )
+        return diarize_provider_output(ctx, audio, output)

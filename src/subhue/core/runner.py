@@ -75,6 +75,11 @@ MODEL_REGISTRY: dict[str, dict[str, str]] = {
         "env": "local-asr",
         "kind": "vad",
     },
+    "funasr-campplus": {
+        "repo_id": "funasr/campplus",
+        "env": "local-asr",
+        "kind": "diarize",
+    },
     "silero-vad": {
         "repo_id": "onnx-community/silero-vad",
         "env": "align-qwen",

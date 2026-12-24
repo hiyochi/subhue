@@ -53,6 +53,7 @@ _MODEL_PULL_NAMES = {
     "Systran/faster-whisper-large-v3": "faster-whisper-large-v3",
     "funasr/paraformer-zh": "funasr-paraformer-zh",
     "funasr/fsmn-vad": "funasr-fsmn-vad",
+    "funasr/campplus": "funasr-campplus",
     "onnx-community/silero-vad": "silero-vad",
 }
 

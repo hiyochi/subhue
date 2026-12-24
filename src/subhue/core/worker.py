@@ -43,6 +43,9 @@ from subhue.core.workers.common import (  # noqa: F401
     _resolve_qwen_asr_repo,
     _snapshot_complete,
 )
+from subhue.core.workers.diarize import (
+    _task_diarize_campplus,
+)
 
 TASKS = {
     "transcribe_faster_whisper": _task_transcribe_faster_whisper,
@@ -53,6 +56,7 @@ TASKS = {
     "transcribe_qwen_asr": _task_qwen_asr,
     "transcribe_qwen_asr_chunks": _task_qwen_asr_chunks,
     "silero_vad": _task_silero_vad,
+    "diarize_campplus": _task_diarize_campplus,
 }
 
 

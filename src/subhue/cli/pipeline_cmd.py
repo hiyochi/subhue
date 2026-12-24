@@ -53,6 +53,9 @@ from .ir_builders import (
     resolve_vocal_sep_engine as _resolve_vocal_sep_engine,
 )
 from .pipeline_stages import (
+    impl_diarize as _impl_diarize,
+)
+from .pipeline_stages import (
     impl_format_layout as _impl_format_layout,
 )
 from .pipeline_stages import (
@@ -154,6 +157,9 @@ def _impl_transcribe(
     vocal_sep_engine: str | None = None,
     vocal_sep_model: str | None = None,
     keyterms: str | None = None,
+    diarize: bool | None = None,
+    num_speakers: int | None = None,
+    auto_color: bool = False,
 ) -> dict[str, Any]:
     ws = _workspace_for_transcribe(video, work_dir)
     cfg = load_config(project_dir())
@@ -183,6 +189,9 @@ def _impl_transcribe(
                 *(["--vocal-sep-engine", vocal_sep_engine] if vocal_sep_engine else []),
                 *(["--vocal-sep-model", vocal_sep_model] if vocal_sep_model else []),
                 *(["--keyterms", keyterms] if keyterms else []),
+                *(["--diarize"] if diarize is True else (["--no-diarize"] if diarize is False else [])),
+                *(["--num-speakers", str(num_speakers)] if num_speakers is not None else []),
+                *(["--auto-color"] if auto_color else []),
             ],
             workspace=ws,
             description=f"transcribe {ws.manifest.get('video', {}).get('name')}",
@@ -249,6 +258,12 @@ def _impl_transcribe(
     ctx_extra: dict[str, Any] = {"language": language, "center_channel": use_center}
     if resolved_keyterms:
         ctx_extra["keyterms"] = resolved_keyterms
+    if diarize is not None:
+        ctx_extra["diarize"] = diarize
+    if num_speakers is not None:
+        ctx_extra["num_speakers"] = num_speakers
+    if auto_color:
+        ctx_extra["auto_color"] = True
     ctx = ProviderContext(
         cfg=cfg,
         profile=profile,
@@ -303,7 +318,7 @@ def _impl_transcribe(
         ws.save_manifest()
         if fill_blocked_chunks:
             (ws.run_dir / "chunks" / "gemini_state.json").unlink(missing_ok=True)
-    return {
+    result_payload: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "stage": "01_raw",
@@ -325,6 +340,9 @@ def _impl_transcribe(
             else "optionally run `subhue reconcile --ref <lyrics> --propose`"
         ),
     }
+    if isinstance(output.report, dict) and output.report.get("diarization"):
+        result_payload["diarization"] = output.report["diarization"]
+    return result_payload
 
 
 def _prepare_align_audio(
@@ -579,6 +597,45 @@ def format_layout_cmd(
     return guarded(_impl_format_layout)(video, work_dir, aspect, max_units)
 
 
+def diarize_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    num_speakers: int | None = typer.Option(None, "--num-speakers", min=1, help="expected number of speakers"),
+    threshold: float = typer.Option(0.55, "--threshold", help="cosine similarity threshold for auto clustering"),
+    max_speakers: int = typer.Option(12, "--max-speakers", min=1, help="upper bound when auto-counting speakers"),
+    auto_color: bool = typer.Option(
+        False, "--auto-color/--no-auto-color", help="assign default high-contrast colors to uncolored speakers"
+    ),
+    async_: bool = typer.Option(False, "--async"),
+) -> None:
+    if async_:
+        ws = workspace_required(video, work_dir)
+        guarded(start_background)(
+            [
+                "diarize",
+                *(["--for", video] if video else []),
+                *(["-w", work_dir] if work_dir else []),
+                *(["--num-speakers", str(num_speakers)] if num_speakers is not None else []),
+                "--threshold",
+                str(threshold),
+                "--max-speakers",
+                str(max_speakers),
+                *(["--auto-color"] if auto_color else []),
+            ],
+            workspace=ws,
+            description=f"diarize {ws.manifest.get('video', {}).get('name')}",
+        )
+        return
+    return guarded(_impl_diarize)(
+        video,
+        work_dir,
+        num_speakers=num_speakers,
+        threshold=threshold,
+        max_speakers=max_speakers,
+        auto_color=auto_color,
+    )
+
+
 def shift_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
@@ -616,6 +673,15 @@ def _build_transcribe_app() -> typer.Typer:
             None, "--vocal-sep-model", help="model filename for audio-separator"
         ),
         keyterms: str | None = typer.Option(None, "--keyterms", help="comma-separated hotwords for ASR (e.g. MOSS)"),
+        diarize: bool | None = typer.Option(
+            None, "--diarize/--no-diarize", help="enable local offline speaker diarization (funasr/campplus)"
+        ),
+        num_speakers: int | None = typer.Option(
+            None, "--num-speakers", min=1, help="expected number of speakers for diarization"
+        ),
+        auto_color: bool = typer.Option(
+            False, "--auto-color/--no-auto-color", help="assign default high-contrast colors to uncolored speakers"
+        ),
     ) -> None:
         if ctx.invoked_subcommand is not None:
             return
@@ -638,6 +704,9 @@ def _build_transcribe_app() -> typer.Typer:
             vocal_sep_engine,
             vocal_sep_model,
             keyterms,
+            diarize,
+            num_speakers,
+            auto_color,
         )
 
     make_transcribe_subcommands(sub, _resolve_profile_cfg)
@@ -650,4 +719,5 @@ def register(app: typer.Typer) -> None:
     app.command("align")(align_cmd)
     app.command("refine-timing")(refine_timing_cmd)
     app.command("format-layout")(format_layout_cmd)
+    app.command("diarize")(diarize_cmd)
     app.command("shift")(shift_cmd)

@@ -4,6 +4,7 @@ from typing import ClassVar
 
 from ..core.runner import run_worker
 from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment, prepare_analysis_audio
+from .diarize import diarize_provider_output
 
 
 class WhisperProvider(Provider):
@@ -49,7 +50,7 @@ class WhisperProvider(Provider):
                     words=words,
                 )
             )
-        return ProviderOutput(
+        output = ProviderOutput(
             provider="faster-whisper",
             model=model,
             modality="audio",
@@ -58,3 +59,4 @@ class WhisperProvider(Provider):
             capabilities=self.capabilities,
             report={"segments": len(segments)},
         )
+        return diarize_provider_output(ctx, audio, output)

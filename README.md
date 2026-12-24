@@ -58,7 +58,7 @@ subhue models pull qwen3-aligner --async
 subhue models pull qwen3-asr-1.7b --async                 # 可选 qwen3-asr-0.6b（默认轻量）
 ```
 
-> **可用模型**：`qwen3-aligner`、`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`funasr-paraformer-zh`、`funasr-fsmn-vad`、`silero-vad`。国内网络下载慢时可在 `config.toml` 或环境变量中设置 `HF_ENDPOINT=https://hf-mirror.com`。
+> **可用模型**：`qwen3-aligner`、`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`funasr-paraformer-zh`、`funasr-fsmn-vad`、`funasr-campplus`（本地离线说话人分离）、`silero-vad`。国内网络下载慢时可在 `config.toml` 或环境变量中设置 `HF_ENDPOINT=https://hf-mirror.com`。
 
 ---
 
@@ -194,7 +194,7 @@ subhue transcribe assemble --for ./song.mp4
 | --- | --- |
 | 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|pull`、`install-skill` |
 | 工作区与运维 | `probe`、`resume-brief`、`status`、`wait`、`cancel`、`cleanup [--include-remote]` |
-| 流水线 | `transcribe [prepare\|ingest\|assemble]`、`reconcile`、`align`、`refine-timing`、`format-layout`、`shift` |
+| 流水线 | `transcribe [prepare\|ingest\|assemble]`、`diarize`、`reconcile`、`align`、`refine-timing`、`format-layout`、`shift` |
 | 交互与体检 | `view`、`inspect`、`patch`、`rollback`、`diff`、`lint` |
 | 交付 | `suggest-fx`、`export`、`import-sub`、`preview-frame`、`burn`、`mux` |
 

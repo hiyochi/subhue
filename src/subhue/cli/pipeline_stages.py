@@ -5,6 +5,7 @@ from typing import Any
 
 from ..align.reconcile import propose_matches
 from ..core.config import load_config, resolve_profile
+from ..core.workers.diarize import assign_speaker_for_word
 from ..core.workspace import Workspace
 from ..media.chunker import detect_speech_intervals_auto
 from ..media.ffmpeg import detect_shots
@@ -12,7 +13,12 @@ from ..postprocess.layout import format_layout
 from ..postprocess.shift import shift_timeline
 from ..postprocess.timing import refine_timing
 from ..providers.cloud_asr import MOSS_MAX_KEYTERM_LEN, MOSS_MAX_KEYTERMS, extract_keyterms_from_ref
-from ..schema.ir import ReconcileProposal
+from ..providers.diarize import (
+    assign_default_speaker_colors,
+    diarize_segments,
+    resolve_diarize_audio,
+)
+from ..schema.ir import ReconcileProposal, Speaker, SpeakerStyle
 from ..schema.response import SubhueError
 from .common import load_latest, project_dir, require_fresh, stale_summary, workspace_required
 from .ir_builders import ensure_media
@@ -201,6 +207,114 @@ def impl_format_layout(
         "stage": "07_formatted",
         **report,
         "next": "run `subhue lint`, then `subhue preview-frame` and `subhue burn` / `subhue mux`",
+    }
+
+
+def _find_or_extract_diarize_audio(ws: Workspace, media: dict[str, Any], cfg: dict[str, Any]) -> Path:
+    return resolve_diarize_audio(
+        ws.run_dir / "chunks",
+        Path(ws.manifest["video"]["path"]),
+        media,
+        cfg,
+    )
+
+
+def impl_diarize(
+    video: str | None,
+    work_dir: str | None,
+    *,
+    num_speakers: int | None = None,
+    threshold: float = 0.55,
+    max_speakers: int = 12,
+    auto_color: bool = False,
+) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    cfg = load_config(project_dir())
+    stage, ir = load_latest(ws)
+    if stage is None or ir is None:
+        raise SubhueError("STAGE_MISSING", "no transcript stage found to diarize; run transcribe first")
+    if not ir.segments:
+        return {
+            "ok": True,
+            "workspace": str(ws.run_dir),
+            "stage": stage,
+            "revision": ir.revision,
+            "speakers": [],
+            "num_speakers": 0,
+            "turns": 0,
+        }
+    media = ensure_media(ws, cfg)
+    audio_path = _find_or_extract_diarize_audio(ws, media, cfg)
+    seg_windows = [{"start_ms": s.start_ms, "end_ms": s.end_ms} for s in ir.segments]
+    diar = diarize_segments(
+        audio_path,
+        seg_windows,
+        cfg,
+        num_speakers=num_speakers,
+        max_speakers=max_speakers,
+        similarity_threshold=threshold,
+    )
+    seg_speakers = diar.get("segment_speakers") or []
+    turns = diar.get("turns") or []
+    raw_speakers = diar.get("speakers") or {}
+
+    new_speakers: dict[str, Speaker] = {}
+    for sid, sp in raw_speakers.items():
+        existing = ir.speakers.get(sid)
+        if existing is not None:
+            new_speakers[sid] = existing
+        else:
+            raw_style = sp.get("style") if isinstance(sp, dict) else None
+            color = raw_style.get("color") if isinstance(raw_style, dict) else "#FFFFFF"
+            name = str(sp.get("name") or sid) if isinstance(sp, dict) else str(sid)
+            new_speakers[sid] = Speaker(name=name, style=SpeakerStyle(color=color or "#FFFFFF"))
+
+    for idx, seg in enumerate(ir.segments):
+        if idx >= len(seg_speakers):
+            continue
+        spk_id = str(seg_speakers[idx].get("speaker_id") or "")
+        if not spk_id:
+            continue
+        seg.speaker_ids = [spk_id]
+        new_speakers.setdefault(
+            spk_id,
+            Speaker(name=spk_id.replace("spk_", "Speaker "), style=SpeakerStyle(color="#FFFFFF")),
+        )
+        for word in seg.words:
+            word.speaker_id = assign_speaker_for_word(word.start_ms, word.end_ms, turns, spk_id)
+
+    if auto_color:
+        speaker_dicts: dict[str, dict[str, Any]] = {
+            sid: {"name": sp.name, "style": {"color": sp.style.color}} for sid, sp in new_speakers.items()
+        }
+        assign_default_speaker_colors(speaker_dicts, preserve_existing=True)
+        for sid, sp_dict in speaker_dicts.items():
+            color = sp_dict["style"]["color"]
+            new_speakers[sid] = Speaker(
+                name=new_speakers[sid].name,
+                visual_cue=new_speakers[sid].visual_cue,
+                style=SpeakerStyle(**{**new_speakers[sid].style.model_dump(), "color": color}),
+            )
+
+    ir.speakers = new_speakers
+    ir.source.capabilities.has_diarization = True
+    with ws.lock():
+        ws.load_manifest()
+        ws.write_stage(stage, ir)
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "stage": stage,
+        "revision": ir.revision,
+        "engine": diar.get("engine", "campplus"),
+        "model": diar.get("model", "cam++"),
+        "cluster_method": diar.get("cluster_method", "spectral"),
+        "speakers": list(ir.speakers),
+        "speaker_colors": {sid: sp.style.color for sid, sp in ir.speakers.items()},
+        "num_speakers": len(ir.speakers),
+        "turns": len(turns),
+        "stale": stale_summary(ws),
+        "next": "use `subhue patch` (rename_speaker) to assign speaker names and colors",
     }
 
 
