@@ -22,11 +22,16 @@ def _task_transcribe_faster_whisper(payload: dict[str, Any]) -> dict[str, Any]:
         _fail("DEPENDENCY_MISSING", f"faster-whisper unavailable: {exc}")
     model_name = str(payload.get("model") or "small")
     model = WhisperModel(_resolve_faster_whisper_model(model_name), device="auto", compute_type="auto")
+    transcribe_kwargs: dict[str, Any] = {
+        "word_timestamps": True,
+        "language": payload.get("language"),
+        "vad_filter": True,
+    }
+    if payload.get("hotwords"):
+        transcribe_kwargs["hotwords"] = str(payload["hotwords"])
     segments, info = model.transcribe(
         _load_wav_mono16(str(payload["audio_path"])),
-        word_timestamps=True,
-        language=payload.get("language"),
-        vad_filter=True,
+        **transcribe_kwargs,
     )
     out = []
     for seg in segments:
@@ -66,6 +71,8 @@ def _task_asr_funasr(payload: dict[str, Any]) -> dict[str, Any]:
         "disable_update": True,
     }
     gen_kwargs: dict[str, Any] = {"input": payload["audio_path"], "pred_timestamp": True}
+    if payload.get("hotword"):
+        gen_kwargs["hotword"] = str(payload["hotword"])
     if diarize:
         spk_path = _resolve_funasr_model(str(payload.get("spk_model") or "cam++"))
         model_kwargs["spk_model"] = spk_path
@@ -99,7 +106,8 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
             duration_ms = round(info.frames / info.samplerate * 1000)
     except Exception:
         pass
-    result = model.transcribe(audio=audio_path, language=lang_name)
+    context_text = str(payload.get("context") or "").strip()
+    result = model.transcribe(audio=audio_path, context=context_text, language=lang_name)
     items = result if isinstance(result, list) else [result]
     segments: list[dict[str, Any]] = []
     detected_lang: str | None = None
@@ -269,10 +277,12 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
     collapsed_chunks: list[dict[str, Any]] = []
     warnings: list[str] = []
 
+    context_text = str(payload.get("context") or "").strip()
+
     def _run_span(s: int, e: int) -> str:
         s_idx = max(0, min(len(data), int(s / 1000.0 * sr)))
         e_idx = max(s_idx + 1, min(len(data), int(e / 1000.0 * sr)))
-        res = model.transcribe(audio=(data[s_idx:e_idx], int(sr)), language=lang_name)
+        res = model.transcribe(audio=(data[s_idx:e_idx], int(sr)), context=context_text, language=lang_name)
         first = res[0] if isinstance(res, list) and res else res
         return str(getattr(first, "text", "") if not isinstance(first, dict) else first.get("text", "")).strip()
 

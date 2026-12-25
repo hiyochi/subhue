@@ -7,7 +7,14 @@ from typing import Any, ClassVar
 
 from ..core.runner import run_worker
 from ..schema.response import EXIT_USAGE, SubhueError
-from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment, prepare_analysis_audio
+from .base import (
+    Provider,
+    ProviderContext,
+    ProviderOutput,
+    ProviderSegment,
+    prepare_analysis_audio,
+    resolve_keyterms,
+)
 from .diarize import diarize_provider_output
 
 DEFAULT_COHERE_ASR_MODEL = "CohereLabs/cohere-transcribe-2.0"
@@ -400,10 +407,14 @@ class CohereAsrProvider(Provider):
             duration_ms=duration_ms,
             language=language,
         )
+        keyterms = resolve_keyterms(ctx)
         report: dict[str, Any] = {
             "word_count": len(words),
             "segments": len(segments),
+            "keyterms_applied": 0,
         }
+        if keyterms:
+            report["keyterms_ignored_reason"] = "cohere-asr does not support hotwords/keyterms"
         if result.get("ts_error"):
             report["ts_error"] = result["ts_error"]
         output = ProviderOutput(

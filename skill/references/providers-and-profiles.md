@@ -24,7 +24,16 @@ Profiles support `extends` inheritance and an ordered `provider_chain` fallback 
 `align_mode = "auto"` selects `anchor` for multimodal (`gemini`/`host_agent`) and `direct` otherwise.
 `--skip-transcribe --ref <lyrics>` is allowed only for pure studio audio with complete lyrics (e.g. `studio_mv`).
 Passing `--for <video>` (without `-w`) to `subhue transcribe` automatically initializes a workspace if none exists yet; explicit `-w <missing_dir>` still fails with `WORKSPACE_NOT_FOUND`.
-Pass `--keyterms "Term1,Term2"` to inject ASR hotwords (up to 20 terms / 30 chars for MOSS); when `--ref` is supplied, distinctive ASCII/mixed terms are auto-extracted and appended without duplicates.
+Pass `--keyterms "Term1,Term2"` to inject ASR hotwords (up to 20 terms / 30 chars by default); when `--ref` is supplied, distinctive ASCII/mixed terms are auto-extracted and appended without duplicates.
+Before calling `transcribe`, agents should curate high-value proper nouns from the user's prompt, title, or (only when public and permitted) web lookup, and list the proposed terms in the transcription gate card for confirmation (cloud backends upload `--keyterms` with the request). Backend mapping:
+- `moss`: `keyterms` JSON array (max 20 terms / 30 chars)
+- `deepgram`: `keyterm` (`nova-3*`) or `keywords` (`nova-2*` / others)
+- `assemblyai`: `word_boost`
+- `faster-whisper`: `hotwords` (comma-joined)
+- `funasr`: `hotword` (space-joined)
+- `qwen3-asr`: `context` (comma-joined, both single-clip and chunked paths)
+- `cohere-asr`: unsupported (skipped with `keyterms_ignored_reason` in `report`)
+Inspect `keyterms_used` / `keyterms_applied` / `keyterms_ignored_reason` in the `transcribe` JSON response to verify whether hotwords took effect.
 
 ## Provider Workflows
 

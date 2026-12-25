@@ -124,6 +124,26 @@ def prepare_analysis_audio(
     return audio, using_stems
 
 
+def resolve_keyterms(ctx: ProviderContext) -> list[str]:
+    """Return deduplicated non-empty keyterms from ctx.extra or ctx.profile."""
+    raw = ctx.extra.get("keyterms")
+    if raw is None:
+        raw = ctx.profile.get("keyterms")
+    if not raw or not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        term = str(item).strip()
+        if not term:
+            continue
+        low = term.lower()
+        if low not in seen:
+            seen.add(low)
+            out.append(term)
+    return out
+
+
 class Provider:
     name = "base"
     capabilities: ClassVar[dict[str, bool]] = {

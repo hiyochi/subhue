@@ -4,7 +4,14 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from ..core.runner import run_worker
-from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment, prepare_analysis_audio
+from .base import (
+    Provider,
+    ProviderContext,
+    ProviderOutput,
+    ProviderSegment,
+    prepare_analysis_audio,
+    resolve_keyterms,
+)
 from .diarize import diarize_provider_output
 
 DEFAULT_QWEN_ASR_MODEL = "Qwen/Qwen3-ASR-0.6B"
@@ -54,17 +61,21 @@ class QwenAsrProvider(Provider):
     def transcribe(self, ctx: ProviderContext) -> ProviderOutput:
         audio, _using_stems = prepare_analysis_audio(ctx)
         model = select_qwen_asr_model(ctx.profile)
+        keyterms = resolve_keyterms(ctx)
         duration_ms = int(ctx.media.get("duration_ms") or 0)
         if duration_ms > 60_000:
-            return self._transcribe_chunked(ctx, audio, duration_ms, model)
+            return self._transcribe_chunked(ctx, audio, duration_ms, model, keyterms)
+        payload: dict[str, Any] = {
+            "audio_path": str(audio),
+            "language": ctx.extra.get("language"),
+            "model_path": model,
+        }
+        if keyterms:
+            payload["context"] = ", ".join(keyterms)
         result = run_worker(
             "align-qwen",
             "transcribe_qwen_asr",
-            {
-                "audio_path": str(audio),
-                "language": ctx.extra.get("language"),
-                "model_path": model,
-            },
+            payload,
             ctx.cfg,
             timeout=7200,
         )
@@ -115,21 +126,31 @@ class QwenAsrProvider(Provider):
             primary_language=ctx.extra.get("language") or (raw.get("language") if isinstance(raw, dict) else None),
             segments=[s for s in segments if s.text],
             capabilities=self.capabilities,
-            report={"raw_segments": len(raw_segments)},
+            report={"raw_segments": len(raw_segments), "keyterms_applied": len(keyterms)},
         )
         return diarize_provider_output(ctx, audio, output)
 
-    def _transcribe_chunked(self, ctx: ProviderContext, audio: Path, duration_ms: int, model: str) -> ProviderOutput:
+    def _transcribe_chunked(
+        self,
+        ctx: ProviderContext,
+        audio: Path,
+        duration_ms: int,
+        model: str,
+        keyterms: list[str] | None = None,
+    ) -> ProviderOutput:
         chunk_ms = max(4_000, int(ctx.profile.get("asr_chunk_ms") or 15_000))
+        payload: dict[str, Any] = {
+            "audio_path": str(audio),
+            "language": ctx.extra.get("language"),
+            "model_path": model,
+            "chunk_ms": chunk_ms,
+        }
+        if keyterms:
+            payload["context"] = ", ".join(keyterms)
         result = run_worker(
             "align-qwen",
             "transcribe_qwen_asr_chunks",
-            {
-                "audio_path": str(audio),
-                "language": ctx.extra.get("language"),
-                "model_path": model,
-                "chunk_ms": chunk_ms,
-            },
+            payload,
             ctx.cfg,
             timeout=7200,
         )
@@ -155,6 +176,7 @@ class QwenAsrProvider(Provider):
             "duration_ms": duration_ms,
             "chunked": True,
             "chunk_strategy": result.get("chunk_strategy") or "fixed",
+            "keyterms_applied": len(keyterms or []),
         }
         if result.get("retried_chunks"):
             report["retried_chunks"] = result["retried_chunks"]

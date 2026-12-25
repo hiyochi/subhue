@@ -363,12 +363,19 @@ def _impl_transcribe(
         "report": output.report,
         "stems": stems_info,
         "keyterms_used": len(resolved_keyterms),
+        "keyterms_applied": (
+            int(output.report["keyterms_applied"])
+            if isinstance(output.report, dict) and output.report.get("keyterms_applied") is not None
+            else 0
+        ),
         "next": (
             "if you need sentence splitting or reference reconcile, run `subhue resegment` / `subhue reconcile --ref <file> --propose` before `subhue refine-timing`, then `subhue align --aligner ctc` for accurate word/karaoke timings"
             if not has_word_ts
             else "if you need sentence splitting or reference reconcile, run `subhue resegment` / `subhue reconcile --ref <file> --propose` before `subhue refine-timing`"
         ),
     }
+    if isinstance(output.report, dict) and output.report.get("keyterms_ignored_reason"):
+        result_payload["keyterms_ignored_reason"] = output.report["keyterms_ignored_reason"]
     if isinstance(output.report, dict) and output.report.get("diarization"):
         result_payload["diarization"] = output.report["diarization"]
     return result_payload

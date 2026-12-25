@@ -4,7 +4,14 @@ import re
 from typing import Any, ClassVar
 
 from ..core.runner import run_worker
-from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment, prepare_analysis_audio
+from .base import (
+    Provider,
+    ProviderContext,
+    ProviderOutput,
+    ProviderSegment,
+    prepare_analysis_audio,
+    resolve_keyterms,
+)
 from .diarize import (
     assign_default_speaker_colors,
     diarize_provider_output,
@@ -112,10 +119,13 @@ class FunAsrProvider(Provider):
             "audio_path": str(audio),
             "model": ctx.profile.get("model", "paraformer-zh"),
         }
+        keyterms = resolve_keyterms(ctx)
         if use_native_spk:
             payload["diarize"] = True
             if num_speakers is not None:
                 payload["num_speakers"] = num_speakers
+        if keyterms:
+            payload["hotword"] = " ".join(keyterms)
         result = run_worker("local-asr", "asr_funasr", payload, ctx.cfg, timeout=7200)
         segments: list[ProviderSegment] = []
         speakers: dict[str, Any] = {}
@@ -149,7 +159,7 @@ class FunAsrProvider(Provider):
                     words=words,
                 )
             )
-        report: dict[str, Any] = {"raw_segments": len(items)}
+        report: dict[str, Any] = {"raw_segments": len(items), "keyterms_applied": len(keyterms)}
         if has_native_diarization:
             report["diarization"] = {
                 "engine": "funasr-campplus",

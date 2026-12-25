@@ -3,7 +3,14 @@ from __future__ import annotations
 from typing import ClassVar
 
 from ..core.runner import run_worker
-from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment, prepare_analysis_audio
+from .base import (
+    Provider,
+    ProviderContext,
+    ProviderOutput,
+    ProviderSegment,
+    prepare_analysis_audio,
+    resolve_keyterms,
+)
 from .diarize import diarize_provider_output
 
 
@@ -18,14 +25,18 @@ class WhisperProvider(Provider):
     def transcribe(self, ctx: ProviderContext) -> ProviderOutput:
         audio, _using_stems = prepare_analysis_audio(ctx)
         model = str(ctx.profile.get("model") or "small")
+        keyterms = resolve_keyterms(ctx)
+        payload = {
+            "audio_path": str(audio),
+            "language": ctx.extra.get("language"),
+            "model": model,
+        }
+        if keyterms:
+            payload["hotwords"] = ", ".join(keyterms)
         result = run_worker(
             "local-asr",
             "transcribe_faster_whisper",
-            {
-                "audio_path": str(audio),
-                "language": ctx.extra.get("language"),
-                "model": model,
-            },
+            payload,
             ctx.cfg,
             timeout=7200,
         )
@@ -57,6 +68,6 @@ class WhisperProvider(Provider):
             primary_language=result.get("language"),
             segments=[s for s in segments if s.text],
             capabilities=self.capabilities,
-            report={"segments": len(segments)},
+            report={"segments": len(segments), "keyterms_applied": len(keyterms)},
         )
         return diarize_provider_output(ctx, audio, output)

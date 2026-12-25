@@ -130,20 +130,27 @@ class CloudAsrProvider(Provider):
                 hint="export DEEPGRAM_API_KEY=...",
             )
         audio = self._ensure_audio(ctx)
-        model = ctx.profile.get("model") or "nova-2"
+        model = str(ctx.profile.get("model") or "nova-2")
+        from .base import resolve_keyterms
+
+        keyterms = resolve_keyterms(ctx)
+        params: dict[str, str | list[str]] = {
+            "model": model,
+            "punctuate": "true",
+            "utterances": "true",
+            "smart_format": "true",
+            "diarize": "true",
+            "detect_language": "true",
+        }
+        if keyterms:
+            dg_param = "keyterm" if model.lower().startswith("nova-3") else "keywords"
+            params[dg_param] = keyterms
         client = self._client or httpx.Client(timeout=300.0)
         try:
             with audio.open("rb") as fh:
                 resp = client.post(
                     "https://api.deepgram.com/v1/listen",
-                    params={
-                        "model": model,
-                        "punctuate": "true",
-                        "utterances": "true",
-                        "smart_format": "true",
-                        "diarize": "true",
-                        "detect_language": "true",
-                    },
+                    params=params,
                     headers={"Authorization": f"Token {key}", "Content-Type": "audio/wav"},
                     content=fh,
                 )
@@ -222,7 +229,7 @@ class CloudAsrProvider(Provider):
             segments=[s for s in segments if s.text],
             speakers=speakers,
             capabilities=self.capabilities,
-            report={"utterances": len(utterances)},
+            report={"utterances": len(utterances), "keyterms_applied": len(keyterms)},
         )
 
     def _assemblyai(self, ctx: ProviderContext) -> ProviderOutput:
@@ -256,6 +263,11 @@ class CloudAsrProvider(Provider):
             body: dict[str, Any] = {"audio_url": audio_url, "speaker_labels": True}
             if ctx.extra.get("language"):
                 body["language_code"] = ctx.extra["language"]
+            from .base import resolve_keyterms
+
+            keyterms = resolve_keyterms(ctx)
+            if keyterms:
+                body["word_boost"] = keyterms
             created = client.post("https://api.assemblyai.com/v2/transcript", headers=headers, json=body)
             if created.status_code >= 400:
                 raise SubhueError(
@@ -348,7 +360,7 @@ class CloudAsrProvider(Provider):
             segments=[s for s in segments if s.text],
             speakers=speakers,
             capabilities=self.capabilities,
-            report={"utterances": len(segments)},
+            report={"utterances": len(segments), "keyterms_applied": len(keyterms)},
         )
 
     def _moss(self, ctx: ProviderContext) -> ProviderOutput:
@@ -510,6 +522,7 @@ class CloudAsrProvider(Provider):
             "segments": len(segments),
             "duration_s": data.get("duration"),
             "usage": data.get("usage") or {},
+            "keyterms_applied": len(keyterms or []),
         }
         if warnings:
             report["warnings"] = warnings
