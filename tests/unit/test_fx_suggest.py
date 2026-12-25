@@ -244,3 +244,19 @@ def test_bilingual_style_match_math_and_ink_metrics():
     )
     assert bigger["font_size"] == round(50 * (2.0**0.5))
     assert abs(bigger["outline_width"] - round(3.0 * (2.0 ** (1.0 / 6.0)), 2)) < 1e-6
+
+
+def test_parse_box_spec_and_analyze_region_palette():
+    from subhue.export.fx_suggest import analyze_region_palette, parse_box_spec
+
+    assert parse_box_spec("0.25,0.1,0.5,0.4", 1920, 1080) == (480, 108, 960, 432)
+    assert parse_box_spec("100,200,500,600", 1920, 1080) == (100, 200, 500, 600)
+
+    # Cream background wall + ice-cyan fill + sky-blue outline.
+    pixels = [(250, 236, 204)] * 500 + [(220, 252, 252)] * 120 + [(92, 188, 228)] * 80
+    res = analyze_region_palette(pixels, top=4)
+    assert res["sampled_pixels"] == 700
+    assert res["background_colors"][0]["hex"] == "#FCECCC"
+    assert res["fill_candidates"][0]["hex"] == "#DCFCFC"
+    assert res["outline_candidates"][0]["hex"] == "#5CBCE4"
+    assert res["suggested"] == {"lyric_color": "#DCFCFC", "lyric_outline_color": "#5CBCE4"}

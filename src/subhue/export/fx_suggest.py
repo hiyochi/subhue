@@ -573,3 +573,139 @@ def build_fx_suggestion(
         "fx_plan": plan_data,
         "warnings": warnings,
     }
+
+
+def parse_box_spec(spec: str, width: int, height: int) -> tuple[int, int, int, int]:
+    """Parse `x1,y1,x2,y2` as normalized (0..1) or pixel coordinates."""
+    parts = [p.strip() for p in spec.split(",")]
+    if len(parts) != 4:
+        raise SubhueError("BAD_BOX", f"box must be x1,y1,x2,y2, got {spec!r}")
+    try:
+        vals = [float(p) for p in parts]
+    except ValueError as exc:
+        raise SubhueError("BAD_BOX", f"box coordinates must be numeric: {spec!r}") from exc
+    if all(0.0 <= v <= 1.0 for v in vals):
+        x1, y1, x2, y2 = (
+            round(vals[0] * width),
+            round(vals[1] * height),
+            round(vals[2] * width),
+            round(vals[3] * height),
+        )
+    else:
+        x1, y1, x2, y2 = (round(v) for v in vals)
+    x1 = max(0, min(width - 1, x1))
+    y1 = max(0, min(height - 1, y1))
+    x2 = max(0, min(width, x2))
+    y2 = max(0, min(height, y2))
+    if x2 <= x1 or y2 <= y1:
+        raise SubhueError("BAD_BOX", f"box must have positive area inside frame ({width}x{height}): {spec!r}")
+    return x1, y1, x2, y2
+
+
+def _color_dist_sq(a: tuple[int, int, int], b: tuple[int, int, int]) -> int:
+    return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+
+
+def analyze_region_palette(pixels_rgb: list[tuple[int, int, int]], *, top: int = 6) -> dict[str, Any]:
+    """Separate background, bright text fill, and saturated outline clusters from a region crop."""
+    if not pixels_rgb:
+        return {
+            "sampled_pixels": 0,
+            "background_colors": [],
+            "fill_candidates": [],
+            "outline_candidates": [],
+            "suggested": {"lyric_color": None, "lyric_outline_color": None},
+        }
+    total_bins: Counter[tuple[int, int, int]] = Counter()
+    bright_bins: Counter[tuple[int, int, int]] = Counter()
+    outline_bins: Counter[tuple[int, int, int]] = Counter()
+    for r, g, b in pixels_rgb:
+        q = (min(255, (r // 8) * 8 + 4), min(255, (g // 8) * 8 + 4), min(255, (b // 8) * 8 + 4))
+        total_bins[q] += 1
+        _h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        if min(r, g, b) >= 195 or (v >= 0.80 and s <= 0.30):
+            bright_bins[q] += 1
+        if s >= 0.32 and v >= 0.25:
+            outline_bins[q] += 1
+
+    def _fmt(counter: Counter[tuple[int, int, int]], limit: int) -> list[dict[str, Any]]:
+        return [{"hex": f"#{r:02X}{g:02X}{b:02X}", "count": cnt} for (r, g, b), cnt in counter.most_common(limit)]
+
+    bg_top = [rgb for rgb, _ in total_bins.most_common(2)]
+    filtered_bright = Counter(
+        {rgb: cnt for rgb, cnt in bright_bins.items() if all(_color_dist_sq(rgb, bg) > 28**2 for bg in bg_top[:1])}
+    )
+    fill_pool = filtered_bright if filtered_bright else bright_bins
+    fill_list = _fmt(fill_pool, top)
+    outline_list = _fmt(outline_bins, top)
+    bg_list = _fmt(total_bins, top)
+
+    return {
+        "sampled_pixels": len(pixels_rgb),
+        "background_colors": bg_list,
+        "fill_candidates": fill_list,
+        "outline_candidates": outline_list,
+        "suggested": {
+            "lyric_color": fill_list[0]["hex"] if fill_list else None,
+            "lyric_outline_color": outline_list[0]["hex"] if outline_list else None,
+        },
+    }
+
+
+def sample_region_colors(
+    cfg: dict[str, Any],
+    video_path: Path,
+    at_ms: int,
+    box_spec: str,
+    *,
+    top: int = 6,
+) -> dict[str, Any]:
+    """Extract a full-resolution frame at `at_ms` and cluster text fill/outline colors in `box_spec`."""
+    import io
+
+    from PIL import Image
+
+    if not video_path.is_file():
+        raise SubhueError("MEDIA_NOT_FOUND", f"video not found: {video_path}")
+    ffmpeg = find_binary(cfg, "ffmpeg")
+    ts_s = max(0.0, at_ms / 1000.0)
+    try:
+        proc = subprocess.run(
+            [
+                str(ffmpeg),
+                "-loglevel",
+                "error",
+                "-copyts",
+                "-ss",
+                f"{ts_s:.3f}",
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "png",
+                "-",
+            ],
+            capture_output=True,
+            timeout=20.0,
+        )
+    except Exception as exc:
+        raise SubhueError("FRAME_EXTRACT_FAILED", f"failed to extract frame at {ts_s:.3f}s: {exc}") from exc
+    if proc.returncode != 0 or not proc.stdout:
+        stderr_txt = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise SubhueError("FRAME_EXTRACT_FAILED", f"ffmpeg returned no frame at {ts_s:.3f}s: {stderr_txt}")
+    img = Image.open(io.BytesIO(proc.stdout)).convert("RGB")
+    width, height = img.size
+    x1, y1, x2, y2 = parse_box_spec(box_spec, width, height)
+    crop = img.crop((x1, y1, x2, y2))
+    raw = crop.tobytes()
+    pixels = [(raw[i], raw[i + 1], raw[i + 2]) for i in range(0, len(raw) - 2, 3)]
+    analysis = analyze_region_palette(pixels, top=top)
+    return {
+        "at_ms": at_ms,
+        "frame_size": [width, height],
+        "box_px": [x1, y1, x2, y2],
+        **analysis,
+    }

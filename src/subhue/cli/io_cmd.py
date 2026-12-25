@@ -734,6 +734,39 @@ def style_save_cmd(
     return guarded(_run)()
 
 
+def _impl_sample_region(
+    video: str | None,
+    work_dir: str | None,
+    at: str,
+    box: str,
+    top: int = 6,
+) -> dict[str, Any]:
+    from ..export.fx_suggest import sample_region_colors
+    from .common import parse_time_ms
+
+    cfg = load_config(project_dir())
+    if work_dir or not video:
+        ws = workspace_required(video, work_dir)
+        video_path = Path(ws.manifest["video"]["path"])
+    else:
+        video_path = Path(video).expanduser()
+        if not video_path.is_absolute() and not video_path.exists():
+            video_path = (project_dir() / video_path).resolve()
+    at_ms = parse_time_ms(at)
+    result = sample_region_colors(cfg, video_path, at_ms, box, top=top)
+    return {"ok": True, "video": str(video_path), **result}
+
+
+def sample_region_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    at: str = typer.Option(..., "--at", help="timestamp (MM:SS, MM:SS.mmm, HH:MM:SS, or seconds)"),
+    box: str = typer.Option(..., "--box", help="crop region x1,y1,x2,y2 (normalized 0..1 or pixel coords)"),
+    top: int = typer.Option(6, "--top", min=1, max=20, help="top color clusters to return"),
+) -> None:
+    return guarded(_impl_sample_region)(video, work_dir, at, box, top)
+
+
 def register(app: typer.Typer) -> None:
     app.command("export")(export_cmd)
     app.command("import-sub")(import_sub_cmd)
@@ -741,4 +774,5 @@ def register(app: typer.Typer) -> None:
     app.command("burn")(burn_cmd)
     app.command("mux")(mux_cmd)
     app.command("suggest-fx")(suggest_fx_cmd)
+    app.command("sample-region")(sample_region_cmd)
     app.add_typer(style_app, name="style")
