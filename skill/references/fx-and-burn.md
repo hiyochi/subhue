@@ -2,7 +2,7 @@
 
 ## Declarative `fx_plan.json`
 
-Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset via three-tier lookup (`./.subhue/styles/` project > `~/.config/subhue/styles/` global > built-in `templates/styles/`: `landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`, `live_concert_kfx.json`), or generate a draft with `subhue suggest-fx --for <video> --out fx_plan.json [--title "Song Title" --subtitle "Artist"] [--preset <name>]`:
+Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset via three-tier lookup (`./.subhue/styles/` project > `~/.config/subhue/styles/` global > built-in `templates/styles/`: `anime.json`, `landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`, `live_concert_kfx.json`), or generate a draft with `subhue suggest-fx --for <video> --out fx_plan.json [--title "Song Title" --subtitle "Artist"] [--preset <name>]`:
 - Samples keyframe hues (equal-weight chromatic pixel area) on landscape videos—including non-singing speech—to report `warm_ratio`, `cyan_ratio`, `starry_ratio`, `crimson_ratio`, `mean_v`, `stage_brightness`, and quantized `dominant_colors` (`#RRGGBB`), recommends `amber` / `starry` / `multi` for singing (or `landscape` when no `singing` segments exist), and adapts concert presets to stage brightness (`bright` bumps outline `+0.4`, `dark` caps `chorus_glow_blur` at `5.0`).
 - Auto-disables `karaoke` (recording the reason in `adjustments`) when > 25% of singing lines lack healthy word timing or on fast mixed-language singing.
 - Detects repeated `chorus` lines (bridging short 1–2 line gaps), labels `speech` as `mc`, filters `lalala` vocalizations, and conservatively flags a short ending climax line as `hook`.
@@ -10,7 +10,8 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
 - Manage reusable themes with `subhue style list` and `subhue style save --name <name> --from fx_plan.json --scope project|global` (automatically strips per-video `title_card`, `calls`, and `segment_roles`).
 
 ### Preset & Stage FX Selection Guide
-- **Non-singing content**: choose by `aspect_profile` (`portrait` / `square` / `landscape`).
+- **Non-singing content**: choose by `aspect_profile` (`portrait` / `square` / `landscape`), keeping `glow_fx: false`, `karaoke: false`, and solid white translations without speaker colors unless requested.
+- **Anime / hybrid dialogue + OP/ED**: use `--preset anime` (`anime.json`)—dialogue stays crisp and restrained (`glow_fx: false`, `solid` white, no speaker colors unless requested), while OP/ED `chorus` / `hook` / `call` segments can opt into selective glow, gradients (when color markup is provided), and karaoke (when word timing is healthy or requested). Use `track: 1` (`\an8`) for OP/ED lines overlapping dialogue.
 - **Singing / live concert / MV (landscape)**:
   - Warm amber/gold stage palette (or clean warm style) → `live_concert_amber.json`.
   - Cool pink/purple/magenta stage palette → `live_concert_starry.json`.
@@ -104,7 +105,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
     - `call`: top-center `\an8` badge with fast fade (`\fad(80,90)`) and `114%` beat bounce.
     - `mc`: spoken styling with `mc_outline_color`, no `\kf`, no glow.
   - `title_card`: `{"start_ms", "end_ms", "title", "subtitle", ...}` renders a top-left animated accent bar, spinning vector star, and slide-in title/subtitle.
-  - `calls`: `[{"start_ms", "end_ms", "text", "accent"}]` adds independent top-center crowd-call badges.
+  - `calls`: `[{"start_ms", "end_ms", "text", "accent"}]` adds independent top-center crowd-call badges (concurrent `calls` / `call` segments auto-stack vertically into non-overlapping lanes).
 - **Encoding**: all exported/staged `.ass` files are written with **UTF-8 BOM (`utf-8-sig`)** for reliable CJK decoding in Windows players.
 - **Outline vs fill**: `outline` keeps crisp contrast for neon stage colors; `fill` uses colored fill with luminance-aware outline.
 - **Translation color**: `mirror` uses `translation_color_spans` when present, or auto-degrades to a smooth whole-line gradient across speaker colors (safe for inverted word order). `subtle_outline` uses white fill with tinted outline.

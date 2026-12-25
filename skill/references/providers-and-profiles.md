@@ -11,6 +11,7 @@ Profiles support `extends` inheritance and an ordered `provider_chain` fallback 
 | `live_concert` | `gemini → host_agent → qwen3-asr` | `video` (1 FPS) | `auto` | `auto` / `ctc` | Locks `singing` boundaries, `burn_quality = high` |
 | `studio_mv` | `qwen3-asr → faster-whisper` | `audio` | `pre_transcribe` | `direct` / `ctc` | Allows `--skip-transcribe --ref lyrics.txt` |
 | `variety_drama` | `gemini → host_agent → qwen3-asr → cohere-asr` | `video` (0.5 FPS) | off | `auto` / `qwen3` | `center_channel = auto`, `dynaudnorm`, `safe_zone_detect` |
+| `anime` | `gemini → host_agent → qwen3-asr → cohere-asr` | `video` (0.5 FPS) | off | `auto` / `auto` | Dialogue + OP/ED hybrid (`aligner = auto` picks `qwen3` for dialogue-heavy episodes; optionally re-align OP/ED windows with `--aligner ctc --section MM:SS-MM:SS`) |
 | `podcast` | `qwen3-asr → faster-whisper → cohere-asr → deepgram` | `audio` | off | `direct` / `qwen3` | Clean speech / interview |
 | `screencast` | `gemini → host_agent → qwen3-asr` | `video` (0.3 FPS) | off | `auto` / `qwen3` | Low FPS captures slides/code terms cheaply |
 | `short_clip` | `gemini → host_agent → qwen3-asr` | `video` (0.5 FPS) | off | `auto` / `qwen3` | `safe_zone_detect`, `burn_quality = web` |
