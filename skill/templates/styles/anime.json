@@ -28,7 +28,7 @@
     "outline_mode": "outline",
     "outline_color": "#101218",
     "outline_width": 2.2,
-    "shadow": 1.2,
+    "shadow": 0.4,
     "max_lines": 2,
     "top_margin_v": 48
   },
@@ -39,7 +39,7 @@
     "spacing": 1.5,
     "outline_color": "#101218",
     "outline_width": 2.8,
-    "shadow": 1.6,
+    "shadow": 0.5,
     "margin_v": 0,
     "gap": 8
   },
@@ -63,5 +63,7 @@
   "suppress_continuous_fade": true,
   "continuous_gap_ms": 80,
   "karaoke": false,
-  "mc_outline_color": "#101218"
+  "mc_outline_color": "#101218",
+  "lyric_font_size": 52,
+  "lyric_shadow": 0.0
 }

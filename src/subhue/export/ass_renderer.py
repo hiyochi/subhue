@@ -674,15 +674,27 @@ def render_ass(
         want_glow = (
             (not editable) and not is_spoken and ((role in {"chorus", "hook"}) or (role is None and plan.glow_fx))
         )
+        base_lyric_size = (
+            plan.lyric_font_size
+            if (is_lyric_line and plan.lyric_font_size is not None and not editable)
+            else plan.orig_style.font_size
+        )
         active_font_size = (
             hook_size
             if role == "hook"
-            else (
-                plan.orig_style.font_size + max(1, round(2 * scale_y))
-                if role == "chorus"
-                else plan.orig_style.font_size
-            )
+            else (base_lyric_size + max(1, round(2 * scale_y)) if role == "chorus" else base_lyric_size)
         )
+        lyric_style_tags = ""
+        if is_lyric_line and not editable:
+            parts_lt: list[str] = []
+            if plan.lyric_font_size is not None and role != "hook":
+                parts_lt.append(f"\\fs{active_font_size}")
+            if plan.lyric_outline_width is not None and role != "hook":
+                parts_lt.append(f"\\bord{plan.lyric_outline_width:g}")
+            if plan.lyric_shadow is not None:
+                parts_lt.append(f"\\shad{plan.lyric_shadow:g}")
+            if parts_lt:
+                lyric_style_tags = "{" + "".join(parts_lt) + "}"
         active_spacing = max(plan.orig_style.spacing, 1.5) if role == "hook" else plan.orig_style.spacing
         active_font_family = plan.accent_font if (role == "hook" and plan.accent_font) else plan.font
         active_font_info = font_files.get(active_font_family) if font_files else None
@@ -847,6 +859,7 @@ def render_ass(
                     + pop_tag
                     + wipe_tag
                     + blur_tag
+                    + lyric_style_tags
                     + kf_prefix
                     + _wrap_runs(
                         render_orig_text,
@@ -964,11 +977,20 @@ def render_ass(
             tr_spans = seg.translation_color_spans.get(lang, [])
             tr_breaks = seg.layout.tr_breaks.get(lang, [])
             if plan.translation_style.color_mode == "solid":
-                tr_primary = [plan.translation_style.fallback_color] * len(split_graphemes(tr_text))
+                tr_fill_hex = (
+                    plan.lyric_color
+                    if (is_lyric_line and not tr_spans and plan.lyric_color and not editable)
+                    else plan.translation_style.fallback_color
+                )
+                tr_primary = [tr_fill_hex] * len(split_graphemes(tr_text))
                 tr_outline_hex = (
                     plan.mc_outline_color
                     if (is_spoken and plan.mc_outline_color)
-                    else plan.translation_style.outline_color
+                    else (
+                        plan.lyric_outline_color
+                        if (is_lyric_line and plan.lyric_outline_color and not editable)
+                        else plan.translation_style.outline_color
+                    )
                 )
                 tr_outline = [tr_outline_hex] * len(tr_primary)
             elif plan.translation_style.color_mode == "subtle_outline":
@@ -993,9 +1015,22 @@ def render_ass(
                 tr_outline_hex = (
                     plan.mc_outline_color
                     if (is_spoken and plan.mc_outline_color)
-                    else plan.translation_style.outline_color
+                    else (
+                        plan.lyric_outline_color
+                        if (is_lyric_line and plan.lyric_outline_color and not editable)
+                        else plan.translation_style.outline_color
+                    )
                 )
                 tr_outline = [tr_outline_hex] * len(tr_primary)
+            tr_lyric_tags = ""
+            if is_lyric_line and not editable:
+                tr_parts: list[str] = []
+                if plan.lyric_outline_width is not None:
+                    tr_parts.append(f"\\bord{plan.lyric_outline_width:g}")
+                if plan.lyric_shadow is not None:
+                    tr_parts.append(f"\\shad{plan.lyric_shadow:g}")
+                if tr_parts:
+                    tr_lyric_tags = "{" + "".join(tr_parts) + "}"
             tr_margin = margin_v_tr
             tr_style = style_tr
             tr_tag = tr_pos_tag
@@ -1006,11 +1041,13 @@ def render_ass(
                 plan.translation_style.color_mode in {"subtle_outline", "solid"}
                 or plan.orig_style.outline_mode == "fill"
                 or (is_spoken and plan.mc_outline_color is not None)
+                or (is_lyric_line and plan.lyric_outline_color is not None and not editable)
             )
             text = (
                 tr_tag
                 + fad_tag
                 + blur_tag
+                + tr_lyric_tags
                 + _wrap_runs(tr_text, tr_primary, tr_breaks, outline_colors=tr_outline if include_tr_outline else None)
             )
             tr_margin_h_raw = getattr(plan.translation_style, "margin_h", 40)

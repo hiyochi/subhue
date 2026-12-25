@@ -138,6 +138,9 @@ class FxPlan(BaseModel):
     mc_outline_color: str | None = None
     lyric_color: str | None = None
     lyric_outline_color: str | None = None
+    lyric_font_size: int | None = Field(default=None, ge=12, le=200)
+    lyric_outline_width: float | None = Field(default=None, ge=0.0)
+    lyric_shadow: float | None = Field(default=None, ge=0.0)
     title_card: TitleCard | None = None
     segment_roles: dict[str, SegmentRole] = Field(default_factory=dict)
     calls: list[CallBadge] = Field(default_factory=list)

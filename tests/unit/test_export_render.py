@@ -957,8 +957,10 @@ def test_anime_split_singing_layout_and_collision_avoidance():
 def test_lyric_color_and_outline_only_apply_to_unmarked_singing_lines():
     from subhue.schema.ir import ColorSpan
 
-    talk = make_segment("seg_0001", 0, 2000, "Talk line", kind="speech", speaker_ids=[])
-    unmarked_song = make_segment("seg_0002", 2500, 4500, "Unmarked lyric", kind="singing", speaker_ids=[])
+    talk = make_segment("seg_0001", 0, 2000, "Talk line", kind="speech", speaker_ids=[], translations={"zh-CN": "对话"})
+    unmarked_song = make_segment(
+        "seg_0002", 2500, 4500, "Unmarked lyric", kind="singing", speaker_ids=[], translations={"zh-CN": "未标色歌词"}
+    )
     marked_song = make_segment(
         "seg_0003",
         5000,
@@ -967,26 +969,43 @@ def test_lyric_color_and_outline_only_apply_to_unmarked_singing_lines():
         kind="singing",
         speaker_ids=[],
         color_spans=[ColorSpan(start_grapheme=0, end_grapheme=7, colors=["#FF3377"])],
+        translations={"zh-CN": "标色歌词"},
     )
     ir = make_ir(segments=[talk, unmarked_song, marked_song])
     plan = FxPlan(
         font="TestFont",
         glow_fx=False,
-        lyric_color="#FFF6D6",
-        lyric_outline_color="#284278",
+        lyric_color="#E6FCFD",
+        lyric_outline_color="#5CBCE4",
+        lyric_font_size=52,
+        lyric_outline_width=3.4,
+        lyric_shadow=0.0,
         mc_outline_color="#101218",
+        translation_style={"color_mode": "solid", "fallback_color": "#FFFFFF", "outline_color": "#101218"},
     )
     lines = render_ass(ir, plan)["ass_text"].splitlines()
     l_talk = next(ln for ln in lines if "seg_0001#orig" in ln)
+    l_talk_tr = next(ln for ln in lines if "seg_0001#tr:zh-CN" in ln)
     l_unmarked = next(ln for ln in lines if "seg_0002#orig" in ln)
+    l_unmarked_tr = next(ln for ln in lines if "seg_0002#tr:zh-CN" in ln)
     l_marked = next(ln for ln in lines if "seg_0003#orig" in ln)
+    l_marked_tr = next(ln for ln in lines if "seg_0003#tr:zh-CN" in ln)
 
-    # Talk stays pure white with mc_outline_color.
+    # Talk stays pure white with mc_outline_color and untouched size/shadow.
     assert "\\c&HFFFFFF&" in l_talk
     assert "\\3c&H181210&" in l_talk
-    # Unmarked singing uses lyric_color (#FFF6D6 -> D6F6FF) and lyric_outline_color (#284278 -> 784228).
-    assert "\\c&HD6F6FF&" in l_unmarked
-    assert "\\3c&H784228&" in l_unmarked
-    # Marked singing preserves explicit [color=#FF3377] (-> 7733FF) and gets lyric_outline_color.
+    assert "\\fs52" not in l_talk
+    assert "\\c&HFFFFFF&" in l_talk_tr
+    assert "\\3c&H181210&" in l_talk_tr
+    # Unmarked singing orig + tr use Staff-table lyric theme (#E6FCFD -> FDFCE6, #5CBCE4 -> E4BC5C).
+    assert "\\c&HFDFCE6&" in l_unmarked
+    assert "\\3c&HE4BC5C&" in l_unmarked
+    assert "\\fs52\\bord3.4\\shad0" in l_unmarked
+    assert "\\c&HFDFCE6&" in l_unmarked_tr
+    assert "\\3c&HE4BC5C&" in l_unmarked_tr
+    assert "\\bord3.4\\shad0" in l_unmarked_tr
+    # Marked singing preserves explicit [color=#FF3377] (-> 7733FF) on orig, while tr uses Staff-table palette.
     assert "\\c&H7733FF&" in l_marked
-    assert "\\3c&H784228&" in l_marked
+    assert "\\3c&HE4BC5C&" in l_marked
+    assert "\\c&HFDFCE6&" in l_marked_tr
+    assert "\\3c&HE4BC5C&" in l_marked_tr
