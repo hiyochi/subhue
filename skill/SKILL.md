@@ -9,6 +9,14 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
 
 **Protocol**: Every command emits exactly one JSON object on `stdout` and logs to `stderr`. Check the exit code before acting on the next step.
 
+## Prerequisites (If CLI Is Missing)
+
+If `subhue` is not on `PATH` (for example, the Skill was installed before the CLI):
+
+1. Ask the user before installing, then install the lightweight core CLI: `uv tool install subhue` (recommended), or `pipx install subhue` / `pip install subhue`. Never install `torch`, `demucs`, `faster-whisper`, or other heavy ML packages with `pip`/`uv pip`/`conda`/`sudo`.
+2. For full setup guidance (FFmpeg, managed envs, models, fonts, privacy), follow `https://raw.githubusercontent.com/hiyochi/subhue/master/AGENT_INSTALL.md`.
+3. Once installed, run `subhue doctor` to continue. To sync this Skill copy later, run `subhue update-skill` (external copies without a manifest are treated safely as `legacy_install`).
+
 ## Operating Contract
 
 1. **Probe first, bind explicitly.**
