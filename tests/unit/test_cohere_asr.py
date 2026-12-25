@@ -46,6 +46,8 @@ def test_cohere_model_aliases_and_registry(tmp_path: Path):
     assert "soundfile" in ENV_GROUPS["local-asr"]["packages"]
     assert LOCAL_PROVIDER_ENVS["cohere-asr"] == "local-asr"
     assert "transcribe_cohere_asr" in TASKS
+    assert "cohere-asr" in DEFAULTS["profiles"]["podcast"]["provider_chain"]
+    assert "cohere-asr" in DEFAULTS["profiles"]["variety_drama"]["provider_chain"]
 
 
 def test_cohere_language_normalization():

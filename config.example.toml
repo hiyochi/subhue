@@ -51,7 +51,7 @@ aligner = "ctc"
 lock_singing_boundaries = true
 
 [profiles.variety_drama]
-provider_chain = ["gemini", "host_agent", "qwen3-asr"]
+provider_chain = ["gemini", "host_agent", "qwen3-asr", "cohere-asr"]
 modality = "video"
 fps = 0.5
 vocal_sep = false
@@ -62,7 +62,7 @@ align_mode = "auto"
 aligner = "qwen3"
 
 [profiles.podcast]
-provider_chain = ["qwen3-asr", "faster-whisper", "deepgram"]
+provider_chain = ["qwen3-asr", "faster-whisper", "cohere-asr", "deepgram"]
 modality = "audio"
 vocal_sep = false
 align_mode = "direct"

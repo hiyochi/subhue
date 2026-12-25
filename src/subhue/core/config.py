@@ -70,7 +70,7 @@ DEFAULTS: dict[str, Any] = {
             "lock_singing_boundaries": True,
         },
         "variety_drama": {
-            "provider_chain": ["gemini", "host_agent", "qwen3-asr"],
+            "provider_chain": ["gemini", "host_agent", "qwen3-asr", "cohere-asr"],
             "modality": "video",
             "fps": 0.5,
             "vocal_sep": False,
@@ -81,7 +81,7 @@ DEFAULTS: dict[str, Any] = {
             "aligner": "qwen3",
         },
         "podcast": {
-            "provider_chain": ["qwen3-asr", "faster-whisper", "deepgram"],
+            "provider_chain": ["qwen3-asr", "faster-whisper", "cohere-asr", "deepgram"],
             "modality": "audio",
             "vocal_sep": False,
             "align_mode": "direct",

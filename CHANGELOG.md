@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- 新增本地离线多语种语音 ASR 后端 `cohere-asr`（别名 `cohere`、`cohere-transcribe`，复用 `local-asr` 环境，免 HF Token）：
+  - `MODEL_REGISTRY` 新增 `cohere-transcribe-2.0`（2B，`4.32 GB`，默认）与 `cohere-transcribe-2.0-nano`（450M，`0.93 GB`），`ENV_GROUPS["local-asr"]` 补充 `transformers>=5.27.0` 与 `soundfile`。
+  - 支持 14 语种（不含俄语 `ru`）与 `--language` 省略时的自动语种检测，返回原生 10 ms 词级时间戳，并接入现有 `diarize_provider_output()`。
+  - 新增 `group_cohere_words_into_segments()`（按停顿间隙、标点与长度上限切段，触发长度上限时回溯至最大停顿处）与 `restore_words_from_full_text()`（无损回填 `align_word_timestamps` 遗漏的罕见汉字与标点）。
+  - `podcast`（`qwen3-asr → faster-whisper → cohere-asr → deepgram`）与 `variety_drama`（`gemini → host_agent → qwen3-asr → cohere-asr`）内置 Profile 将 `cohere-asr` 纳入可选回退链；Live 混音仍保留 `qwen3-asr` / `moss` + Demucs + `MMS_FA` CTC 默认链路。
+
+### Fixed
+- 修复 `_resolve_hf_model_path()` 在 `HF_HOME` 环境变量下未检查 `HF_HOME/hub/` 子目录的问题。
+
 ## [0.1.6] - 2026-12-26
 
 ### Added
