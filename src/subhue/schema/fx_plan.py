@@ -11,6 +11,7 @@ KaraokeStyle = Literal["kf", "swap", "pop"]
 CharTransition = Literal["none", "fade", "wipe", "focus"]
 VectorShape = Literal["star5", "sparkle4", "bezier_star4", "diamond", "note8", "snowflake"]
 BilingualOrder = Literal["orig_top", "tr_top"]
+SingingLayout = Literal["inherit", "split_orig_top", "split_tr_top"]
 
 
 class TitleCard(BaseModel):
@@ -92,6 +93,7 @@ class FxPlan(BaseModel):
     version: str = "1.0.0"
     display_mode: Literal["bilingual", "translated_only", "original_only"] = "bilingual"
     bilingual_order: BilingualOrder = "orig_top"
+    singing_layout: SingingLayout = "inherit"
     strip_trailing_punct: bool = False
     replace_inner_cjk_punct: bool = False
     render_mode: Literal["char", "clip"] = "char"

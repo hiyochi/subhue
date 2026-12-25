@@ -76,7 +76,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
 ```
 
 ### Rendering Rules
-- **Display mode & order**: `display_mode` (`bilingual` | `translated_only` | `original_only`) and `bilingual_order` (`orig_top` default for live concerts/MVs | `tr_top` for Chinese-primary dialogue/essays/anime).
+- **Display mode & order**: `display_mode` (`bilingual` | `translated_only` | `original_only`), `bilingual_order` (`orig_top` default for live concerts/MVs | `tr_top` for Chinese-primary dialogue/essays/anime), and `singing_layout` (`inherit` default | `split_orig_top` puts `singing` original lyrics at top `\an8` and translation at bottom `\an2` | `split_tr_top` inverse; `anime.json` sets `tr_top` + `split_orig_top`, automatically avoiding overlapping top `CALL` badges and bottom dialogue).
 - **Render-time punctuation cleanup**: `strip_trailing_punct` (strips trailing `，、。；：,.;:` while preserving `？?！!…`) and `replace_inner_cjk_punct` (replaces inner CJK `，、；` pauses with a single space while preserving English inner commas). Both keep IR untouched and are bypassed on `--editable` exports for safe Aegisub round-trips.
 - **Oklab gradients**: multi-color spans interpolate in Oklab (no muddy gray midpoints).
   - `render_mode: "char"` (default): per-grapheme standard `\c` / `\3c` tags; renders reliably in `libass` (`mpv`, `VLC`, `ffmpeg`, `MPC-BE` / `XySubFilter with libass`), unlike VSFilterMod-only `\1vc` / `\3vc` which `libass` ignores.

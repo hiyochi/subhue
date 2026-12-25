@@ -907,3 +907,48 @@ def test_bilingual_tr_top_and_render_time_punctuation_cleanup():
     ed_s1_tr = next(ln for ln in ed_lines if "seg_0001#tr:zh-CN" in ln)
     assert ed_s1_orig.endswith("and refuses to make things easy,")
     assert ed_s1_tr.endswith("为什么一款不断让我们阵亡、")
+
+
+def test_anime_split_singing_layout_and_collision_avoidance():
+    import re
+    from pathlib import Path
+
+    talk = make_segment("seg_0001", 0, 2000, "おはよう！", kind="speech", translations={"zh-CN": "早上好！"})
+    song = make_segment("seg_0002", 2500, 5000, "輝く空へ", kind="singing", translations={"zh-CN": "飞向闪耀的天空"})
+    song_overlap = make_segment(
+        "seg_0003", 5500, 8000, "夢の続き", kind="singing", translations={"zh-CN": "梦想的延续"}
+    )
+    talk_overlap = make_segment("seg_0004", 5800, 7600, "第26話！", kind="speech", translations={"zh-CN": "第26话！"})
+    ir = make_ir(segments=[talk, song, song_overlap, talk_overlap])
+
+    preset_path = Path(__file__).resolve().parents[2] / "skill" / "templates" / "styles" / "anime.json"
+    preset_data = __import__("json").loads(preset_path.read_text(encoding="utf-8"))
+    preset_data["calls"] = [{"start_ms": 5600, "end_ms": 7500, "text": "Hai!"}]
+    plan = FxPlan.model_validate(preset_data)
+    lines = render_ass(ir, plan)["ass_text"].splitlines()
+
+    # 1. Speech sits bottom-stacked with Chinese translation above original (tr_top).
+    t1_orig = next(ln for ln in lines if "seg_0001#orig" in ln)
+    t1_tr = next(ln for ln in lines if "seg_0001#tr:zh-CN" in ln)
+    assert "\\an2" in t1_orig and "\\an2" in t1_tr
+    assert int(t1_tr.split(",", 9)[7]) > int(t1_orig.split(",", 9)[7])
+
+    # 2. Singing (no overlap) splits: original at TOP (\an8), translation at BOTTOM (\an2).
+    s2_orig = next(ln for ln in lines if "seg_0002#orig" in ln)
+    s2_tr = next(ln for ln in lines if "seg_0002#tr:zh-CN" in ln)
+    assert "\\an8" in s2_orig and "\\an2" in s2_tr
+
+    # 3. Singing overlapping both a top CALL and bottom dialogue avoids both.
+    call_ln = next(ln for ln in lines if "call_1#fx" in ln)
+    s3_orig = next(ln for ln in lines if "seg_0003#orig" in ln)
+    s3_tr = next(ln for ln in lines if "seg_0003#tr:zh-CN" in ln)
+    t4_tr = next(ln for ln in lines if "seg_0004#tr:zh-CN" in ln)
+    call_y = int(call_ln.split(",", 9)[7])
+    s3_orig_y = int(re.search(r"\\pos\(\d+,(\d+)\)", s3_orig).group(1))
+    assert s3_orig_y > call_y
+    assert int(s3_tr.split(",", 9)[7]) > int(t4_tr.split(",", 9)[7])
+
+    # 4. editable export keeps round-trip safe bottom layout.
+    ed_lines = render_ass(ir, plan, editable=True)["ass_text"].splitlines()
+    ed_s2_orig = next(ln for ln in ed_lines if "seg_0002#orig" in ln)
+    assert "\\an2" in ed_s2_orig

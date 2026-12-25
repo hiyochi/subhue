@@ -170,6 +170,15 @@ def _clean_render_text(
     return "".join(gs)
 
 
+def _split_singing_placement(seg: Segment, plan: FxPlan, *, editable: bool) -> str | None:
+    if editable or plan.singing_layout == "inherit":
+        return None
+    role = segment_role(seg, plan)
+    if role in {"call", "mc"} or seg.kind != "singing":
+        return None
+    return plan.singing_layout
+
+
 def _layout_metrics(
     plan: FxPlan,
     play_x: int,
@@ -397,14 +406,81 @@ def render_ass(
                 gap=call_metrics["gap"],
             )
 
+    split_by_seg: dict[str, str] = {}
+    for seg in segments:
+        sp = _split_singing_placement(seg, plan, editable=editable)
+        if sp:
+            split_by_seg[seg.id] = sp
+
+    # Track occupied bottom height of non-split track==0 cues so split singing bottom lines avoid dialogue.
+    bottom_block_spans: list[tuple[int, int, int]] = []
+    if plan.collision_avoidance and split_by_seg:
+        for seg in segments:
+            if seg.track > 0 or seg.id in split_by_seg or seg.id in call_seg_y:
+                continue
+            o_lines = _text_width_lines(
+                _clean_render_text(
+                    seg.text,
+                    is_cjk_target=False,
+                    strip_trailing=plan.strip_trailing_punct,
+                    replace_inner_cjk=False,
+                )
+                if not editable
+                else seg.text,
+                seg.layout.orig_breaks,
+            )
+            r_tr = seg.translations.get(lang, "")
+            c_tr = (
+                _clean_render_text(
+                    r_tr,
+                    is_cjk_target=True,
+                    strip_trailing=plan.strip_trailing_punct,
+                    replace_inner_cjk=plan.replace_inner_cjk_punct,
+                )
+                if not editable
+                else r_tr
+            )
+            t_lines = (
+                _text_width_lines(c_tr, seg.layout.tr_breaks.get(lang, []))
+                if (plan.display_mode == "bilingual" and c_tr)
+                else 0
+            )
+            if plan.bilingual_order == "tr_top" and plan.display_mode == "bilingual" and t_lines > 0:
+                b_top = (
+                    plan.safe_zones.bottom
+                    + plan.orig_style.margin_v
+                    + o_lines * metrics["orig_line_h"]
+                    + plan.translation_style.gap
+                    + t_lines * metrics["tr_line_h"]
+                )
+            elif plan.display_mode == "bilingual" and t_lines > 0:
+                b_top = (
+                    metrics["tr_margin_v"]
+                    + t_lines * metrics["tr_line_h"]
+                    + plan.translation_style.gap
+                    + o_lines * metrics["orig_line_h"]
+                )
+            elif plan.display_mode == "translated_only" and c_tr:
+                t_only_lines = _text_width_lines(c_tr, seg.layout.tr_breaks.get(lang, []))
+                b_top = metrics["orig_margin_v"] + t_only_lines * metrics["tr_line_h"]
+            else:
+                b_top = plan.safe_zones.bottom + plan.orig_style.margin_v + o_lines * metrics["orig_line_h"]
+            bottom_block_spans.append((seg.start_ms, seg.end_ms, b_top))
+
     top_margin_by_seg: dict[str, int] = {}
     top_segs = sorted(
-        (s for s in segments if s.track > 0 and s.id not in call_seg_y),
+        (s for s in segments if (s.track > 0 or s.id in split_by_seg) and s.id not in call_seg_y),
         key=lambda s: (s.start_ms, s.end_ms, s.id),
     )
     top_occupied: list[tuple[int, int, int, int]] = []
-    top_slot_h = metrics["orig_line_h"] * 2 + 16
     for seg in top_segs:
+        sp = split_by_seg.get(seg.id)
+        if sp == "split_orig_top":
+            seg_top_h = metrics["orig_line_h"] + 12
+        elif sp == "split_tr_top":
+            seg_top_h = metrics["tr_line_h"] + 12
+        else:
+            seg_top_h = metrics["orig_line_h"] * 2 + 16
         base_top = metrics["top_margin_v"]
         if plan.collision_avoidance and call_occupied:
             overlap_bottom = max(
@@ -416,7 +492,7 @@ def render_ass(
         top_margin_by_seg[seg.id] = _place_top_rect(
             seg.start_ms,
             seg.end_ms,
-            top_slot_h,
+            seg_top_h,
             top_occupied,
             base_y=base_top,
             gap=0,
@@ -430,6 +506,9 @@ def render_ass(
         fallback = _segment_fallback_colors(seg, ir.speakers) or ["#FFFFFF"]
         speaker_name = " / ".join(ir.speakers[s].name for s in seg.speaker_ids if s in ir.speakers) or "Default"
         is_top = seg.track > 0
+        split_mode = split_by_seg.get(seg.id)
+        orig_is_top = True if split_mode == "split_orig_top" else (False if split_mode == "split_tr_top" else is_top)
+        tr_is_top = True if split_mode == "split_tr_top" else (False if split_mode == "split_orig_top" else is_top)
         role = segment_role(seg, plan)
         if role == "call" and not editable:
             c_lines, c_fx, c_tr = render_call_segment_lines(
@@ -445,8 +524,10 @@ def render_ass(
             stats["fx_lines"] += c_fx
             stats["translation_lines"] += c_tr
             continue
-        style_orig = "Top" if is_top else ("Chorus" if role == "chorus" else ("Hook" if role == "hook" else "Orig"))
-        style_tr = "Top" if is_top else "Trans"
+        style_orig = (
+            "Top" if orig_is_top else ("Chorus" if role == "chorus" else ("Hook" if role == "hook" else "Orig"))
+        )
+        style_tr = "Top" if tr_is_top else "Trans"
         render_orig_text = (
             _clean_render_text(
                 seg.text,
@@ -475,7 +556,31 @@ def render_ass(
             else 0
         )
         use_tr_top = plan.bilingual_order == "tr_top" and plan.display_mode == "bilingual" and seg_tr_lines > 0
-        if is_top:
+        if split_mode == "split_orig_top":
+            margin_v_orig = top_margin_by_seg.get(seg.id, metrics["top_margin_v"])
+            base_split_bottom = plan.safe_zones.bottom + plan.translation_style.margin_v
+            if plan.collision_avoidance and bottom_block_spans:
+                overlap_top = max(
+                    (bt for bs, be, bt in bottom_block_spans if seg.start_ms < be and seg.end_ms > bs),
+                    default=0,
+                )
+                if overlap_top > 0:
+                    base_split_bottom = max(base_split_bottom, overlap_top + plan.translation_style.gap)
+            margin_v_tr = base_split_bottom
+            tr_pos_y = play_y - margin_v_tr
+        elif split_mode == "split_tr_top":
+            margin_v_tr = top_margin_by_seg.get(seg.id, metrics["top_margin_v"])
+            tr_pos_y = margin_v_tr
+            base_split_bottom = plan.safe_zones.bottom + plan.orig_style.margin_v
+            if plan.collision_avoidance and bottom_block_spans:
+                overlap_top = max(
+                    (bt for bs, be, bt in bottom_block_spans if seg.start_ms < be and seg.end_ms > bs),
+                    default=0,
+                )
+                if overlap_top > 0:
+                    base_split_bottom = max(base_split_bottom, overlap_top + plan.translation_style.gap)
+            margin_v_orig = base_split_bottom
+        elif is_top:
             base_top_orig = top_margin_by_seg.get(seg.id, metrics["top_margin_v"])
             if use_tr_top:
                 margin_v_tr = base_top_orig
@@ -504,9 +609,11 @@ def render_ass(
             )
             margin_v_tr = metrics["tr_margin_v"]
             tr_pos_y = play_y - margin_v_tr
-        orig_pos_tag = _pos_tag(play_x, play_y, margin_v_orig, top=is_top)
-        tr_pos_tag = _pos_tag(play_x, play_y, margin_v_tr, top=is_top, y=tr_pos_y)
-        y_block_top = (play_y - margin_v_orig - metrics["orig_line_h"] * orig_lines_n) if not is_top else margin_v_orig
+        orig_pos_tag = _pos_tag(play_x, play_y, margin_v_orig, top=orig_is_top)
+        tr_pos_tag = _pos_tag(play_x, play_y, margin_v_tr, top=tr_is_top, y=tr_pos_y)
+        y_block_top = (
+            (play_y - margin_v_orig - metrics["orig_line_h"] * orig_lines_n) if not orig_is_top else margin_v_orig
+        )
         y_block_bottom = y_block_top + metrics["orig_line_h"] * orig_lines_n
         is_spoken = seg.kind in {"speech", "mc"} or role == "mc"
         if role == "chorus" and plan.chorus_outline_color and plan.orig_style.outline_mode == "outline":
@@ -640,7 +747,7 @@ def render_ass(
                     margin_v=margin_v_orig,
                     font_size=active_font_size,
                     spacing=active_spacing,
-                    top=is_top,
+                    top=orig_is_top,
                     font_info=active_font_info,
                 )
                 kfx_lines = render_char_karaoke_lines(
@@ -671,7 +778,7 @@ def render_ass(
                     margin_v=margin_v_orig,
                     font_size=active_font_size,
                     spacing=active_spacing,
-                    top=is_top,
+                    top=orig_is_top,
                     font_info=active_font_info,
                 )
                 fade_lines = render_char_fade_lines(
@@ -885,7 +992,7 @@ def render_ass(
             tr_margin = margin_v_tr
             tr_style = style_tr
             tr_tag = tr_pos_tag
-            if plan.display_mode == "translated_only" and not is_top:
+            if plan.display_mode == "translated_only" and not tr_is_top:
                 tr_margin = metrics["orig_margin_v"]
                 tr_tag = _pos_tag(play_x, play_y, tr_margin, top=False)
             include_tr_outline = (
