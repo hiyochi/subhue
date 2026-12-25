@@ -4,7 +4,7 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.7] - 2026-12-26
 
 ### Added
 - 新增本地离线多语种语音 ASR 后端 `cohere-asr`（别名 `cohere`、`cohere-transcribe`，复用 `local-asr` 环境，免 HF Token）：
@@ -12,9 +12,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - 支持 14 语种（不含俄语 `ru`）与 `--language` 省略时的自动语种检测，返回原生 10 ms 词级时间戳，并接入现有 `diarize_provider_output()`。
   - 新增 `group_cohere_words_into_segments()`（按停顿间隙、标点与长度上限切段，触发长度上限时回溯至最大停顿处）与 `restore_words_from_full_text()`（无损回填 `align_word_timestamps` 遗漏的罕见汉字与标点）。
   - `podcast`（`qwen3-asr → faster-whisper → cohere-asr → deepgram`）与 `variety_drama`（`gemini → host_agent → qwen3-asr → cohere-asr`）内置 Profile 将 `cohere-asr` 纳入可选回退链；Live 混音仍保留 `qwen3-asr` / `moss` + Demucs + `MMS_FA` CTC 默认链路。
+- 新增 `subhue update-skill` 别名与 `subhue install-skill --update [--dry-run]`：自动合并探测目录与 `~/.local/share/subhue/installed_skills.json` 记录更新已安装副本，并通过 `.subhue-skill-manifest.json` 仅清理新版已移除的旧文件（保留用户自定义文件）。
+- `subhue install-skill --detect` 补充主流 Agent 全局与项目级候选目录（含 WorkBuddy、CodeBuddy、Qoder、Trae、Qwen Code、Gemini CLI、GitHub Copilot、OpenCode、Windsurf、Cline、Roo Code、Kilo Code、Kiro、Continue、Factory Droid、OpenClaw），并避免仅含 `.github/workflows` 的仓库误报 `github_project`。
+- 新增 `subhue resegment` 句级重切分命令（`src/subhue/postprocess/resegment.py`）：基于词级时间戳、句末标点、停顿与时长/字符上限切分语音段落并保留原文切片（无词级时间戳时支持文本标点回退切分）。
+- 新增 `subhue unfreeze` 命令与 `refine-timing --freeze/--no-freeze`，解锁冻结后的结构编辑；`format-layout` 新增 `--orig-max-units` / `--tr-max-units`；`lint` 新增 `--max-cps-speech` / `--max-cps-singing`；`reconcile` 新增 `--ref-kind auto|speech|singing`。
+- `patch.py` 新增 `set_kind` 与 `set_layout`（支持微调 `orig_breaks` / `tr_breaks`）操作，`set_text` 正式支持 `kind` 字段。
+
+### Changed
+- `README.md` 辅助 AI Agent 安装改为无需克隆仓库的在线安装方式（直接读取 GitHub `master` 的 `AGENT_INSTALL.md`）。
+- 默认模板字体（`landscape`、`portrait`、`square`、`live_concert_multi`）、`FxPlan.font` 与 `lint` 默认字体统一为 `Source Han Sans CN`。
+- `lint` 默认语音 CPS 阈值按语言/脚本自动区分（CJK `10.0`、拉丁/英文 `20.0`）。
+- `doctor` 为已安装托管环境增加轻量可启动性探针（`probe.exec_ok`），并同时扫描项目与系统字体目录汇报 `fonts.resolved_defaults`（含 `path`、`source`、`has_music_note`）与 `fonts.music_note_ready`。
+- `AGENT_INSTALL.md` 更新字体判断指引、宿主目录提示与 `update-skill` 同步说明；`transcribe`、`align`、`host_agent`、`resume-brief` 的 `next` 提示写明须在 `refine-timing` 前完成结构编辑。
 
 ### Fixed
 - 修复 `_resolve_hf_model_path()` 在 `HF_HOME` 环境变量下未检查 `HF_HOME/hub/` 子目录的问题。
+- 修复 `runner.py` 报 `WORKER_FAILED` 时丢弃 `stdout` 与退出上下文的问题；`worker.py` 启用 `faulthandler` 并兜底顶层导入与 `BaseException`；`jobs.py` 修复先 `Popen` 后写 `job_*.json` 的竞态并在 `crashed` 时附带 `log_tail`。
+- 修复 `PatchOperation` / `PatchRequest` 使用 `extra="allow"` 静默吞掉未知字段的问题（改为 `extra="forbid"`），并为 `PATCH_OP_FORBIDDEN`、`STRUCTURE_FROZEN`、`NO_PATCHES` 补齐 `hint`、`options` 与 `allowed_ops`。
+- 修复 `reconcile` 默认硬编码 `singing` 导致口播段落被误标的问题（`auto` 下优先继承源段 `kind` 或按 profile 推断）。
+- 修复 `view --compact` 漏掉 `04_aligned`、`view --window` 缺少索引切片 help 说明，以及 `Workspace._refresh_stale_locked()` 跳过缺失中间阶段时误清 `stale=true` 的问题。
+- 修复 `format-layout` 断行后出现 `\N` 前导空格与孤词尾行的问题。
+- 修复 `Qwen3ForcedAligner` 融合/去连字符 token（如 `hardestthe`、`mindblowing`、`sixyearold`）未拆回原文词边界的问题，并在单段对齐与 `refine_timing()` 中无条件钳制词尾到下一词起点与段尾。
 
 ## [0.1.6] - 2026-12-26
 

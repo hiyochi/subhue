@@ -1,6 +1,6 @@
 [project]
 name = "subhue"
-version = "0.1.6"
+version = "0.1.7"
 description = "Multi-engine ASR subtitle production and burn-in CLI"
 authors = [{ name = "hiyochi", email = "62633777+hiyochi@users.noreply.github.com" }]
 readme = "README.md"
