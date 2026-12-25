@@ -26,9 +26,11 @@ from subhue.core.workers.asr import (  # noqa: F401
     _task_asr_funasr,
     _task_qwen_asr,
     _task_qwen_asr_chunks,
+    _task_transcribe_cohere_asr,
     _task_transcribe_faster_whisper,
 )
 from subhue.core.workers.common import (  # noqa: F401
+    _COHERE_ASR_REPOS,
     _FASTER_WHISPER_REPOS,
     _FUNASR_HF_REPOS,
     _MODEL_PULL_NAMES,
@@ -37,6 +39,7 @@ from subhue.core.workers.common import (  # noqa: F401
     _fail,
     _load_wav_mono16,
     _qwen_language_name,
+    _resolve_cohere_asr_repo,
     _resolve_faster_whisper_model,
     _resolve_funasr_model,
     _resolve_hf_model_path,
@@ -49,6 +52,7 @@ from subhue.core.workers.diarize import (
 
 TASKS = {
     "transcribe_faster_whisper": _task_transcribe_faster_whisper,
+    "transcribe_cohere_asr": _task_transcribe_cohere_asr,
     "align_qwen": _task_align_qwen,
     "vocal_sep": _task_vocal_sep,
     "asr_funasr": _task_asr_funasr,

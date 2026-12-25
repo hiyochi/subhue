@@ -32,7 +32,15 @@ ENV_GROUPS: dict[str, dict[str, Any]] = {
         "degrade": "linear interpolation with coarse timestamps",
     },
     "local-asr": {
-        "packages": ["torch", "torchaudio", "faster-whisper", "funasr", "onnxruntime"],
+        "packages": [
+            "torch",
+            "torchaudio",
+            "faster-whisper",
+            "funasr",
+            "onnxruntime",
+            "transformers>=5.27.0",
+            "soundfile",
+        ],
         "size_mb": "4000",
         "extra_index": "torch",
         "degrade": "cloud provider requiring an API key",
@@ -85,6 +93,16 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
         "env": "local-asr",
         "kind": "diarize",
         "allow_patterns": ["config.yaml", "voxceleb_resnet293_LM.onnx"],
+    },
+    "cohere-transcribe-2.0": {
+        "repo_id": "CohereLabs/cohere-transcribe-2.0",
+        "env": "local-asr",
+        "kind": "asr",
+    },
+    "cohere-transcribe-2.0-nano": {
+        "repo_id": "CohereLabs/cohere-transcribe-2.0-nano",
+        "env": "local-asr",
+        "kind": "asr",
     },
     "silero-vad": {
         "repo_id": "onnx-community/silero-vad",

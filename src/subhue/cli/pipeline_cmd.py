@@ -20,6 +20,7 @@ from ..media.ffmpeg import extract_audio
 from ..media.vocal_sep import separate_vocals
 from ..providers.base import ProviderContext
 from ..providers.cloud_asr import CloudAsrProvider
+from ..providers.cohere_asr import CohereAsrProvider, resolve_cohere_asr_model
 from ..providers.funasr import FunAsrProvider
 from ..providers.gemini import GeminiProvider
 from ..providers.gemini import fill_blocked_chunks as _fill_blocked_chunks
@@ -90,12 +91,25 @@ def _provider_for(name: str, cfg: dict[str, Any]):
         return WhisperProvider()
     if name == "funasr":
         return FunAsrProvider()
+    if name in {"cohere-asr", "cohere", "cohere-transcribe"}:
+        return CohereAsrProvider()
     if name in {"deepgram", "assemblyai", "moss"}:
         return CloudAsrProvider(name)
     raise SubhueError(
         "UNKNOWN_PROVIDER",
         f"unknown provider: {name}",
-        details={"options": ["gemini", "qwen3-asr", "faster-whisper", "funasr", "deepgram", "assemblyai", "moss"]},
+        details={
+            "options": [
+                "gemini",
+                "qwen3-asr",
+                "faster-whisper",
+                "funasr",
+                "cohere-asr",
+                "deepgram",
+                "assemblyai",
+                "moss",
+            ]
+        },
     )
 
 
@@ -118,7 +132,7 @@ def _resolve_profile_cfg(
         raise SubhueError(
             "OFFLINE_CONFLICT",
             f"--offline cannot be combined with explicit --provider {provider!r}",
-            hint="remove --offline or pick a local provider (qwen3-asr, faster-whisper, funasr)",
+            hint="remove --offline or pick a local provider (qwen3-asr, faster-whisper, funasr, cohere-asr)",
         )
     chosen, skipped = select_provider_from_chain(
         cfg,
@@ -133,6 +147,13 @@ def _resolve_profile_cfg(
             f"unknown qwen3-asr model: {model!r}",
             hint="use qwen3-asr-0.6b, qwen3-asr-1.7b, a Hugging Face Qwen/* repo, or an existing local path",
             details={"options": ["qwen3-asr-0.6b", "qwen3-asr-1.7b"]},
+        )
+    if chosen in {"cohere-asr", "cohere", "cohere-transcribe"} and model and resolve_cohere_asr_model(model) is None:
+        raise SubhueError(
+            "UNKNOWN_MODEL",
+            f"unknown cohere-asr model: {model!r}",
+            hint="use cohere-transcribe-2.0 (2b), cohere-transcribe-2.0-nano (nano), a Hugging Face CohereLabs/* repo, or an existing local path",
+            details={"options": ["cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"]},
         )
     profile["provider"] = chosen
     return name, profile, skipped

@@ -22,6 +22,7 @@
 | **宿主反转控制** | `host_agent` | ✅ 真片实测（本地回退） | 160 秒日语访谈切为 3 片，已验证关键帧、续跑、换轨、合并、对齐和 SRT 导出。宿主模型独立生成多模态草稿仍待验收。 |
 | **本地离线 ASR** | `qwen3-asr`（0.6B / 1.7B） | ✅ 真片实测 | 默认 15s `energy_valley` 切分 + 塌缩二分重试，需显式传入 `--language` |
 | **本地离线 ASR** | `faster-whisper`（`small` / `large-v3`） | 🟢 合成 + 对照实测 | 主歌/MC 准确率好，但长歌高能副歌易漏识；适合语音与快速草稿 |
+| **本地离线 ASR** | `cohere-asr`（`2.0` / `2.0-nano`） | ✅ 真片实测 | `Apache-2.0` 免门禁，复用 `local-asr`（`transformers>=5.27.0`），14 语种（不含 `ru`）含自动检测与 10 ms 词时间戳；2B 版 160 s 访谈 `6.04 s`（`26.5×`）、峰值 `~5.0 GB` VRAM，`nano` 版 `3.85 s`（`41.6×`）、`~1.6 GB`；Live 混音会循环，演唱仍需干声或 `qwen3-asr` |
 | **本地离线 ASR** | `funasr`（`paraformer-zh` + `fsmn-vad`） | ✅ 真实录音对照 | 中文样本的干净 / 加噪字符错误率为 0% / 4.5%。韩、俄、阿拉伯、法语对照表现差，不应把当前中文模型用于这些语种。 |
 | **声学对齐** | `ctc`（`torchaudio` `MMS_FA`，20 ms） | ✅ 真片和多语种录音 | 日语访谈 89 段精对齐、4 段插值。另有 8 种语言的 FLEURS 短样本对齐记录。 |
 | **声学对齐** | `qwen3`（`Qwen3-ForcedAligner-0.6B`，80ms） | 🟢 合成 + 分窗回归 | `podcast` / `variety_drama` / `screencast` / `short_clip` 默认首选 |

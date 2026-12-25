@@ -45,6 +45,18 @@ _QWEN_ASR_REPOS = {
     "qwen/qwen3-asr-1.7b": "Qwen/Qwen3-ASR-1.7B",
 }
 
+_COHERE_ASR_REPOS = {
+    "cohere-asr": "CohereLabs/cohere-transcribe-2.0",
+    "cohere-transcribe-2.0": "CohereLabs/cohere-transcribe-2.0",
+    "cohere-2b": "CohereLabs/cohere-transcribe-2.0",
+    "2b": "CohereLabs/cohere-transcribe-2.0",
+    "coherelabs/cohere-transcribe-2.0": "CohereLabs/cohere-transcribe-2.0",
+    "cohere-transcribe-2.0-nano": "CohereLabs/cohere-transcribe-2.0-nano",
+    "cohere-nano": "CohereLabs/cohere-transcribe-2.0-nano",
+    "nano": "CohereLabs/cohere-transcribe-2.0-nano",
+    "coherelabs/cohere-transcribe-2.0-nano": "CohereLabs/cohere-transcribe-2.0-nano",
+}
+
 _MODEL_PULL_NAMES = {
     "Qwen/Qwen3-ForcedAligner-0.6B": "qwen3-aligner",
     "Qwen/Qwen3-ASR-0.6B": "qwen3-asr-0.6b",
@@ -55,6 +67,8 @@ _MODEL_PULL_NAMES = {
     "funasr/fsmn-vad": "funasr-fsmn-vad",
     "funasr/campplus": "funasr-campplus",
     "Wespeaker/wespeaker-voxceleb-resnet293-LM": "wespeaker-resnet293",
+    "CohereLabs/cohere-transcribe-2.0": "cohere-transcribe-2.0",
+    "CohereLabs/cohere-transcribe-2.0-nano": "cohere-transcribe-2.0-nano",
     "onnx-community/silero-vad": "silero-vad",
 }
 
@@ -106,15 +120,17 @@ def _resolve_hf_model_path(repo_or_path: str, *, required: bool = False) -> str:
         base = os.environ.get(env_name)
         if not base:
             continue
-        snaps = Path(base) / ("models--" + repo_or_path.replace("/", "--")) / "snapshots"
-        if snaps.is_dir():
-            candidates = sorted(
-                (p for p in snaps.iterdir() if _snapshot_complete(p)),
-                key=lambda p: p.stat().st_mtime,
-                reverse=True,
-            )
-            if candidates:
-                return str(candidates[0])
+        roots = [Path(base) / "hub", Path(base)] if env_name == "HF_HOME" else [Path(base)]
+        for root in roots:
+            snaps = root / ("models--" + repo_or_path.replace("/", "--")) / "snapshots"
+            if snaps.is_dir():
+                candidates = sorted(
+                    (p for p in snaps.iterdir() if _snapshot_complete(p)),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                if candidates:
+                    return str(candidates[0])
     if required:
         pull_name = _MODEL_PULL_NAMES.get(repo_or_path)
         hint = (
@@ -141,6 +157,15 @@ def _resolve_qwen_asr_repo(value: Any) -> str:
     if Path(raw).exists():
         return raw
     return _QWEN_ASR_REPOS.get(raw.lower(), raw)
+
+
+def _resolve_cohere_asr_repo(value: Any) -> str:
+    raw = "" if value is None else str(value).strip()
+    if not raw:
+        return "CohereLabs/cohere-transcribe-2.0"
+    if Path(raw).exists():
+        return raw
+    return _COHERE_ASR_REPOS.get(raw.lower(), raw)
 
 
 def _qwen_language_name(code: str | None) -> str | None:

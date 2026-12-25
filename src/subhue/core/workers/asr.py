@@ -7,6 +7,7 @@ from .common import (
     _fail,
     _load_wav_mono16,
     _qwen_language_name,
+    _resolve_cohere_asr_repo,
     _resolve_faster_whisper_model,
     _resolve_funasr_model,
     _resolve_hf_model_path,
@@ -312,4 +313,98 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
         "retried_chunks": retried_chunks,
         "collapsed_chunks": collapsed_chunks,
         "warnings": warnings,
+    }
+
+
+_COHERE_SUPPORTED_LANGUAGES = frozenset(
+    {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
+)
+
+
+def _normalize_cohere_language(code: Any) -> str | None:
+    if code is None:
+        return None
+    raw = str(code).strip().lower().replace("_", "-")
+    if not raw or raw == "auto":
+        return None
+    if raw in _COHERE_SUPPORTED_LANGUAGES:
+        return raw
+    base = raw.split("-")[0]
+    if base in _COHERE_SUPPORTED_LANGUAGES:
+        return base
+    _fail(
+        "COHERE_UNSUPPORTED_LANGUAGE",
+        f"cohere-asr does not support language {code!r}; supported: {sorted(_COHERE_SUPPORTED_LANGUAGES)}",
+    )
+
+
+def _task_transcribe_cohere_asr(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        import soundfile as sf  # ty: ignore[import-not-found]
+        import torch  # ty: ignore[import-not-found]
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor  # ty: ignore[import-not-found]
+    except Exception as exc:
+        _fail("DEPENDENCY_MISSING", f"transformers>=5.27.0 / torch / soundfile unavailable: {exc}")
+
+    repo_or_path = _resolve_cohere_asr_repo(payload.get("model_path"))
+    model_path = _resolve_hf_model_path(repo_or_path, required=True)
+    language = _normalize_cohere_language(payload.get("language"))
+    audio_path = str(payload["audio_path"])
+    duration_ms = 0
+    try:
+        info = sf.info(audio_path)
+        if info.frames > 0 and info.samplerate > 0:
+            duration_ms = round(info.frames / info.samplerate * 1000)
+    except Exception:
+        pass
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    processor = AutoProcessor.from_pretrained(model_path, local_files_only=True)
+    model = AutoModelForSpeechSeq2Seq.from_pretrained(model_path, dtype=dtype, local_files_only=True)
+    model = model.to(device).eval()
+
+    inputs = processor.apply_transcription_request(audio_path, language=language).to(device, dtype=dtype)
+    with torch.inference_mode():
+        outputs = model.generate(**inputs, return_alignment_logits=True)
+
+    full_text = str(
+        processor.decode(
+            outputs.sequences,
+            skip_special_tokens=True,
+            audio_chunk_index=inputs["audio_chunk_index"],
+        )[0]
+    ).strip()
+    chunk_transcripts = processor.decode(outputs.sequences, skip_special_tokens=True)
+
+    words: list[dict[str, Any]] = []
+    ts_error: str | None = None
+    try:
+        timestamps = processor.align_word_timestamps(
+            chunk_transcripts,
+            outputs.alignment_logits,
+            inputs["attention_mask"],
+            language=language,
+            audio_chunk_index=inputs["audio_chunk_index"],
+        )
+        raw_chunks = timestamps[0].get("chunks", []) if isinstance(timestamps, list) and timestamps else []
+        for item in raw_chunks:
+            if not isinstance(item, dict):
+                continue
+            ts = item.get("timestamp")
+            if not (isinstance(ts, (tuple, list)) and len(ts) == 2 and ts[0] is not None and ts[1] is not None):
+                continue
+            s_ms = max(0, round(float(ts[0]) * 1000))
+            e_ms = max(s_ms, round(float(ts[1]) * 1000))
+            words.append({"text": str(item.get("text") or ""), "start_ms": s_ms, "end_ms": e_ms, "confidence": None})
+    except Exception as exc:
+        ts_error = f"{type(exc).__name__}: {exc}"
+
+    return {
+        "text": full_text,
+        "words": words,
+        "duration_ms": duration_ms,
+        "language": language,
+        "model": repo_or_path,
+        "ts_error": ts_error,
     }

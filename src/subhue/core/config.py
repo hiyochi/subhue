@@ -19,6 +19,9 @@ LOCAL_PROVIDER_ENVS = {
     "faster-whisper": "local-asr",
     "whisper": "local-asr",
     "funasr": "local-asr",
+    "cohere-asr": "local-asr",
+    "cohere": "local-asr",
+    "cohere-transcribe": "local-asr",
 }
 MULTIMODAL_PROVIDERS = {"gemini", "host_agent"}
 
