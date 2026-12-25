@@ -190,6 +190,8 @@ subhue transcribe assemble --for ./song.mp4
 
 配置优先级：`CLI 参数 > ./config.toml > ~/.config/subhue/config.toml > 内置默认`（模板见 [config.example.toml](./config.example.toml)）。密钥仅走环境变量、项目 `./.env` 或全局用户 `.env`（Windows：`%APPDATA%\subhue\.env`；Linux/macOS：`~/.config/subhue/.env`；模板见 [.env.example](./.env.example)），严禁写入 `config.toml`。
 
+**输出格式**：默认输出紧凑单行 `json`（供 Agent 与脚本稳定解析）；终端人工查看可传 `--output-format json|pretty|human`，或快捷开关 `--json`、`--pretty`、`--human` / `-H`（如 `subhue doctor -H`、`subhue lint --pretty`；优先级：`CLI 参数 > 环境变量 SUBHUE_FORMAT > config.toml [cli] format > json`）。`human` 模式已覆盖 `doctor`、`env status`、`models status`、`status` / `wait`、`resume-brief`、`lint`、`install-skill` / `update-skill`、`--version` 与错误输出，其余命令回退缩进 JSON。仅在 TTY 且未设 `NO_COLOR` 时启用极简 ANSI 颜色。
+
 | 类别 | 命令 |
 | --- | --- |
 | 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|pull`、`install-skill`、`update-skill` |

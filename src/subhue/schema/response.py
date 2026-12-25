@@ -79,6 +79,13 @@ def binary_missing(what: str, hint: str) -> SubhueError:
 
 
 def emit_json(payload: Any) -> None:
+    from ..cli.output import get_output_format
+
+    if get_output_format() != "json":
+        from ..cli.output import emit_output
+
+        emit_output(payload)
+        return
     sys.stdout.write(json.dumps(redact_obj(payload), ensure_ascii=False) + "\n")
     sys.stdout.flush()
 

@@ -4,7 +4,7 @@
 
 > **安全边界说明**：本文件中的约束为辅助操作约定，不替代宿主环境的权限隔离；`subhue` CLI 本身对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单与凭据脱敏实施代码级硬拦截。
 >
-> **通用协议**：`subhue` 每条命令（含 `--version` 与参数错误）在 `stdout` 输出单个 JSON 对象，日志输出到 `stderr`。执行下一步前务必先检查退出码与返回 JSON。PowerShell 控制台会按窗口宽度硬折行超宽单行 JSON（如把 `true` 截断成两行），请直接重定向到文件或通过管道解析（例如 `subhue doctor | ConvertFrom-Json`），不要从屏幕肉眼复制拼接。
+> **通用协议**：`subhue` 每条命令（含 `--version` 与参数错误）默认在 `stdout` 输出单个紧凑 JSON 对象，日志输出到 `stderr`。执行下一步前务必先检查退出码与返回 JSON。PowerShell 控制台会按窗口宽度硬折行超宽单行 JSON（如把 `true` 截断成两行），请直接重定向到文件或通过管道解析（例如 `subhue doctor | ConvertFrom-Json`），不要从屏幕肉眼复制拼接。终端人工查看可加 `-H` / `--human`（精简排版）或 `--pretty`（缩进 JSON），也可设置环境变量 `SUBHUE_FORMAT=human` 或 `config.toml` 的 `[cli] format`。
 
 ---
 

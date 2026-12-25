@@ -107,6 +107,9 @@ provider_chain = ["qwen3-asr", "faster-whisper"]
 modality = "audio"
 vocal_sep_stage = "pre_transcribe"
 
+[cli]
+format = "json"                    # json（默认，供 Agent/脚本解析）| pretty（缩进 JSON）| human（终端精简排版）
+
 [burn]
 default_quality = "high"           # archival | high | balanced | web
 default_hwaccel = "auto"           # auto | cpu | nvenc | qsv | videotoolbox | amf

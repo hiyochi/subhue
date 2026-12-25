@@ -8,10 +8,66 @@ import typer.core
 from .. import SCHEMA_VERSION, __version__
 from ..schema.response import EXIT_USAGE, emit_json
 from . import edit_cmd, env_cmd, io_cmd, pipeline_cmd, workspace_cmd
+from .output import VALID_FORMATS, resolve_output_format, set_output_format
+
+
+def _extract_global_format(args: list[str]) -> tuple[str | None, list[str], str | None]:
+    """Extract global --output-format/--json/--pretty/--human/-H flags anywhere before `--`."""
+    explicit: str | None = None
+    cleaned: list[str] = []
+    error: str | None = None
+    idx = 0
+    passthrough = False
+    while idx < len(args):
+        tok = args[idx]
+        if passthrough:
+            cleaned.append(tok)
+            idx += 1
+            continue
+        if tok == "--":
+            passthrough = True
+            cleaned.append(tok)
+            idx += 1
+            continue
+        if tok == "--json":
+            explicit = "json"
+            idx += 1
+            continue
+        if tok == "--pretty":
+            explicit = "pretty"
+            idx += 1
+            continue
+        if tok in {"--human", "-H"}:
+            explicit = "human"
+            idx += 1
+            continue
+        if tok.startswith("--output-format="):
+            val = tok.split("=", 1)[1].strip().lower()
+            if val not in VALID_FORMATS:
+                error = f"invalid value for --output-format: {val!r} (expected one of {', '.join(VALID_FORMATS)})"
+            else:
+                explicit = val
+            idx += 1
+            continue
+        if tok == "--output-format":
+            if idx + 1 >= len(args):
+                error = "--output-format requires a value (json | pretty | human)"
+                idx += 1
+                continue
+            val = args[idx + 1].strip().lower()
+            if val not in VALID_FORMATS:
+                error = f"invalid value for --output-format: {val!r} (expected one of {', '.join(VALID_FORMATS)})"
+            else:
+                explicit = val
+            idx += 2
+            continue
+        cleaned.append(tok)
+        idx += 1
+    return explicit, cleaned, error
 
 
 class JsonTyperGroup(typer.core.TyperGroup):
-    """Emit structured JSON on Click/Typer usage errors instead of Rich panels."""
+    """Emit structured output (JSON by default) on Click/Typer usage errors instead of Rich panels."""
 
     def main(
         self,
@@ -23,9 +79,28 @@ class JsonTyperGroup(typer.core.TyperGroup):
         **extra,
     ):
         _configure()
+        raw_args = list(sys.argv[1:] if args is None else args)
+        explicit_fmt, cleaned_args, fmt_error = _extract_global_format(raw_args)
+        set_output_format(resolve_output_format(explicit_fmt))
+        if fmt_error:
+            emit_json(
+                {
+                    "ok": False,
+                    "error": {
+                        "code": "CLI_USAGE_ERROR",
+                        "message": fmt_error,
+                        "hint": f"run `{prog_name or 'subhue'} --help` for usage",
+                        "options": [],
+                        "details": {"param": "output_format"},
+                    },
+                }
+            )
+            if standalone_mode:
+                sys.exit(EXIT_USAGE)
+            raise typer.Exit(code=EXIT_USAGE)
         try:
             rv = super().main(
-                args=args,
+                args=cleaned_args,
                 prog_name=prog_name,
                 complete_var=complete_var,
                 standalone_mode=False,
@@ -33,7 +108,9 @@ class JsonTyperGroup(typer.core.TyperGroup):
                 **extra,
             )
             if standalone_mode:
-                sys.exit(rv if isinstance(rv, int) and not isinstance(rv, bool) else 0)
+                if isinstance(rv, int) and not isinstance(rv, bool):
+                    sys.exit(rv)
+                return None
             return rv
         except (typer.core.Exit, typer.Exit) as exc:
             code = getattr(exc, "exit_code", 0)
@@ -114,9 +191,18 @@ def main_callback(
         "-V",
         callback=_version_callback,
         is_eager=True,
-        help="print version JSON and exit",
+        help="print version info and exit",
     ),
+    output_format: str | None = typer.Option(
+        None,
+        "--output-format",
+        help="output format: json (default) | pretty | human",
+    ),
+    json_out: bool = typer.Option(False, "--json", help="shortcut for --output-format json"),
+    pretty_out: bool = typer.Option(False, "--pretty", help="shortcut for --output-format pretty"),
+    human_out: bool = typer.Option(False, "--human", "-H", help="shortcut for --output-format human"),
 ) -> None:
+    _ = (output_format, json_out, pretty_out, human_out)
     _configure()
 
 
