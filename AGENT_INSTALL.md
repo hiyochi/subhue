@@ -4,7 +4,7 @@
 
 > **安全边界说明**：本文件中的约束为辅助操作约定，不替代宿主环境的权限隔离；`subhue` CLI 本身对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单与凭据脱敏实施代码级硬拦截。
 >
-> **通用协议**：`subhue` 每条命令（含 `--version` 与参数错误）在 `stdout` 输出单个 JSON 对象，日志输出到 `stderr`。执行下一步前务必先检查退出码与返回 JSON。在 PowerShell 中超宽单行 JSON 可能按窗口宽度折行，程序化解析时请重定向到文件或通过管道交给 `ConvertFrom-Json` / `python`。
+> **通用协议**：`subhue` 每条命令（含 `--version` 与参数错误）在 `stdout` 输出单个 JSON 对象，日志输出到 `stderr`。执行下一步前务必先检查退出码与返回 JSON。PowerShell 控制台会按窗口宽度硬折行超宽单行 JSON（如把 `true` 截断成两行），请直接重定向到文件或通过管道解析（例如 `subhue doctor | ConvertFrom-Json`），不要从屏幕肉眼复制拼接。
 
 ---
 
@@ -40,13 +40,8 @@ subhue doctor
 
 > 下文命令默认使用全局 `subhue`；若为源码 `uv sync` 安装，请自行在前面加上 `uv run `。
 
-完成后立即执行体检（上一步如已执行可跳过）：
-
-```powershell
-subhue doctor
-```
-
-重点记录 JSON 返回中的以下字段：
+重点记录 `subhue doctor` 返回 JSON 中的以下字段：
+- `version` 与 `skill`（若 `skill.installed` 为 `true` 且 `skill.all_up_to_date` 为 `false`，例如卸载重装 CLI 后旧副本滞后，先运行 `subhue update-skill` 同步）
 - `ffmpeg`（含 `ffmpeg` / `ffprobe` 及滤镜能力 `libass`、`zscale`、`scdet`、`dynaudnorm`）
 - `gpu`（GPU / CUDA / 可用硬编码器）
 - `api_keys_present`（仅看布尔状态：`GEMINI_API_KEY`、`MOSS_API_KEY`、`DEEPGRAM_API_KEY`、`ASSEMBLYAI_API_KEY`）
@@ -56,9 +51,9 @@ subhue doctor
 
 ## 3. 安装 Agent Skill（先探测、再确认）
 
-1. 先运行精简只读探测（不会创建目录或复制文件；需要查看全部未安装候选时去掉 `--short`）：
+1. 先运行只读探测（默认精简，仅返回已命中的 `detected` 与 `default_dest`；需要查看全部 34 条候选时加 `--all`）：
    ```powershell
-   subhue install-skill --detect --short
+   subhue install-skill --detect
    ```
 2. 结合返回 JSON 中的 `detected` 与你自身的宿主环境，**简短询问用户希望怎么安装**（不要盲装，也不要同时往多个宿主目录重复复制；若你自身宿主的已知 Skill 目录未出现在 `detected` 中，如尚未创建的 `~/.workbuddy/skills/subhue`，也应一并列为选项；若当前宿主不支持回合内续跑，提问会结束本回合，则直接默认装到 `default_dest`，或让用户在初始指令中预先指定 `--host <ID>` / `--dest <DEST>`）：
    - **全局安装**（默认 `~/.agents/skills/subhue`，或 `--host <ID>` 如 `--host workbuddy`、`--host claude`）

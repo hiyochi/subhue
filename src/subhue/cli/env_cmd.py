@@ -459,6 +459,7 @@ def _impl_install_skill(
     dry_run: bool = False,
     short: bool = False,
     host: str | None = None,
+    all_candidates: bool = False,
 ) -> dict:
     if detect and update:
         raise SubhueError(
@@ -478,10 +479,16 @@ def _impl_install_skill(
             "--dry-run is only supported with --update",
             exit_code=EXIT_USAGE,
         )
-    if short and not detect:
+    if (short or all_candidates) and not detect:
         raise SubhueError(
             "INVALID_OPTIONS",
-            "--short is only supported with --detect",
+            "--short and --all are only supported with --detect",
+            exit_code=EXIT_USAGE,
+        )
+    if short and all_candidates:
+        raise SubhueError(
+            "INVALID_OPTIONS",
+            "--short and --all cannot be used together",
             exit_code=EXIT_USAGE,
         )
     resolved_dest = str(_resolve_host_dest(host)) if host else dest
@@ -498,7 +505,7 @@ def _impl_install_skill(
             "detected": detected,
             "candidate_count": len(targets),
         }
-        if not short:
+        if all_candidates:
             payload["candidates"] = targets
         return payload
     if update:
@@ -524,7 +531,9 @@ def _impl_install_skill(
         results: list[dict] = []
         for target in install_targets:
             plan = _plan_skill_sync(source, target)
-            changed = bool(plan["added"] or plan["updated"] or plan["removed"])
+            content_changed = bool(plan["added"] or plan["updated"] or plan["removed"])
+            version_bumped = plan["previous_version"] != __version__
+            changed = content_changed or version_bumped
             if not dry_run:
                 _apply_skill_sync(source, target, plan, __version__)
             results.append(
@@ -533,6 +542,8 @@ def _impl_install_skill(
                     "previous_version": plan["previous_version"],
                     "version": __version__,
                     "legacy_install": plan["legacy_install"],
+                    "content_changed": content_changed,
+                    "version_bumped": version_bumped,
                     "changed": changed,
                     "added": plan["added"],
                     "updated": plan["updated"],
@@ -547,6 +558,8 @@ def _impl_install_skill(
             "source": str(source),
             "version": __version__,
             "updated_count": sum(1 for r in results if r["changed"]),
+            "content_updated_count": sum(1 for r in results if r["content_changed"]),
+            "version_bumped_count": sum(1 for r in results if r["version_bumped"]),
             "targets": results,
         }
     target = Path(resolved_dest).expanduser() if resolved_dest else Path.home() / ".agents" / "skills" / "subhue"
@@ -602,12 +615,19 @@ def install_skill_cmd(
     dest: str | None = typer.Option(None, "--dest"),
     host: str | None = typer.Option(None, "--host", help="install to a known host id (e.g. agents, claude, workbuddy)"),
     detect: bool = typer.Option(False, "--detect", help="list detected host skill directories without copying"),
-    short: bool = typer.Option(False, "--short", help="with --detect, omit the full candidates list"),
+    short: bool = typer.Option(False, "--short", help="deprecated no-op; --detect is concise by default"),
+    all_candidates: bool = typer.Option(False, "--all", help="with --detect, include the full candidates list"),
     update: bool = typer.Option(False, "--update", help="update previously installed subhue skill copies"),
     dry_run: bool = typer.Option(False, "--dry-run", help="preview changes without modifying files (with --update)"),
 ) -> None:
     return guarded(_impl_install_skill)(
-        dest=dest, detect=detect, update=update, dry_run=dry_run, short=short, host=host
+        dest=dest,
+        detect=detect,
+        update=update,
+        dry_run=dry_run,
+        short=short,
+        host=host,
+        all_candidates=all_candidates,
     )
 
 

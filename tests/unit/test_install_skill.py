@@ -27,7 +27,7 @@ def test_detect_skill_targets_read_only(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(Path, "home", classmethod(lambda _cls: fake_home))
     monkeypatch.setattr(env_cmd, "project_dir", lambda: fake_proj)
 
-    res = env_cmd._impl_install_skill(detect=True)
+    res = env_cmd._impl_install_skill(detect=True, all_candidates=True)
     assert res["ok"] is True
     assert res["detect_only"] is True
     assert res["default_dest"] == str(fake_home / ".agents" / "skills" / "subhue")
@@ -211,12 +211,31 @@ def test_detect_short_host_option_and_doctor_skill_status(tmp_path: Path, monkey
     monkeypatch.setattr(Path, "home", classmethod(lambda _cls: fake_home))
     monkeypatch.setattr(env_cmd, "project_dir", lambda: fake_proj)
 
-    # --detect --short omits full candidates array.
-    short_res = env_cmd._impl_install_skill(detect=True, short=True)
+    # Default --detect (and legacy --short) omits full candidates array.
+    short_res = env_cmd._impl_install_skill(detect=True)
     assert short_res["ok"] is True
     assert "candidates" not in short_res
     assert short_res["candidate_count"] >= len(short_res["detected"])
     assert {t["id"] for t in short_res["detected"]} == {"workbuddy"}
+
+    legacy_short = env_cmd._impl_install_skill(detect=True, short=True)
+    assert "candidates" not in legacy_short
+
+    # Version-only bump (no file content change) still reports changed=True & version_bumped=True.
+    bumped_dest = fake_home / ".workbuddy" / "skills" / "subhue"
+    env_cmd._impl_install_skill(host="workbuddy")
+    manifest_path = bumped_dest / env_cmd.SKILL_MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["version"] = "0.0.1"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    bump_res = env_cmd._impl_install_skill(update=True, host="workbuddy")
+    assert bump_res["updated_count"] == 1
+    assert bump_res["content_updated_count"] == 0
+    assert bump_res["version_bumped_count"] == 1
+    target_info = bump_res["targets"][0]
+    assert target_info["content_changed"] is False
+    assert target_info["version_bumped"] is True
+    assert target_info["changed"] is True
 
     # --host resolves known host id without manual --dest.
     installed = env_cmd._impl_install_skill(host="workbuddy")
