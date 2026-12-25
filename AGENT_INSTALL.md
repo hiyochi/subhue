@@ -4,7 +4,7 @@
 
 > **安全边界说明**：本文件中的约束为辅助操作约定，不替代宿主环境的权限隔离；`subhue` CLI 本身对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单与凭据脱敏实施代码级硬拦截。
 >
-> **通用协议**：`subhue` 每条命令在 `stdout` 输出单个 JSON 对象，日志输出到 `stderr`。执行下一步前务必先检查退出码与返回 JSON。
+> **通用协议**：`subhue` 每条命令（含 `--version` 与参数错误）在 `stdout` 输出单个 JSON 对象，日志输出到 `stderr`。执行下一步前务必先检查退出码与返回 JSON。在 PowerShell 中超宽单行 JSON 可能按窗口宽度折行，程序化解析时请重定向到文件或通过管道交给 `ConvertFrom-Json` / `python`。
 
 ---
 
@@ -54,15 +54,15 @@ subhue doctor
 
 ---
 
-## 3. 安装 Agent Skill（先探测、再询问）
+## 3. 安装 Agent Skill（先探测、再确认）
 
-1. 先运行只读探测（不会创建目录或复制文件）：
+1. 先运行精简只读探测（不会创建目录或复制文件；需要查看全部未安装候选时去掉 `--short`）：
    ```powershell
-   subhue install-skill --detect
+   subhue install-skill --detect --short
    ```
-2. 结合返回 JSON 中的 `detected` / `candidates` 与你自身的宿主环境，**先简短询问用户希望怎么安装**（不要盲装，也不要同时往多个宿主目录重复复制；若你自身宿主的已知 Skill 目录未出现在 `detected` 中，如尚未创建的 `~/.workbuddy/skills/subhue`，也应一并列为选项）：
-   - **全局安装**（默认推荐 `~/.agents/skills/subhue`，或已检测到 / 宿主自身的用户级目录）
-   - **项目级安装**（如 `./.agents/skills/subhue`、`./.claude/skills/subhue` 或 `./.workbuddy/skills/subhue`）
+2. 结合返回 JSON 中的 `detected` 与你自身的宿主环境，**简短询问用户希望怎么安装**（不要盲装，也不要同时往多个宿主目录重复复制；若你自身宿主的已知 Skill 目录未出现在 `detected` 中，如尚未创建的 `~/.workbuddy/skills/subhue`，也应一并列为选项；若当前宿主不支持回合内续跑，提问会结束本回合，则直接默认装到 `default_dest`，或让用户在初始指令中预先指定 `--host <ID>` / `--dest <DEST>`）：
+   - **全局安装**（默认 `~/.agents/skills/subhue`，或 `--host <ID>` 如 `--host workbuddy`、`--host claude`）
+   - **项目级安装**（如 `--host agents_project`、`--host claude_project` 或 `--host workbuddy_project`）
    - **自定义路径**（`subhue install-skill --dest <DEST>`）
    - **暂不复制**（仅在仓库/包内直接读取 `SKILL.md`）
 3. 确认后执行：
@@ -70,13 +70,19 @@ subhue doctor
    # 使用默认目录 ~/.agents/skills/subhue
    subhue install-skill
 
-   # 或安装到确认的目标目录
+   # 推荐：直接按宿主 ID 安装（无需手动拼路径）
+   subhue install-skill --host workbuddy
+
+   # 或安装到自定义目标目录
    subhue install-skill --dest <DEST>
    ```
 
 ---
 
-## 4. 按场景安装可选组件（先向用户确认）
+## 4. 按场景安装可选组件（先查状态、再确认）
+
+> **先检查再安装**：先运行 `subhue env status` 与 `subhue models status`；若所需托管环境与模型已就绪，**直接跳过本节**，无需重复确认或重装。
+> **异步回退**：以下命令带 `--async`；若本机 `--async` 后台任务不可用或异常退出，去掉 `--async` 改用前台运行，或由宿主后台托管。
 
 根据用户的使用场景与 `doctor` 体检结果，推荐以下套餐之一，征得确认后执行：
 
@@ -134,7 +140,7 @@ subhue models status
 2. **FFmpeg 能力**（是否具备 `ffprobe`、`libass`、`zscale`）
 3. **硬件环境**（GPU / CUDA / 可用硬编码器）
 4. **已安装托管环境与已缓存模型**
-5. **Skill 安装路径**（以及提醒后续升级 CLI 后执行 `subhue update-skill` 或 `subhue install-skill --update` 同步更新；可先加 `--dry-run` 预览变更）
+5. **Skill 安装路径与版本一致性**（可直接读取 `doctor` 返回的 `skill` 字段；提醒后续升级 CLI 后执行 `subhue update-skill` 或 `subhue install-skill --update` 同步更新，可先加 `--dry-run` 预览变更）
 6. **API Key 检测状态**（仅报已配置 / 未配置，绝不输出密钥值）与推荐的第一条测试命令
 
 ---

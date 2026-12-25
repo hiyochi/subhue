@@ -111,6 +111,7 @@ def _impl_doctor() -> dict:
     }
     return {
         "ok": caps["ok"],
+        "version": __version__,
         "ffmpeg": caps,
         "gpu": envs["gpu"],
         "envs": envs,
@@ -122,6 +123,7 @@ def _impl_doctor() -> dict:
             "resolved_defaults": resolved_defaults,
             "music_note_ready": music_note_ready,
         },
+        "skill": _skill_status(),
         "api_keys_present": secrets,
         "policies": cfg["policies"],
         "defaults": cfg["defaults"],
@@ -411,16 +413,63 @@ def _discover_installed_skills() -> list[Path]:
     return discovered
 
 
+def _skill_status() -> dict:
+    installed_paths = _discover_installed_skills()
+    copies: list[dict] = []
+    for path in installed_paths:
+        manifest = _read_skill_manifest(path)
+        ver = manifest.get("version") if manifest else None
+        copies.append(
+            {
+                "dest": str(path),
+                "version": ver,
+                "up_to_date": ver == __version__,
+                "legacy_install": manifest is None,
+            }
+        )
+    return {
+        "installed": bool(copies),
+        "cli_version": __version__,
+        "default_dest": str(Path.home() / ".agents" / "skills" / "subhue"),
+        "copies": copies,
+        "all_up_to_date": all(c["up_to_date"] for c in copies) if copies else False,
+    }
+
+
+def _resolve_host_dest(host: str) -> Path:
+    targets = detect_skill_targets()
+    wanted = host.strip().lower()
+    for target in targets:
+        if target["id"].lower() == wanted:
+            return Path(target["dest"])
+    available = [t["id"] for t in targets]
+    raise SubhueError(
+        "UNKNOWN_SKILL_HOST",
+        f"unknown skill host: {host!r}",
+        exit_code=EXIT_USAGE,
+        hint=f"available hosts: {', '.join(available)}",
+        details={"available_hosts": available},
+    )
+
+
 def _impl_install_skill(
     dest: str | None = None,
     detect: bool = False,
     update: bool = False,
     dry_run: bool = False,
+    short: bool = False,
+    host: str | None = None,
 ) -> dict:
     if detect and update:
         raise SubhueError(
             "INVALID_OPTIONS",
             "--detect and --update cannot be used together",
+            exit_code=EXIT_USAGE,
+        )
+    if dest and host:
+        raise SubhueError(
+            "INVALID_OPTIONS",
+            "--dest and --host cannot be used together",
             exit_code=EXIT_USAGE,
         )
     if dry_run and not update:
@@ -429,22 +478,32 @@ def _impl_install_skill(
             "--dry-run is only supported with --update",
             exit_code=EXIT_USAGE,
         )
+    if short and not detect:
+        raise SubhueError(
+            "INVALID_OPTIONS",
+            "--short is only supported with --detect",
+            exit_code=EXIT_USAGE,
+        )
+    resolved_dest = str(_resolve_host_dest(host)) if host else dest
     source = _resolve_skill_source()
     if detect:
         targets = detect_skill_targets()
         detected = [t for t in targets if t["root_exists"] or t["parent_exists"] or t["already_installed"]]
-        return {
+        payload = {
             "ok": True,
             "detect_only": True,
             "source": str(source),
             "version": __version__,
             "default_dest": str(Path.home() / ".agents" / "skills" / "subhue"),
             "detected": detected,
-            "candidates": targets,
+            "candidate_count": len(targets),
         }
+        if not short:
+            payload["candidates"] = targets
+        return payload
     if update:
-        if dest:
-            explicit = Path(dest).expanduser()
+        if resolved_dest:
+            explicit = Path(resolved_dest).expanduser()
             if not explicit.is_dir() or not _is_subhue_skill_dir(explicit):
                 raise SubhueError(
                     "INVALID_SKILL_TARGET",
@@ -460,7 +519,7 @@ def _impl_install_skill(
                     "SKILL_NOT_INSTALLED",
                     "no previously installed subhue skill directory found",
                     exit_code=EXIT_DEPENDENCY,
-                    hint="run `subhue install-skill` or pass --dest <DEST>",
+                    hint="run `subhue install-skill` or pass --host <HOST> / --dest <DEST>",
                 )
         results: list[dict] = []
         for target in install_targets:
@@ -490,7 +549,7 @@ def _impl_install_skill(
             "updated_count": sum(1 for r in results if r["changed"]),
             "targets": results,
         }
-    target = Path(dest).expanduser() if dest else Path.home() / ".agents" / "skills" / "subhue"
+    target = Path(resolved_dest).expanduser() if resolved_dest else Path.home() / ".agents" / "skills" / "subhue"
     plan = _plan_skill_sync(source, target)
     _apply_skill_sync(source, target, plan, __version__)
     files = _list_skill_files(target)
@@ -541,18 +600,23 @@ def doctor_cmd() -> None:
 
 def install_skill_cmd(
     dest: str | None = typer.Option(None, "--dest"),
+    host: str | None = typer.Option(None, "--host", help="install to a known host id (e.g. agents, claude, workbuddy)"),
     detect: bool = typer.Option(False, "--detect", help="list detected host skill directories without copying"),
+    short: bool = typer.Option(False, "--short", help="with --detect, omit the full candidates list"),
     update: bool = typer.Option(False, "--update", help="update previously installed subhue skill copies"),
     dry_run: bool = typer.Option(False, "--dry-run", help="preview changes without modifying files (with --update)"),
 ) -> None:
-    return guarded(_impl_install_skill)(dest=dest, detect=detect, update=update, dry_run=dry_run)
+    return guarded(_impl_install_skill)(
+        dest=dest, detect=detect, update=update, dry_run=dry_run, short=short, host=host
+    )
 
 
 def update_skill_cmd(
     dest: str | None = typer.Option(None, "--dest", help="update only this installed skill directory"),
+    host: str | None = typer.Option(None, "--host", help="update only this known host id"),
     dry_run: bool = typer.Option(False, "--dry-run", help="preview changes without modifying files"),
 ) -> None:
-    return guarded(_impl_install_skill)(dest=dest, detect=False, update=True, dry_run=dry_run)
+    return guarded(_impl_install_skill)(dest=dest, detect=False, update=True, dry_run=dry_run, short=False, host=host)
 
 
 def register(app: typer.Typer) -> None:

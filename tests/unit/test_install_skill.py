@@ -201,3 +201,56 @@ def test_update_skill_errors_and_cli_alias(tmp_path: Path, monkeypatch):
     flag_data = json.loads(res_flag.stdout)
     assert flag_data["ok"] is True
     assert flag_data["targets"][0]["dest"] == str(dest)
+
+
+def test_detect_short_host_option_and_doctor_skill_status(tmp_path: Path, monkeypatch):
+    fake_home = tmp_path / "home"
+    fake_proj = tmp_path / "proj"
+    (fake_home / ".workbuddy" / "skills").mkdir(parents=True)
+    fake_proj.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: fake_home))
+    monkeypatch.setattr(env_cmd, "project_dir", lambda: fake_proj)
+
+    # --detect --short omits full candidates array.
+    short_res = env_cmd._impl_install_skill(detect=True, short=True)
+    assert short_res["ok"] is True
+    assert "candidates" not in short_res
+    assert short_res["candidate_count"] >= len(short_res["detected"])
+    assert {t["id"] for t in short_res["detected"]} == {"workbuddy"}
+
+    # --host resolves known host id without manual --dest.
+    installed = env_cmd._impl_install_skill(host="workbuddy")
+    assert installed["ok"] is True
+    assert Path(installed["dest"]) == fake_home / ".workbuddy" / "skills" / "subhue"
+
+    # doctor reports installed skill copies & version match.
+    monkeypatch.chdir(fake_proj)
+    doc = env_cmd._impl_doctor()
+    assert doc["skill"]["installed"] is True
+    assert doc["skill"]["all_up_to_date"] is True
+    assert doc["skill"]["copies"][0]["dest"] == str(fake_home / ".workbuddy" / "skills" / "subhue")
+
+    # --host and --dest are mutually exclusive; unknown host fails with list.
+    with pytest.raises(SubhueError) as exc_both:
+        env_cmd._impl_install_skill(dest=str(tmp_path), host="workbuddy")
+    assert exc_both.value.error_code == "INVALID_OPTIONS"
+
+    with pytest.raises(SubhueError) as exc_unknown:
+        env_cmd._impl_install_skill(host="nonexistent_agent")
+    assert exc_unknown.value.error_code == "UNKNOWN_SKILL_HOST"
+    assert "workbuddy" in exc_unknown.value.details["available_hosts"]
+
+
+def test_cli_version_and_usage_error_emit_json():
+    ver = runner.invoke(app, ["--version"])
+    assert ver.exit_code == 0
+    ver_data = json.loads(ver.stdout)
+    assert ver_data["ok"] is True
+    assert ver_data["version"]
+    assert ver_data["schema_version"]
+
+    bad = runner.invoke(app, ["--unknown-flag"])
+    assert bad.exit_code == 2
+    bad_data = json.loads(bad.stdout)
+    assert bad_data["ok"] is False
+    assert bad_data["error"]["code"] == "CLI_USAGE_ERROR"
