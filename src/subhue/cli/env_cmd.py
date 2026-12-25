@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import json
+import os
+import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import typer
 
+from .. import __version__
 from ..core.config import get_secret, load_config
 from ..core.env_manager import (
     env_status,
@@ -16,23 +21,57 @@ from ..core.env_manager import (
     remove_env,
 )
 from ..media.ffmpeg import check_capabilities
-from ..schema.response import EXIT_DEPENDENCY, SubhueError
+from ..schema.response import EXIT_DEPENDENCY, EXIT_USAGE, SubhueError
 from .common import guarded, project_dir, start_background
+
+SKILL_MANIFEST_NAME = ".subhue-skill-manifest.json"
+SKILL_MANIFEST_SCHEMA_VERSION = 1
+_FRONTMATTER_RE = re.compile(r"\A---\s*\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.DOTALL)
+_NAME_FIELD_RE = re.compile(r"^name:\s*['\"]?subhue['\"]?\s*$", re.MULTILINE)
 
 env_app = typer.Typer(add_completion=False, no_args_is_help=True)
 models_app = typer.Typer(add_completion=False, no_args_is_help=True)
 
 
+def _probe_worker_python(python_path: str | None) -> dict:
+    if not python_path:
+        return {"exec_ok": False, "reason": "not_installed"}
+    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    try:
+        proc = subprocess.run(
+            [python_path, "-c", "import sys; print(sys.executable)"],
+            capture_output=True,
+            timeout=5,
+            creationflags=creationflags,
+        )
+        ok = proc.returncode == 0
+        out = {
+            "exec_ok": ok,
+            "returncode": proc.returncode,
+        }
+        if not ok:
+            out["stderr"] = proc.stderr.decode("utf-8", errors="replace")[-400:].strip()
+        return out
+    except Exception as exc:
+        return {"exec_ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+
 def _impl_doctor() -> dict:
+    from ..export.fonts import build_font_index, find_font, font_cmap, font_search_dirs
+
     cfg = load_config(project_dir())
     caps = check_capabilities(cfg)
     envs = env_status(cfg)
+    for group_info in envs.get("groups", {}).values():
+        if group_info.get("installed"):
+            group_info["probe"] = _probe_worker_python(group_info.get("python"))
     models = models_status(cfg)
     project = project_dir()
     fonts_dir = Path(cfg["defaults"].get("fonts_dir") or "./fonts")
     if not fonts_dir.is_absolute():
         fonts_dir = project / fonts_dir
     unique_dirs = list(dict.fromkeys([str(fonts_dir), str(project / "fonts")]))
+    project_roots = [Path(d).resolve() for d in unique_dirs]
     font_files_set: set[str] = set()
     for base_str in unique_dirs:
         base = Path(base_str)
@@ -40,6 +79,30 @@ def _impl_doctor() -> dict:
             for p in base.rglob("*"):
                 if p.suffix.lower() in {".ttf", ".otf", ".ttc", ".otc"}:
                     font_files_set.add(str(p.resolve()))
+    search_dirs = font_search_dirs(cfg, project)
+    font_index = build_font_index(search_dirs)
+    resolved_defaults: dict[str, dict | None] = {}
+    for family in ("Source Han Sans CN", "Source Han Sans JP", "Noto Sans CJK SC"):
+        found = find_font(family, search_dirs, index=font_index)
+        if not found:
+            resolved_defaults[family] = None
+            continue
+        font_path = Path(str(found["path"]))
+        try:
+            resolved_path = font_path.resolve()
+        except OSError:
+            resolved_path = font_path
+        source = "project" if any(resolved_path.is_relative_to(r) for r in project_roots) else "system"
+        try:
+            has_music_note = 0x266A in font_cmap(font_path, int(found.get("font_number", 0)))
+        except Exception:
+            has_music_note = False
+        resolved_defaults[family] = {
+            "path": str(font_path),
+            "source": source,
+            "has_music_note": has_music_note,
+        }
+    music_note_ready = any(info and info.get("has_music_note") for info in resolved_defaults.values())
     secrets = {
         "GEMINI_API_KEY": bool(get_secret("GEMINI_API_KEY", project)),
         "DEEPGRAM_API_KEY": bool(get_secret("DEEPGRAM_API_KEY", project)),
@@ -52,7 +115,13 @@ def _impl_doctor() -> dict:
         "gpu": envs["gpu"],
         "envs": envs,
         "models": models,
-        "fonts": {"project_dirs": unique_dirs, "count": len(font_files_set)},
+        "fonts": {
+            "project_dirs": unique_dirs,
+            "count": len(font_files_set),
+            "search_dirs": [str(d) for d in search_dirs],
+            "resolved_defaults": resolved_defaults,
+            "music_note_ready": music_note_ready,
+        },
         "api_keys_present": secrets,
         "policies": cfg["policies"],
         "defaults": cfg["defaults"],
@@ -106,8 +175,34 @@ def detect_skill_targets(home: Path | None = None, project: Path | None = None) 
         ("cursor", "global", base_home / ".cursor", base_home / ".cursor" / "skills"),
         ("commandcode", "global", base_home / ".commandcode", base_home / ".commandcode" / "skills"),
         ("gemini", "global", base_home / ".gemini" / "config", base_home / ".gemini" / "config" / "skills"),
+        ("gemini_cli", "global", base_home / ".gemini", base_home / ".gemini" / "skills"),
+        ("copilot", "global", base_home / ".copilot", base_home / ".copilot" / "skills"),
+        ("opencode", "global", base_home / ".config" / "opencode", base_home / ".config" / "opencode" / "skills"),
+        ("windsurf", "global", base_home / ".codeium" / "windsurf", base_home / ".codeium" / "windsurf" / "skills"),
+        ("cline", "global", base_home / ".cline", base_home / ".cline" / "skills"),
+        ("roo", "global", base_home / ".roo", base_home / ".roo" / "skills"),
+        ("kilocode", "global", base_home / ".kilocode", base_home / ".kilocode" / "skills"),
+        ("kiro", "global", base_home / ".kiro", base_home / ".kiro" / "skills"),
+        ("continue", "global", base_home / ".continue", base_home / ".continue" / "skills"),
+        ("factory", "global", base_home / ".factory", base_home / ".factory" / "skills"),
+        ("openclaw", "global", base_home / ".openclaw", base_home / ".openclaw" / "skills"),
+        ("workbuddy", "global", base_home / ".workbuddy", base_home / ".workbuddy" / "skills"),
+        ("codebuddy", "global", base_home / ".codebuddy", base_home / ".codebuddy" / "skills"),
+        ("qoder", "global", base_home / ".qoder", base_home / ".qoder" / "skills"),
+        ("trae", "global", base_home / ".trae", base_home / ".trae" / "skills"),
+        ("qwen", "global", base_home / ".qwen", base_home / ".qwen" / "skills"),
         ("agents_project", "project", base_proj / ".agents", base_proj / ".agents" / "skills"),
         ("claude_project", "project", base_proj / ".claude", base_proj / ".claude" / "skills"),
+        ("github_project", "project", base_proj / ".github" / "skills", base_proj / ".github" / "skills"),
+        ("opencode_project", "project", base_proj / ".opencode", base_proj / ".opencode" / "skills"),
+        ("windsurf_project", "project", base_proj / ".windsurf", base_proj / ".windsurf" / "skills"),
+        ("kiro_project", "project", base_proj / ".kiro", base_proj / ".kiro" / "skills"),
+        ("factory_project", "project", base_proj / ".factory", base_proj / ".factory" / "skills"),
+        ("workbuddy_project", "project", base_proj / ".workbuddy", base_proj / ".workbuddy" / "skills"),
+        ("codebuddy_project", "project", base_proj / ".codebuddy", base_proj / ".codebuddy" / "skills"),
+        ("qoder_project", "project", base_proj / ".qoder", base_proj / ".qoder" / "skills"),
+        ("trae_project", "project", base_proj / ".trae", base_proj / ".trae" / "skills"),
+        ("qwen_project", "project", base_proj / ".qwen", base_proj / ".qwen" / "skills"),
     ]
     candidates: list[dict] = []
     for cid, scope, root, skills_dir in specs:
@@ -126,7 +221,43 @@ def detect_skill_targets(home: Path | None = None, project: Path | None = None) 
     return candidates
 
 
-def _impl_install_skill(dest: str | None = None, detect: bool = False) -> dict:
+def _skill_registry_path(home: Path | None = None) -> Path:
+    return (home or Path.home()) / ".local" / "share" / "subhue" / "installed_skills.json"
+
+
+def _read_skill_registry(home: Path | None = None) -> list[str]:
+    path = _skill_registry_path(home)
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [str(item) for item in data if isinstance(item, str) and item.strip()]
+
+
+def _norm_path_key(path: Path) -> str:
+    return os.path.normcase(str(path.resolve()))
+
+
+def _record_installed_skill(dest: Path, home: Path | None = None) -> None:
+    path = _skill_registry_path(home)
+    entries = _read_skill_registry(home)
+    dest_resolved = str(dest.resolve())
+    seen: set[str] = set()
+    updated: list[str] = []
+    for raw in [*entries, dest_resolved]:
+        key = _norm_path_key(Path(raw).expanduser())
+        if key not in seen:
+            seen.add(key)
+            updated.append(str(Path(raw).expanduser().resolve()))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(updated, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _resolve_skill_source() -> Path:
     here = Path(__file__).resolve()
     candidates = [
         here.parents[3] / "skill",
@@ -142,6 +273,163 @@ def _impl_install_skill(dest: str | None = None, detect: bool = False) -> dict:
             "skill directory not found in this installation",
             exit_code=EXIT_DEPENDENCY,
         )
+    return source
+
+
+def _is_subhue_skill_dir(target: Path) -> bool:
+    skill_md = target / "SKILL.md"
+    if not skill_md.is_file():
+        return False
+    try:
+        head = skill_md.read_text(encoding="utf-8", errors="ignore")[:2048]
+    except OSError:
+        return False
+    match = _FRONTMATTER_RE.match(head)
+    if not match:
+        return False
+    return bool(_NAME_FIELD_RE.search(match.group(1)))
+
+
+def _list_skill_files(root: Path) -> list[str]:
+    files: list[str] = []
+    for p in root.rglob("*"):
+        if p.is_file() and p.name != SKILL_MANIFEST_NAME:
+            files.append(p.relative_to(root).as_posix())
+    return sorted(files)
+
+
+def _read_skill_manifest(target: Path) -> dict | None:
+    manifest_path = target / SKILL_MANIFEST_NAME
+    if not manifest_path.is_file():
+        return None
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or data.get("name") != "subhue":
+        return None
+    raw_files = data.get("files")
+    if not isinstance(raw_files, list) or not all(isinstance(f, str) for f in raw_files):
+        return None
+    return data
+
+
+def _write_skill_manifest(target: Path, version: str, files: list[str]) -> None:
+    payload = {
+        "schema_version": SKILL_MANIFEST_SCHEMA_VERSION,
+        "name": "subhue",
+        "version": version,
+        "files": sorted(files),
+    }
+    (target / SKILL_MANIFEST_NAME).write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _plan_skill_sync(source: Path, target: Path) -> dict:
+    source_files = _list_skill_files(source)
+    source_set = set(source_files)
+    manifest = _read_skill_manifest(target)
+    added: list[str] = []
+    updated: list[str] = []
+    unchanged_count = 0
+    for rel in source_files:
+        src_file = source / rel
+        dst_file = target / rel
+        if not dst_file.is_file():
+            added.append(rel)
+        elif src_file.read_bytes() != dst_file.read_bytes():
+            updated.append(rel)
+        else:
+            unchanged_count += 1
+    removed: list[str] = []
+    if manifest is not None and target.is_dir():
+        target_root = target.resolve()
+        for rel in sorted(set(manifest["files"]) - source_set):
+            candidate = target / rel
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                continue
+            if resolved.is_relative_to(target_root) and resolved != target_root and candidate.is_file():
+                removed.append(rel)
+    return {
+        "source_files": source_files,
+        "previous_version": manifest.get("version") if manifest else None,
+        "legacy_install": manifest is None and target.is_dir(),
+        "added": added,
+        "updated": updated,
+        "removed": removed,
+        "unchanged_count": unchanged_count,
+    }
+
+
+def _apply_skill_sync(source: Path, target: Path, plan: dict, version: str) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    for rel in plan["source_files"]:
+        src_file = source / rel
+        dst_file = target / rel
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_file, dst_file)
+    target_root = target.resolve()
+    for rel in plan["removed"]:
+        candidate = target / rel
+        resolved = candidate.resolve()
+        if not (resolved.is_relative_to(target_root) and resolved != target_root):
+            continue
+        if candidate.is_file():
+            candidate.unlink()
+        parent = candidate.parent
+        while parent != target and parent.resolve().is_relative_to(target_root):
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+            parent = parent.parent
+    _write_skill_manifest(target, version, plan["source_files"])
+    _record_installed_skill(target)
+
+
+def _discover_installed_skills() -> list[Path]:
+    raw_candidates = [
+        *[t["dest"] for t in detect_skill_targets() if t["already_installed"]],
+        *_read_skill_registry(),
+    ]
+    seen: set[str] = set()
+    discovered: list[Path] = []
+    for raw in raw_candidates:
+        path = Path(raw).expanduser()
+        if not path.is_dir():
+            continue
+        key = _norm_path_key(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        if _is_subhue_skill_dir(path):
+            discovered.append(path)
+    return discovered
+
+
+def _impl_install_skill(
+    dest: str | None = None,
+    detect: bool = False,
+    update: bool = False,
+    dry_run: bool = False,
+) -> dict:
+    if detect and update:
+        raise SubhueError(
+            "INVALID_OPTIONS",
+            "--detect and --update cannot be used together",
+            exit_code=EXIT_USAGE,
+        )
+    if dry_run and not update:
+        raise SubhueError(
+            "INVALID_OPTIONS",
+            "--dry-run is only supported with --update",
+            exit_code=EXIT_USAGE,
+        )
+    source = _resolve_skill_source()
     if detect:
         targets = detect_skill_targets()
         detected = [t for t in targets if t["root_exists"] or t["parent_exists"] or t["already_installed"]]
@@ -149,15 +437,70 @@ def _impl_install_skill(dest: str | None = None, detect: bool = False) -> dict:
             "ok": True,
             "detect_only": True,
             "source": str(source),
+            "version": __version__,
             "default_dest": str(Path.home() / ".agents" / "skills" / "subhue"),
             "detected": detected,
             "candidates": targets,
         }
+    if update:
+        if dest:
+            explicit = Path(dest).expanduser()
+            if not explicit.is_dir() or not _is_subhue_skill_dir(explicit):
+                raise SubhueError(
+                    "INVALID_SKILL_TARGET",
+                    f"target directory is not an installed subhue skill: {explicit}",
+                    exit_code=EXIT_USAGE,
+                    hint="run `subhue install-skill --dest <DEST>` for a fresh install",
+                )
+            install_targets = [explicit]
+        else:
+            install_targets = _discover_installed_skills()
+            if not install_targets:
+                raise SubhueError(
+                    "SKILL_NOT_INSTALLED",
+                    "no previously installed subhue skill directory found",
+                    exit_code=EXIT_DEPENDENCY,
+                    hint="run `subhue install-skill` or pass --dest <DEST>",
+                )
+        results: list[dict] = []
+        for target in install_targets:
+            plan = _plan_skill_sync(source, target)
+            changed = bool(plan["added"] or plan["updated"] or plan["removed"])
+            if not dry_run:
+                _apply_skill_sync(source, target, plan, __version__)
+            results.append(
+                {
+                    "dest": str(target),
+                    "previous_version": plan["previous_version"],
+                    "version": __version__,
+                    "legacy_install": plan["legacy_install"],
+                    "changed": changed,
+                    "added": plan["added"],
+                    "updated": plan["updated"],
+                    "removed": plan["removed"],
+                    "unchanged_count": plan["unchanged_count"],
+                }
+            )
+        return {
+            "ok": True,
+            "update": True,
+            "dry_run": dry_run,
+            "source": str(source),
+            "version": __version__,
+            "updated_count": sum(1 for r in results if r["changed"]),
+            "targets": results,
+        }
     target = Path(dest).expanduser() if dest else Path.home() / ".agents" / "skills" / "subhue"
-    target.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source, target, dirs_exist_ok=True)
-    files = [str(p.relative_to(target)) for p in target.rglob("*") if p.is_file()]
-    return {"ok": True, "source": str(source), "dest": str(target), "files": files}
+    plan = _plan_skill_sync(source, target)
+    _apply_skill_sync(source, target, plan, __version__)
+    files = _list_skill_files(target)
+    return {
+        "ok": True,
+        "source": str(source),
+        "dest": str(target),
+        "version": __version__,
+        "files": files,
+    }
 
 
 @env_app.command("status")
@@ -199,12 +542,22 @@ def doctor_cmd() -> None:
 def install_skill_cmd(
     dest: str | None = typer.Option(None, "--dest"),
     detect: bool = typer.Option(False, "--detect", help="list detected host skill directories without copying"),
+    update: bool = typer.Option(False, "--update", help="update previously installed subhue skill copies"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="preview changes without modifying files (with --update)"),
 ) -> None:
-    return guarded(_impl_install_skill)(dest, detect)
+    return guarded(_impl_install_skill)(dest=dest, detect=detect, update=update, dry_run=dry_run)
+
+
+def update_skill_cmd(
+    dest: str | None = typer.Option(None, "--dest", help="update only this installed skill directory"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="preview changes without modifying files"),
+) -> None:
+    return guarded(_impl_install_skill)(dest=dest, detect=False, update=True, dry_run=dry_run)
 
 
 def register(app: typer.Typer) -> None:
     app.command("doctor")(doctor_cmd)
     app.command("install-skill")(install_skill_cmd)
+    app.command("update-skill")(update_skill_cmd)
     app.add_typer(env_app, name="env")
     app.add_typer(models_app, name="models")

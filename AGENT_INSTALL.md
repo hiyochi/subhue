@@ -60,9 +60,9 @@ subhue doctor
    ```powershell
    subhue install-skill --detect
    ```
-2. 结合返回 JSON 中的 `detected` / `candidates` 与你自身的宿主环境，**先简短询问用户希望怎么安装**（不要盲装，也不要同时往多个宿主目录重复复制）：
-   - **全局安装**（默认推荐 `~/.agents/skills/subhue`，或已检测到的宿主用户级目录）
-   - **项目级安装**（如 `./.agents/skills/subhue` 或 `./.claude/skills/subhue`）
+2. 结合返回 JSON 中的 `detected` / `candidates` 与你自身的宿主环境，**先简短询问用户希望怎么安装**（不要盲装，也不要同时往多个宿主目录重复复制；若你自身宿主的已知 Skill 目录未出现在 `detected` 中，如尚未创建的 `~/.workbuddy/skills/subhue`，也应一并列为选项）：
+   - **全局安装**（默认推荐 `~/.agents/skills/subhue`，或已检测到 / 宿主自身的用户级目录）
+   - **项目级安装**（如 `./.agents/skills/subhue`、`./.claude/skills/subhue` 或 `./.workbuddy/skills/subhue`）
    - **自定义路径**（`subhue install-skill --dest <DEST>`）
    - **暂不复制**（仅在仓库/包内直接读取 `SKILL.md`）
 3. 确认后执行：
@@ -114,7 +114,7 @@ subhue models pull funasr-fsmn-vad --async       # FunASR VAD
 ## 5. 可选配置与字体检查
 
 1. **配置文件**：需要自定义策略时，复制 `config.example.toml` 为 `config.toml`（不要往里写密钥）。
-2. **中/日文 + `♪` 字体**：Windows 默认 `msyh.ttc` 缺少 `♪` 字形；制作中日混排或 Live 歌词时，提示用户准备完整字形字体放入 `./fonts/`（如 `SourceHanSansCN-Bold.otf`），或在系统安装 `Source Han Sans JP` / `Source Han Sans CN`。所有内置预设默认 `accent_font: null`（回退主字体，无商用字体依赖）；如用户显式填入强调字体但本机未安装，将触发 `FONT_MISSING`。
+2. **中/日文 + `♪` 字体**：`subhue doctor` 会同时扫描项目 `./fonts/` 与系统字体目录，并在 `fonts.resolved_defaults`（含 `path`、`source`、`has_music_note`）和 `fonts.music_note_ready` 中汇报默认字体可用性。**不要仅凭 `fonts.count == 0`（项目目录为空）判断缺少字体**——若 `fonts.music_note_ready` 为 `true`（例如系统字体已安装 `Source Han Sans CN` / `Source Han Sans JP`），则无需往 `./fonts/` 复制任何文件。仅当 `fonts.music_note_ready` 为 `false` 且需要中日混排或 Live 歌词（含 `♪`）时，再提示用户将完整字形字体放入 `./fonts/`（如 `SourceHanSansCN-Bold.otf`）或在系统安装 `Source Han Sans CN` / `Source Han Sans JP`（Windows 默认 `msyh.ttc` 缺少 `♪` 字形）。所有内置预设默认 `accent_font: null`（回退主字体，无商用字体依赖）；仅当用户显式填入本机未安装的强调字体时，才会触发 `FONT_MISSING`。
 3. **云端密钥与隐私**：如用户要走云端后端，仅提示其自行配置环境变量或 `.env`（如 `MOSS_API_KEY=...`、`GEMINI_API_KEY=...`），不要索要明文密钥。若用户要求禁止任何媒体上传，在 `config.toml` 中设置 `[policies]` `allow_cloud_upload = false` 或运行命令时加 `--offline`。数据上传矩阵与第三方条款说明见 `README.md`“隐私与数据流向”一节。
 
 ---
@@ -134,7 +134,7 @@ subhue models status
 2. **FFmpeg 能力**（是否具备 `ffprobe`、`libass`、`zscale`）
 3. **硬件环境**（GPU / CUDA / 可用硬编码器）
 4. **已安装托管环境与已缓存模型**
-5. **Skill 安装路径**（以及提醒如何同步更新）
+5. **Skill 安装路径**（以及提醒后续升级 CLI 后执行 `subhue update-skill` 或 `subhue install-skill --update` 同步更新；可先加 `--dry-run` 预览变更）
 6. **API Key 检测状态**（仅报已配置 / 未配置，绝不输出密钥值）与推荐的第一条测试命令
 
 ---

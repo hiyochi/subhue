@@ -364,9 +364,9 @@ def _impl_transcribe(
         "stems": stems_info,
         "keyterms_used": len(resolved_keyterms),
         "next": (
-            "optionally run `subhue reconcile --ref <lyrics> --propose`, then `subhue align --aligner ctc` for accurate word/karaoke timings"
+            "if you need sentence splitting or reference reconcile, run `subhue resegment` / `subhue reconcile --ref <file> --propose` before `subhue refine-timing`, then `subhue align --aligner ctc` for accurate word/karaoke timings"
             if not has_word_ts
-            else "optionally run `subhue reconcile --ref <lyrics> --propose`"
+            else "if you need sentence splitting or reference reconcile, run `subhue resegment` / `subhue reconcile --ref <file> --propose` before `subhue refine-timing`"
         ),
     }
     if isinstance(output.report, dict) and output.report.get("diarization"):
@@ -561,10 +561,15 @@ def _impl_align(
         "center_channel": bool(prep.get("center_channel")) if prep else False,
         "stems": prep.get("stems") if prep else None,
         "degraded": report.get("degraded", False),
-        "next": "run `subhue refine-timing`",
+        "next": "if you need sentence splitting / reconcile / merge / split, do it before `subhue refine-timing` (which freezes structure unless `--no-freeze` is passed)",
     }
-    if report.get("warnings"):
-        align_result["warnings"] = report["warnings"]
+    warnings = list(report.get("warnings") or [])
+    if ws.load_manifest().get("frozen"):
+        warnings.append(
+            "workspace structure is frozen; downstream 05_timed may be stale. Run `subhue unfreeze` to unlock structural edits."
+        )
+    if warnings:
+        align_result["warnings"] = warnings
     return align_result
 
 
@@ -573,11 +578,12 @@ def reconcile_cmd(
     work_dir: str | None = typer.Option(None, "-w"),
     ref: str = typer.Option(..., "--ref", help="reference lyrics / script file"),
     ref_format: str = typer.Option("inline", "--ref-format", help="inline | interleaved | monolingual"),
+    ref_kind: str = typer.Option("auto", "--ref-kind", help="auto | speech | singing"),
     propose: bool = typer.Option(True, "--propose/--no-propose"),
 ) -> None:
     if not propose:
         raise typer.BadParameter("only --propose is supported in this release")
-    return guarded(_impl_reconcile)(video, work_dir, ref, ref_format)
+    return guarded(_impl_reconcile)(video, work_dir, ref, ref_format, ref_kind)
 
 
 def align_cmd(
@@ -613,17 +619,53 @@ def refine_timing_cmd(
     work_dir: str | None = typer.Option(None, "-w"),
     lock_singing: bool | None = typer.Option(None, "--lock-singing/--no-lock-singing"),
     shots: bool = typer.Option(True, "--shots/--no-shots"),
+    freeze: bool = typer.Option(True, "--freeze/--no-freeze", help="lock segment structure after refine-timing"),
 ) -> None:
-    return guarded(_impl_refine_timing)(video, work_dir, lock_singing, shots)
+    return guarded(_impl_refine_timing)(video, work_dir, lock_singing, shots, freeze)
+
+
+def unfreeze_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+) -> None:
+    from .pipeline_stages import impl_unfreeze
+
+    return guarded(impl_unfreeze)(video, work_dir)
+
+
+def resegment_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    max_duration_ms: int = typer.Option(5500, "--max-duration-ms", min=1000, help="target max cue duration in ms"),
+    pause_ms: int = typer.Option(450, "--pause-ms", min=50, help="split on inter-word pause >= this threshold (ms)"),
+    min_duration_ms: int = typer.Option(
+        600, "--min-duration-ms", min=0, help="min cue duration before hard-punct split"
+    ),
+    max_chars: int = typer.Option(0, "--max-chars", min=0, help="max chars per cue (0 = auto: 24 CJK / 68 Latin)"),
+    include_singing: bool = typer.Option(False, "--include-singing/--speech-only", help="also split singing segments"),
+) -> None:
+    from .pipeline_stages import impl_resegment
+
+    return guarded(impl_resegment)(
+        video, work_dir, max_duration_ms, pause_ms, min_duration_ms, max_chars, include_singing
+    )
 
 
 def format_layout_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
     aspect: str | None = typer.Option(None, "--aspect", help="landscape | portrait | square"),
-    max_units: float | None = typer.Option(None, "--max-units", help="override max line width units"),
+    max_units: float | None = typer.Option(
+        None, "--max-units", help="override max line width units for both orig and translation"
+    ),
+    orig_max_units: float | None = typer.Option(
+        None, "--orig-max-units", help="override max line width units for original text"
+    ),
+    tr_max_units: float | None = typer.Option(
+        None, "--tr-max-units", help="override max line width units for translation text"
+    ),
 ) -> None:
-    return guarded(_impl_format_layout)(video, work_dir, aspect, max_units)
+    return guarded(_impl_format_layout)(video, work_dir, aspect, max_units, orig_max_units, tr_max_units)
 
 
 def diarize_cmd(
@@ -761,8 +803,10 @@ def _build_transcribe_app() -> typer.Typer:
 def register(app: typer.Typer) -> None:
     app.add_typer(_build_transcribe_app(), name="transcribe")
     app.command("reconcile")(reconcile_cmd)
+    app.command("resegment")(resegment_cmd)
     app.command("align")(align_cmd)
     app.command("refine-timing")(refine_timing_cmd)
+    app.command("unfreeze")(unfreeze_cmd)
     app.command("format-layout")(format_layout_cmd)
     app.command("diarize")(diarize_cmd)
     app.command("shift")(shift_cmd)

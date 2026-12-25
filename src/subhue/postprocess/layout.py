@@ -56,6 +56,25 @@ def _avoid_mid_word_break(graphemes: list[str], line_start: int, brk: int) -> in
     return brk
 
 
+def _skip_leading_spaces(graphemes: list[str], brk: int) -> int:
+    n = len(graphemes)
+    while brk < n and _SPACE_RE.match(graphemes[brk]):
+        brk += 1
+    return brk
+
+
+def _is_orphan_tail(tail: list[str]) -> bool:
+    stripped = [g for g in tail if not _SPACE_RE.match(g)]
+    if not stripped:
+        return False
+    if len(stripped) == 1:
+        return True
+    has_space = any(_SPACE_RE.match(g) for g in tail)
+    if not has_space and len(stripped) <= 2 and all(_CJK_RE.match(g) or g in NO_LINE_START for g in stripped):
+        return True
+    return bool(not has_space and any(_LATIN_RE.match(g) for g in stripped))
+
+
 def compute_breaks(text: str, max_units: float) -> list[int]:
     graphemes = split_graphemes(text)
     n = len(graphemes)
@@ -73,39 +92,69 @@ def compute_breaks(text: str, max_units: float) -> list[int]:
             brk = last_break_ok if last_break_ok is not None and last_break_ok > line_start else idx
             if brk <= line_start:
                 brk = idx
+            brk = _skip_leading_spaces(graphemes, brk)
             while brk < n and graphemes[brk] in NO_LINE_START:
                 brk += 1
+            brk = _skip_leading_spaces(graphemes, brk)
             while brk > line_start + 1 and graphemes[brk - 1] in NO_LINE_END:
                 brk -= 1
             brk = _avoid_mid_word_break(graphemes, line_start, brk)
+            brk = _skip_leading_spaces(graphemes, brk)
             if brk <= line_start:
-                brk = idx
+                brk = _skip_leading_spaces(graphemes, idx)
             if brk >= n:
                 break
             boundaries.append(brk)
             line_start = brk
-            width = sum(char_width(x) for x in graphemes[line_start : idx + 1])
+            if idx + 1 <= line_start:
+                width = 0.0
+            else:
+                width = sum(char_width(x) for x in graphemes[line_start : idx + 1])
             last_break_ok = None
             continue
         width += w
         if idx + 1 < n:
             nxt = graphemes[idx + 1]
-            if (
-                _SPACE_RE.match(g)
-                or _SPACE_RE.match(nxt)
-                or nxt not in NO_LINE_START
+            if _SPACE_RE.match(g):
+                last_break_ok = _skip_leading_spaces(graphemes, idx + 1)
+            elif (
+                not _SPACE_RE.match(nxt)
+                and nxt not in NO_LINE_START
                 and g not in NO_LINE_END
                 and (_CJK_RE.match(g) or _CJK_RE.match(nxt))
             ):
                 last_break_ok = idx + 1
     if boundaries:
-        last_line = n - boundaries[-1]
         prev_start = boundaries[-2] if len(boundaries) > 1 else 0
-        if last_line == 1 and boundaries[-1] - prev_start >= 3:
+        tail = graphemes[boundaries[-1] :]
+        if _is_orphan_tail(tail) and boundaries[-1] - prev_start >= 3:
+            # Try pulling the previous word onto the last line to avoid single-word/char widows.
             cand = boundaries[-1] - 1
-            cand = _avoid_mid_word_break(graphemes, prev_start, cand)
-            if cand > prev_start and graphemes[cand - 1] not in NO_LINE_END and graphemes[cand] not in NO_LINE_START:
+            while cand > prev_start and _SPACE_RE.match(graphemes[cand - 1]):
+                cand -= 1
+            cand -= 1
+            while cand > prev_start and not _SPACE_RE.match(graphemes[cand - 1]) and _is_word_char(graphemes[cand - 1]):
+                cand -= 1
+            cand = _skip_leading_spaces(graphemes, cand)
+            tail_w = sum(char_width(x) for x in graphemes[cand:])
+            if (
+                prev_start < cand < boundaries[-1]
+                and tail_w <= max_units
+                and graphemes[cand - 1] not in NO_LINE_END
+                and graphemes[cand] not in NO_LINE_START
+            ):
                 boundaries[-1] = cand
+            elif len(tail) == 1:
+                fallback_cand = boundaries[-1] - 1
+                fallback_cand = _avoid_mid_word_break(graphemes, prev_start, fallback_cand)
+                fallback_cand = _skip_leading_spaces(graphemes, fallback_cand)
+                if (
+                    fallback_cand > prev_start
+                    and fallback_cand < n
+                    and graphemes[fallback_cand - 1] not in NO_LINE_END
+                    and graphemes[fallback_cand] not in NO_LINE_START
+                ):
+                    boundaries[-1] = fallback_cand
     return boundaries
 
 
@@ -145,14 +194,21 @@ def _balanced_two_line_break(text: str, max_units: float) -> list[int] | None:
         # Strongly prefer sentence-ending punctuation, then comma/space, then closest to midpoint.
         if prev_g in SENTENCE_BREAK:
             tier = 0
-        elif prev_g in "、，," or _SPACE_RE.match(prev_g) or _SPACE_RE.match(cur_g):
+        elif prev_g in "、，," or _SPACE_RE.match(prev_g):
             tier = 1
+        elif _SPACE_RE.match(cur_g):
+            continue
         else:
             tier = 2
-        cand = (tier, abs(left_w - mid))
+        tail_penalty = 0 if not _is_orphan_tail(graphemes[idx:]) else 1
+        cand = (tier + tail_penalty * 2, abs(left_w - mid))
         if best_score is None or cand < best_score:
             best_score = cand
             best_idx = idx
+    if best_idx is not None:
+        best_idx = _skip_leading_spaces(graphemes, best_idx)
+        if best_idx >= n:
+            return None
     return [best_idx] if best_idx is not None else None
 
 
@@ -186,6 +242,8 @@ def format_layout(
     *,
     aspect_profile: str | None = None,
     max_units: float | None = None,
+    orig_max_units: float | None = None,
+    tr_max_units: float | None = None,
     min_duration_ms: int = 600,
     flicker_gap_ms: int = 200,
     max_units_override: dict[str, float] | None = None,
@@ -195,8 +253,16 @@ def format_layout(
         raise SubhueError("BAD_ASPECT", f"unknown aspect profile: {profile}", exit_code=EXIT_USAGE)
     if max_units is not None and max_units <= 0:
         raise SubhueError("BAD_MAX_UNITS", "--max-units must be positive", exit_code=EXIT_USAGE)
-    orig_limit = max_units if max_units is not None else (max_units_override or {}).get("orig")
-    tr_limit = max_units if max_units is not None else (max_units_override or {}).get("translation")
+    orig_limit = (
+        orig_max_units
+        if orig_max_units is not None
+        else (max_units if max_units is not None else (max_units_override or {}).get("orig"))
+    )
+    tr_limit = (
+        tr_max_units
+        if tr_max_units is not None
+        else (max_units if max_units is not None else (max_units_override or {}).get("translation"))
+    )
     if orig_limit is not None and orig_limit <= 0:
         raise SubhueError("BAD_MAX_UNITS", "layout orig max_units must be positive", exit_code=EXIT_USAGE)
     if tr_limit is not None and tr_limit <= 0:

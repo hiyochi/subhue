@@ -151,7 +151,10 @@ def test_cli_multi_video_isolation_and_error_exit_codes(tmp_path, monkeypatch):
     assert json.loads(res2.stdout)["error"]["code"] == "STAGE_MISSING"
 
 
-def test_cli_install_skill(tmp_path):
+def test_cli_install_skill(tmp_path, monkeypatch):
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: fake_home))
     dest = tmp_path / "skill_dest"
     res = runner.invoke(app, ["install-skill", "--dest", str(dest)])
     data = _json(res)

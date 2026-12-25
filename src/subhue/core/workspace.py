@@ -253,12 +253,10 @@ class Workspace:
 
     def _upstream_hash(self, stage: str) -> str | None:
         idx = STAGE_ORDER.index(stage)
-        if idx == 0:
-            return None
-        prev = STAGE_ORDER[idx - 1]
-        prev_path = self.stage_path(prev)
-        if prev_path.is_file():
-            return file_sha256(prev_path)
+        for prev in reversed(STAGE_ORDER[:idx]):
+            prev_path = self.stage_path(prev)
+            if prev_path.is_file():
+                return file_sha256(prev_path)
         return None
 
     def refresh_stale(self) -> dict[str, Any]:
@@ -275,8 +273,6 @@ class Workspace:
             path = self.stage_path(stage)
             entry = stages.get(stage)
             if not path.is_file():
-                prev_hash = None
-                upstream_stale = False
                 if entry is not None and not entry.get("stale"):
                     entry["stale"] = True
                     changed = True
@@ -313,10 +309,11 @@ class Workspace:
         with self.lock():
             self.load_manifest()
             path = self.stage_path(stage)
+            stages = self.manifest.setdefault("stages", {})
+            prev_sha = stages.get(stage, {}).get("sha256")
             write_json_atomic(path, ir.model_dump(mode="json"))
             sha = file_sha256(path)
             upstream = self._upstream_hash(stage)
-            stages = self.manifest.setdefault("stages", {})
             stages[stage] = {
                 "file": STAGE_FILES[stage],
                 "sha256": sha,
@@ -325,7 +322,7 @@ class Workspace:
                 "stale": False,
                 "updated_at": now_iso(),
             }
-            if not skip_downstream:
+            if not skip_downstream and prev_sha != sha:
                 idx = STAGE_ORDER.index(stage)
                 for downstream in STAGE_ORDER[idx + 1 :]:
                     if downstream in stages:

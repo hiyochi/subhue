@@ -27,12 +27,32 @@ def _issue(severity: str, code: str, message: str, seg_id: str | None = None, **
     return out
 
 
+_CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+
+
+def _is_cjk_speech(text: str, language: str | None) -> bool:
+    lang = (language or "").strip().lower()
+    if lang.startswith(("zh", "ja", "ko")):
+        return True
+    if lang and not lang.startswith(("und", "auto", "mul")):
+        return False
+    chars = [ch for ch in text if not ch.isspace()]
+    if not chars:
+        return True
+    cjk_count = sum(1 for ch in chars if _CJK_CHAR_RE.match(ch))
+    return (cjk_count / len(chars)) >= 0.35
+
+
+def _default_speech_cps(text: str, language: str | None) -> float:
+    return 10.0 if _is_cjk_speech(text, language) else 20.0
+
+
 def lint_ir(
     ir: TranscriptIR,
     *,
     manifest_stages: dict[str, Any] | None = None,
     font_check: dict[str, Any] | None = None,
-    max_cps_speech: float = 10.0,
+    max_cps_speech: float | None = None,
     max_cps_singing: float = 16.0,
     display_mode: str | None = None,
 ) -> dict[str, Any]:
@@ -63,7 +83,12 @@ def lint_ir(
         chars = grapheme_len(seg.text)
         if duration > 0:
             cps = chars / (duration / 1000)
-            limit = max_cps_singing if seg.kind == "singing" else max_cps_speech
+            speech_limit = (
+                max_cps_speech
+                if max_cps_speech is not None
+                else _default_speech_cps(seg.text, seg.language or ir.source.primary_language)
+            )
+            limit = max_cps_singing if seg.kind == "singing" else speech_limit
             if cps > limit:
                 issues.append(
                     _issue(

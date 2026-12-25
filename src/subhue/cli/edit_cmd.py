@@ -43,7 +43,9 @@ def _find_seg_stage(ws: Workspace, *, with_ref: bool = False, compact: bool = Fa
         if chosen:
             return chosen
     if compact:
-        chosen = _pick_fresh_stage(ws, ("06_translated", "05_timed", "03_resolved", "02_proposed", "01_raw"))
+        chosen = _pick_fresh_stage(
+            ws, ("06_translated", "05_timed", "04_aligned", "03_resolved", "02_proposed", "01_raw")
+        )
         if chosen:
             return chosen
     ws.refresh_stale()
@@ -135,6 +137,11 @@ def _impl_view(
         context_segs = ir.segments[max(0, start - context) : start]
         window_segs = ir.segments[start:end]
         lookahead_segs = ir.segments[end : min(total, end + 3)]
+        next_hint = "apply `subhue patch --mode translate_only` with base_revision = revision"
+        if stage == "04_aligned":
+            next_hint = "run `subhue refine-timing` (or `subhue unfreeze` later if structure changes are needed) before translating"
+        elif stage in {"01_raw", "02_proposed", "03_resolved"}:
+            next_hint = "optionally run `subhue reconcile` / `subhue align` / `subhue refine-timing` before translating"
         return {
             "ok": True,
             "stage": stage,
@@ -162,7 +169,7 @@ def _impl_view(
             ],
             "lookahead": [{"id": s.id, "text": s.text} for s in lookahead_segs],
             "target_language": lang,
-            "next": "apply `subhue patch --mode translate_only` with base_revision = revision",
+            "next": next_hint,
         }
     start, end = _parse_window(window, total)
     return {
@@ -293,7 +300,14 @@ def _impl_rollback(video: str | None, work_dir: str | None, to_rev: int) -> dict
     ws = workspace_required(video, work_dir)
     logs = ws.list_patch_revs()
     if not logs:
-        raise SubhueError("NO_PATCHES", "no patch history to rollback")
+        raise SubhueError(
+            "NO_PATCHES",
+            "no patch history to rollback",
+            hint="if you only need to unlock structural edits after `refine-timing`, run `subhue unfreeze`; otherwise re-run the desired stage command",
+            options=[
+                {"id": "unfreeze", "label": "unlock structure edits", "command": ["subhue", "unfreeze"]},
+            ],
+        )
     target_stage = None
     next_log = ws.patches_dir() / f"rev_{to_rev + 1:04d}.json"
     if next_log.is_file():
@@ -415,6 +429,8 @@ def _impl_lint(
     font: str | None = None,
     fx_plan: str | None = None,
     display_mode: str | None = None,
+    max_cps_speech: float | None = None,
+    max_cps_singing: float = 16.0,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     stage, ir = load_latest(ws)
@@ -433,10 +449,10 @@ def _impl_lint(
             if fx_plan:
                 font_check = check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
             else:
-                font_name = font or "Noto Sans CJK SC"
+                font_name = font or "Source Han Sans CN"
                 font_check = check_fonts([font_name], all_text, dirs)
         else:
-            font_name = font or "Noto Sans CJK SC"
+            font_name = font or "Source Han Sans CN"
             font_check = check_fonts([font_name], all_text, dirs)
     except SubhueError:
         raise
@@ -446,6 +462,8 @@ def _impl_lint(
         ir,
         manifest_stages=ws.manifest.get("stages"),
         font_check=font_check,
+        max_cps_speech=max_cps_speech,
+        max_cps_singing=max_cps_singing,
         display_mode=effective_display_mode,
     )
     out = {
@@ -467,7 +485,11 @@ def view_cmd(
     work_dir: str | None = typer.Option(None, "-w"),
     with_ref: bool = typer.Option(False, "--with-ref"),
     compact: bool = typer.Option(False, "--compact"),
-    window: str | None = typer.Option(None, "--window"),
+    window: str | None = typer.Option(
+        None,
+        "--window",
+        help="segment index slice START:END (0-based, end-exclusive; NOT seconds)",
+    ),
     context: int = typer.Option(5, "--context"),
     lang: str = typer.Option("zh-CN", "--lang"),
     with_words: bool = typer.Option(False, "--with-words"),
@@ -518,8 +540,12 @@ def lint_cmd(
     font: str | None = typer.Option(None, "--font"),
     fx_plan: str | None = typer.Option(None, "--fx-plan", help="validate fonts/glyphs against an fx_plan.json"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
+    max_cps_speech: float | None = typer.Option(
+        None, "--max-cps-speech", help="override speech CPS threshold (default: 10 CJK / 20 Latin)"
+    ),
+    max_cps_singing: float = typer.Option(16.0, "--max-cps-singing", help="override singing CPS threshold"),
 ) -> None:
-    return guarded(_impl_lint)(video, work_dir, strict, font, fx_plan, display_mode)
+    return guarded(_impl_lint)(video, work_dir, strict, font, fx_plan, display_mode, max_cps_speech, max_cps_singing)
 
 
 def register(app: typer.Typer) -> None:

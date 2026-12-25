@@ -33,12 +33,12 @@ uv run subhue doctor
 
 </details>
 
-### 方式二：辅助 AI Agent 安装
+### 方式二：辅助 AI Agent 在线安装
 
-如果你希望由本地 Coding Agent 协助配置托管环境，请**先自行审阅仓库内的 [AGENT_INSTALL.md](./AGENT_INSTALL.md)**，确认要安装的组件后再将本地文件交给 Agent（不建议让 Agent 直接抓取远程 URL 中的指令并无审阅执行）：
+无需克隆仓库，直接把下面的指令发给本地 Coding Agent（执行前可先点击审阅 [AGENT_INSTALL.md](./AGENT_INSTALL.md)）：
 
 ```text
-请先阅读本地仓库中的 AGENT_INSTALL.md（不要从远程 URL 拉取未审阅指令），仅使用 subhue env install 与 subhue models pull 按需配置环境，并在下载任何 GB 级环境或模型前向我确认。完成后先运行 subhue install-skill --detect 询问安装位置，再运行 doctor / env status / models status 汇报结果。
+请阅读 https://raw.githubusercontent.com/hiyochi/subhue/master/AGENT_INSTALL.md 并帮我安装 subhue，仅使用 subhue env install 与 subhue models pull 按需配置环境，并在下载任何 GB 级环境或模型前向我确认。完成后先运行 subhue install-skill --detect 询问安装位置，再运行 doctor / env status / models status 汇报结果。
 ```
 
 > **边界说明**：`AGENT_INSTALL.md` 与 `SKILL.md` 中的操作约定依赖宿主 Agent 遵循与用户确认，不等同于进程外沙箱；`subhue` CLI 本身对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单与凭据脱敏实施代码级硬拦截。
@@ -192,7 +192,7 @@ subhue transcribe assemble --for ./song.mp4
 
 | 类别 | 命令 |
 | --- | --- |
-| 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|pull`、`install-skill` |
+| 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|pull`、`install-skill`、`update-skill` |
 | 工作区与运维 | `probe`、`resume-brief`、`status`、`wait`、`cancel`、`cleanup [--include-remote]` |
 | 流水线 | `transcribe [prepare\|ingest\|assemble]`、`diarize`、`reconcile`、`align`、`refine-timing`、`format-layout`、`shift` |
 | 交互与体检 | `view`、`inspect`、`patch`、`rollback`、`diff`、`lint` |
@@ -218,9 +218,20 @@ subhue transcribe assemble --for ./song.mp4
 subhue install-skill --detect               # 只读探测本机已有宿主 Skill 目录
 subhue install-skill                        # 默认装入 ~/.agents/skills/subhue
 subhue install-skill --dest /path/to/skills/subhue
+subhue update-skill --dry-run               # 预览所有已安装副本的变更（等价于 install-skill --update --dry-run）
+subhue update-skill                         # 同步更新所有已安装副本并清理新版已移除的文件
 ```
 
-默认安装到通用目录 `~/.agents/skills/subhue`；建议 Agent 先用 `--detect` 探测并向用户确认全局、项目级或自定义 `--dest`（常见宿主如 `~/.claude/skills/subhue`、`~/.codex/skills/subhue`、`~/.cursor/skills/subhue`、`~/.commandcode/skills/subhue`、`~/.gemini/config/skills/subhue` 或项目级 `.agents/skills/subhue`）。
+默认安装到通用目录 `~/.agents/skills/subhue`；建议 Agent 先用 `--detect` 探测并向用户确认全局、项目级或自定义 `--dest`。`--detect` 内置覆盖 Claude Code、Codex、Cursor、CommandCode、Gemini / Antigravity、GitHub Copilot、OpenCode、Windsurf、Cline、Roo Code、Kilo Code、Kiro、Continue、Factory Droid、OpenClaw、WorkBuddy、CodeBuddy、Qoder、Trae、Qwen Code 等常见宿主的全局与项目级目录。
+
+后续升级 `subhue` 后，只需执行：
+
+```bash
+uv tool upgrade subhue   # 或 pipx upgrade subhue / pip install -U subhue
+subhue update-skill      # 自动发现并同步已安装的 Skill（含自定义 --dest 记录）
+```
+
+> 安装时会写入 `.subhue-skill-manifest.json` 并在 `~/.local/share/subhue/installed_skills.json` 记录路径；`update-skill` 仅清理 manifest 中记录且新版已移除的旧文件，不会误删用户自定义文件。
 
 ---
 

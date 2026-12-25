@@ -158,22 +158,28 @@ def run_worker(
     env["HF_HUB_CACHE"] = cache_dir
     env["SUBHUE_MODEL_CACHE"] = cache_dir
     request = {"task": task, "payload": payload}
+    cmd = [str(python), str(WORKER_SCRIPT), extra]
+    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     try:
         proc = subprocess.run(
-            [str(python), str(WORKER_SCRIPT), extra],
+            cmd,
             input=json.dumps(request, ensure_ascii=False).encode("utf-8"),
             capture_output=True,
             env=env,
             timeout=timeout,
+            creationflags=creationflags,
         )
     except subprocess.TimeoutExpired as exc:
         raise SubhueError(
             "WORKER_TIMEOUT",
             f"worker {extra}/{task} timed out after {timeout}s",
             exit_code=EXIT_DEPENDENCY,
+            details={"extra": extra, "task": task, "python": str(python)},
         ) from exc
+    stdout_text = proc.stdout.decode("utf-8", errors="replace")
+    stdout_tail = redact_text(stdout_text[-2000:])
     stderr_tail = redact_text(proc.stderr.decode("utf-8", errors="replace")[-2000:])
-    lines = [ln for ln in proc.stdout.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+    lines = [ln for ln in stdout_text.splitlines() if ln.strip()]
     result: dict[str, Any] | None = None
     for line in reversed(lines):
         try:
@@ -186,7 +192,15 @@ def run_worker(
             "WORKER_FAILED",
             f"worker {extra}/{task} produced no JSON output (exit {proc.returncode})",
             exit_code=EXIT_DEPENDENCY,
-            details={"stderr": stderr_tail},
+            hint="run `subhue doctor` to verify worker python executability, or retry without --async",
+            details={
+                "extra": extra,
+                "task": task,
+                "python": str(python),
+                "returncode": proc.returncode,
+                "stdout": stdout_tail,
+                "stderr": stderr_tail,
+            },
         )
     if result.get("error"):
         code = result["error"].get("code", "WORKER_FAILED")
@@ -199,6 +213,12 @@ def run_worker(
             code,
             result["error"].get("message", "worker failed"),
             exit_code=exit_code,
-            details={"stderr": stderr_tail},
+            details={
+                "extra": extra,
+                "task": task,
+                "python": str(python),
+                "returncode": proc.returncode,
+                "stderr": stderr_tail,
+            },
         )
     return result

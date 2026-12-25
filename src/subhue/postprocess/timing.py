@@ -11,9 +11,16 @@ from ..schema.ir import Segment, TranscriptIR, Word
 def _clamp_words(seg: Segment) -> None:
     if not seg.words:
         return
-    for word in seg.words:
+    ordered = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms))
+    for idx, word in enumerate(ordered):
         word.start_ms = min(seg.end_ms, max(seg.start_ms, word.start_ms))
-        word.end_ms = min(seg.end_ms, max(word.start_ms, word.end_ms))
+        max_end = seg.end_ms
+        if idx + 1 < len(ordered):
+            nxt_start = min(seg.end_ms, max(seg.start_ms, ordered[idx + 1].start_ms))
+            if nxt_start >= word.start_ms:
+                max_end = min(max_end, nxt_start)
+        word.end_ms = min(max_end, max(word.start_ms, word.end_ms))
+    seg.words = ordered
 
 
 def _new_segment_id(existing: set[str], start: int) -> str:
@@ -165,8 +172,9 @@ def refine_timing(
         for prev, cur in itertools.pairwise(segs):
             if prev.end_ms > cur.start_ms:
                 prev.end_ms = max(prev.start_ms, cur.start_ms)
-                _clamp_words(prev)
                 trimmed += 1
+    for seg in ir.segments:
+        _clamp_words(seg)
     has_cross_overlap = mark_overlapping_tracks(ir) > 0
     return {
         "segments": len(ir.segments),

@@ -1,8 +1,16 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+import pytest
+from typer.testing import CliRunner
+
 from subhue.cli import env_cmd
+from subhue.cli.main import app
+from subhue.schema.response import SubhueError
+
+runner = CliRunner()
 
 
 def test_detect_skill_targets_read_only(tmp_path: Path, monkeypatch):
@@ -10,6 +18,9 @@ def test_detect_skill_targets_read_only(tmp_path: Path, monkeypatch):
     fake_proj = tmp_path / "proj"
     (fake_home / ".claude" / "skills").mkdir(parents=True)
     (fake_home / ".gemini" / "config").mkdir(parents=True)
+    (fake_home / ".config" / "opencode").mkdir(parents=True)
+    (fake_home / ".workbuddy" / "skills").mkdir(parents=True)
+    (fake_proj / ".github" / "workflows").mkdir(parents=True)
     (fake_proj / ".agents" / "skills" / "subhue").mkdir(parents=True)
     (fake_proj / ".agents" / "skills" / "subhue" / "SKILL.md").write_text("# subhue", encoding="utf-8")
 
@@ -26,13 +37,26 @@ def test_detect_skill_targets_read_only(tmp_path: Path, monkeypatch):
     detected_ids = {t["id"] for t in res["detected"]}
     assert "claude" in detected_ids
     assert "gemini" in detected_ids
+    assert "opencode" in detected_ids
+    assert "workbuddy" in detected_ids
     assert "agents_project" in detected_ids
     assert "codex" not in detected_ids
+    assert "workbuddy_project" not in detected_ids
+    # `.github/workflows` alone must not trigger GitHub Copilot skill detection.
+    assert "github_project" not in detected_ids
 
     by_id = {t["id"]: t for t in res["candidates"]}
     assert by_id["claude"]["parent_exists"] is True
     assert by_id["gemini"]["root_exists"] is True
     assert by_id["gemini"]["parent_exists"] is False
+    assert by_id["opencode"]["dest"] == str(fake_home / ".config" / "opencode" / "skills" / "subhue")
+    assert by_id["windsurf"]["dest"] == str(fake_home / ".codeium" / "windsurf" / "skills" / "subhue")
+    assert by_id["copilot"]["dest"] == str(fake_home / ".copilot" / "skills" / "subhue")
+    assert by_id["workbuddy"]["parent_exists"] is True
+    assert by_id["workbuddy"]["dest"] == str(fake_home / ".workbuddy" / "skills" / "subhue")
+    assert by_id["workbuddy_project"]["scope"] == "project"
+    assert by_id["workbuddy_project"]["dest"] == str(fake_proj / ".workbuddy" / "skills" / "subhue")
+    assert by_id["github_project"]["dest"] == str(fake_proj / ".github" / "skills" / "subhue")
     assert by_id["agents_project"]["already_installed"] is True
 
 
@@ -47,3 +71,133 @@ def test_install_skill_default_destination(tmp_path: Path, monkeypatch):
     assert dest == fake_home / ".agents" / "skills" / "subhue"
     assert (dest / "SKILL.md").is_file()
     assert (dest / "templates" / "styles" / "live_concert_starry.json").is_file()
+
+    manifest = json.loads((dest / env_cmd.SKILL_MANIFEST_NAME).read_text(encoding="utf-8"))
+    assert manifest["name"] == "subhue"
+    assert manifest["version"] == res["version"]
+    assert "SKILL.md" in manifest["files"]
+
+    registry = json.loads(env_cmd._skill_registry_path(fake_home).read_text(encoding="utf-8"))
+    assert str(dest.resolve()) in registry
+
+
+def test_update_skill_discovers_registry_and_prunes_stale_files(tmp_path: Path, monkeypatch):
+    fake_home = tmp_path / "home"
+    fake_proj = tmp_path / "proj"
+    fake_home.mkdir()
+    fake_proj.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: fake_home))
+    monkeypatch.setattr(env_cmd, "project_dir", lambda: fake_proj)
+
+    # Install to a detected host path and a custom path.
+    workbuddy_dest = fake_home / ".workbuddy" / "skills" / "subhue"
+    custom_dest = tmp_path / "custom_skills" / "subhue"
+    env_cmd._impl_install_skill(dest=str(workbuddy_dest))
+    env_cmd._impl_install_skill(dest=str(custom_dest))
+
+    # Simulate an older manifest that tracked a file removed in the new release, plus a user note.
+    stale_file = custom_dest / "references" / "obsolete" / "old.md"
+    stale_file.parent.mkdir(parents=True)
+    stale_file.write_text("old", encoding="utf-8")
+    user_note = custom_dest / "my-notes.md"
+    user_note.write_text("keep me", encoding="utf-8")
+
+    manifest_path = custom_dest / env_cmd.SKILL_MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["version"] = "0.1.0"
+    manifest["files"].append("references/obsolete/old.md")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    # Modify SKILL.md body (keep frontmatter) so update detects a modified file.
+    skill_md = workbuddy_dest / "SKILL.md"
+    skill_md.write_text(skill_md.read_text(encoding="utf-8") + "\n<!-- outdated -->\n", encoding="utf-8")
+
+    # Dry-run previews without changing disk.
+    preview = env_cmd._impl_install_skill(update=True, dry_run=True)
+    assert preview["ok"] is True
+    assert preview["dry_run"] is True
+    assert preview["updated_count"] == 2
+    assert stale_file.is_file()
+    by_dest = {t["dest"]: t for t in preview["targets"]}
+    assert by_dest[str(custom_dest.resolve())]["removed"] == ["references/obsolete/old.md"]
+    assert by_dest[str(custom_dest.resolve())]["previous_version"] == "0.1.0"
+    assert "SKILL.md" in by_dest[str(workbuddy_dest.resolve())]["updated"]
+
+    # Real update removes stale tracked file & empty dir, preserves user file, updates SKILL.md.
+    updated = env_cmd._impl_install_skill(update=True)
+    assert updated["ok"] is True
+    assert updated["dry_run"] is False
+    assert updated["updated_count"] == 2
+    assert not stale_file.exists()
+    assert not stale_file.parent.exists()
+    assert user_note.read_text(encoding="utf-8") == "keep me"
+    assert "<!-- outdated -->" not in skill_md.read_text(encoding="utf-8")
+
+
+def test_update_skill_legacy_install_preserves_untracked_files(tmp_path: Path, monkeypatch):
+    fake_home = tmp_path / "home"
+    fake_proj = tmp_path / "proj"
+    fake_proj.mkdir(parents=True)
+    legacy_dir = fake_home / ".claude" / "skills" / "subhue"
+    legacy_dir.mkdir(parents=True)
+    (legacy_dir / "SKILL.md").write_text("---\nname: subhue\ndescription: old\n---\nold\n", encoding="utf-8")
+    extra_file = legacy_dir / "extra.txt"
+    extra_file.write_text("keep", encoding="utf-8")
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: fake_home))
+    monkeypatch.setattr(env_cmd, "project_dir", lambda: fake_proj)
+
+    res = env_cmd._impl_install_skill(update=True)
+    assert res["ok"] is True
+    target = res["targets"][0]
+    assert target["legacy_install"] is True
+    assert target["removed"] == []
+    assert extra_file.is_file()
+    assert (legacy_dir / env_cmd.SKILL_MANIFEST_NAME).is_file()
+
+
+def test_update_skill_errors_and_cli_alias(tmp_path: Path, monkeypatch):
+    fake_home = tmp_path / "home"
+    fake_proj = tmp_path / "proj"
+    fake_home.mkdir()
+    fake_proj.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: fake_home))
+    monkeypatch.setattr(env_cmd, "project_dir", lambda: fake_proj)
+
+    with pytest.raises(SubhueError) as exc_none:
+        env_cmd._impl_install_skill(update=True)
+    assert exc_none.value.error_code == "SKILL_NOT_INSTALLED"
+    assert not (fake_home / ".agents").exists()
+
+    other_skill = tmp_path / "other_skill"
+    other_skill.mkdir()
+    (other_skill / "SKILL.md").write_text("---\nname: other\n---\n", encoding="utf-8")
+    with pytest.raises(SubhueError) as exc_other:
+        env_cmd._impl_install_skill(dest=str(other_skill), update=True)
+    assert exc_other.value.error_code == "INVALID_SKILL_TARGET"
+
+    with pytest.raises(SubhueError) as exc_flags:
+        env_cmd._impl_install_skill(detect=True, update=True)
+    assert exc_flags.value.error_code == "INVALID_OPTIONS"
+
+    with pytest.raises(SubhueError) as exc_dry:
+        env_cmd._impl_install_skill(dry_run=True)
+    assert exc_dry.value.error_code == "INVALID_OPTIONS"
+
+    # CLI alias `update-skill` and flag `install-skill --update`.
+    dest = tmp_path / "alias_dest"
+    res_install = runner.invoke(app, ["install-skill", "--dest", str(dest)])
+    assert res_install.exit_code == 0
+
+    res_dry = runner.invoke(app, ["update-skill", "--dry-run"])
+    assert res_dry.exit_code == 0
+    dry_data = json.loads(res_dry.stdout)
+    assert dry_data["update"] is True
+    assert dry_data["dry_run"] is True
+    assert dry_data["updated_count"] == 0
+
+    res_flag = runner.invoke(app, ["install-skill", "--update", "--dest", str(dest)])
+    assert res_flag.exit_code == 0
+    flag_data = json.loads(res_flag.stdout)
+    assert flag_data["ok"] is True
+    assert flag_data["targets"][0]["dest"] == str(dest)

@@ -24,7 +24,9 @@ def _suggest_next(ws: Workspace, stages: dict) -> list[str]:
     if not ws.has_stage("04_aligned"):
         hints.append("run `subhue align --for <video>`")
     if not ws.has_stage("05_timed"):
-        hints.append("run `subhue refine-timing --for <video>`")
+        hints.append(
+            "run `subhue refine-timing --for <video>` (complete any `reconcile`/`resegment`/split edits first)"
+        )
     if ws.has_stage("05_timed") and not ws.has_stage("06_translated"):
         hints.append("run `subhue view --compact` and `subhue patch --mode translate_only`")
     if ws.has_stage("06_translated") and not ws.has_stage("07_formatted"):

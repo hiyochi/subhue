@@ -15,7 +15,7 @@ def test_runner_sets_hf_hub_cache_and_respects_endpoint(tmp_path, monkeypatch):
     fake_py.write_text("", encoding="utf-8")
     captured_env: dict[str, str] = {}
 
-    def fake_run(cmd, input, capture_output, env, timeout):
+    def fake_run(cmd, input, capture_output, env, timeout, **_kwargs):
         captured_env.update(env)
         return SimpleNamespace(returncode=0, stdout=b'{"ok": true}\n', stderr=b"")
 

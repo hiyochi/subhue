@@ -22,6 +22,60 @@ def _normalize_vocal_sep_engine(value: Any) -> str:
     _fail("UNKNOWN_VOCAL_SEP_ENGINE", f"unknown vocal separation engine: {value!r}")
 
 
+def _realign_tokens_to_text(words: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    """Split merged/de-hyphenated aligner tokens back onto whitespace-delimited source tokens."""
+    if not words or not text.strip():
+        return words
+    src_tokens = text.split()
+    if len(src_tokens) <= 1:
+        return words
+    norm = lambda s: "".join(ch.lower() for ch in s if ch.isalnum())
+    src_norms = [norm(t) for t in src_tokens]
+    if any(not n for n in src_norms):
+        return words
+    word_norms = [norm(str(w.get("text", ""))) for w in words]
+    if "".join(src_norms) != "".join(word_norms):
+        return words
+    # If token boundaries already match the source tokens, keep original timings directly.
+    if src_norms == word_norms:
+        return [{**w, "text": src_tokens[i]} for i, w in enumerate(words)]
+    # Build character-level timeline from aligner words.
+    char_times: list[tuple[int, int]] = []
+    for w in words:
+        wn = norm(str(w.get("text", "")))
+        if not wn:
+            continue
+        st = int(w["start_ms"])
+        et = max(st, int(w["end_ms"]))
+        k = len(wn)
+        for idx in range(k):
+            cs = round(st + (et - st) * idx / k)
+            ce = round(st + (et - st) * (idx + 1) / k)
+            char_times.append((cs, max(cs, ce)))
+    rebuilt: list[dict[str, Any]] = []
+    cursor = 0
+    for tok, tn in zip(src_tokens, src_norms, strict=True):
+        k = len(tn)
+        span = char_times[cursor : cursor + k]
+        cursor += k
+        start_ms = span[0][0]
+        end_ms = max(start_ms, span[-1][1])
+        rebuilt.append({"text": tok, "start_ms": start_ms, "end_ms": end_ms})
+    return rebuilt
+
+
+def _clamp_word_dicts(words: list[dict[str, Any]], start_bound: int, end_bound: int | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for w in words:
+        st = max(start_bound, int(w["start_ms"]))
+        et = max(st, int(w["end_ms"]))
+        if end_bound is not None:
+            st = min(end_bound, st)
+            et = max(st, min(end_bound, et))
+        out.append({**w, "start_ms": st, "end_ms": et})
+    return out
+
+
 def _align_items_to_dicts(aligned_result: Any, *, offset_ms: int = 0) -> list[dict[str, Any]]:
     words: list[dict[str, Any]] = []
     raw_items = getattr(aligned_result, "items", aligned_result) or []
@@ -114,6 +168,7 @@ def _load_qwen_aligner(model_path_override: str | None) -> Callable[[dict[str, A
                     got += _count_key(all_words[cursor]["text"])
                     cursor += 1
                 seg_words = all_words[start_cur:cursor]
+            seg_words = _realign_tokens_to_text(seg_words, seg_texts[seg_idx])
             out.append({"segment_id": item["segment_id"], "words": seg_words})
         return out
 
@@ -149,9 +204,12 @@ def _load_qwen_aligner(model_path_override: str | None) -> Callable[[dict[str, A
             a_path = item.get("audio_path") or payload.get("audio_path")
             offset_ms = int(item.get("offset_ms", 0))
             end_ms_raw = item.get("end_ms")
-            clip = _slice_audio(str(a_path), offset_ms, int(end_ms_raw) if end_ms_raw is not None else None)
-            res = aligner.align(audio=clip, text=str(item.get("text", "")), language=lang)
+            end_bound = int(end_ms_raw) if end_ms_raw is not None else None
+            clip = _slice_audio(str(a_path), offset_ms, end_bound)
+            item_text = str(item.get("text", ""))
+            res = aligner.align(audio=clip, text=item_text, language=lang)
             words = _align_items_to_dicts(res[0], offset_ms=offset_ms) if res else []
+            words = _realign_tokens_to_text(_clamp_word_dicts(words, offset_ms, end_bound), item_text)
             results.append({"segment_id": item["segment_id"], "words": words})
         return {"results": results, "aligner": "qwen3"}
 

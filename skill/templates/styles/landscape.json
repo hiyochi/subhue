@@ -3,7 +3,7 @@
   "display_mode": "bilingual",
   "render_mode": "char",
   "clip_steps": 20,
-  "font": "Noto Sans CJK SC",
+  "font": "Source Han Sans CN",
   "translation_font": null,
   "translation_language": "zh-CN",
   "safe_zones": {

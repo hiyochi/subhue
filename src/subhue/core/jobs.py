@@ -85,6 +85,21 @@ def pid_alive(pid: int) -> bool:
         return False
 
 
+def _read_log_tail(log_path: str | None, limit: int = 2000) -> str:
+    if not log_path:
+        return ""
+    path = Path(log_path)
+    if not path.is_file():
+        return ""
+    try:
+        from .sanitize import redact_text
+
+        data = path.read_text(encoding="utf-8", errors="replace")
+        return redact_text(data[-limit:])
+    except OSError:
+        return ""
+
+
 def refresh_job(project_dir: str | Path, job_id: str) -> dict[str, Any]:
     path = job_path(project_dir, job_id)
     if not path.is_file():
@@ -96,6 +111,9 @@ def refresh_job(project_dir: str | Path, job_id: str) -> dict[str, Any]:
         job["status"] = "crashed"
         job["finished_at"] = now_iso()
         job["pid_alive"] = False
+        tail = _read_log_tail(job.get("log_path"))
+        if tail:
+            job["log_tail"] = tail
         write_json_atomic(path, job)
     elif job.get("status") == "running":
         job["pid_alive"] = True
@@ -128,25 +146,16 @@ def start_async(
     env["SUBHUE_JOB_ID"] = job_id
     env["SUBHUE_PROJECT_ROOT"] = str(root)
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUNBUFFERED"] = "1"
     cmd = [sys.executable, "-m", "subhue", *args]
     creationflags = 0
     if os.name == "nt":
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-    with log_path.open("ab") as log_fh:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(root),
-            env=env,
-            stdout=log_fh,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            creationflags=creationflags,
-            start_new_session=os.name != "nt",
-        )
+    # Write job metadata before spawning so fast-exiting children do not race finish_job_from_env.
     job = {
         "job_id": job_id,
-        "pid": proc.pid,
-        "pgid": proc.pid,
+        "pid": 0,
+        "pgid": 0,
         "command": args,
         "description": description,
         "workspace": str(workspace) if workspace else None,
@@ -158,8 +167,24 @@ def start_async(
         "log_path": str(log_path),
         "result": None,
     }
-    write_json_atomic(job_path(root, job_id), job)
-    return job
+    path = job_path(root, job_id)
+    write_json_atomic(path, job)
+    with log_path.open("ab") as log_fh:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(root),
+            env=env,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            creationflags=creationflags,
+            start_new_session=os.name != "nt",
+        )
+    latest = read_json(path)
+    latest["pid"] = proc.pid
+    latest["pgid"] = proc.pid
+    write_json_atomic(path, latest)
+    return latest
 
 
 def finish_job_from_env(exit_code: int, result: dict[str, Any] | None = None) -> None:

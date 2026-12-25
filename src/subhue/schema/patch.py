@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 import re
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -19,23 +19,27 @@ from .response import SubhueError
 
 MODES = ("reconcile_resolve", "translate_only", "proofread")
 
-_TRANSLATE_ONLY_OPS = {"set_translation", "set_translation_color_spans", "rename_speaker"}
+_VALID_KINDS = {"speech", "singing", "sound_event", "music"}
+
+_TRANSLATE_ONLY_OPS = {"set_translation", "set_translation_color_spans", "rename_speaker", "set_layout"}
 _RECONCILE_OPS = {
     "adopt_proposal",
     "reject_proposal",
     "set_text",
+    "set_kind",
     "set_color_spans",
     "set_translation",
     "set_translation_color_spans",
     "set_speaker_ids",
     "rename_speaker",
     "add_speaker",
+    "set_layout",
 }
 _PROOFREAD_OPS = _RECONCILE_OPS | {"merge_speakers", "merge_segments", "split_segment", "set_timing"}
 
 
 class PatchOperation(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
     op: str
     seg_id: str | None = None
     lang: str | None = None
@@ -59,10 +63,12 @@ class PatchOperation(BaseModel):
     track: int | None = None
     start_ms: int | None = None
     end_ms: int | None = None
+    orig_breaks: list[int] | None = None
+    tr_breaks: list[int] | None = None
 
 
 class PatchRequest(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
     base_revision: int = Field(ge=0)
     mode: Literal["reconcile_resolve", "translate_only", "proofread"]
     operations: list[PatchOperation] = Field(default_factory=list)
@@ -131,6 +137,8 @@ def _adopt_proposal(ir: TranscriptIR, op: PatchOperation, accept_fields: list[st
             seg.color_spans = copy.deepcopy(line.color_spans)
             seg.kind = line.kind
             seg.ext["color_spans_dirty"] = False
+        elif "kind" in field_filter:
+            seg.kind = line.kind
         if line.translation and (field_filter is None or "translation" in field_filter):
             seg.translations["zh-CN"] = line.translation
             if line.translation_color_spans is not None:
@@ -324,15 +332,23 @@ def apply_patch(
     structural = False
     for op in request.operations:
         if op.op not in allowed:
+            allowed_list = sorted(allowed)
             raise SubhueError(
                 "PATCH_OP_FORBIDDEN",
                 f"operation {op.op!r} is not allowed in mode {request.mode}",
+                hint=f"allowed ops in mode {request.mode}: {', '.join(allowed_list)}",
+                options=[{"id": name, "label": name, "command": None} for name in allowed_list],
+                details={"mode": request.mode, "allowed_ops": allowed_list},
             )
         if op.op in {"merge_segments", "split_segment"}:
             if structure_frozen:
                 raise SubhueError(
                     "STRUCTURE_FROZEN",
                     "segments are frozen after refine-timing; merge/split is not allowed",
+                    hint="run `subhue unfreeze` to unlock structural edits, then re-run `subhue refine-timing` afterward",
+                    options=[
+                        {"id": "unfreeze", "label": "unlock structure edits", "command": ["subhue", "unfreeze"]},
+                    ],
                 )
             structural = True
         if op.op == "adopt_proposal":
@@ -340,6 +356,10 @@ def apply_patch(
                 raise SubhueError(
                     "STRUCTURE_FROZEN",
                     "segments are frozen after refine-timing; adopt_proposal is not allowed",
+                    hint="run `subhue unfreeze` to unlock structural edits, then re-run `subhue refine-timing` afterward",
+                    options=[
+                        {"id": "unfreeze", "label": "unlock structure edits", "command": ["subhue", "unfreeze"]},
+                    ],
                 )
             summaries.append(_adopt_proposal(new_ir, op, op.fields))
             structural = True
@@ -406,7 +426,53 @@ def apply_patch(
                 seg.ext["color_spans_dirty"] = False
             for lang, spans in seg.translation_color_spans.items():
                 _validate_spans(spans, seg.translations.get(lang, ""), seg.id)
-            summaries.append(f"set text for {seg.id}")
+            if op.kind is not None:
+                if op.kind not in _VALID_KINDS:
+                    raise SubhueError(
+                        "PATCH_INVALID",
+                        f"invalid kind {op.kind!r}; expected one of {', '.join(sorted(_VALID_KINDS))}",
+                    )
+                seg.kind = cast(Literal["speech", "singing", "sound_event", "music"], op.kind)
+                summaries.append(f"set text and kind={op.kind} for {seg.id}")
+            else:
+                summaries.append(f"set text for {seg.id}")
+        elif op.op == "set_kind":
+            seg = _find_segment(new_ir, op.seg_id)
+            if op.kind is None or op.kind not in _VALID_KINDS:
+                raise SubhueError(
+                    "PATCH_INVALID",
+                    f"set_kind requires kind in {', '.join(sorted(_VALID_KINDS))}",
+                )
+            seg.kind = cast(Literal["speech", "singing", "sound_event", "music"], op.kind)
+            summaries.append(f"set kind={op.kind} for {seg.id}")
+        elif op.op == "set_layout":
+            seg = _find_segment(new_ir, op.seg_id)
+            if op.orig_breaks is None and op.tr_breaks is None:
+                raise SubhueError("PATCH_INVALID", "set_layout requires orig_breaks and/or tr_breaks")
+            parts_msg: list[str] = []
+            if op.orig_breaks is not None:
+                max_g = grapheme_len(seg.text)
+                cleaned = sorted({int(b) for b in op.orig_breaks})
+                if any(b <= 0 or b >= max_g for b in cleaned):
+                    raise SubhueError(
+                        "PATCH_INVALID",
+                        f"orig_breaks must be strictly inside (0, {max_g}) for {seg.id}",
+                    )
+                seg.layout.orig_breaks = cleaned
+                parts_msg.append(f"orig_breaks={cleaned}")
+            if op.tr_breaks is not None:
+                lang = op.lang or "zh-CN"
+                tr_text = seg.translations.get(lang, "")
+                max_tr = grapheme_len(tr_text)
+                cleaned_tr = sorted({int(b) for b in op.tr_breaks})
+                if any(b <= 0 or b >= max_tr for b in cleaned_tr):
+                    raise SubhueError(
+                        "PATCH_INVALID",
+                        f"tr_breaks must be strictly inside (0, {max_tr}) for {seg.id} [{lang}]",
+                    )
+                seg.layout.tr_breaks[lang] = cleaned_tr
+                parts_msg.append(f"tr_breaks[{lang}]={cleaned_tr}")
+            summaries.append(f"set layout ({', '.join(parts_msg)}) for {seg.id}")
         elif op.op == "set_color_spans":
             seg = _find_segment(new_ir, op.seg_id)
             spans = op.color_spans or []

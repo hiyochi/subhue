@@ -167,7 +167,7 @@ def make_transcribe_subcommands(
             "segments": len(ir.segments),
             "speakers": list(ir.speakers),
             "report": output.report,
-            "next": f"optionally run `subhue reconcile --ref <lyrics> --propose` or `{align_hint}`",
+            "next": f"if you need sentence splitting or reference reconcile, run `subhue resegment` / `subhue reconcile --ref <file> --propose` before `subhue refine-timing`, or `{align_hint}`",
         }
 
     @sub.command("prepare")

@@ -79,20 +79,53 @@ def impl_reconcile(
     work_dir: str | None,
     ref: str,
     ref_format: str = "inline",
+    ref_kind: str = "auto",
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     if not ws.has_stage("01_raw"):
         raise SubhueError("STAGE_MISSING", "01_raw not found; run transcribe first")
     run_manifest = ws.load_manifest()
     if run_manifest.get("frozen"):
-        raise SubhueError("STRUCTURE_FROZEN", "structure is frozen; reconcile must run before refine-timing")
+        raise SubhueError(
+            "STRUCTURE_FROZEN",
+            "structure is frozen; reconcile must run before refine-timing",
+            hint="run `subhue unfreeze` to unlock structure edits, then re-run `subhue refine-timing` afterward",
+            options=[
+                {"id": "unfreeze", "label": "unlock structure edits", "command": ["subhue", "unfreeze"]},
+            ],
+        )
+    if ref_kind not in {"auto", "speech", "singing"}:
+        raise SubhueError(
+            "INVALID_REF_KIND",
+            f"unsupported ref_kind {ref_kind!r}; expected auto | speech | singing",
+        )
     ref_path = Path(ref).expanduser()
     if not ref_path.is_file():
         raise SubhueError("REFERENCE_NOT_FOUND", f"reference file not found: {ref_path}")
     text = ref_path.read_text(encoding="utf-8-sig", errors="replace")
     ir = ws.load_stage("01_raw")
+    cfg = load_config(project_dir())
+    manifest_profile = str(run_manifest.get("profile") or "auto")
+    _profile_name, profile = resolve_profile(cfg, manifest_profile)
+    if ref_kind == "auto":
+        if ir.segments and all(s.kind == "singing" for s in ir.segments):
+            default_kind = "singing"
+        elif ir.segments and all(s.kind == "speech" for s in ir.segments):
+            default_kind = "speech"
+        else:
+            default_kind = "singing" if profile.get("lock_singing_boundaries") else "speech"
+        inherit_source_kind = True
+    else:
+        default_kind = ref_kind
+        inherit_source_kind = False
     try:
-        result = propose_matches(ir, text, ref_format=ref_format)
+        result = propose_matches(
+            ir,
+            text,
+            ref_format=ref_format,
+            default_kind=default_kind,
+            inherit_source_kind=inherit_source_kind,
+        )
     except ValueError as exc:
         raise SubhueError("REFERENCE_PARSE_ERROR", str(exc)) from exc
     proposals = [ReconcileProposal.model_validate(p) for p in result.proposals]
@@ -108,6 +141,8 @@ def impl_reconcile(
         "workspace": str(ws.run_dir),
         "stage": "02_proposed",
         "revision": ir.revision,
+        "ref_kind": ref_kind,
+        "default_kind": default_kind,
         **result.summary,
         "next": "run `subhue view --with-ref` then `subhue patch --mode reconcile_resolve`",
     }
@@ -118,6 +153,7 @@ def impl_refine_timing(
     work_dir: str | None,
     lock_singing: bool | None = None,
     shots: bool = True,
+    freeze: bool = True,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -158,17 +194,92 @@ def impl_refine_timing(
     with ws.lock():
         ws.load_manifest()
         ws.write_stage("05_timed", ir)
-        ws.manifest["frozen"] = True
+        ws.manifest["frozen"] = bool(freeze)
         ws.save_manifest()
     return {
         "ok": True,
         "workspace": str(ws.run_dir),
         "base_stage": base_stage,
         "stage": "05_timed",
-        "frozen": True,
         "shot_cuts": len(shot_points),
         **report,
-        "next": "run `subhue view --compact` then `subhue patch --mode translate_only`",
+        "frozen": bool(freeze),
+        "next": "run `subhue view --compact` then `subhue patch --mode translate_only` (run `subhue unfreeze` if you still need structural edits)",
+    }
+
+
+def impl_unfreeze(video: str | None, work_dir: str | None) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    with ws.lock():
+        ws.load_manifest()
+        was_frozen = bool(ws.manifest.get("frozen", False))
+        ws.manifest["frozen"] = False
+        ws.save_manifest()
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "was_frozen": was_frozen,
+        "frozen": False,
+        "next": "structural edits (`reconcile`, `resegment`, `split_segment`, `merge_segments`) are unlocked; re-run `subhue refine-timing` afterward",
+    }
+
+
+def impl_resegment(
+    video: str | None,
+    work_dir: str | None,
+    max_duration_ms: int = 5500,
+    pause_ms: int = 450,
+    min_duration_ms: int = 600,
+    max_chars: int = 0,
+    include_singing: bool = False,
+) -> dict[str, Any]:
+    from ..postprocess.resegment import resegment_ir
+
+    ws = workspace_required(video, work_dir)
+    run_manifest = ws.load_manifest()
+    if run_manifest.get("frozen"):
+        raise SubhueError(
+            "STRUCTURE_FROZEN",
+            "structure is frozen; resegment must run before refine-timing",
+            hint="run `subhue unfreeze` to unlock structural edits, then re-run `subhue refine-timing` afterward",
+            options=[
+                {"id": "unfreeze", "label": "unlock structure edits", "command": ["subhue", "unfreeze"]},
+            ],
+        )
+    base_stage = None
+    for candidate in ("04_aligned", "03_resolved", "02_proposed", "01_raw"):
+        if ws.has_stage(candidate):
+            base_stage = candidate
+            break
+    if base_stage is None:
+        raise SubhueError("STAGE_MISSING", "no stage found for resegment; run transcribe first")
+    require_fresh(ws, base_stage)
+    ir = ws.load_stage(base_stage)
+    report = resegment_ir(
+        ir,
+        max_duration_ms=max_duration_ms,
+        pause_ms=pause_ms,
+        min_duration_ms=min_duration_ms,
+        max_chars=max_chars,
+        include_singing=include_singing,
+    )
+    target_stage = "04_aligned" if base_stage == "04_aligned" else "03_resolved"
+    with ws.lock():
+        ws.load_manifest()
+        ws.write_stage(target_stage, ir)
+    next_cmd = (
+        "run `subhue refine-timing`"
+        if target_stage == "04_aligned"
+        else "run `subhue align` then `subhue refine-timing`"
+    )
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "base_stage": base_stage,
+        "stage": target_stage,
+        "revision": ir.revision,
+        **report,
+        "next": next_cmd,
     }
 
 
@@ -177,6 +288,8 @@ def impl_format_layout(
     work_dir: str | None,
     aspect: str | None = None,
     max_units: float | None = None,
+    orig_max_units: float | None = None,
+    tr_max_units: float | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -195,6 +308,8 @@ def impl_format_layout(
         ir,
         aspect_profile=aspect,
         max_units=max_units,
+        orig_max_units=orig_max_units,
+        tr_max_units=tr_max_units,
         max_units_override=overrides if overrides else None,
     )
     with ws.lock():

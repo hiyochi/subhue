@@ -195,10 +195,12 @@ def propose_matches(
     reference_text: str,
     *,
     ref_format: str = "inline",
+    default_kind: str = "singing",
+    inherit_source_kind: bool = False,
 ) -> ReconcileResult:
     from .color_markup import interleaved_hint
 
-    entries = parse_reference(reference_text, ref_format=ref_format)
+    entries = parse_reference(reference_text, default_kind=default_kind, ref_format=ref_format)
     if not entries:
         return ReconcileResult([], {"ref_lines": 0, "proposals": 0, "ref_format": ref_format})
     hint = interleaved_hint(reference_text) if ref_format == "inline" else None
@@ -266,11 +268,18 @@ def propose_matches(
             flags.append("color_speaker_count_mismatch")
         return flags
 
-    def line_payload(entry: dict[str, Any]) -> dict[str, Any]:
+    def line_payload(entry: dict[str, Any], segs: list[Segment] | None = None) -> dict[str, Any]:
+        kind = entry.get("kind", default_kind)
+        if inherit_source_kind and segs:
+            src_kinds = {s.kind for s in segs}
+            if len(src_kinds) == 1:
+                kind = next(iter(src_kinds))
+            elif "singing" not in src_kinds and "speech" in src_kinds:
+                kind = "speech"
         return {
             "ref_line_id": entry["ref_line_id"],
             "text": entry["text"],
-            "kind": entry.get("kind", "singing"),
+            "kind": kind,
             "color_spans": entry.get("color_spans") or [],
             "translation": entry.get("translation"),
             "translation_color_spans": entry.get("translation_color_spans"),
@@ -303,7 +312,7 @@ def propose_matches(
                 "source_segment_ids": [s.id for s in segs],
                 "match_score": score,
                 "flags": flags,
-                "proposed_lines": [line_payload(entries[r]) for r in ref_indices],
+                "proposed_lines": [line_payload(entries[r], segs) for r in ref_indices],
             }
         )
         proposal_index += 1

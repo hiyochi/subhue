@@ -92,7 +92,7 @@ class FxPlan(BaseModel):
     display_mode: Literal["bilingual", "translated_only", "original_only"] = "bilingual"
     render_mode: Literal["char", "clip"] = "char"
     clip_steps: int = Field(default=20, ge=2, le=64)
-    font: str = "Noto Sans CJK SC"
+    font: str = "Source Han Sans CN"
     font_file: str | None = None
     translation_font: str | None = None
     accent_font: str | None = None
