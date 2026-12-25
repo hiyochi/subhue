@@ -76,7 +76,8 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
 ```
 
 ### Rendering Rules
-- **Display mode**: `bilingual` | `translated_only` | `original_only`.
+- **Display mode & order**: `display_mode` (`bilingual` | `translated_only` | `original_only`) and `bilingual_order` (`orig_top` default for live concerts/MVs | `tr_top` for Chinese-primary dialogue/essays/anime).
+- **Render-time punctuation cleanup**: `strip_trailing_punct` (strips trailing `，、。；：,.;:` while preserving `？?！!…`) and `replace_inner_cjk_punct` (replaces inner CJK `，、；` pauses with a single space while preserving English inner commas). Both keep IR untouched and are bypassed on `--editable` exports for safe Aegisub round-trips.
 - **Oklab gradients**: multi-color spans interpolate in Oklab (no muddy gray midpoints).
   - `render_mode: "char"` (default): per-grapheme standard `\c` / `\3c` tags; renders reliably in `libass` (`mpv`, `VLC`, `ffmpeg`, `MPC-BE` / `XySubFilter with libass`), unlike VSFilterMod-only `\1vc` / `\3vc` which `libass` ignores.
   - `render_mode: "clip"`: fixed `clip_steps` vertical strips with outer edges clamped to `x = 0` and `x = PlayResX`. Missing fonts/glyphs degrade `clip` → `char` with a warning.

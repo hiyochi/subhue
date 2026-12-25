@@ -10,6 +10,7 @@ SegmentRole = Literal["lyric", "chorus", "hook", "call", "mc"]
 KaraokeStyle = Literal["kf", "swap", "pop"]
 CharTransition = Literal["none", "fade", "wipe", "focus"]
 VectorShape = Literal["star5", "sparkle4", "bezier_star4", "diamond", "note8", "snowflake"]
+BilingualOrder = Literal["orig_top", "tr_top"]
 
 
 class TitleCard(BaseModel):
@@ -90,6 +91,9 @@ class FxPlan(BaseModel):
     model_config = ConfigDict(extra="allow")
     version: str = "1.0.0"
     display_mode: Literal["bilingual", "translated_only", "original_only"] = "bilingual"
+    bilingual_order: BilingualOrder = "orig_top"
+    strip_trailing_punct: bool = False
+    replace_inner_cjk_punct: bool = False
     render_mode: Literal["char", "clip"] = "char"
     clip_steps: int = Field(default=20, ge=2, le=64)
     font: str = "Source Han Sans CN"

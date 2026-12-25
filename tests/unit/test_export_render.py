@@ -855,3 +855,55 @@ def test_bilingual_call_translation_and_top_harmony_avoidance():
     assert not any("seg_0001#fx" in ln for ln in tr_lines)
     tr_badge = next(ln for ln in tr_lines if "seg_0001#tr:zh-CN" in ln)
     assert "嗨！" in tr_badge
+
+
+def test_bilingual_tr_top_and_render_time_punctuation_cleanup():
+    seg = make_segment(
+        "seg_0001",
+        0,
+        3000,
+        "and refuses to make things easy,",
+        kind="speech",
+        translations={"zh-CN": "为什么一款不断让我们阵亡、"},
+    )
+    seg2 = make_segment(
+        "seg_0002",
+        3200,
+        6000,
+        "Have you ever asked yourself, why?",
+        kind="speech",
+        translations={"zh-CN": "你是否曾问过自己，魂系游戏为何如此让人上瘾？"},
+    )
+    ir = make_ir(segments=[seg, seg2])
+
+    plan = FxPlan(
+        font="TestFont",
+        display_mode="bilingual",
+        bilingual_order="tr_top",
+        strip_trailing_punct=True,
+        replace_inner_cjk_punct=True,
+        glow_fx=False,
+        safe_zones={"top": 48, "bottom": 48, "left": 80, "right": 80},
+        orig_style={"margin_v": 6, "font_size": 38},
+        translation_style={"margin_v": 0, "font_size": 54, "gap": 8, "color_mode": "solid"},
+    )
+    lines = render_ass(ir, plan)["ass_text"].splitlines()
+    s1_orig = next(ln for ln in lines if "seg_0001#orig" in ln)
+    s1_tr = next(ln for ln in lines if "seg_0001#tr:zh-CN" in ln)
+    s2_orig = next(ln for ln in lines if "seg_0002#orig" in ln)
+    s2_tr = next(ln for ln in lines if "seg_0002#tr:zh-CN" in ln)
+
+    # tr_top places Chinese translation higher (smaller MarginV/larger wait -> larger MarginV from bottom!).
+    assert int(s1_tr.split(",", 9)[7]) > int(s1_orig.split(",", 9)[7])
+    # Trailing punctuation stripped on both, keeping English inner comma and CJK question mark.
+    assert s1_orig.endswith("and refuses to make things easy")
+    assert s1_tr.endswith("为什么一款不断让我们阵亡")
+    assert s2_orig.endswith("Have you ever asked yourself, why?")
+    assert s2_tr.endswith("你是否曾问过自己 魂系游戏为何如此让人上瘾？")
+
+    # editable export preserves original IR punctuation verbatim.
+    ed_lines = render_ass(ir, plan, editable=True)["ass_text"].splitlines()
+    ed_s1_orig = next(ln for ln in ed_lines if "seg_0001#orig" in ln)
+    ed_s1_tr = next(ln for ln in ed_lines if "seg_0001#tr:zh-CN" in ln)
+    assert ed_s1_orig.endswith("and refuses to make things easy,")
+    assert ed_s1_tr.endswith("为什么一款不断让我们阵亡、")

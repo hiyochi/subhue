@@ -135,6 +135,41 @@ def _segment_fallback_colors(seg: Segment, speakers: dict[str, Speaker]) -> list
     return colors
 
 
+_TRAILING_PUNCT = frozenset("，、。；：,.;:")
+_INNER_CJK_PUNCT = frozenset("，、；")
+
+
+def _clean_render_text(
+    text: str,
+    *,
+    is_cjk_target: bool,
+    strip_trailing: bool,
+    replace_inner_cjk: bool,
+) -> str:
+    """Apply index-preserving render-time punctuation cleanup without mutating IR."""
+    if not text or (not strip_trailing and not replace_inner_cjk):
+        return text
+    gs = split_graphemes(text)
+    if replace_inner_cjk and is_cjk_target:
+        cleaned: list[str] = []
+        last_idx = len(gs) - 1
+        for i, g in enumerate(gs):
+            if g in _INNER_CJK_PUNCT and 0 < i < last_idx:
+                if cleaned and cleaned[-1].isspace():
+                    continue
+                cleaned.append(" ")
+            else:
+                cleaned.append(g)
+        gs = cleaned
+    if strip_trailing:
+        while gs and gs[-1] in _TRAILING_PUNCT:
+            # Preserve ellipses like "..." or "..".
+            if gs[-1] == "." and len(gs) >= 2 and gs[-2] == ".":
+                break
+            gs.pop()
+    return "".join(gs)
+
+
 def _layout_metrics(
     plan: FxPlan,
     play_x: int,
@@ -412,26 +447,63 @@ def render_ass(
             continue
         style_orig = "Top" if is_top else ("Chorus" if role == "chorus" else ("Hook" if role == "hook" else "Orig"))
         style_tr = "Top" if is_top else "Trans"
-        orig_lines_n = _text_width_lines(seg.text, seg.layout.orig_breaks)
-        seg_tr_text = seg.translations.get(lang, "")
+        render_orig_text = (
+            _clean_render_text(
+                seg.text,
+                is_cjk_target=False,
+                strip_trailing=plan.strip_trailing_punct,
+                replace_inner_cjk=False,
+            )
+            if not editable
+            else seg.text
+        )
+        orig_lines_n = _text_width_lines(render_orig_text, seg.layout.orig_breaks)
+        raw_tr_text = seg.translations.get(lang, "")
+        seg_tr_text = (
+            _clean_render_text(
+                raw_tr_text,
+                is_cjk_target=True,
+                strip_trailing=plan.strip_trailing_punct,
+                replace_inner_cjk=plan.replace_inner_cjk_punct,
+            )
+            if not editable
+            else raw_tr_text
+        )
         seg_tr_lines = (
             _text_width_lines(seg_tr_text, seg.layout.tr_breaks.get(lang, []))
             if (plan.display_mode == "bilingual" and seg_tr_text)
             else 0
         )
-        seg_orig_margin_v = (
-            max(
-                plan.safe_zones.bottom + plan.orig_style.margin_v,
-                metrics["tr_margin_v"] + seg_tr_lines * metrics["tr_line_h"] + plan.translation_style.gap,
+        use_tr_top = plan.bilingual_order == "tr_top" and plan.display_mode == "bilingual" and seg_tr_lines > 0
+        if is_top:
+            base_top_orig = top_margin_by_seg.get(seg.id, metrics["top_margin_v"])
+            if use_tr_top:
+                margin_v_tr = base_top_orig
+                tr_pos_y = margin_v_tr
+                margin_v_orig = margin_v_tr + seg_tr_lines * metrics["tr_line_h"] + plan.translation_style.gap
+            else:
+                margin_v_orig = base_top_orig
+                margin_v_tr = margin_v_orig + metrics["tr_line_h"]
+                tr_pos_y = margin_v_orig + orig_lines_n * metrics["orig_line_h"] + plan.translation_style.gap
+        elif use_tr_top:
+            margin_v_orig = plan.safe_zones.bottom + plan.orig_style.margin_v
+            margin_v_tr = (
+                margin_v_orig + orig_lines_n * metrics["orig_line_h"] + plan.translation_style.gap
+                if plan.collision_avoidance
+                else metrics["tr_margin_v"]
             )
-            if (plan.collision_avoidance and seg_tr_lines > 0)
-            else plan.safe_zones.bottom + plan.orig_style.margin_v
-        )
-        margin_v_orig = top_margin_by_seg.get(seg.id, metrics["top_margin_v"]) if is_top else seg_orig_margin_v
-        margin_v_tr = margin_v_orig + metrics["tr_line_h"] if is_top else metrics["tr_margin_v"]
-        tr_pos_y = (
-            margin_v_orig + metrics["orig_line_h"] + plan.translation_style.gap if is_top else play_y - margin_v_tr
-        )
+            tr_pos_y = play_y - margin_v_tr
+        else:
+            margin_v_orig = (
+                max(
+                    plan.safe_zones.bottom + plan.orig_style.margin_v,
+                    metrics["tr_margin_v"] + seg_tr_lines * metrics["tr_line_h"] + plan.translation_style.gap,
+                )
+                if (plan.collision_avoidance and seg_tr_lines > 0)
+                else plan.safe_zones.bottom + plan.orig_style.margin_v
+            )
+            margin_v_tr = metrics["tr_margin_v"]
+            tr_pos_y = play_y - margin_v_tr
         orig_pos_tag = _pos_tag(play_x, play_y, margin_v_orig, top=is_top)
         tr_pos_tag = _pos_tag(play_x, play_y, margin_v_tr, top=is_top, y=tr_pos_y)
         y_block_top = (play_y - margin_v_orig - metrics["orig_line_h"] * orig_lines_n) if not is_top else margin_v_orig
@@ -503,7 +575,7 @@ def render_ass(
         est_line_w = max(
             (
                 estimate_text_px(part, active_font_size, active_spacing)
-                for part in _split_lines(seg.text, seg.layout.orig_breaks)
+                for part in _split_lines(render_orig_text, seg.layout.orig_breaks)
             ),
             default=0.0,
         )
@@ -622,11 +694,11 @@ def render_ass(
                     emitted_char_fx = True
             if not emitted_char_fx and plan.render_mode == "clip" and not editable:
                 gradient_full = compute_gradient_sequence(
-                    seg.color_spans, fallback, len(split_graphemes(seg.text)), gradient_color
+                    seg.color_spans, fallback, len(split_graphemes(render_orig_text)), gradient_color
                 )
                 if _has_multi_color(gradient_full):
                     plain_text = _wrap_runs(
-                        seg.text, ["#FFFFFF"] * len(primary), seg.layout.orig_breaks, emit_primary=False
+                        render_orig_text, ["#FFFFFF"] * len(primary), seg.layout.orig_breaks, emit_primary=False
                     )
                     outline_color = (
                         contrast_color(gradient_full) if plan.orig_style.outline_mode == "fill" else active_outline
@@ -663,7 +735,7 @@ def render_ass(
                     + blur_tag
                     + kf_prefix
                     + _wrap_runs(
-                        seg.text,
+                        render_orig_text,
                         primary,
                         seg.layout.orig_breaks,
                         outline_colors=outline,
@@ -686,7 +758,7 @@ def render_ass(
                 stats["orig_lines"] += 1
             if role == "hook" and plan.hook_split_tone and not editable:
                 plain_hook = _wrap_runs(
-                    seg.text, ["#FFFFFF"] * len(primary), seg.layout.orig_breaks, emit_primary=False
+                    render_orig_text, ["#FFFFFF"] * len(primary), seg.layout.orig_breaks, emit_primary=False
                 )
                 lines.append(
                     render_hook_split_tone(
@@ -713,7 +785,7 @@ def render_ass(
                     else (plan.chorus_glow_blur if role == "chorus" else plan.glow_blur)
                 )
                 glow_body = _wrap_runs(
-                    seg.text,
+                    render_orig_text,
                     primary,
                     seg.layout.orig_breaks,
                     outline_colors=primary,
@@ -773,7 +845,7 @@ def render_ass(
                 lines.extend(sp_lines)
                 stats["fx_lines"] += len(sp_lines)
 
-        tr_text = seg.translations.get(lang)
+        tr_text = seg_tr_text
         if plan.display_mode in {"bilingual", "translated_only"} and tr_text:
             tr_spans = seg.translation_color_spans.get(lang, [])
             tr_breaks = seg.layout.tr_breaks.get(lang, [])

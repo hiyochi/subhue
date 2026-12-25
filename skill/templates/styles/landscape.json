@@ -1,37 +1,45 @@
 {
   "version": "1.0.0",
   "display_mode": "bilingual",
+  "bilingual_order": "tr_top",
+  "strip_trailing_punct": true,
+  "replace_inner_cjk_punct": true,
   "render_mode": "char",
   "clip_steps": 20,
   "font": "Source Han Sans CN",
-  "translation_font": null,
+  "translation_font": "Source Han Sans CN",
+  "bold": false,
+  "translation_bold": true,
   "translation_language": "zh-CN",
   "safe_zones": {
-    "top": 60,
-    "bottom": 60,
-    "left": 100,
-    "right": 100
+    "top": 48,
+    "bottom": 48,
+    "left": 80,
+    "right": 80
   },
   "orig_style": {
     "alignment": 2,
-    "margin_v": 0,
-    "margin_h": 120,
-    "font_size": 66,
+    "margin_v": 6,
+    "margin_h": 80,
+    "font_size": 38,
+    "spacing": 0.4,
     "outline_mode": "outline",
-    "outline_color": "#101010",
-    "outline_width": 3.0,
-    "shadow": 1.0,
+    "outline_color": "#0D0F14",
+    "outline_width": 2.2,
+    "shadow": 1.2,
     "max_lines": 2,
-    "top_margin_v": 90
+    "top_margin_v": 48
   },
   "translation_style": {
     "color_mode": "solid",
     "fallback_color": "#FFFFFF",
-    "font_size": 46,
-    "outline_color": "#101010",
-    "outline_width": 2.0,
-    "margin_v": 12,
-    "gap": 10
+    "font_size": 54,
+    "spacing": 1.5,
+    "outline_color": "#0D0F14",
+    "outline_width": 2.8,
+    "shadow": 1.6,
+    "margin_v": 0,
+    "gap": 8
   },
   "layers": {
     "fx": 0,
@@ -40,5 +48,11 @@
     "harmony": 3
   },
   "collision_avoidance": true,
-  "glow_fx": false
+  "glow_fx": false,
+  "text_blur": 0.5,
+  "fade_in_ms": 120,
+  "fade_out_ms": 120,
+  "suppress_continuous_fade": true,
+  "continuous_gap_ms": 80,
+  "karaoke": false
 }
