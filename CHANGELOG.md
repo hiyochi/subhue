@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-26
+
 ### Added
 - 新增本地离线说话人分离支持（复用 `local-asr` 环境，免 HF Token）：
   - `MODEL_REGISTRY` 新增 `funasr-campplus`（~28 MB，中文轻量默认）与 `wespeaker-resnet293`（`Wespeaker/wespeaker-voxceleb-resnet293-LM` ONNX，~109 MB，`CC-BY-4.0`，通过 `allow_patterns` 仅下载 `config.yaml` 与 `.onnx`）。
@@ -123,7 +125,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/hiyochi/subhue/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/hiyochi/subhue/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/hiyochi/subhue/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/hiyochi/subhue/compare/v0.1.2...v0.1.3
