@@ -17,7 +17,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
   - Cool pink/purple/magenta stage palette → `live_concert_starry.json`.
   - Mixed/neutral palette or heavy multi-singer switching → `live_concert_multi.json`.
   - **Custom video-matched theme**: when sampled frames show a distinct aesthetic not covered by those 3 presets (e.g. crimson-and-gold retro theater or cyan/chrome), build a tailored `fx_plan.json` and save it with `subhue style save`. **Prefer sans-serif fonts** (e.g. `Source Han Sans JP` + `Source Han Sans CN`) for crisp subtitle legibility unless the user requests serif/display.
-- **Karaoke `\kf` guidance**: enable only on clear solo slow/mid-tempo tracks with healthy word timing; turn off (`karaoke: false`) for fast English-mixed MVs, cinematic/retro styles, choral overlaps, or lines whose bounds were manually adjusted with `set_timing`.
+- **Karaoke `\kf` guidance**: enable only on clear solo slow/mid-tempo tracks with healthy word timing; turn off (`karaoke: false`) for fast English-mixed MVs, cinematic/retro styles, choral overlaps, multi-color lyrics with bright fixed Staff-table outlines (where `\kf` half-wipes clash with the border—prefer `karaoke: false` or `karaoke_style: "pop"`), or lines whose bounds were manually adjusted with `set_timing`.
 - **Stage FX opt-in**:
   - Keep normal `lyric` lines crisp (`glow_fx: false`, or `segment_roles[id] = "lyric"`).
   - Reserve soft glow + slight size bump for `chorus` and `hook`.

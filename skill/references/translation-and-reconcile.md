@@ -60,6 +60,7 @@ The response includes current `revision`, up to 5 prior translated context lines
 
 - Use lookahead for pronouns/register only—**never** output translations for lookahead segments.
 - Produce exactly one `translations[lang]` entry per `seg_id`. Do not reorder or merge across segments; handle inverted word order via forward-flowing phrasing and anaphora.
+- **Speaker separation rule**: never combine lines spoken by different speakers into one subtitle cue. Split sequential turns into separate segments; for overlapping speakers, assign the first to `track: 0` (bottom) and the second to `track: 1` (top `\an8`); only use `/` as a fallback when splitting is truly infeasible.
 - When a segment switches singers mid-line, include `translation_color_spans` aligned to the translated word order.
 - Always submit with `"mode": "translate_only"` and `"base_revision": <revision from view>`.
 
