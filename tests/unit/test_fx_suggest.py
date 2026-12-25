@@ -115,6 +115,7 @@ def test_classify_theme_stage_palettes():
 
 def test_all_presets_load_and_validate():
     for name in (
+        "anime",
         "landscape",
         "portrait",
         "square",
@@ -125,7 +126,10 @@ def test_all_presets_load_and_validate():
     ):
         data, path = load_style_preset(name)
         assert path.is_file()
-        FxPlan.model_validate(data)
+        parsed = FxPlan.model_validate(data)
+        if name in {"anime", "landscape"}:
+            assert parsed.glow_fx is False
+            assert parsed.translation_style.color_mode == "solid"
 
 
 def test_suggest_segment_roles_chorus_mc_hook_and_vocalize():

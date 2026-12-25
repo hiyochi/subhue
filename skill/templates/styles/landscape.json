@@ -25,7 +25,7 @@
     "top_margin_v": 90
   },
   "translation_style": {
-    "color_mode": "mirror",
+    "color_mode": "solid",
     "fallback_color": "#FFFFFF",
     "font_size": 46,
     "outline_color": "#101010",
@@ -40,5 +40,5 @@
     "harmony": 3
   },
   "collision_avoidance": true,
-  "glow_fx": true
+  "glow_fx": false
 }

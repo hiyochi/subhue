@@ -748,3 +748,60 @@ def test_geometry_inspired_continuity_gradient_align_focus_and_stratified_sparkl
     xs = sorted(int(m.group(1)) for ln in sp_lines if (m := re.search(r"\\move\((\d+),", ln)) is not None)
     # Stratified buckets guarantee particles span across a healthy horizontal range.
     assert xs[-1] - xs[0] > 120
+
+
+def test_spoken_segments_suppress_global_glow_focus_and_wipe():
+    speech_seg = make_segment("seg_0001", 0, 2500, "Regular dialogue.", kind="speech")
+    song_seg = make_segment("seg_0002", 3000, 5500, "Singing line!", kind="singing")
+    ir = make_ir(segments=[speech_seg, song_seg])
+
+    # Even without segment_roles={"seg_0001": "mc"}, speech suppresses glow and focus/wipe transitions.
+    focus_plan = FxPlan(
+        font="TestFont",
+        glow_fx=True,
+        char_transition="focus",
+        focus_blur_max=20.0,
+        fade_in_ms=200,
+        fade_out_ms=200,
+    )
+    focus_lines = render_ass(ir, focus_plan)["ass_text"].splitlines()
+    assert not any("seg_0001#fx" in ln for ln in focus_lines)
+    assert any("seg_0002#fx" in ln for ln in focus_lines)
+    speech_focus = next(ln for ln in focus_lines if "seg_0001#orig" in ln)
+    song_focus = next(ln for ln in focus_lines if "seg_0002#orig" in ln)
+    assert "\\blur20" not in speech_focus
+    assert "\\blur20" in song_focus
+
+    wipe_plan = FxPlan(font="TestFont", glow_fx=False, char_transition="wipe")
+    wipe_lines = render_ass(ir, wipe_plan)["ass_text"].splitlines()
+    speech_wipe = next(ln for ln in wipe_lines if "seg_0001#orig" in ln)
+    song_wipe = next(ln for ln in wipe_lines if "seg_0002#orig" in ln)
+    assert "\\clip(" not in speech_wipe
+    assert "\\clip(" in song_wipe
+
+
+def test_overlapping_calls_stack_into_distinct_vertical_lanes():
+    call_seg = make_segment("seg_0001", 1000, 2500, "Hey!", kind="singing")
+    ir = make_ir(segments=[call_seg])
+    plan = FxPlan(
+        font="TestFont",
+        glow_fx=False,
+        segment_roles={"seg_0001": "call"},
+        calls=[
+            {"start_ms": 900, "end_ms": 2200, "text": "Fuwa!"},
+            {"start_ms": 1100, "end_ms": 2400, "text": "Oh!"},
+            {"start_ms": 3000, "end_ms": 4000, "text": "Later!"},
+        ],
+    )
+    lines = [ln for ln in render_ass(ir, plan)["ass_text"].splitlines() if ",Call," in ln]
+    assert len(lines) == 4
+    margins = {ln.split(",", 9)[0] + ":" + ln.split(",", 9)[8]: int(ln.split(",", 9)[7]) for ln in lines}
+    # Three overlapping calls must occupy three distinct vertical MarginV lanes.
+    overlap_vals = {
+        margins["Dialogue: 3:call_1#fx"],
+        margins["Dialogue: 3:call_2#fx"],
+        margins["Dialogue: 3:seg_0001#fx"],
+    }
+    assert len(overlap_vals) == 3
+    # Non-overlapping later call reuses lane 0.
+    assert margins["Dialogue: 3:call_3#fx"] == min(overlap_vals)

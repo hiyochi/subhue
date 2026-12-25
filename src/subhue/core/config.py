@@ -80,6 +80,17 @@ DEFAULTS: dict[str, Any] = {
             "align_mode": "auto",
             "aligner": "qwen3",
         },
+        "anime": {
+            "provider_chain": ["gemini", "host_agent", "qwen3-asr", "cohere-asr"],
+            "modality": "video",
+            "fps": 0.5,
+            "vocal_sep": False,
+            "center_channel": "auto",
+            "dynaudnorm": True,
+            "safe_zone_detect": True,
+            "align_mode": "auto",
+            "aligner": "auto",
+        },
         "podcast": {
             "provider_chain": ["qwen3-asr", "faster-whisper", "cohere-asr", "deepgram"],
             "modality": "audio",
@@ -124,6 +135,9 @@ DEFAULTS: dict[str, Any] = {
             "modality": "audio",
             "vocal_sep_stage": "pre_transcribe",
         },
+    },
+    "cli": {
+        "format": "json",
     },
     "burn": {
         "default_quality": "high",

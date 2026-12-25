@@ -15,6 +15,7 @@ def test_seven_orthogonal_profiles_and_extends_resolve():
         "live_concert",
         "studio_mv",
         "variety_drama",
+        "anime",
         "podcast",
         "screencast",
         "short_clip",
@@ -39,6 +40,11 @@ def test_seven_orthogonal_profiles_and_extends_resolve():
     _, drama = cfg_mod.resolve_profile(cfg_mod.DEFAULTS, "variety_drama")
     assert drama["center_channel"] == "auto"
     assert drama["dynaudnorm"] is True
+
+    _, anime = cfg_mod.resolve_profile(cfg_mod.DEFAULTS, "anime")
+    assert anime["vocal_sep"] is False
+    assert anime["center_channel"] == "auto"
+    assert anime["aligner"] == "auto"
 
     _, clip = cfg_mod.resolve_profile(cfg_mod.DEFAULTS, "short_clip")
     assert clip["burn_quality"] == "web"

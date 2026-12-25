@@ -244,6 +244,12 @@ def render_ass(
     continuity = (
         compute_continuity_map(segments, gap_ms=plan.continuous_gap_ms) if plan.suppress_continuous_fade else {}
     )
+    call_lane_spans: list[tuple[int, int]] = (
+        [(b.start_ms, b.end_ms) for b in plan.calls if b.end_ms > b.start_ms and b.text.strip()]
+        if (plan.calls and not editable)
+        else []
+    )
+    call_lane_count = len(call_lane_spans)
 
     for seg in segments:
         max_orig_lines = max(max_orig_lines, _text_width_lines(seg.text, seg.layout.orig_breaks))
@@ -358,6 +364,12 @@ def render_ass(
     continuity = (
         compute_continuity_map(segments, gap_ms=plan.continuous_gap_ms) if plan.suppress_continuous_fade else {}
     )
+    call_lane_spans: list[tuple[int, int]] = (
+        [(b.start_ms, b.end_ms) for b in plan.calls if b.end_ms > b.start_ms and b.text.strip()]
+        if (plan.calls and not editable)
+        else []
+    )
+    call_lane_count = len(call_lane_spans)
 
     for seg in segments:
         fallback = _segment_fallback_colors(seg, ir.speakers) or ["#FFFFFF"]
@@ -365,7 +377,11 @@ def render_ass(
         is_top = seg.track > 0
         role = segment_role(seg, plan)
         if role == "call" and not editable:
-            lines.append(render_call_segment(seg, plan, speaker_name, scale_y=scale_y))
+            used_lanes = {idx for idx, (cs, ce) in enumerate(call_lane_spans) if seg.start_ms < ce and seg.end_ms > cs}
+            placed_call = next((i for i in range(call_lane_count + 1) if i not in used_lanes), call_lane_count)
+            call_lane_spans.append((seg.start_ms, seg.end_ms))
+            call_lane_count = max(call_lane_count, placed_call + 1)
+            lines.append(render_call_segment(seg, plan, speaker_name, scale_y=scale_y, lane=placed_call))
             stats["fx_lines"] += 1
             continue
         style_orig = "Top" if is_top else ("Chorus" if role == "chorus" else ("Hook" if role == "hook" else "Orig"))
@@ -419,7 +435,7 @@ def render_ass(
         eff_fi = 0 if (plan.suppress_continuous_fade and has_prev) else raw_fi
         eff_fo = 0 if (plan.suppress_continuous_fade and has_next) else raw_fo
         fad_tag = f"{{\\fad({eff_fi},{eff_fo})}}" if (not editable and (eff_fi > 0 or eff_fo > 0)) else ""
-        use_focus_blur = not editable and plan.char_transition == "focus" and role != "hook"
+        use_focus_blur = not editable and not is_spoken and plan.char_transition == "focus" and role != "hook"
         if use_focus_blur:
             focus_fi = eff_fi if eff_fi > 0 else (0 if (plan.suppress_continuous_fade and has_prev) else 320)
             focus_fo = eff_fo if eff_fo > 0 else (0 if (plan.suppress_continuous_fade and has_next) else 320)
@@ -447,7 +463,9 @@ def render_ass(
         )
         kf_centis = grapheme_kf_durations(seg) if use_karaoke else None
         kf_prefix = f"{{\\2c&H{ass_bgr(plan.karaoke_pre_color)}&}}" if use_kf_karaoke else ""
-        want_glow = (not editable) and ((role in {"chorus", "hook"}) or (role is None and plan.glow_fx))
+        want_glow = (
+            (not editable) and not is_spoken and ((role in {"chorus", "hook"}) or (role is None and plan.glow_fx))
+        )
         active_font_size = (
             hook_size
             if role == "hook"
@@ -497,7 +515,13 @@ def render_ass(
                 play_x=play_x,
                 play_y=play_y,
             )
-            if (not editable and plan.char_transition == "wipe" and not use_char_karaoke and plan.render_mode != "clip")
+            if (
+                not editable
+                and not is_spoken
+                and plan.char_transition == "wipe"
+                and not use_char_karaoke
+                and plan.render_mode != "clip"
+            )
             else ""
         )
 

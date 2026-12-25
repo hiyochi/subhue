@@ -64,6 +64,7 @@ where = ["src"]
     "skill/references/fx-and-burn.md",
 ]
 "share/subhue/skill/templates/styles" = [
+    "skill/templates/styles/anime.json",
     "skill/templates/styles/landscape.json",
     "skill/templates/styles/portrait.json",
     "skill/templates/styles/square.json",

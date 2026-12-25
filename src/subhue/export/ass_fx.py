@@ -907,10 +907,20 @@ def render_title_card(plan: FxPlan, *, scale_y: float) -> list[str]:
 def render_calls(plan: FxPlan, *, scale_y: float) -> list[str]:
     beat_pop = r"\t(0,100,\fscx114\fscy114)\t(100,260,\fscx100\fscy100)"
     call_margin_v = round(44 * scale_y)
+    lane_step = max(22, round(50 * scale_y)) + max(8, round(14 * scale_y))
+    lane_ends: list[int] = []
     out: list[str] = []
-    for c_idx, badge in enumerate(plan.calls):
-        if badge.end_ms <= badge.start_ms or not badge.text.strip():
-            continue
+    indexed = [
+        (c_idx, badge) for c_idx, badge in enumerate(plan.calls) if badge.end_ms > badge.start_ms and badge.text.strip()
+    ]
+    indexed.sort(key=lambda item: (item[1].start_ms, item[1].end_ms, item[0]))
+    for c_idx, badge in indexed:
+        lane = next((i for i, end in enumerate(lane_ends) if badge.start_ms >= end), None)
+        if lane is None:
+            lane = len(lane_ends)
+            lane_ends.append(badge.end_ms)
+        else:
+            lane_ends[lane] = badge.end_ms
         color_tag = rf"\1c&H{ass_bgr(plan.accent_color)}&" if badge.accent else ""
         out.append(
             dialogue(
@@ -919,7 +929,7 @@ def render_calls(plan: FxPlan, *, scale_y: float) -> list[str]:
                 badge.end_ms,
                 "Call",
                 "Call",
-                call_margin_v,
+                call_margin_v + lane * lane_step,
                 f"call_{c_idx + 1}#fx",
                 rf"{{\fad(80,90){color_tag}{beat_pop}}}{escape_ass_text(badge.text.strip())}",
                 40,
@@ -928,16 +938,17 @@ def render_calls(plan: FxPlan, *, scale_y: float) -> list[str]:
     return out
 
 
-def render_call_segment(seg: Segment, plan: FxPlan, speaker_name: str, *, scale_y: float) -> str:
+def render_call_segment(seg: Segment, plan: FxPlan, speaker_name: str, *, scale_y: float, lane: int = 0) -> str:
     beat_pop = r"\t(0,100,\fscx114\fscy114)\t(100,260,\fscx100\fscy100)"
     call_margin_v = round(44 * scale_y)
+    lane_step = max(22, round(50 * scale_y)) + max(8, round(14 * scale_y))
     return dialogue(
         plan.layer("harmony"),
         seg.start_ms,
         seg.end_ms,
         "Call",
         speaker_name,
-        call_margin_v,
+        call_margin_v + max(0, lane) * lane_step,
         f"{seg.id}#fx",
         rf"{{\fad(80,90)\1c&H{ass_bgr(plan.accent_color)}&{beat_pop}}}{escape_ass_text(seg.text)}",
         40,
