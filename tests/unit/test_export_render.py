@@ -805,3 +805,53 @@ def test_overlapping_calls_stack_into_distinct_vertical_lanes():
     assert len(overlap_vals) == 3
     # Non-overlapping later call reuses lane 0.
     assert margins["Dialogue: 3:call_3#fx"] == min(overlap_vals)
+
+
+def test_bilingual_call_translation_and_top_harmony_avoidance():
+    import re
+
+    call_seg = make_segment(
+        "seg_0001",
+        1000,
+        2500,
+        "Hey!",
+        kind="singing",
+        translations={"zh-CN": "嗨！"},
+    )
+    top_overlap = make_segment("seg_0002", 1200, 2200, "Harmony A", kind="singing", track=1)
+    top_later = make_segment("seg_0003", 4000, 5000, "Harmony B", kind="singing", track=1)
+    ir = make_ir(segments=[call_seg, top_overlap, top_later])
+
+    plan_bi = FxPlan(
+        font="TestFont",
+        display_mode="bilingual",
+        glow_fx=False,
+        segment_roles={"seg_0001": "call"},
+        calls=[{"start_ms": 900, "end_ms": 2400, "text": "Fuwa!"}],
+        safe_zones={"top": 40, "bottom": 40, "left": 40, "right": 40},
+        orig_style={"top_margin_v": 40, "font_size": 46},
+    )
+    out_bi = render_ass(ir, plan_bi)
+    assert out_bi["stats"]["translation_lines"] == 1
+    lines = out_bi["ass_text"].splitlines()
+    call_orig = next(ln for ln in lines if "seg_0001#fx" in ln)
+    call_tr = next(ln for ln in lines if "seg_0001#tr:zh-CN" in ln)
+    top_a = next(ln for ln in lines if "seg_0002#orig" in ln)
+    top_b = next(ln for ln in lines if "seg_0003#orig" in ln)
+    assert "嗨！" in call_tr
+    call_orig_y = int(call_orig.split(",", 9)[7])
+    call_tr_y = int(call_tr.split(",", 9)[7])
+    assert call_tr_y > call_orig_y
+    top_a_y = int(re.search(r"\\pos\(\d+,(\d+)\)", top_a).group(1))
+    top_b_y = int(re.search(r"\\pos\(\d+,(\d+)\)", top_b).group(1))
+    # Overlapping top-track harmony shifts cleanly below the bilingual call + translation.
+    assert top_a_y > call_tr_y
+    # Non-overlapping harmony stays at normal top margin (40 + 40 = 80).
+    assert top_b_y == 80
+
+    # translated_only renders the translation inside the Call badge itself.
+    plan_tr = plan_bi.model_copy(update={"display_mode": "translated_only"})
+    tr_lines = render_ass(ir, plan_tr)["ass_text"].splitlines()
+    assert not any("seg_0001#fx" in ln for ln in tr_lines)
+    tr_badge = next(ln for ln in tr_lines if "seg_0001#tr:zh-CN" in ln)
+    assert "嗨！" in tr_badge

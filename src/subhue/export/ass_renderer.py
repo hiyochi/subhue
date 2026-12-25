@@ -5,8 +5,10 @@ from typing import Any
 from ..schema.fx_plan import FxPlan
 from ..schema.ir import ColorSpan, Segment, Speaker, TranscriptIR, split_graphemes
 from .ass_fx import (
+    _place_top_rect,
     ass_time,
     build_extra_styles,
+    call_layout_metrics,
     compute_continuity_map,
     compute_gradient_sequence,
     dialogue,
@@ -14,7 +16,7 @@ from .ass_fx import (
     estimate_text_px,
     grapheme_kf_durations,
     measure_grapheme_positions,
-    render_call_segment,
+    render_call_segment_lines,
     render_calls,
     render_char_fade_lines,
     render_char_karaoke_lines,
@@ -241,15 +243,6 @@ def render_ass(
 
     max_orig_lines = 1
     max_tr_lines = 1
-    continuity = (
-        compute_continuity_map(segments, gap_ms=plan.continuous_gap_ms) if plan.suppress_continuous_fade else {}
-    )
-    call_lane_spans: list[tuple[int, int]] = (
-        [(b.start_ms, b.end_ms) for b in plan.calls if b.end_ms > b.start_ms and b.text.strip()]
-        if (plan.calls and not editable)
-        else []
-    )
-    call_lane_count = len(call_lane_spans)
 
     for seg in segments:
         max_orig_lines = max(max_orig_lines, _text_width_lines(seg.text, seg.layout.orig_breaks))
@@ -341,35 +334,62 @@ def render_ass(
         tc_lines = render_title_card(plan, scale_y=scale_y)
         lines.extend(tc_lines)
         stats["fx_lines"] += len(tc_lines)
+    call_occupied: list[tuple[int, int, int, int]] = []
+    call_metrics = call_layout_metrics(scale_y)
     if plan.calls and not editable:
-        call_lines = render_calls(plan, scale_y=scale_y)
+        call_lines = render_calls(plan, scale_y=scale_y, occupied=call_occupied)
         lines.extend(call_lines)
         stats["fx_lines"] += len(call_lines)
 
-    top_index_by_seg: dict[str, int] = {}
-    top_segs = sorted((s for s in segments if s.track > 0), key=lambda s: (s.start_ms, s.end_ms, s.id))
-    lane_ends: list[int] = []
+    # Pre-place `role == "call"` segments so top-track harmony lines avoid both badges and call translations.
+    call_seg_y: dict[str, int] = {}
+    if not editable:
+        for seg in sorted(
+            (s for s in segments if segment_role(s, plan) == "call"),
+            key=lambda s: (s.start_ms, s.end_ms, s.id),
+        ):
+            tr_txt = seg.translations.get(lang, "")
+            has_bilingual_tr = plan.display_mode == "bilingual" and bool(tr_txt.strip())
+            call_h = call_metrics["font_size"] + (
+                call_metrics["tr_gap"] + call_metrics["tr_font_size"] if has_bilingual_tr else 0
+            )
+            call_seg_y[seg.id] = _place_top_rect(
+                seg.start_ms,
+                seg.end_ms,
+                call_h,
+                call_occupied,
+                base_y=call_metrics["margin_v"],
+                gap=call_metrics["gap"],
+            )
+
+    top_margin_by_seg: dict[str, int] = {}
+    top_segs = sorted(
+        (s for s in segments if s.track > 0 and s.id not in call_seg_y),
+        key=lambda s: (s.start_ms, s.end_ms, s.id),
+    )
+    top_occupied: list[tuple[int, int, int, int]] = []
+    top_slot_h = metrics["orig_line_h"] * 2 + 16
     for seg in top_segs:
-        placed = -1
-        for lane_idx, end_ms in enumerate(lane_ends):
-            if end_ms <= seg.start_ms:
-                placed = lane_idx
-                lane_ends[lane_idx] = seg.end_ms
-                break
-        if placed < 0:
-            placed = len(lane_ends)
-            lane_ends.append(seg.end_ms)
-        top_index_by_seg[seg.id] = placed
+        base_top = metrics["top_margin_v"]
+        if plan.collision_avoidance and call_occupied:
+            overlap_bottom = max(
+                (yb for cs, ce, _yt, yb in call_occupied if seg.start_ms < ce and seg.end_ms > cs),
+                default=0,
+            )
+            if overlap_bottom > 0:
+                base_top = max(base_top, overlap_bottom + call_metrics["gap"])
+        top_margin_by_seg[seg.id] = _place_top_rect(
+            seg.start_ms,
+            seg.end_ms,
+            top_slot_h,
+            top_occupied,
+            base_y=base_top,
+            gap=0,
+        )
 
     continuity = (
         compute_continuity_map(segments, gap_ms=plan.continuous_gap_ms) if plan.suppress_continuous_fade else {}
     )
-    call_lane_spans: list[tuple[int, int]] = (
-        [(b.start_ms, b.end_ms) for b in plan.calls if b.end_ms > b.start_ms and b.text.strip()]
-        if (plan.calls and not editable)
-        else []
-    )
-    call_lane_count = len(call_lane_spans)
 
     for seg in segments:
         fallback = _segment_fallback_colors(seg, ir.speakers) or ["#FFFFFF"]
@@ -377,12 +397,18 @@ def render_ass(
         is_top = seg.track > 0
         role = segment_role(seg, plan)
         if role == "call" and not editable:
-            used_lanes = {idx for idx, (cs, ce) in enumerate(call_lane_spans) if seg.start_ms < ce and seg.end_ms > cs}
-            placed_call = next((i for i in range(call_lane_count + 1) if i not in used_lanes), call_lane_count)
-            call_lane_spans.append((seg.start_ms, seg.end_ms))
-            call_lane_count = max(call_lane_count, placed_call + 1)
-            lines.append(render_call_segment(seg, plan, speaker_name, scale_y=scale_y, lane=placed_call))
-            stats["fx_lines"] += 1
+            c_lines, c_fx, c_tr = render_call_segment_lines(
+                seg,
+                plan,
+                speaker_name,
+                scale_y=scale_y,
+                y_top=call_seg_y[seg.id],
+                lang=lang,
+                tr_text=seg.translations.get(lang, ""),
+            )
+            lines.extend(c_lines)
+            stats["fx_lines"] += c_fx
+            stats["translation_lines"] += c_tr
             continue
         style_orig = "Top" if is_top else ("Chorus" if role == "chorus" else ("Hook" if role == "hook" else "Orig"))
         style_tr = "Top" if is_top else "Trans"
@@ -401,11 +427,7 @@ def render_ass(
             if (plan.collision_avoidance and seg_tr_lines > 0)
             else plan.safe_zones.bottom + plan.orig_style.margin_v
         )
-        margin_v_orig = (
-            metrics["top_margin_v"] + top_index_by_seg.get(seg.id, 0) * (metrics["orig_line_h"] * 2 + 16)
-            if is_top
-            else seg_orig_margin_v
-        )
+        margin_v_orig = top_margin_by_seg.get(seg.id, metrics["top_margin_v"]) if is_top else seg_orig_margin_v
         margin_v_tr = margin_v_orig + metrics["tr_line_h"] if is_top else metrics["tr_margin_v"]
         tr_pos_y = (
             margin_v_orig + metrics["orig_line_h"] + plan.translation_style.gap if is_top else play_y - margin_v_tr

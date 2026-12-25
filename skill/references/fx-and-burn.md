@@ -102,10 +102,10 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
     - `lyric`: crisp line with **no** outer glow halo even when global `glow_fx: true`.
     - `chorus`: slightly larger font (`+2px` at 1080p), `chorus_outline_color`, selective soft glow (`chorus_glow_blur`), `\fad(180,180)`, keeps `\kf`.
     - `hook`: `accent_font` (`+8px`), bounce pop (`\fscx108\fscy108`), glow halo, no `\kf`, and optional twin flanking rotating 5-pointed vector stars (`hook_stars: true`).
-    - `call`: top-center `\an8` badge with fast fade (`\fad(80,90)`) and `114%` beat bounce.
+    - `call`: top-center `\an8` badge with fast fade (`\fad(80,90)`) and `114%` beat bounce (renders compact translation underneath in `bilingual` mode or translated badge in `translated_only` mode).
     - `mc`: spoken styling with `mc_outline_color`, no `\kf`, no glow.
   - `title_card`: `{"start_ms", "end_ms", "title", "subtitle", ...}` renders a top-left animated accent bar, spinning vector star, and slide-in title/subtitle.
-  - `calls`: `[{"start_ms", "end_ms", "text", "accent"}]` adds independent top-center crowd-call badges (concurrent `calls` / `call` segments auto-stack vertically into non-overlapping lanes).
+  - `calls`: `[{"start_ms", "end_ms", "text", "accent"}]` adds independent top-center crowd-call badges (concurrent `calls` / `call` segments auto-stack vertically into non-overlapping lanes, and overlapping `track >= 1` top lines shift below them when `collision_avoidance: true`).
 - **Encoding**: all exported/staged `.ass` files are written with **UTF-8 BOM (`utf-8-sig`)** for reliable CJK decoding in Windows players.
 - **Outline vs fill**: `outline` keeps crisp contrast for neon stage colors; `fill` uses colored fill with luminance-aware outline.
 - **Translation color**: `mirror` uses `translation_color_spans` when present, or auto-degrades to a smooth whole-line gradient across speaker colors (safe for inverted word order). `subtle_outline` uses white fill with tinted outline.

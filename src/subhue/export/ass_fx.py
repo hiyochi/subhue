@@ -904,23 +904,65 @@ def render_title_card(plan: FxPlan, *, scale_y: float) -> list[str]:
     return out
 
 
-def render_calls(plan: FxPlan, *, scale_y: float) -> list[str]:
-    beat_pop = r"\t(0,100,\fscx114\fscy114)\t(100,260,\fscx100\fscy100)"
+def call_layout_metrics(scale_y: float) -> dict[str, int]:
     call_margin_v = round(44 * scale_y)
-    lane_step = max(22, round(50 * scale_y)) + max(8, round(14 * scale_y))
-    lane_ends: list[int] = []
+    call_size = max(22, round(50 * scale_y))
+    call_tr_size = max(16, round(30 * scale_y))
+    call_gap = max(8, round(14 * scale_y))
+    call_tr_gap = max(4, round(6 * scale_y))
+    return {
+        "margin_v": call_margin_v,
+        "font_size": call_size,
+        "tr_font_size": call_tr_size,
+        "gap": call_gap,
+        "tr_gap": call_tr_gap,
+        "lane_step": call_size + call_gap,
+    }
+
+
+def _place_top_rect(
+    start_ms: int,
+    end_ms: int,
+    height: int,
+    occupied: list[tuple[int, int, int, int]],
+    *,
+    base_y: int,
+    gap: int,
+) -> int:
+    y_top = base_y
+    overlapping = [(yt, yb) for cs, ce, yt, yb in occupied if start_ms < ce and end_ms > cs]
+    overlapping.sort()
+    for yt, yb in overlapping:
+        if y_top + height <= yt:
+            break
+        y_top = max(y_top, yb + gap)
+    occupied.append((start_ms, end_ms, y_top, y_top + height))
+    return y_top
+
+
+def render_calls(
+    plan: FxPlan,
+    *,
+    scale_y: float,
+    occupied: list[tuple[int, int, int, int]] | None = None,
+) -> list[str]:
+    beat_pop = r"\t(0,100,\fscx114\fscy114)\t(100,260,\fscx100\fscy100)"
+    m = call_layout_metrics(scale_y)
+    spans = occupied if occupied is not None else []
     out: list[str] = []
     indexed = [
         (c_idx, badge) for c_idx, badge in enumerate(plan.calls) if badge.end_ms > badge.start_ms and badge.text.strip()
     ]
     indexed.sort(key=lambda item: (item[1].start_ms, item[1].end_ms, item[0]))
     for c_idx, badge in indexed:
-        lane = next((i for i, end in enumerate(lane_ends) if badge.start_ms >= end), None)
-        if lane is None:
-            lane = len(lane_ends)
-            lane_ends.append(badge.end_ms)
-        else:
-            lane_ends[lane] = badge.end_ms
+        y_top = _place_top_rect(
+            badge.start_ms,
+            badge.end_ms,
+            m["font_size"],
+            spans,
+            base_y=m["margin_v"],
+            gap=m["gap"],
+        )
         color_tag = rf"\1c&H{ass_bgr(plan.accent_color)}&" if badge.accent else ""
         out.append(
             dialogue(
@@ -929,7 +971,7 @@ def render_calls(plan: FxPlan, *, scale_y: float) -> list[str]:
                 badge.end_ms,
                 "Call",
                 "Call",
-                call_margin_v + lane * lane_step,
+                y_top,
                 f"call_{c_idx + 1}#fx",
                 rf"{{\fad(80,90){color_tag}{beat_pop}}}{escape_ass_text(badge.text.strip())}",
                 40,
@@ -938,21 +980,83 @@ def render_calls(plan: FxPlan, *, scale_y: float) -> list[str]:
     return out
 
 
-def render_call_segment(seg: Segment, plan: FxPlan, speaker_name: str, *, scale_y: float, lane: int = 0) -> str:
+def render_call_segment_lines(
+    seg: Segment,
+    plan: FxPlan,
+    speaker_name: str,
+    *,
+    scale_y: float,
+    y_top: int,
+    lang: str,
+    tr_text: str = "",
+) -> tuple[list[str], int, int]:
     beat_pop = r"\t(0,100,\fscx114\fscy114)\t(100,260,\fscx100\fscy100)"
-    call_margin_v = round(44 * scale_y)
-    lane_step = max(22, round(50 * scale_y)) + max(8, round(14 * scale_y))
-    return dialogue(
-        plan.layer("harmony"),
-        seg.start_ms,
-        seg.end_ms,
-        "Call",
-        speaker_name,
-        call_margin_v + max(0, lane) * lane_step,
-        f"{seg.id}#fx",
-        rf"{{\fad(80,90)\1c&H{ass_bgr(plan.accent_color)}&{beat_pop}}}{escape_ass_text(seg.text)}",
-        40,
+    m = call_layout_metrics(scale_y)
+    out: list[str] = []
+    fx_count = 0
+    tr_count = 0
+    if plan.display_mode == "translated_only" and tr_text.strip():
+        out.append(
+            dialogue(
+                plan.layer("harmony"),
+                seg.start_ms,
+                seg.end_ms,
+                "Call",
+                speaker_name,
+                y_top,
+                f"{seg.id}#tr:{lang}",
+                rf"{{\fad(80,90)\1c&H{ass_bgr(plan.accent_color)}&{beat_pop}}}{escape_ass_text(tr_text.strip())}",
+                40,
+            )
+        )
+        return out, 0, 1
+    out.append(
+        dialogue(
+            plan.layer("harmony"),
+            seg.start_ms,
+            seg.end_ms,
+            "Call",
+            speaker_name,
+            y_top,
+            f"{seg.id}#fx",
+            rf"{{\fad(80,90)\1c&H{ass_bgr(plan.accent_color)}&{beat_pop}}}{escape_ass_text(seg.text)}",
+            40,
+        )
     )
+    fx_count = 1
+    if plan.display_mode == "bilingual" and tr_text.strip():
+        tr_y = y_top + m["font_size"] + m["tr_gap"]
+        tr_outline = ass_bgr(plan.translation_style.outline_color)
+        out.append(
+            dialogue(
+                plan.layer("harmony"),
+                seg.start_ms,
+                seg.end_ms,
+                "Call",
+                speaker_name,
+                tr_y,
+                f"{seg.id}#tr:{lang}",
+                rf"{{\fad(80,90)\fs{m['tr_font_size']}\bord2.5\shad1.0\1c&HFFFFFF&\3c&H{tr_outline}&}}"
+                + escape_ass_text(tr_text.strip()),
+                40,
+            )
+        )
+        tr_count = 1
+    return out, fx_count, tr_count
+
+
+def render_call_segment(seg: Segment, plan: FxPlan, speaker_name: str, *, scale_y: float, lane: int = 0) -> str:
+    m = call_layout_metrics(scale_y)
+    lines, _, _ = render_call_segment_lines(
+        seg,
+        plan,
+        speaker_name,
+        scale_y=scale_y,
+        y_top=m["margin_v"] + max(0, lane) * m["lane_step"],
+        lang=plan.translation_language,
+        tr_text="",
+    )
+    return lines[0]
 
 
 def render_hook_stars(
