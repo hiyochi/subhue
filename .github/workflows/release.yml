@@ -31,11 +31,17 @@ jobs:
       - name: Lint with ruff
         run: uvx ruff check .
 
+      - name: Check formatting with ruff
+        run: uvx ruff format --check .
+
       - name: Type check with ty
         run: uvx ty check
 
       - name: Run pytest
         run: uv run pytest -q
+
+      - name: Run synthetic smoke check
+        run: uv run python scripts/smoke_repro.py --with-ffmpeg
 
   build:
     needs: check

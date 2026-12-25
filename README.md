@@ -196,7 +196,7 @@ subhue transcribe assemble --for ./song.mp4
 | 工作区与运维 | `probe`、`resume-brief`、`status`、`wait`、`cancel`、`cleanup [--include-remote]` |
 | 流水线 | `transcribe [prepare\|ingest\|assemble]`、`diarize`、`reconcile`、`align`、`refine-timing`、`format-layout`、`shift` |
 | 交互与体检 | `view`、`inspect`、`patch`、`rollback`、`diff`、`lint` |
-| 交付 | `suggest-fx`、`export`、`import-sub`、`preview-frame`、`burn`、`mux` |
+| 交付 | `style list\|save`、`suggest-fx`、`export`、`import-sub`、`preview-frame`、`burn`、`mux` |
 
 | 退出码 | 含义 | 处理建议 |
 | --- | --- | --- |
@@ -212,7 +212,7 @@ subhue transcribe assemble --for ./song.mp4
 
 ## Agent Skill
 
-内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 6 套预设），发布包已自带无需克隆仓库：
+内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 7 套预设），发布包已自带无需克隆仓库：
 
 ```bash
 subhue install-skill --detect               # 只读探测本机已有宿主 Skill 目录

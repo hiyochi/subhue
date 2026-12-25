@@ -12,14 +12,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - `local-asr` 环境组补充 `onnxruntime`；新增 `diarize_campplus` / `diarize_speakers` Worker 与独立命令 `subhue diarize`。
   - `subhue transcribe` 与 `subhue diarize` 新增 `--diarize/--no-diarize`、`--diarize-model campplus|wespeaker-resnet293`、`--cluster-method ward|spectral|kmeans|agglomerative`、`--num-speakers` 与 `--auto-color`（内置 8 色高对比度默认调色板，不覆盖 `palette.json` 与已有自定义颜色）。
   - `Ward` 默认聚类新增基于段落质心余弦轮廓系数（Silhouette Score）的自动说话人数量估计，避免重叠子窗膨胀与单一说话人误切。
+- 新增 `libass` 原生卡拉 OK 与双语排版特效：
+  - 基于 `OS/2` 与 `hhea` WinMetrics 的字素定位，兼容 `libass` 排版。
+  - 新增 `karaoke_style`（`kf` / `swap` / `pop`）、`char_transition`（`none` / `fade` / `wipe` / 对焦模糊）、连续同轨字幕淡入淡出抑制、双语整行 Oklab 渐变宽对齐、确定性分层闪烁粒子、矢量形状（`sparkle4` / `bezier_star4` / `diamond` / `note8` / `snowflake`）与 `hook_split_tone`。
+  - 新增第 7 套内置预设 `skill/templates/styles/live_concert_kfx.json`，并补齐打包清单 `[tool.setuptools.data-files]`。
+  - 新增基于 `fontTools` 的双语字面框等重匹配（`export/style_match.py`）与 `suggest-fx --match-bilingual`。
+- 新增可复现合成冒烟脚本 `scripts/smoke_repro.py`（已接入 CI）与云端冒烟脚本 `scripts/smoke_cloud.py`。
+- CI（`.github/workflows/ci.yml`）新增 `windows-latest` 矩阵、固定版本 Windows FFmpeg 缓存与 `smoke_repro.py --with-ffmpeg`；Release（`.github/workflows/release.yml`）同步补齐 `ruff format --check .` 与 `smoke_repro.py --with-ffmpeg`。
 - 说话人分离统一优先使用未分离/中置 16 kHz 音轨（`resolve_diarize_audio()`），避免 Demucs 干声削弱声纹区分度；`funasr` 原生路径针对 `< 20` 段默认坍缩增加回退重聚类。
 
 ### Changed
+- 默认 Gemini 模型更新为 `gemini-helium`。
 - Qwen3 与 CTC 在同一个进程内依次对齐多个窗口，共享已加载的模型和音频。
 - 关键帧拼图通过一次 FFmpeg 调用提取多个采样点。
-- 更新 `ROADMAP.md`、`README.md` 与 `skill/references/providers-and-profiles.md`，补充本地说话人分离验证矩阵与已知边界（4 人日语访谈实测：`wespeaker-resnet293` 在 `aoi(30s) ↔ ayana(135s)` 上的余弦相似度从 `campplus` 的 `0.445` 降至 `0.022`，自动人数估出 6 人而非坍缩为 1 人，并完成 `00:00–00:35` 四色字幕 `h264_nvenc` 试烧验收）。
+- `live_concert_amber.json` / `live_concert_starry.json` 等演唱预设应用 `bezier_star4` 与 `note8` 矢量图形。
+- `README.md`、`AGENT_INSTALL.md`、`ROADMAP.md`、`docs/benchmarks.md` 与 `skill/references/` 补充隐私说明、安装顺序调整、7 套内置预设与 `style list|save` 命令速查、ASS 参考项目鸣谢、真实语音回归及本地说话人分离验证矩阵与已知边界（4 人日语访谈实测：`wespeaker-resnet293` 在 `aoi(30s) ↔ ayana(135s)` 上的余弦相似度从 `campplus` 的 `0.445` 降至 `0.022`，自动人数估出 6 人而非坍缩为 1 人，并完成 `00:00–00:35` 四色字幕 `h264_nvenc` 试烧验收）。
 
 ### Fixed
+- 修复 `pyproject.toml` `[tool.setuptools.data-files]` 遗漏 `live_concert_kfx.json` 的打包问题。
+- 清空 `live_concert_starry.json` 中默认商业字体 `accent_font`。
+- `src/subhue/__init__.py` 改为动态读取 `__version__` 并补齐 `pyproject.toml` 包元数据。
 - 所有媒体分片均遵守配置的时长上限，包括最后一个分片。
 - 工作区刷新阶段状态时，在同一把锁内读取和回写清单，避免覆盖并发更新。
 - `host_agent` 根据准备时的媒体输入和分片范围复用草稿，避免把过期草稿合并到新的时间轴。

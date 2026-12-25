@@ -29,7 +29,7 @@
 
 ## 2. 安装主 CLI（Core，轻量）
 
-推荐直接从 PyPI 安装（`subhue` 已内置 `skill/` 与全部 6 套样式预设，无需克隆仓库）：
+推荐直接从 PyPI 安装（`subhue` 已内置 `skill/` 与全部 7 套样式预设，无需克隆仓库）：
 
 ```powershell
 uv tool install subhue

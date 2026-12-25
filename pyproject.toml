@@ -70,6 +70,7 @@ where = ["src"]
     "skill/templates/styles/live_concert_multi.json",
     "skill/templates/styles/live_concert_amber.json",
     "skill/templates/styles/live_concert_starry.json",
+    "skill/templates/styles/live_concert_kfx.json",
 ]
 
 [tool.pytest.ini_options]
