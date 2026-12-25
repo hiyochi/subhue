@@ -3,7 +3,7 @@
 ## Declarative `fx_plan.json`
 
 Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting preset via three-tier lookup (`./.subhue/styles/` project > `~/.config/subhue/styles/` global > built-in `templates/styles/`: `landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`, `live_concert_kfx.json`), or generate a draft with `subhue suggest-fx --for <video> --out fx_plan.json [--title "Song Title" --subtitle "Artist"] [--preset <name>]`:
-- Samples keyframe hues (equal-weight chromatic pixel area) to report `warm_ratio`, `cyan_ratio`, `starry_ratio`, `crimson_ratio`, and quantized `dominant_colors` (`#RRGGBB`), recommends `amber` / `starry` / `multi`, and adapts to stage brightness (`bright` bumps outline `+0.4`, `dark` caps `chorus_glow_blur` at `5.0`).
+- Samples keyframe hues (equal-weight chromatic pixel area) on landscape videos—including non-singing speech—to report `warm_ratio`, `cyan_ratio`, `starry_ratio`, `crimson_ratio`, `mean_v`, `stage_brightness`, and quantized `dominant_colors` (`#RRGGBB`), recommends `amber` / `starry` / `multi` for singing (or `landscape` when no `singing` segments exist), and adapts concert presets to stage brightness (`bright` bumps outline `+0.4`, `dark` caps `chorus_glow_blur` at `5.0`).
 - Auto-disables `karaoke` (recording the reason in `adjustments`) when > 25% of singing lines lack healthy word timing or on fast mixed-language singing.
 - Detects repeated `chorus` lines (bridging short 1–2 line gaps), labels `speech` as `mc`, filters `lalala` vocalizations, and conservatively flags a short ending climax line as `hook`.
 - Emits `review_items` (`mc_verify`, `long_cue` > 7s, `vocalization`) for targeted verification, and reports `adjustments` + `font_check` (pass `--no-sample` for IR-only mode).
@@ -108,7 +108,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
 - **Encoding**: all exported/staged `.ass` files are written with **UTF-8 BOM (`utf-8-sig`)** for reliable CJK decoding in Windows players.
 - **Outline vs fill**: `outline` keeps crisp contrast for neon stage colors; `fill` uses colored fill with luminance-aware outline.
 - **Translation color**: `mirror` uses `translation_color_spans` when present, or auto-degrades to a smooth whole-line gradient across speaker colors (safe for inverted word order). `subtle_outline` uses white fill with tinted outline.
-- **Multi-track collision avoidance**: `track == 0` sits at bottom; `orig_margin_v` is computed **per segment** from that line's own translation line count (1-line lyrics stay tight; only 2-line cues lift higher). `track >= 1` renders at top (`\an8`) with reserved vertical slots per concurrent line.
+- **Multi-track collision avoidance**: `track == 0` sits at bottom with `tr_margin_v = safe_zones.bottom + translation_style.margin_v` and per-segment `orig_margin_v = max(safe_zones.bottom + orig_style.margin_v, tr_margin_v + tr_lines * int(translation_style.font_size * 1.25) + translation_style.gap)` (1-line lyrics stay tight; only 2-line cues lift higher; keep `orig_style.margin_v: 0` when you want automatic tight stacking). `track >= 1` renders at top (`\an8`) with reserved vertical slots per concurrent line.
 - **Geometry**: `PlayResX`/`PlayResY` derive from effective display size (`display_width`/`display_height`, rotation and SAR aware).
 
 ## Preview & Telemetry Acceptance

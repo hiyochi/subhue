@@ -8,7 +8,7 @@ Every video gets its own directory under `.subwork/runs/{safe_slug}_{fingerprint
 01_raw.json       # transcribe / transcribe assemble
 02_proposed.json  # reconcile --propose
 03_resolved.json  # patch (mode: reconcile_resolve)
-04_aligned.json   # align
+04_aligned.json   # align / resegment / pre-freeze proofread patch
 05_timed.json     # refine-timing (sets manifest.frozen = true)
 06_translated.json# patch (mode: translate_only)
 07_formatted.json # format-layout
@@ -65,7 +65,7 @@ burn_stage/       # ASCII-only staging dir holding sub.ass and fonts/
 | --- | --- | --- |
 | `reconcile_resolve` | `adopt_proposal`, `reject_proposal`, `set_text`, `set_color_spans`, `set_translation`, `set_translation_color_spans`, `set_speaker_ids`, `rename_speaker`, `add_speaker` | Runs on `02_proposed` → `03_resolved` |
 | `translate_only` | `set_translation`, `set_translation_color_spans`, `rename_speaker` | Locked (`05_timed` / `06_translated` → `06_translated`) |
-| `proofread` | All ops above plus `merge_speakers`, `merge_segments`, `split_segment`, `set_timing` | `merge_segments` / `split_segment` blocked once `manifest.frozen = true` (`set_timing` stays allowed for audited manual nudges) |
+| `proofread` | All ops above plus `merge_speakers`, `merge_segments`, `split_segment`, `set_timing` | Reads/writes latest fresh stage (`04_aligned` → `04_aligned`, `05_timed`/`06_translated` → `06_translated`, earlier → `03_resolved`); `merge_segments` / `split_segment` blocked once `manifest.frozen = true` (`set_timing` stays allowed for audited manual nudges) |
 
 ### Optimistic Locking, Adoption & Rollback
 

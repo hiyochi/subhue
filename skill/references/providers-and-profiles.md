@@ -18,6 +18,7 @@ Profiles support `extends` inheritance and an ordered `provider_chain` fallback 
 | `live_concert_agent` | `extends = live_concert` (`host_agent`) | `video` | `auto` | `auto` / `ctc` | `chunk_minutes = 4`, `max_chunk_mb = 12` |
 | `live_concert_local` | `extends = live_concert` (`qwen3-asr → faster-whisper`) | `audio` | `pre_transcribe` | `auto` / `ctc` | Offline / `allow_cloud_upload = false` |
 
+`--profile auto` resolves to `live_concert` (or `live_concert_local` when `allow_cloud_upload = false`), which enables Demucs vocal separation; for plain speech, video essays, or talks, pass `--profile podcast` / `short_clip` / `variety_drama` / `screencast` (or `--no-vocal-sep`) explicitly.
 `vocal_sep_stage = "auto"` runs vocal separation before `transcribe` when a local ASR is selected (reusing `stems/` in `align`), or defers to `align` when a cloud/multimodal provider is selected.
 `align_mode = "auto"` selects `anchor` for multimodal (`gemini`/`host_agent`) and `direct` otherwise.
 `--skip-transcribe --ref <lyrics>` is allowed only for pure studio audio with complete lyrics (e.g. `studio_mv`).

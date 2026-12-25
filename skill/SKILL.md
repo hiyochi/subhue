@@ -25,7 +25,7 @@ If `subhue` is not on `PATH` (for example, the Skill was installed before the CL
    - Multi-video folder: pass `--for <video>` or `-w <workdir>` on **every** command. Never assume GPU, `libass`/`zscale`, fonts, API keys, rotation/SAR, HDR, or `stale` state.
 2. **Stop at the confirmation gates (and policy boundary).**
    - **Dependency gate (exit 10)**: Never run `pip`, `uv pip`, `conda`, or `sudo`. Report the package size, present the managed async install command alongside the degrade option, and wait for user choice.
-   - **Transcription gate**: Before paid cloud calls, host-agent multimodal chunks, or long local inference, print a 4–5 line plan card (selected scene profile, resolved `provider_chain` backend, chunk count, estimated tokens/runtime, and intended `display_mode`) and wait. Scene profiles: `live_concert`, `studio_mv`, `variety_drama`, `podcast`, `screencast`, `short_clip`, `fast_draft` (plus aliases `live_concert_agent`, `live_concert_local`). Use `--offline` to force local providers; `--skip-transcribe --ref` is only for pure studio sources (`studio_mv`)—never for live concerts with MC talk.
+   - **Transcription gate**: Before paid cloud calls, host-agent multimodal chunks, or long local inference, print a 4–5 line plan card (selected scene profile, resolved `provider_chain` backend, chunk count, estimated tokens/runtime, and intended `display_mode`) and wait. Scene profiles: `live_concert`, `studio_mv`, `variety_drama`, `podcast`, `screencast`, `short_clip`, `fast_draft` (plus aliases `live_concert_agent`, `live_concert_local`). `--profile auto` resolves to `live_concert` / `live_concert_local` (enabling Demucs vocal separation); **for non-singing speech / video essays, pass `--profile podcast` (or `short_clip` / `variety_drama` / `screencast`, or `--no-vocal-sep`) explicitly** to skip unnecessary vocal separation. Use `--offline` to force local providers; `--skip-transcribe --ref` is only for pure studio sources (`studio_mv`)—never for live concerts with MC talk.
    - **Display mode inference (`--display-mode`)**:
      - User names the **same language as the source** (e.g., English video → "add English subtitles") → `original_only` (skip `translate_only` and pass `--display-mode original_only`).
      - User names **only the target language** (e.g., English video → "Chinese-only subtitles") → translate, then pass `--display-mode translated_only`.
@@ -39,7 +39,7 @@ If `subhue` is not on `PATH` (for example, the Skill was installed before the CL
    - Never hand-edit snapshots, manifests, or patch logs. Always carry `base_revision` from `view` into `patch.json` (note: `mode` lives **inside** `patch.json`, not as a CLI flag).
 4. **Respect the lyrics & freeze sequence.**
    - Reference lyrics (plain or `[color=#HEX,...]`) **never** skip transcription—MC talk, ad-libs, and cuts live only in the audio.
-   - Fixed order: `transcribe` → merge local `cN_spk_M` speakers via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` → `refine-timing` (**freezes `seg_id` and segment count**) → windowed `view --compact` + `patch` (`translate_only`) → `format-layout` → `suggest-fx` → `lint --fx-plan --strict` → `preview-frame` → `burn`/`mux`.
+   - Fixed order: `transcribe` → merge local `cN_spk_M` speakers via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` → optional `resegment` / `proofread` patch (reads & writes `04_aligned` directly before freeze) → `refine-timing` (**freezes `seg_id` and segment count**) → windowed `view --compact` + `patch` (`translate_only`) → `format-layout` → `suggest-fx` → `lint --fx-plan --strict` → `preview-frame` → `burn`/`mux`.
    - Never reorder, merge, or spoil translations across segments.
    - **Live concert quick guardrails**: never use `--skip-transcribe` on live recordings with MC talk; always run `align --aligner ctc` after `moss` (no word timestamps); if uploading to `api.mosi.cn` hits proxy TLS drops, check proxy rules or switch to `--offline` local ASR; review `suggest-fx`'s `review_items` (`mc_verify` / `long_cue` / `vocalization`) instead of manually scanning every line.
 5. **Declarative FX & dual-mode acceptance.**
@@ -73,6 +73,8 @@ subhue patch     --for song.mp4 --file resolve_patch.json
 # 4. Align & freeze structure (add --center-channel for 5.1/7.1 sources;
 #    optional vocal sep engine: --vocal-sep-engine demucs|audio-separator [--vocal-sep-model <file>])
 subhue align         --for song.mp4 --aligner auto
+# optional sentence splitting before freeze (or proofread patch on 04_aligned):
+# subhue resegment   --for song.mp4
 subhue refine-timing --for song.mp4
 
 # 5. Translate 1:1 in 30–50 segment windows
