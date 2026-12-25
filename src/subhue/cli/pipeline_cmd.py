@@ -474,7 +474,14 @@ def _impl_align(
             workspace=ws,
             description=f"align {ws.manifest.get('video', {}).get('name')}",
         )
-    if ws.has_stage("03_resolved"):
+    ws.refresh_stale()
+    if (
+        (section or scoped)
+        and ws.has_stage("04_aligned")
+        and not ws.manifest.get("stages", {}).get("04_aligned", {}).get("stale")
+    ):
+        base_stage = "04_aligned"
+    elif ws.has_stage("03_resolved"):
         base_stage = "03_resolved"
     elif ws.has_stage("02_proposed"):
         base_stage = "02_proposed"

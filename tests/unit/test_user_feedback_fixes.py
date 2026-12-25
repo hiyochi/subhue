@@ -434,3 +434,33 @@ def test_doctor_reports_system_font_when_project_fonts_empty(tmp_path: Path, mon
     info = fonts["resolved_defaults"]["Source Han Sans CN"]
     assert info == {"path": str(sys_font), "source": "system", "has_music_note": True}
     assert fonts["resolved_defaults"]["Noto Sans CJK SC"] is None
+
+
+def test_align_section_prefers_fresh_04_aligned_over_02_proposed(tmp_path: Path, monkeypatch):
+    from subhue.cli import pipeline_cmd
+
+    ws = _create_ws(tmp_path)
+    ir2 = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=4000, text="Raw proposed")])
+    ir4 = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=4000, text="Patched aligned")])
+    ws.write_stage("02_proposed", ir2)
+    ws.write_stage("04_aligned", ir4)
+
+    seen: dict[str, str] = {}
+
+    def _fake_align(ir, _cfg, **_kw):
+        seen["text"] = ir.segments[0].text
+        return {"aligned": 1, "interpolated": 0, "tracks": 1, "windows": 1}
+
+    monkeypatch.setattr(pipeline_cmd, "workspace_required", lambda _v, _w: ws)
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_ensure_media",
+        lambda _ws, _cfg: {"has_video": True, "audio_channels": 2, "audio_start_offset_ms": 0},
+    )
+    monkeypatch.setattr(pipeline_cmd, "run_alignment", _fake_align)
+    monkeypatch.setattr(pipeline_cmd, "detect_speech_intervals_auto", lambda *_a, **_kw: [])
+    monkeypatch.setattr(pipeline_cmd, "extract_audio", lambda *_a, **_kw: tmp_path / "a.wav")
+
+    res = pipeline_cmd._impl_align(None, str(ws.run_dir), section="00:00-00:04", vocal_sep=False)
+    assert res["base_stage"] == "04_aligned"
+    assert seen["text"] == "Patched aligned"
