@@ -145,7 +145,28 @@ subhue models status
 
 ---
 
-## 7. 常见故障速查
+## 7. 升级已有安装（CLI + Skill）
+
+当用户要求升级 `subhue` 时，按以下 3 步执行（不要只升级 CLI 而漏掉 Skill 同步）：
+
+1. **升级 CLI 本体**（按当初安装方式选择其一）：
+   ```powershell
+   uv tool upgrade subhue    # 推荐（uv tool 安装）
+   pipx upgrade subhue       # pipx 安装
+   pip install -U subhue     # pip 安装
+   # 源码安装：git pull && uv sync
+   ```
+2. **同步已安装的 Skill 副本**（自动合并探测结果与 `~/.local/share/subhue/installed_skills.json` 记录，仅清理新版已移除的旧文件，不会误删用户自定义文件）：
+   ```powershell
+   subhue update-skill --dry-run   # 可选：先预览变更
+   subhue update-skill             # 等价于 subhue install-skill --update
+   ```
+   （若只想更新单个目录，可加 `--host <ID>` 或 `--dest <DEST>`。）
+3. **核对版本与环境**：运行 `subhue doctor`，确认顶层 `version` 与 `skill.all_up_to_date: true`（托管环境与模型权重一般直接复用，无需重装；若 `env status` 提示缺失或需升级某组依赖，再按需确认后重跑 `subhue env install <group>`）。
+
+---
+
+## 8. 常见故障速查
 
 | 现象 / 退出码 | 原因与处理 |
 | --- | --- |

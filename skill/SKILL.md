@@ -98,6 +98,14 @@ subhue mux           --for song.mp4 --fx-plan fx_plan.json
 | `30` | Disk / VRAM / hardware constraint | Free disk (burn needs 1.2x source size) or drop to lighter profile/encoder. |
 | `40` | Cloud token budget cap exceeded | Stop cloud calls; resume cached chunks or switch remaining work local. |
 
+## Upgrading
+
+When the user asks to upgrade `subhue`:
+
+1. Upgrade the CLI according to how it was installed: `uv tool upgrade subhue` (recommended), `pipx upgrade subhue`, `pip install -U subhue`, or `git pull && uv sync` for source installs.
+2. Sync all installed Skill copies: `subhue update-skill` (or `subhue install-skill --update`; add `--dry-run` to preview, or `--host <id>` / `--dest <path>` to target one copy).
+3. Run `subhue doctor` and verify `version` matches and `skill.all_up_to_date` is `true` (also check `env status` / `models status` before assuming heavy envs need reinstalling).
+
 ## References
 
 - `references/providers-and-profiles.md` — Profiles, `--keyterms` / auto-init, cloud/offline/host-agent protocols, 5.1 center channel, async jobs.
