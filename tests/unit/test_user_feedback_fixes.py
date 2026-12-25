@@ -119,6 +119,56 @@ def test_view_compact_selects_04_aligned(tmp_path: Path, monkeypatch):
     assert "refine-timing" in res["next"]
 
 
+def test_patch_proofread_selects_04_aligned(tmp_path: Path, monkeypatch):
+    ws = _create_ws(tmp_path)
+    ir1 = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=4000, text="One long raw segment.")])
+    ir4 = _make_ir(
+        [
+            Segment(id="seg_0001", start_ms=0, end_ms=2000, text="First part."),
+            Segment(id="seg_0002", start_ms=2000, end_ms=4000, text="Second part."),
+        ]
+    )
+    ws.write_stage("01_raw", ir1)
+    ws.write_stage("04_aligned", ir4)
+
+    patch_file = tmp_path / "proofread.json"
+    patch_file.write_text(
+        json.dumps(
+            {
+                "base_revision": 0,
+                "mode": "proofread",
+                "operations": [{"op": "set_text", "seg_id": "seg_0002", "text": "Second edited."}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(edit_cmd, "workspace_required", lambda _v, _w: ws)
+    res = edit_cmd._impl_patch(None, str(ws.run_dir), str(patch_file))
+    assert res["ok"] is True
+    assert res["base_stage"] == "04_aligned"
+    assert res["target_stage"] == "04_aligned"
+    updated = ws.load_stage("04_aligned")
+    assert updated.segments[1].text == "Second edited."
+
+
+def test_cli_subprocess_exits_zero_without_trailing_dict():
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "subhue", "env", "status"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert proc.returncode == 0, f"stderr={proc.stderr!r} stdout={proc.stdout!r}"
+    assert proc.stderr.strip() == "", f"unexpected stderr: {proc.stderr!r}"
+    data = json.loads(proc.stdout)
+    assert "gpu" in data
+
+
 def test_unfreeze_and_error_hints(tmp_path: Path, monkeypatch):
     ws = _create_ws(tmp_path)
     ir = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Hello world.")])

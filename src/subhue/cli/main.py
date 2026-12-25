@@ -32,8 +32,8 @@ class JsonTyperGroup(typer.core.TyperGroup):
                 windows_expand_args=windows_expand_args,
                 **extra,
             )
-            if standalone_mode and isinstance(rv, int) and not isinstance(rv, bool):
-                sys.exit(rv)
+            if standalone_mode:
+                sys.exit(rv if isinstance(rv, int) and not isinstance(rv, bool) else 0)
             return rv
         except (typer.core.Exit, typer.Exit) as exc:
             code = getattr(exc, "exit_code", 0)

@@ -65,6 +65,28 @@ def test_classify_theme_aspect_and_non_singing():
     )
 
 
+def test_build_fx_suggestion_samples_frames_for_speech_only_landscape(tmp_path: Path, monkeypatch):
+    from subhue.export import fx_suggest
+
+    video = tmp_path / "talk.mp4"
+    video.write_bytes(b"fake")
+    ir = _make_ir([_seg(1, 0, 3000, "Hello everyone.", kind="speech")], duration_ms=10000)
+
+    called = False
+
+    def _fake_sample(_cfg, _path, _dur, count=6):
+        nonlocal called
+        called = True
+        return [(220, 170, 80)] * 20
+
+    monkeypatch.setattr(fx_suggest, "sample_video_palette", _fake_sample)
+    res = build_fx_suggestion(ir, {}, video, sample_frames=True)
+    assert called is True
+    assert res["recommended_preset"] == "landscape"
+    assert res["palette"]["sampled_pixels"] == 20
+    assert res["palette"]["chromatic_pixels"] == 20
+
+
 def test_classify_theme_stage_palettes():
     amber = [(230, 160, 50)] * 40 + [(20, 20, 20)] * 10
     assert (

@@ -251,11 +251,15 @@ def _impl_patch(
                 )
             target_stage = "06_translated"
         else:
-            base_stage = _pick_fresh_stage(ws, ("06_translated", "05_timed", "03_resolved", "02_proposed", "01_raw"))
+            base_stage = _pick_fresh_stage(
+                ws, ("06_translated", "05_timed", "04_aligned", "03_resolved", "02_proposed", "01_raw")
+            )
             if base_stage is None:
                 raise SubhueError("STAGE_MISSING", "no stage available for proofread")
             if base_stage in {"06_translated", "05_timed"}:
                 target_stage = "06_translated"
+            elif base_stage == "04_aligned":
+                target_stage = "04_aligned"
             else:
                 target_stage = "03_resolved"
     if dry_run:

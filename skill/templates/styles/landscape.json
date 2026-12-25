@@ -8,13 +8,13 @@
   "translation_language": "zh-CN",
   "safe_zones": {
     "top": 60,
-    "bottom": 120,
+    "bottom": 60,
     "left": 100,
     "right": 100
   },
   "orig_style": {
     "alignment": 2,
-    "margin_v": 170,
+    "margin_v": 0,
     "margin_h": 120,
     "font_size": 66,
     "outline_mode": "outline",
@@ -30,8 +30,8 @@
     "font_size": 46,
     "outline_color": "#101010",
     "outline_width": 2.0,
-    "margin_v": 90,
-    "gap": 14
+    "margin_v": 12,
+    "gap": 10
   },
   "layers": {
     "fx": 0,

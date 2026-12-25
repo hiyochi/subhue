@@ -503,12 +503,7 @@ def build_fx_suggestion(
     has_singing = any(s.kind == "singing" for s in ir.segments)
     has_multi_color = any(bool(s.color_spans) for s in ir.segments)
     palette_rgb: list[tuple[int, int, int]] = []
-    if (
-        sample_frames
-        and has_singing
-        and video_path is not None
-        and (ir.media.aspect_profile or "landscape") == "landscape"
-    ):
+    if sample_frames and video_path is not None and (ir.media.aspect_profile or "landscape") == "landscape":
         try:
             palette_rgb = sample_video_palette(cfg, video_path, ir.media.duration_ms, count=sample_count)
             if not palette_rgb:
