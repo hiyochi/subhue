@@ -4,6 +4,20 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.8] - 2026-12-26
+
+### Added
+- `subhue --version` / `-V` 返回结构化 JSON（`ok`、`version`、`schema_version`）。
+- `subhue install-skill --detect` 新增 `--short`（省略全量 `candidates` 数组，仅返回 `default_dest`、`detected` 与 `candidate_count`）。
+- `subhue install-skill` 与 `subhue update-skill` 新增 `--host <HOST_ID>`，支持直接按宿主 ID（如 `workbuddy`、`claude`、`agents`）安装或更新，无需手动拼接路径；与 `--dest` 互斥，非法 ID 返回 `UNKNOWN_SKILL_HOST` 与合法列表。
+- `subhue doctor` 新增顶层 `version` 与 `skill` 字段（含 `installed`、`cli_version`、`default_dest`、`copies` 与 `all_up_to_date`）。
+
+### Changed
+- `AGENT_INSTALL.md` 与 `README.md` 同步更新 `--detect --short` / `--host` 用法，补充 PowerShell 宽 JSON 折行提示、宿主不支持回合内续跑时的安装回退策略、`env status` / `models status` 已就绪跳过 §4、以及 `--async` 不可用时退回前台运行说明。
+
+### Fixed
+- 新增 `JsonTyperGroup`（兼容 `typer 0.12–0.29+`，零新增依赖），Click/Typer 参数解析错误统一输出 `{"ok": false, "error": {"code": "CLI_USAGE_ERROR", ...}}`（exit `2`），不再打印 Rich 面板。
+
 ## [0.1.7] - 2026-12-26
 
 ### Added
