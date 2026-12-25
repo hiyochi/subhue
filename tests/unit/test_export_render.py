@@ -952,3 +952,41 @@ def test_anime_split_singing_layout_and_collision_avoidance():
     ed_lines = render_ass(ir, plan, editable=True)["ass_text"].splitlines()
     ed_s2_orig = next(ln for ln in ed_lines if "seg_0002#orig" in ln)
     assert "\\an2" in ed_s2_orig
+
+
+def test_lyric_color_and_outline_only_apply_to_unmarked_singing_lines():
+    from subhue.schema.ir import ColorSpan
+
+    talk = make_segment("seg_0001", 0, 2000, "Talk line", kind="speech", speaker_ids=[])
+    unmarked_song = make_segment("seg_0002", 2500, 4500, "Unmarked lyric", kind="singing", speaker_ids=[])
+    marked_song = make_segment(
+        "seg_0003",
+        5000,
+        7000,
+        "Colored",
+        kind="singing",
+        speaker_ids=[],
+        color_spans=[ColorSpan(start_grapheme=0, end_grapheme=7, colors=["#FF3377"])],
+    )
+    ir = make_ir(segments=[talk, unmarked_song, marked_song])
+    plan = FxPlan(
+        font="TestFont",
+        glow_fx=False,
+        lyric_color="#FFF6D6",
+        lyric_outline_color="#284278",
+        mc_outline_color="#101218",
+    )
+    lines = render_ass(ir, plan)["ass_text"].splitlines()
+    l_talk = next(ln for ln in lines if "seg_0001#orig" in ln)
+    l_unmarked = next(ln for ln in lines if "seg_0002#orig" in ln)
+    l_marked = next(ln for ln in lines if "seg_0003#orig" in ln)
+
+    # Talk stays pure white with mc_outline_color.
+    assert "\\c&HFFFFFF&" in l_talk
+    assert "\\3c&H181210&" in l_talk
+    # Unmarked singing uses lyric_color (#FFF6D6 -> D6F6FF) and lyric_outline_color (#284278 -> 784228).
+    assert "\\c&HD6F6FF&" in l_unmarked
+    assert "\\3c&H784228&" in l_unmarked
+    # Marked singing preserves explicit [color=#FF3377] (-> 7733FF) and gets lyric_outline_color.
+    assert "\\c&H7733FF&" in l_marked
+    assert "\\3c&H784228&" in l_marked

@@ -136,6 +136,8 @@ class FxPlan(BaseModel):
     sparkle_shape: VectorShape = "sparkle4"
     sparkle_density: int = Field(default=3, ge=1, le=8)
     mc_outline_color: str | None = None
+    lyric_color: str | None = None
+    lyric_outline_color: str | None = None
     title_card: TitleCard | None = None
     segment_roles: dict[str, SegmentRole] = Field(default_factory=dict)
     calls: list[CallBadge] = Field(default_factory=list)
@@ -152,7 +154,7 @@ class FxPlan(BaseModel):
     def _validate_fx_color(cls, v: str) -> str:
         return validate_hex_color(v)
 
-    @field_validator("chorus_outline_color", "mc_outline_color")
+    @field_validator("chorus_outline_color", "mc_outline_color", "lyric_color", "lyric_outline_color")
     @classmethod
     def _validate_opt_fx_color(cls, v: str | None) -> str | None:
         return validate_hex_color(v) if v is not None else None

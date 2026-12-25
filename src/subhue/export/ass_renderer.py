@@ -503,13 +503,18 @@ def render_ass(
     )
 
     for seg in segments:
-        fallback = _segment_fallback_colors(seg, ir.speakers) or ["#FFFFFF"]
+        speaker_colors = _segment_fallback_colors(seg, ir.speakers)
         speaker_name = " / ".join(ir.speakers[s].name for s in seg.speaker_ids if s in ir.speakers) or "Default"
         is_top = seg.track > 0
         split_mode = split_by_seg.get(seg.id)
         orig_is_top = True if split_mode == "split_orig_top" else (False if split_mode == "split_tr_top" else is_top)
         tr_is_top = True if split_mode == "split_tr_top" else (False if split_mode == "split_orig_top" else is_top)
         role = segment_role(seg, plan)
+        is_lyric_line = seg.kind == "singing" and role not in {"call", "mc"}
+        if is_lyric_line and plan.lyric_color and (not speaker_colors or speaker_colors == ["#FFFFFF"]):
+            fallback = [plan.lyric_color]
+        else:
+            fallback = speaker_colors or ["#FFFFFF"]
         if role == "call" and not editable:
             c_lines, c_fx, c_tr = render_call_segment_lines(
                 seg,
@@ -622,6 +627,8 @@ def render_ass(
             active_outline = plan.accent_outline_color
         elif is_spoken and plan.mc_outline_color and plan.orig_style.outline_mode == "outline":
             active_outline = plan.mc_outline_color
+        elif is_lyric_line and plan.lyric_outline_color and plan.orig_style.outline_mode == "outline":
+            active_outline = plan.lyric_outline_color
         else:
             active_outline = plan.orig_style.outline_color
         has_prev, has_next = continuity.get(seg.id, (False, False))
