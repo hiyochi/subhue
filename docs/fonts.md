@@ -84,6 +84,8 @@ subhue fonts remove source-han-sans-cn
 | `genjyuu-gothic` | 思源柔黑 (GenJyuu Gothic) | `Gen Jyuu Gothic` / `GenJyuuGothic` | SIL OFL 1.1 | `direct`（静态，~102.94 MB） | 经官方 IIJ OSDN 镜像直链下载（jikasei.me 当前返回 502）；因基于日版思源，简体缺字较多，简体字幕更推荐寒蝉圆黑体。 |
 | `maruko-round` | 马路口圆体 (Maruko Gothic) | `Maruko Gothic CJK SC` / `Maruko Gothic` | SIL OFL 1.1 | `direct`（静态，~39.04 MB） | 面向 Zen 圆体的简体补字计划，保留日系现代圆体质感（直链拉取 CJK SC Regular/Medium）。 |
 | `tsanger-shuyuanti` | 仓耳舒圆体 | `TsangerShuYuanT` | 免费商用（厂商条款） | [手动下载](http://tsanger.cn/) | 含 5 个字重，笔画一端略粗一端略细，轻松有人文呼吸感。 |
+| `lxgw-975-yuan` | 975 圆体 (LXGW 975 Yuan SC) | `LXGW 975 Yuan SC` / `霞鹜975圆体SC` | SIL OFL 1.1 | `direct`（静态，~42.24 MB） | 基于思源黑体/昭源环方/文渊圆体并搭配 Baloo 2 西文，满足 GB 18030-2022 实现级别 2，含 400W/500W/700W 三个静态字重。 |
+| `kuriyama-kouchi-font` | KURIYAMAKOUCHIFONT（栗山巧緻フォント） | `KURIYAMAKOUCHIFONT_N` / `KURIYAMAKOUCHIFONT` | SIL OFL 1.1 | `direct`（静态，~21.87 MB） | 以 Kosugi Maru 为基底融合猫啃网糖圆体、jf 粉圆、寒蝉全圆体与昭源环方，简繁及生僻字覆盖极全；默认拉取常规版 _N（日系字形偏好版 _S 见 Releases）。 |
 
 ### 3. POP / 综艺花字 / 创意标题
 

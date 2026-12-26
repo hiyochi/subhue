@@ -764,6 +764,83 @@
       "notes": "含 5 个字重，笔画一端略粗一端略细，轻松有人文呼吸感。"
     },
     {
+      "id": "lxgw-975-yuan",
+      "display_name": "975 圆体 (LXGW 975 Yuan SC)",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/lxgw/975Yuan/blob/master/OFL.txt",
+      "license_raw_url": "https://raw.githubusercontent.com/lxgw/975Yuan/master/OFL.txt",
+      "family_names": [
+        "LXGW 975 Yuan SC",
+        "霞鹜975圆体SC"
+      ],
+      "weights_hint": [
+        "400W",
+        "500W",
+        "700W"
+      ],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://github.com/lxgw/975Yuan",
+      "github_release": {
+        "repo": "lxgw/975Yuan",
+        "asset_pattern": "LXGW975YuanSC-*.ttf"
+      },
+      "files": [
+        {
+          "filename": "LXGW975YuanSC-400W.ttf",
+          "url": "https://github.com/lxgw/975Yuan/releases/download/26.07.26/LXGW975YuanSC-400W.ttf",
+          "size_mb": 13.85
+        },
+        {
+          "filename": "LXGW975YuanSC-500W.ttf",
+          "url": "https://github.com/lxgw/975Yuan/releases/download/26.07.26/LXGW975YuanSC-500W.ttf",
+          "size_mb": 14.19
+        },
+        {
+          "filename": "LXGW975YuanSC-700W.ttf",
+          "url": "https://github.com/lxgw/975Yuan/releases/download/26.07.26/LXGW975YuanSC-700W.ttf",
+          "size_mb": 14.2
+        }
+      ],
+      "notes": "基于思源黑体/昭源环方/文渊圆体并搭配 Baloo 2 西文，满足 GB 18030-2022 实现级别 2，含 400W/500W/700W 三个静态字重。"
+    },
+    {
+      "id": "kuriyama-kouchi-font",
+      "display_name": "KURIYAMAKOUCHIFONT（栗山巧緻フォント）",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/Silent0225/KURIYAMAKOUCHIFONT/blob/main/License",
+      "license_raw_url": "https://raw.githubusercontent.com/Silent0225/KURIYAMAKOUCHIFONT/main/License",
+      "family_names": [
+        "KURIYAMAKOUCHIFONT_N",
+        "KURIYAMAKOUCHIFONT"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://github.com/Silent0225/KURIYAMAKOUCHIFONT",
+      "github_release": {
+        "repo": "Silent0225/KURIYAMAKOUCHIFONT",
+        "asset_pattern": "KURIYAMAKOUCHIFONT_N.ttf",
+        "asset_template": "KURIYAMAKOUCHIFONT_N.ttf"
+      },
+      "files": [
+        {
+          "filename": "KURIYAMAKOUCHIFONT_N.ttf",
+          "url": "https://github.com/Silent0225/KURIYAMAKOUCHIFONT/releases/download/1.0.2_ver/KURIYAMAKOUCHIFONT_N.ttf",
+          "size_mb": 21.87
+        }
+      ],
+      "notes": "以 Kosugi Maru 为基底融合猫啃网糖圆体、jf 粉圆、寒蝉全圆体与昭源环方，简繁及生僻字覆盖极全；默认拉取常规版 _N（日系字形偏好版 _S 见 Releases）。"
+    },
+    {
       "id": "smiley-sans",
       "display_name": "得意黑 (Smiley Sans)",
       "lang": "zh",
