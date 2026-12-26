@@ -60,7 +60,7 @@ subhue fonts remove source-han-sans-cn
 | `source-han-sans-cn` | 思源黑体 (Source Han Sans CN) | `Source Han Sans CN` / `思源黑体 CN` | SIL OFL 1.1 | `direct`（静态，~24.23 MB） | 通用基准字，与 subhue 内置预设兼容，字库极全且含 ♪。 |
 | `noto-sans-sc` | Noto Sans SC | `Noto Sans SC` | SIL OFL 1.1 | `direct`（可变，~16.95 MB） | 思源黑体 Google 发行版（可变字重）；libass 若需最稳表现优先选 static 版 source-han-sans-cn。 |
 | `lxgw-neo-xihei` | 霞鹜新晰黑 (LXGW Neo XiHei) | `LXGW Neo XiHei` / `霞鹜新晰黑` | IPA Font License 1.0 | `direct`（静态，~7.13 MB） | 基于 IPAex 黑体补全简体字形（IPA 1.0 许可），带轻微人文笔触，温和耐看。 |
-| `glow-sans` | 未来荧黑 (Glow Sans) | `Glow Sans SC` / `Glow Sans J` | SIL OFL 1.1 | [手动下载](https://github.com/welai/glow-sans/releases) | 基于思源黑体优化，支持中日双语并提供窄体版本，适合长字幕；请按需从 Release 下载对应字宽。 |
+| `glow-sans` | 未来荧黑 (Glow Sans) | `Glow Sans SC` / `Glow Sans J` | SIL OFL 1.1 | `direct`（静态，~64.3 MB） | 基于思源黑体优化，支持中日双语；默认直链拉取 SC-Normal 静态 Regular/Medium/Bold（其他字宽见 Releases）。 |
 | `alibaba-puhuiti` | 阿里巴巴普惠体 | `Alibaba PuHuiTi 3.0` / `Alibaba PuHuiTi 2.0` | 免费商用（厂商条款） | [手动下载](https://www.alibabafonts.com/) | 专为屏幕优化，结构端正；仅常规视频商用，软件内嵌分发前请核对官网最新条款。 |
 | `harmonyos-sans` | HarmonyOS Sans | `HarmonyOS Sans SC` / `HarmonyOS Sans` | 免费商用（厂商条款） | [手动下载](https://developer.huawei.com/consumer/cn/design/resource/) | 现代无衬线大厂字体，字怀开阔、字重丰富；请从华为开发者官网手动下载。 |
 | `oppo-sans` | OPPO Sans | `OPPO Sans` | 免费商用（厂商条款） | [手动下载](https://www.coloros.com/index/newsDetail?id=72) | 字形现代简洁，横竖屏均清晰；请从官方渠道下载并确认最新授权。 |
@@ -72,16 +72,16 @@ subhue fonts remove source-han-sans-cn
 | --- | --- | --- | --- | --- | --- |
 | `open-huninn` | jf Open 粉圆 (Huninn) | `jf-openhuninn-2.1` / `Huninn` | SIL OFL 1.1 | `direct`（静态，~4.68 MB） | 日系柔和圆体，饱满 Q 弹、单字重；繁体字库完善，排大陆简体前建议检查缺字。 |
 | `resource-han-rounded` | 资源圆体 (Resource Han Rounded) | `Resource Han Rounded CN` / `Resource Han Rounded JP` | SIL OFL 1.1 | [手动下载](https://github.com/CyanoHao/Resource-Han-Rounded/releases) | 覆盖简繁日韩多地区字形，字重齐全；Release 含静态与双轴可变版本，推荐静态字重。 |
-| `gensen-rounded` | 源泉圆体 (GenSen Rounded) | `GenSenRounded TW` / `GenSenRounded` | SIL OFL 1.1 | [手动下载](https://github.com/ButTaiwan/gensen-font/releases) | 基于思源黑体 V2.0 改造，中宫稳健、简繁字符集极完整。 |
+| `gensen-rounded` | 源泉圆体 (GenSen Rounded) | `GenSenRounded TW` / `GenSenRounded` | SIL OFL 1.1 | `direct`（静态，~57.03 MB） | 基于思源黑体 V2.0 改造，中宫稳健、简繁字符集极完整（官方仅发 TW/TC/JP 字形包，默认拉取 TW）。 |
 | `jiangcheng-rounded` | 江城圆体 | `JiangChengYuanTi` | SIL OFL 1.1 | [手动下载](https://www.maoken.com/) | 思源系圆体衍生款，面向大陆简体字形习惯优化，字重齐全。 |
 | `wenyuan-rounded` | 文源圆体 | `WenYuanRounded` | SIL OFL 1.1 | [手动下载](https://github.com/GuiWonder/WenYuanRounded) | 思源系圆体衍生款，大陆简体字形完整。 |
 | `glow-sans-rounded` | 未来圆 | `Glow Sans Rounded` / `未来圆` | SIL OFL 1.1 | [手动下载](https://github.com/welai/glow-sans) | 由未来荧黑圆角化而来，字形紧致瘦长，适合长句字幕。 |
 | `alimama-fangyuanti` | 阿里妈妈方圆体 | `Alimama FangYuanTi VF` | 免费商用（厂商条款） | [手动下载](https://www.alibabafonts.com/) | 中文双轴可变准圆体，收录 GB2312 常用 6763 字；注意 libass 对可变轴的兼容性。 |
-| `chill-round-m` | 寒蝉半圆体 (ChillRoundM) | `ChillRoundM` | SIL OFL 1.1 | [手动下载](https://github.com/Warren2060/ChillRound) | 基于 Zen Maru Gothic 补全 GB2312 简体，末端圆润但转折留有骨力。 |
-| `chill-round-f` | 寒蝉全圆体 (ChillRoundF) | `ChillRoundF` | SIL OFL 1.1 | [手动下载](https://github.com/Warren2060/ChillRound) | 融合小杉圆体、jf Open 粉圆等并补全大陆简体，正统日系圆润感。 |
-| `chill-round-gothic` | 寒蝉圆黑体 | `ChillRoundGothic` | SIL OFL 1.1 | [手动下载](https://github.com/Warren2060/ChillRoundGothic) | 圆角黑体，简体字库较思源柔黑更全，适合替代思源柔黑排简体。 |
-| `swei-half-moon` | 狮尾半月 (Swei Half Moon) | `Swei Half Moon SC` / `Swei Half Moon` | SIL OFL 1.1 | [手动下载](https://github.com/max32002/swei-half-moon) | 思源黑体拔脚微圆改造，偏准圆，字库全。 |
-| `swei-gothic` | 狮尾圆体 (Swei Gothic) | `Swei Gothic CJK SC` / `Swei Gothic` | SIL OFL 1.1 | [手动下载](https://github.com/max32002/swei-gothic) | 思源黑体圆体化改造，比狮尾半月更柔和，字库全。 |
+| `chill-round-m` | 寒蝉半圆体 (ChillRoundM) | `ChillRoundM` | SIL OFL 1.1 | `direct`（静态，~6.69 MB） | 基于 Zen Maru Gothic 补全 GB2312 简体，末端圆润但转折留有骨力。 |
+| `chill-round-f` | 寒蝉全圆体 (ChillRoundF) | `ChillRoundF` | SIL OFL 1.1 | `direct`（静态，~15.87 MB） | 融合小杉圆体、jf Open 粉圆等并补全大陆简体，正统日系圆润感（与 ChillRoundM 同仓，钉死 v3.200）。 |
+| `chill-round-gothic` | 寒蝉圆黑体 | `ChillRoundGothic` | SIL OFL 1.1 | `direct`（静态，~50.14 MB） | 圆角黑体，简体字库较思源柔黑更全，适合替代思源柔黑排简体。 |
+| `swei-half-moon` | 狮尾半月 (Swei Half Moon) | `Swei Half Moon CJK SC` / `Swei Half Moon` | SIL OFL 1.1 | `direct`（静态，~38.73 MB） | 思源黑体拔脚微圆改造，偏准圆，字库全。 |
+| `swei-gothic` | 狮尾圆体 (Swei Gothic) | `Swei Gothic CJK SC` / `Swei Gothic` | SIL OFL 1.1 | `direct`（静态，~45.95 MB） | 思源黑体圆体化改造，比狮尾半月更柔和，字库全。 |
 | `genjyuu-gothic` | 思源柔黑 (GenJyuu Gothic) | `Gen Jyuu Gothic` / `GenJyuuGothic` | SIL OFL 1.1 | [手动下载](http://jikasei.me/font/genjyuu/) | 分 L/标准/X 三档圆度；因基于日版思源，简体缺字较多，简体字幕更推荐寒蝉圆黑体。 |
 | `maruko-round` | 马路口圆体 | `Maruko` / `马路口圆体` | SIL OFL 1.1 | [手动下载](https://www.maoken.com/) | 面向 Zen 圆体的简体补字计划，保留日系现代圆体质感。 |
 | `tsanger-shuyuanti` | 仓耳舒圆体 | `TsangerShuYuanT` | 免费商用（厂商条款） | [手动下载](http://tsanger.cn/) | 含 5 个字重，笔画一端略粗一端略细，轻松有人文呼吸感。 |
@@ -105,7 +105,7 @@ subhue fonts remove source-han-sans-cn
 | `source-han-serif-cn` | 思源宋体 (Source Han Serif CN) | `Source Han Serif CN` / `思源宋体 CN` | SIL OFL 1.1 | `direct`（静态，~22.72 MB） | 电影感、纪录片、抒情歌词首选；建议用 Medium/Bold 防止横画压制后发虚。 |
 | `lxgw-wenkai` | 霞鹜文楷 (LXGW WenKai) | `LXGW WenKai` / `霞鹜文楷` | SIL OFL 1.1 | `direct`（静态，~49.33 MB） | 温润清雅的开源仿手写楷体，字库极全，屏幕清晰度远超传统楷体。 |
 | `huiwen-mincho` | 汇文明朝体 | `Huiwen-mincho` / `汇文明朝体` | 免费商用（发布条款请核对原页） | [手动下载](https://www.maoken.com/) | 复刻老铅字印刷质感，适合复古胶片、港片或文艺纪录片。 |
-| `zhuque-fangsong` | 朱雀仿宋 | `Zhuque Fangsong` / `朱雀仿宋` | SIL OFL 1.1 | [手动下载](https://github.com/TrionesType/zhuque/releases) | 专为现代屏幕设计的清晰仿宋，适合古风、书评、人文类视频独白。 |
+| `zhuque-fangsong` | 朱雀仿宋 | `Zhuque Fangsong` / `朱雀仿宋` | SIL OFL 1.1 | `direct`（静态，~5.48 MB） | 专为现代屏幕设计的清晰仿宋，适合古风、书评、人文类视频独白（上游为 prerelease，钉死 v0.212）。 |
 
 ## 二、日文字体
 

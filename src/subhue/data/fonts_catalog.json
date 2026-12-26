@@ -27,9 +27,18 @@
       "license": "SIL OFL 1.1",
       "license_url": "https://github.com/adobe-fonts/source-han-sans/blob/release/LICENSE.txt",
       "license_raw_url": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/LICENSE.txt",
-      "family_names": ["Source Han Sans CN", "思源黑体 CN"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
-      "packs": ["starter"],
+      "family_names": [
+        "Source Han Sans CN",
+        "思源黑体 CN"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
+      "packs": [
+        "starter"
+      ],
       "source_mode": "direct",
       "variable": false,
       "supports_music_note": true,
@@ -60,8 +69,12 @@
       "category": "sans",
       "license": "SIL OFL 1.1",
       "license_url": "https://github.com/google/fonts/tree/main/ofl/notosanssc",
-      "family_names": ["Noto Sans SC"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Noto Sans SC"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -83,8 +96,13 @@
       "category": "sans",
       "license": "IPA Font License 1.0",
       "license_url": "https://github.com/lxgw/LxgwNeoXiHei/blob/main/LICENSE.md",
-      "family_names": ["LXGW Neo XiHei", "霞鹜新晰黑"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "LXGW Neo XiHei",
+        "霞鹜新晰黑"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -106,13 +124,42 @@
       "category": "sans",
       "license": "SIL OFL 1.1",
       "license_url": "https://github.com/welai/glow-sans/blob/master/LICENSE",
-      "family_names": ["Glow Sans SC", "Glow Sans J"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "Glow Sans SC",
+        "Glow Sans J"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
-      "source_mode": "manual",
+      "source_mode": "direct",
       "homepage_url": "https://github.com/welai/glow-sans/releases",
-      "files": [],
-      "notes": "基于思源黑体优化，支持中日双语并提供窄体版本，适合长字幕；请按需从 Release 下载对应字宽。"
+      "files": [
+        {
+          "filename": "GlowSansSC-Normal-v0.93.zip",
+          "url": "https://github.com/welai/glow-sans/releases/download/v0.93/GlowSansSC-Normal-v0.93.zip",
+          "size_mb": 64.3,
+          "include_patterns": [
+            "*Regular*.otf",
+            "*Medium*.otf",
+            "*Bold*.otf"
+          ]
+        }
+      ],
+      "notes": "基于思源黑体优化，支持中日双语；默认直链拉取 SC-Normal 静态 Regular/Medium/Bold（其他字宽见 Releases）。",
+      "variable": false,
+      "github_release": {
+        "repo": "welai/glow-sans",
+        "asset_pattern": "GlowSansSC-Normal-*.zip",
+        "asset_template": "GlowSansSC-Normal-{tag}.zip",
+        "include_patterns": [
+          "*Regular*.otf",
+          "*Medium*.otf",
+          "*Bold*.otf"
+        ]
+      }
     },
     {
       "id": "alibaba-puhuiti",
@@ -120,8 +167,16 @@
       "lang": "zh",
       "category": "sans",
       "license": "免费商用（厂商条款）",
-      "family_names": ["Alibaba PuHuiTi 3.0", "Alibaba PuHuiTi 2.0", "Alibaba PuHuiTi"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "Alibaba PuHuiTi 3.0",
+        "Alibaba PuHuiTi 2.0",
+        "Alibaba PuHuiTi"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.alibabafonts.com/",
@@ -134,8 +189,15 @@
       "lang": "zh",
       "category": "sans",
       "license": "免费商用（厂商条款）",
-      "family_names": ["HarmonyOS Sans SC", "HarmonyOS Sans"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "HarmonyOS Sans SC",
+        "HarmonyOS Sans"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://developer.huawei.com/consumer/cn/design/resource/",
@@ -148,8 +210,14 @@
       "lang": "zh",
       "category": "sans",
       "license": "免费商用（厂商条款）",
-      "family_names": ["OPPO Sans"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "OPPO Sans"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.coloros.com/index/newsDetail?id=72",
@@ -162,8 +230,15 @@
       "lang": "zh",
       "category": "sans",
       "license": "免费商用（厂商条款）",
-      "family_names": ["MiSans"],
-      "weights_hint": ["Regular", "Medium", "Demibold", "Bold"],
+      "family_names": [
+        "MiSans"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Demibold",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://hyperos.mi.com/font/",
@@ -176,8 +251,12 @@
       "lang": "zh",
       "category": "display",
       "license": "免费商用（厂商条款）",
-      "family_names": ["Alimama ShuHeiTi"],
-      "weights_hint": ["Bold"],
+      "family_names": [
+        "Alimama ShuHeiTi"
+      ],
+      "weights_hint": [
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.alibabafonts.com/",
@@ -190,8 +269,12 @@
       "lang": "zh",
       "category": "display",
       "license": "免费商用（厂商条款）",
-      "family_names": ["YouSheBiaoTiHei"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "YouSheBiaoTiHei"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.uisdc.com/uisdc-first-free-font",
@@ -205,9 +288,16 @@
       "category": "rounded",
       "license": "SIL OFL 1.1",
       "license_url": "https://github.com/justfont/open-huninn-font/blob/master/LICENSE",
-      "family_names": ["jf-openhuninn-2.1", "Huninn"],
-      "weights_hint": ["Regular"],
-      "packs": ["rounded"],
+      "family_names": [
+        "jf-openhuninn-2.1",
+        "Huninn"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
+      "packs": [
+        "rounded"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://github.com/justfont/open-huninn-font",
@@ -232,8 +322,15 @@
       "category": "rounded",
       "license": "SIL OFL 1.1",
       "license_url": "https://github.com/CyanoHao/Resource-Han-Rounded/blob/master/LICENSE",
-      "family_names": ["Resource Han Rounded CN", "Resource Han Rounded JP"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "Resource Han Rounded CN",
+        "Resource Han Rounded JP"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://github.com/CyanoHao/Resource-Han-Rounded/releases",
@@ -246,13 +343,42 @@
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["GenSenRounded TW", "GenSenRounded"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "GenSenRounded TW",
+        "GenSenRounded"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
-      "source_mode": "manual",
+      "source_mode": "direct",
       "homepage_url": "https://github.com/ButTaiwan/gensen-font/releases",
-      "files": [],
-      "notes": "基于思源黑体 V2.0 改造，中宫稳健、简繁字符集极完整。"
+      "files": [
+        {
+          "filename": "GenSenRounded2TW-otf.zip",
+          "url": "https://github.com/ButTaiwan/gensen-font/releases/download/v2.100/GenSenRounded2TW-otf.zip",
+          "size_mb": 57.03,
+          "include_patterns": [
+            "*Regular*.otf",
+            "*Medium*.otf",
+            "*Bold*.otf"
+          ]
+        }
+      ],
+      "notes": "基于思源黑体 V2.0 改造，中宫稳健、简繁字符集极完整（官方仅发 TW/TC/JP 字形包，默认拉取 TW）。",
+      "variable": false,
+      "github_release": {
+        "repo": "ButTaiwan/gensen-font",
+        "asset_pattern": "GenSenRounded2TW-otf.zip",
+        "asset_template": "GenSenRounded2TW-otf.zip",
+        "include_patterns": [
+          "*Regular*.otf",
+          "*Medium*.otf",
+          "*Bold*.otf"
+        ]
+      }
     },
     {
       "id": "jiangcheng-rounded",
@@ -260,8 +386,14 @@
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["JiangChengYuanTi"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "JiangChengYuanTi"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.maoken.com/",
@@ -274,8 +406,14 @@
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["WenYuanRounded"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "WenYuanRounded"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://github.com/GuiWonder/WenYuanRounded",
@@ -288,8 +426,15 @@
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Glow Sans Rounded", "未来圆"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "Glow Sans Rounded",
+        "未来圆"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://github.com/welai/glow-sans",
@@ -302,8 +447,12 @@
       "lang": "zh",
       "category": "rounded",
       "license": "免费商用（厂商条款）",
-      "family_names": ["Alimama FangYuanTi VF"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Alimama FangYuanTi VF"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.alibabafonts.com/",
@@ -316,13 +465,29 @@
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["ChillRoundM"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "ChillRoundM"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
-      "source_mode": "manual",
+      "source_mode": "direct",
       "homepage_url": "https://github.com/Warren2060/ChillRound",
-      "files": [],
-      "notes": "基于 Zen Maru Gothic 补全 GB2312 简体，末端圆润但转折留有骨力。"
+      "files": [
+        {
+          "filename": "ChillRoundM_v1.805.zip",
+          "url": "https://github.com/Warren2060/ChillRound/releases/download/v1.805/ChillRoundM_v1.805.zip",
+          "size_mb": 6.69
+        }
+      ],
+      "notes": "基于 Zen Maru Gothic 补全 GB2312 简体，末端圆润但转折留有骨力。",
+      "variable": false,
+      "github_release": {
+        "repo": "Warren2060/ChillRound",
+        "asset_pattern": "ChillRoundM*.zip",
+        "asset_template": "ChillRoundM_{tag}.zip"
+      }
     },
     {
       "id": "chill-round-f",
@@ -330,13 +495,25 @@
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["ChillRoundF"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "ChillRoundF"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
-      "source_mode": "manual",
+      "source_mode": "direct",
       "homepage_url": "https://github.com/Warren2060/ChillRound",
-      "files": [],
-      "notes": "融合小杉圆体、jf Open 粉圆等并补全大陆简体，正统日系圆润感。"
+      "files": [
+        {
+          "filename": "ChillRoundF_v3.200.zip",
+          "url": "https://github.com/Warren2060/ChillRound/releases/download/v3.200/ChillRoundF_v3.200.zip",
+          "size_mb": 15.87
+        }
+      ],
+      "notes": "融合小杉圆体、jf Open 粉圆等并补全大陆简体，正统日系圆润感（与 ChillRoundM 同仓，钉死 v3.200）。",
+      "variable": false,
+      "version": "v3.200"
     },
     {
       "id": "chill-round-gothic",
@@ -344,13 +521,47 @@
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["ChillRoundGothic"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "ChillRoundGothic"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
-      "source_mode": "manual",
+      "source_mode": "direct",
       "homepage_url": "https://github.com/Warren2060/ChillRoundGothic",
-      "files": [],
-      "notes": "圆角黑体，简体字库较思源柔黑更全，适合替代思源柔黑排简体。"
+      "files": [
+        {
+          "filename": "ChillRoundGothic.v3.75.zip",
+          "url": "https://github.com/Warren2060/ChillRoundGothic/releases/download/v3.750/ChillRoundGothic.v3.75.zip",
+          "size_mb": 50.14,
+          "include_patterns": [
+            "*Regular*.ttf",
+            "*Medium*.ttf",
+            "*Bold*.ttf",
+            "*Regular*.otf",
+            "*Medium*.otf",
+            "*Bold*.otf"
+          ]
+        }
+      ],
+      "notes": "圆角黑体，简体字库较思源柔黑更全，适合替代思源柔黑排简体。",
+      "variable": false,
+      "github_release": {
+        "repo": "Warren2060/ChillRoundGothic",
+        "asset_pattern": "ChillRoundGothic*.zip",
+        "asset_template": "ChillRoundGothic.{tag}.zip",
+        "include_patterns": [
+          "*Regular*.ttf",
+          "*Medium*.ttf",
+          "*Bold*.ttf",
+          "*Regular*.otf",
+          "*Medium*.otf",
+          "*Bold*.otf"
+        ]
+      }
     },
     {
       "id": "swei-half-moon",
@@ -358,13 +569,37 @@
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Swei Half Moon SC", "Swei Half Moon"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "Swei Half Moon CJK SC",
+        "Swei Half Moon"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
-      "source_mode": "manual",
-      "homepage_url": "https://github.com/max32002/swei-half-moon",
-      "files": [],
-      "notes": "思源黑体拔脚微圆改造，偏准圆，字库全。"
+      "source_mode": "direct",
+      "homepage_url": "https://github.com/max32002/swei-halfmoon",
+      "files": [
+        {
+          "filename": "SweiHalfMoonCJKsc-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/max32002/swei-halfmoon/master/CJK%20SC/SweiHalfMoonCJKsc-Regular.ttf",
+          "size_mb": 13.08
+        },
+        {
+          "filename": "SweiHalfMoonCJKsc-Medium.ttf",
+          "url": "https://raw.githubusercontent.com/max32002/swei-halfmoon/master/CJK%20SC/SweiHalfMoonCJKsc-Medium.ttf",
+          "size_mb": 12.9
+        },
+        {
+          "filename": "SweiHalfMoonCJKsc-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/max32002/swei-halfmoon/master/CJK%20SC/SweiHalfMoonCJKsc-Bold.ttf",
+          "size_mb": 12.75
+        }
+      ],
+      "notes": "思源黑体拔脚微圆改造，偏准圆，字库全。",
+      "variable": false
     },
     {
       "id": "swei-gothic",
@@ -372,13 +607,37 @@
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Swei Gothic CJK SC", "Swei Gothic"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "Swei Gothic CJK SC",
+        "Swei Gothic"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
-      "source_mode": "manual",
+      "source_mode": "direct",
       "homepage_url": "https://github.com/max32002/swei-gothic",
-      "files": [],
-      "notes": "思源黑体圆体化改造，比狮尾半月更柔和，字库全。"
+      "files": [
+        {
+          "filename": "SweiGothicCJKsc-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/max32002/swei-gothic/master/CJK%20SC/SweiGothicCJKsc-Regular.ttf",
+          "size_mb": 15.56
+        },
+        {
+          "filename": "SweiGothicCJKsc-Medium.ttf",
+          "url": "https://raw.githubusercontent.com/max32002/swei-gothic/master/CJK%20SC/SweiGothicCJKsc-Medium.ttf",
+          "size_mb": 15.34
+        },
+        {
+          "filename": "SweiGothicCJKsc-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/max32002/swei-gothic/master/CJK%20SC/SweiGothicCJKsc-Bold.ttf",
+          "size_mb": 15.05
+        }
+      ],
+      "notes": "思源黑体圆体化改造，比狮尾半月更柔和，字库全。",
+      "variable": false
     },
     {
       "id": "genjyuu-gothic",
@@ -386,8 +645,15 @@
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Gen Jyuu Gothic", "GenJyuuGothic"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "Gen Jyuu Gothic",
+        "GenJyuuGothic"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "http://jikasei.me/font/genjyuu/",
@@ -400,8 +666,15 @@
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Maruko", "马路口圆体"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "Maruko",
+        "马路口圆体"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.maoken.com/",
@@ -414,8 +687,16 @@
       "lang": "zh",
       "category": "rounded",
       "license": "免费商用（厂商条款）",
-      "family_names": ["TsangerShuYuanT"],
-      "weights_hint": ["W01", "W02", "W03", "W04", "W05"],
+      "family_names": [
+        "TsangerShuYuanT"
+      ],
+      "weights_hint": [
+        "W01",
+        "W02",
+        "W03",
+        "W04",
+        "W05"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "http://tsanger.cn/",
@@ -429,9 +710,16 @@
       "category": "display",
       "license": "SIL OFL 1.1",
       "license_url": "https://github.com/atelier-anchor/smiley-sans/blob/main/LICENSE",
-      "family_names": ["Smiley Sans", "得意黑"],
-      "weights_hint": ["Oblique"],
-      "packs": ["variety"],
+      "family_names": [
+        "Smiley Sans",
+        "得意黑"
+      ],
+      "weights_hint": [
+        "Oblique"
+      ],
+      "packs": [
+        "variety"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://github.com/atelier-anchor/smiley-sans",
@@ -439,14 +727,18 @@
         "repo": "atelier-anchor/smiley-sans",
         "asset_pattern": "smiley-sans-*.zip",
         "asset_template": "smiley-sans-{tag}.zip",
-        "include_patterns": ["*.otf"]
+        "include_patterns": [
+          "*.otf"
+        ]
       },
       "files": [
         {
           "filename": "smiley-sans-v2.0.1.zip",
           "url": "https://github.com/atelier-anchor/smiley-sans/releases/download/v2.0.1/smiley-sans-v2.0.1.zip",
           "size_mb": 5.51,
-          "include_patterns": ["*.otf"]
+          "include_patterns": [
+            "*.otf"
+          ]
         }
       ],
       "notes": "狭长微斜的复古摩登创意黑体，适合短句吐槽、综艺花字与强调词（不适合大段对白）。"
@@ -457,8 +749,13 @@
       "lang": "zh",
       "category": "display",
       "license": "免费商用（发布条款请核对原页）",
-      "family_names": ["Kingnam Maiyuan", "荆南麦圆体"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "Kingnam Maiyuan",
+        "荆南麦圆体"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.maoken.com/",
@@ -471,8 +768,13 @@
       "lang": "zh",
       "category": "display",
       "license": "免费商用（厂商条款）",
-      "family_names": ["ZCOOL KuaiLe", "站酷快乐体"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "ZCOOL KuaiLe",
+        "站酷快乐体"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.zcool.com.cn/special/zcoolfonts/",
@@ -485,8 +787,13 @@
       "lang": "zh",
       "category": "display",
       "license": "免费商用（厂商条款）",
-      "family_names": ["zcool-gdh", "站酷高端黑"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "zcool-gdh",
+        "站酷高端黑"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.zcool.com.cn/special/zcoolfonts/",
@@ -499,8 +806,13 @@
       "lang": "zh",
       "category": "display",
       "license": "免费商用（厂商条款）",
-      "family_names": ["PangMenZhengDao-CuShu", "PangMenZhengDao"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "PangMenZhengDao-CuShu",
+        "PangMenZhengDao"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.maoken.com/",
@@ -515,9 +827,17 @@
       "license": "SIL OFL 1.1",
       "license_url": "https://github.com/adobe-fonts/source-han-serif/blob/release/LICENSE.txt",
       "license_raw_url": "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/LICENSE.txt",
-      "family_names": ["Source Han Serif CN", "思源宋体 CN"],
-      "weights_hint": ["Medium", "Bold"],
-      "packs": ["lyric"],
+      "family_names": [
+        "Source Han Serif CN",
+        "思源宋体 CN"
+      ],
+      "weights_hint": [
+        "Medium",
+        "Bold"
+      ],
+      "packs": [
+        "lyric"
+      ],
       "source_mode": "direct",
       "variable": false,
       "supports_music_note": true,
@@ -544,9 +864,17 @@
       "license": "SIL OFL 1.1",
       "license_url": "https://github.com/lxgw/LxgwWenKai/blob/main/OFL.txt",
       "license_raw_url": "https://raw.githubusercontent.com/lxgw/LxgwWenKai/main/OFL.txt",
-      "family_names": ["LXGW WenKai", "霞鹜文楷"],
-      "weights_hint": ["Regular", "Medium"],
-      "packs": ["lyric"],
+      "family_names": [
+        "LXGW WenKai",
+        "霞鹜文楷"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium"
+      ],
+      "packs": [
+        "lyric"
+      ],
       "source_mode": "direct",
       "variable": false,
       "supports_music_note": true,
@@ -571,8 +899,13 @@
       "lang": "zh",
       "category": "serif",
       "license": "免费商用（发布条款请核对原页）",
-      "family_names": ["Huiwen-mincho", "汇文明朝体"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "Huiwen-mincho",
+        "汇文明朝体"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://www.maoken.com/",
@@ -585,13 +918,26 @@
       "lang": "zh",
       "category": "serif",
       "license": "SIL OFL 1.1",
-      "family_names": ["Zhuque Fangsong", "朱雀仿宋"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "Zhuque Fangsong",
+        "朱雀仿宋"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
-      "source_mode": "manual",
+      "source_mode": "direct",
       "homepage_url": "https://github.com/TrionesType/zhuque/releases",
-      "files": [],
-      "notes": "专为现代屏幕设计的清晰仿宋，适合古风、书评、人文类视频独白。"
+      "files": [
+        {
+          "filename": "ZhuqueFangsong-v0.212.zip",
+          "url": "https://github.com/TrionesType/zhuque/releases/download/v0.212/ZhuqueFangsong-v0.212.zip",
+          "size_mb": 5.48
+        }
+      ],
+      "notes": "专为现代屏幕设计的清晰仿宋，适合古风、书评、人文类视频独白（上游为 prerelease，钉死 v0.212）。",
+      "variable": false,
+      "version": "v0.212"
     },
     {
       "id": "source-han-sans-jp",
@@ -601,9 +947,18 @@
       "license": "SIL OFL 1.1",
       "license_url": "https://github.com/adobe-fonts/source-han-sans/blob/release/LICENSE.txt",
       "license_raw_url": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/LICENSE.txt",
-      "family_names": ["Source Han Sans JP", "源ノ角ゴシック JP"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
-      "packs": ["starter"],
+      "family_names": [
+        "Source Han Sans JP",
+        "源ノ角ゴシック JP"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
+      "packs": [
+        "starter"
+      ],
       "source_mode": "direct",
       "variable": false,
       "supports_music_note": true,
@@ -633,8 +988,12 @@
       "lang": "ja",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["Noto Sans JP"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Noto Sans JP"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -655,8 +1014,13 @@
       "lang": "ja",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["BIZ UDPGothic"],
-      "weights_hint": ["Regular", "Bold"],
+      "family_names": [
+        "BIZ UDPGothic"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -681,8 +1045,14 @@
       "lang": "ja",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["Zen Kaku Gothic New"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "Zen Kaku Gothic New"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -712,8 +1082,14 @@
       "lang": "ja",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["IBM Plex Sans JP"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "IBM Plex Sans JP"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -743,8 +1119,13 @@
       "lang": "ja",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["M PLUS 1p"],
-      "weights_hint": ["Regular", "Bold"],
+      "family_names": [
+        "M PLUS 1p"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -769,8 +1150,12 @@
       "lang": "ja",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["M PLUS 2"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "M PLUS 2"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -790,9 +1175,16 @@
       "lang": "ja",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["LINE Seed JP"],
-      "weights_hint": ["Regular", "Bold"],
-      "packs": ["rounded"],
+      "family_names": [
+        "LINE Seed JP"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Bold"
+      ],
+      "packs": [
+        "rounded"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/LINE+Seed+JP",
@@ -816,9 +1208,17 @@
       "lang": "ja",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["M PLUS Rounded 1c"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
-      "packs": ["rounded"],
+      "family_names": [
+        "M PLUS Rounded 1c"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
+      "packs": [
+        "rounded"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/M+PLUS+Rounded+1c",
@@ -847,9 +1247,16 @@
       "lang": "ja",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Zen Maru Gothic"],
-      "weights_hint": ["Medium", "Bold"],
-      "packs": ["rounded"],
+      "family_names": [
+        "Zen Maru Gothic"
+      ],
+      "weights_hint": [
+        "Medium",
+        "Bold"
+      ],
+      "packs": [
+        "rounded"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/Zen+Maru+Gothic",
@@ -875,8 +1282,12 @@
       "license": "Apache 2.0",
       "license_url": "https://github.com/google/fonts/blob/main/apache/kosugimaru/LICENSE.txt",
       "license_raw_url": "https://raw.githubusercontent.com/google/fonts/main/apache/kosugimaru/LICENSE.txt",
-      "family_names": ["Kosugi Maru"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "Kosugi Maru"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -896,8 +1307,15 @@
       "lang": "ja",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Rounded Mgen+ 1c", "Rounded Mgen+ 2c"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
+      "family_names": [
+        "Rounded Mgen+ 1c",
+        "Rounded Mgen+ 2c"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "http://jikasei.me/font/rounded-mgenplus/",
@@ -910,8 +1328,12 @@
       "lang": "ja",
       "category": "rounded",
       "license": "免费商用（个人/网站条款）",
-      "family_names": ["Corporate Logo Rounded"],
-      "weights_hint": ["Bold"],
+      "family_names": [
+        "Corporate Logo Rounded"
+      ],
+      "weights_hint": [
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://logotype.jp/font-corpmaru.html",
@@ -924,9 +1346,15 @@
       "lang": "ja",
       "category": "display",
       "license": "SIL OFL 1.1",
-      "family_names": ["Mochiy Pop One"],
-      "weights_hint": ["Regular"],
-      "packs": ["variety"],
+      "family_names": [
+        "Mochiy Pop One"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
+      "packs": [
+        "variety"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/Mochiy+Pop+One",
@@ -945,8 +1373,12 @@
       "lang": "ja",
       "category": "display",
       "license": "SIL OFL 1.1",
-      "family_names": ["RocknRoll One"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "RocknRoll One"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -966,9 +1398,15 @@
       "lang": "ja",
       "category": "display",
       "license": "SIL OFL 1.1",
-      "family_names": ["Dela Gothic One"],
-      "weights_hint": ["Regular"],
-      "packs": ["variety"],
+      "family_names": [
+        "Dela Gothic One"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
+      "packs": [
+        "variety"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/Dela+Gothic+One",
@@ -987,8 +1425,12 @@
       "lang": "ja",
       "category": "display",
       "license": "免费商用（个人条款）",
-      "family_names": ["keifont"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "keifont"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://font.sumomo.ne.jp/font_1.html",
@@ -1001,8 +1443,13 @@
       "lang": "ja",
       "category": "display",
       "license": "免费商用（个人条款）",
-      "family_names": ["LightNovelPOPv2", "ラノベPOP"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "LightNovelPOPv2",
+        "ラノベPOP"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://flopdesign.booth.pm/items/2328262",
@@ -1015,8 +1462,12 @@
       "lang": "ja",
       "category": "display",
       "license": "免费商用（个人条款）",
-      "family_names": ["TanukiMagic"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "TanukiMagic"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://tanukifont.com/tanuki-permanent-marker/",
@@ -1029,8 +1480,12 @@
       "lang": "ja",
       "category": "display",
       "license": "免费商用（个人条款）",
-      "family_names": ["851CHIKARA-DZUYOKU"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "851CHIKARA-DZUYOKU"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "manual",
       "homepage_url": "https://pm85122.onamae.jp/851chika.html",
@@ -1045,9 +1500,17 @@
       "license": "SIL OFL 1.1",
       "license_url": "https://github.com/adobe-fonts/source-han-serif/blob/release/LICENSE.txt",
       "license_raw_url": "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/LICENSE.txt",
-      "family_names": ["Source Han Serif JP", "源ノ明朝 JP"],
-      "weights_hint": ["Medium", "Bold"],
-      "packs": ["lyric"],
+      "family_names": [
+        "Source Han Serif JP",
+        "源ノ明朝 JP"
+      ],
+      "weights_hint": [
+        "Medium",
+        "Bold"
+      ],
+      "packs": [
+        "lyric"
+      ],
       "source_mode": "direct",
       "variable": false,
       "supports_music_note": true,
@@ -1072,8 +1535,12 @@
       "lang": "ja",
       "category": "serif",
       "license": "SIL OFL 1.1",
-      "family_names": ["Noto Serif JP"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Noto Serif JP"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1094,8 +1561,13 @@
       "lang": "ja",
       "category": "serif",
       "license": "SIL OFL 1.1",
-      "family_names": ["Zen Old Mincho"],
-      "weights_hint": ["Medium", "Bold"],
+      "family_names": [
+        "Zen Old Mincho"
+      ],
+      "weights_hint": [
+        "Medium",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -1120,9 +1592,16 @@
       "lang": "ja",
       "category": "serif",
       "license": "SIL OFL 1.1",
-      "family_names": ["Shippori Mincho"],
-      "weights_hint": ["Medium", "Bold"],
-      "packs": ["lyric"],
+      "family_names": [
+        "Shippori Mincho"
+      ],
+      "weights_hint": [
+        "Medium",
+        "Bold"
+      ],
+      "packs": [
+        "lyric"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/Shippori+Mincho",
@@ -1146,8 +1625,13 @@
       "lang": "ja",
       "category": "serif",
       "license": "SIL OFL 1.1",
-      "family_names": ["BIZ UDPMincho"],
-      "weights_hint": ["Regular", "Bold"],
+      "family_names": [
+        "BIZ UDPMincho"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -1172,9 +1656,16 @@
       "lang": "ja",
       "category": "serif",
       "license": "SIL OFL 1.1",
-      "family_names": ["Klee One"],
-      "weights_hint": ["Regular", "SemiBold"],
-      "packs": ["lyric"],
+      "family_names": [
+        "Klee One"
+      ],
+      "weights_hint": [
+        "Regular",
+        "SemiBold"
+      ],
+      "packs": [
+        "lyric"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/Klee+One",
@@ -1198,8 +1689,12 @@
       "lang": "en",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["Inter"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Inter"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1219,8 +1714,12 @@
       "lang": "en",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["Roboto"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Roboto"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1240,8 +1739,12 @@
       "lang": "en",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["Open Sans"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Open Sans"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1261,9 +1764,17 @@
       "lang": "en",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["Poppins"],
-      "weights_hint": ["Regular", "Medium", "Bold"],
-      "packs": ["starter"],
+      "family_names": [
+        "Poppins"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Medium",
+        "Bold"
+      ],
+      "packs": [
+        "starter"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/Poppins",
@@ -1292,8 +1803,12 @@
       "lang": "en",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["Montserrat"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Montserrat"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1313,8 +1828,13 @@
       "lang": "en",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["Lato"],
-      "weights_hint": ["Regular", "Bold"],
+      "family_names": [
+        "Lato"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -1339,8 +1859,12 @@
       "lang": "en",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["Plus Jakarta Sans"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Plus Jakarta Sans"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1360,8 +1884,13 @@
       "lang": "en",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["Barlow Condensed"],
-      "weights_hint": ["Regular", "Bold"],
+      "family_names": [
+        "Barlow Condensed"
+      ],
+      "weights_hint": [
+        "Regular",
+        "Bold"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -1386,8 +1915,12 @@
       "lang": "en",
       "category": "sans",
       "license": "SIL OFL 1.1",
-      "family_names": ["Oswald"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Oswald"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1407,9 +1940,15 @@
       "lang": "en",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Nunito"],
-      "weights_hint": ["Variable"],
-      "packs": ["rounded"],
+      "family_names": [
+        "Nunito"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
+      "packs": [
+        "rounded"
+      ],
       "source_mode": "direct",
       "variable": true,
       "homepage_url": "https://fonts.google.com/specimen/Nunito",
@@ -1428,8 +1967,12 @@
       "lang": "en",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Nunito Sans"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Nunito Sans"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1449,9 +1992,15 @@
       "lang": "en",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Rubik"],
-      "weights_hint": ["Variable"],
-      "packs": ["rounded"],
+      "family_names": [
+        "Rubik"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
+      "packs": [
+        "rounded"
+      ],
       "source_mode": "direct",
       "variable": true,
       "homepage_url": "https://fonts.google.com/specimen/Rubik",
@@ -1470,8 +2019,12 @@
       "lang": "en",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Quicksand"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Quicksand"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1491,9 +2044,15 @@
       "lang": "en",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Varela Round"],
-      "weights_hint": ["Regular"],
-      "packs": ["rounded"],
+      "family_names": [
+        "Varela Round"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
+      "packs": [
+        "rounded"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/Varela+Round",
@@ -1512,8 +2071,12 @@
       "lang": "en",
       "category": "rounded",
       "license": "SIL OFL 1.1",
-      "family_names": ["Fredoka"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Fredoka"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1533,9 +2096,15 @@
       "lang": "en",
       "category": "display",
       "license": "SIL OFL 1.1",
-      "family_names": ["Anton"],
-      "weights_hint": ["Regular"],
-      "packs": ["variety"],
+      "family_names": [
+        "Anton"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
+      "packs": [
+        "variety"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/Anton",
@@ -1554,8 +2123,12 @@
       "lang": "en",
       "category": "display",
       "license": "SIL OFL 1.1",
-      "family_names": ["Poetsen One"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "Poetsen One"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -1575,8 +2148,12 @@
       "lang": "en",
       "category": "display",
       "license": "SIL OFL 1.1",
-      "family_names": ["Lilita One"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "Lilita One"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -1596,8 +2173,13 @@
       "lang": "en",
       "category": "display",
       "license": "SIL OFL 1.1",
-      "family_names": ["Sniglet"],
-      "weights_hint": ["Regular", "ExtraBold"],
+      "family_names": [
+        "Sniglet"
+      ],
+      "weights_hint": [
+        "Regular",
+        "ExtraBold"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -1622,8 +2204,12 @@
       "lang": "en",
       "category": "display",
       "license": "Apache 2.0",
-      "family_names": ["Luckiest Guy"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "Luckiest Guy"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -1643,9 +2229,15 @@
       "lang": "en",
       "category": "display",
       "license": "SIL OFL 1.1",
-      "family_names": ["Bangers"],
-      "weights_hint": ["Regular"],
-      "packs": ["variety"],
+      "family_names": [
+        "Bangers"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
+      "packs": [
+        "variety"
+      ],
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/Bangers",
@@ -1664,8 +2256,12 @@
       "lang": "en",
       "category": "display",
       "license": "Apache 2.0",
-      "family_names": ["Permanent Marker"],
-      "weights_hint": ["Regular"],
+      "family_names": [
+        "Permanent Marker"
+      ],
+      "weights_hint": [
+        "Regular"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": false,
@@ -1685,8 +2281,12 @@
       "lang": "en",
       "category": "serif",
       "license": "SIL OFL 1.1",
-      "family_names": ["Merriweather"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Merriweather"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1706,9 +2306,15 @@
       "lang": "en",
       "category": "serif",
       "license": "SIL OFL 1.1",
-      "family_names": ["Lora"],
-      "weights_hint": ["Variable"],
-      "packs": ["lyric"],
+      "family_names": [
+        "Lora"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
+      "packs": [
+        "lyric"
+      ],
       "source_mode": "direct",
       "variable": true,
       "homepage_url": "https://fonts.google.com/specimen/Lora",
@@ -1727,8 +2333,12 @@
       "lang": "en",
       "category": "serif",
       "license": "SIL OFL 1.1",
-      "family_names": ["Playfair Display"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Playfair Display"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
@@ -1748,8 +2358,12 @@
       "lang": "en",
       "category": "serif",
       "license": "SIL OFL 1.1",
-      "family_names": ["Libre Baskerville"],
-      "weights_hint": ["Variable"],
+      "family_names": [
+        "Libre Baskerville"
+      ],
+      "weights_hint": [
+        "Variable"
+      ],
       "packs": [],
       "source_mode": "direct",
       "variable": true,
