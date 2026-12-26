@@ -4,6 +4,31 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9] - 2026-12-26
+
+### Added
+- 新增策展字体目录与 `subhue fonts` 命令组（`list` / `status` / `pull` / `install-system` / `remove`）：
+  - 单一元数据清单 `src/subhue/data/fonts_catalog.json`（通过 `package-data` 随包分发，**不含任何字体二进制**）与 [docs/fonts.md](./docs/fonts.md)，收录 **87 款**中日英推荐字幕字体（**68 款**开源直链 `direct` + **19 款**免费商用官方指引 `manual`）。
+  - 支持 `starter` / `rounded` / `lyric` / `variety` / `all-direct` 分包按需拉取，默认存放在 `~/.local/share/subhue/fonts/<id>/`（并纳入 `font_search_dirs()`）；支持 `--dest project`、`--mirror`、`--async`、`--dry-run`。
+  - 新增 `py7zr` 依赖与安全 `.7z` / `.zip` 解压（路径穿越拦截、体积上限、`include_patterns` 子集过滤与许可证文件保留）。
+  - 新增 `--install-system`（免管理员权限，仅安装到当前用户系统字体目录：Windows `HKCU` 注册 + `WM_FONTCHANGE`、macOS `~/Library/Fonts/subhue/`、Linux `~/.local/share/fonts/subhue/` + `fc-cache`），带同名冲突保护与 `manifest.json` 归属追踪。
+  - 新增 `--force` 强制更新已安装字体（同步更新已安装的系统的副本并清理旧文件）与动态 GitHub Release 最新版解析（REST API + `GITHUB_TOKEN`/`GH_TOKEN` + `HEAD /releases/latest` `302` 重定向兜底 + 固定 URL 回退）。
+  - `lint` 报 `MISSING_FONT` 时自动附带推荐字体清单 `hint`。
+- 新增全局输出格式选项 `--output-format json|pretty|human` 与快捷开关 `--json`、`--pretty`、`--human` / `-H`（支持 `SUBHUE_FORMAT` 与 `[cli].format` 配置）。
+- 新增 `anime` 内置 Profile 与 `skill/templates/styles/anime.json` 预设，支持 `tr_top` 双语顺序、`singing_layout` 上下分轨、`lyric_color` / `lyric_outline_color` / `lyric_font_size` / `lyric_outline_width` / `lyric_shadow` 与渲染期标点清理。
+- 新增 `colored_outline_mode`（`fixed` / `tint` / `match`）Oklab 同色系描边与 `subhue sample-region` 精确画面取色命令。
+- 支持将 `--keyterms` 热词列表透传至多后端 ASR，并补充热词提取规范。
+- 支持双语 `call` 徽章译文与顶轨并发自动避让堆叠。
+
+### Changed
+- `README.md`、`AGENT_INSTALL.md`、`skill/SKILL.md` 与 `skill/references/fx-and-burn.md` 显著补充推荐字体说明、Agent Font install gate（下载前先 `fonts status` + `--dry-run`，询问字体包与是否 `--install-system`），并在 `AGENT_INSTALL.md` 验收清单中加入 `subhue fonts status`（扩为 7 项）。
+- 强化口播段落 FX 防护与 `anime` / 非演唱场景审美默认规则，补充独立安装 CLI 的前置指引与升级流程。
+- `install-skill --detect` 默认输出精简结果，并在 `update-skill` 中报告 `version_bumped`。
+
+### Fixed
+- 修复独立 CLI 退出码处理、`proofread` 对 `04_aligned` 的读写与语音场景 `suggest-fx` 采样行为。
+- 修复 `align --section` 与 `--scoped` 优先使用新鲜 `04_aligned` 的问题。
+
 ## [0.1.8] - 2026-12-26
 
 ### Added

@@ -842,8 +842,11 @@ def test_bilingual_call_translation_and_top_harmony_avoidance():
     call_orig_y = int(call_orig.split(",", 9)[7])
     call_tr_y = int(call_tr.split(",", 9)[7])
     assert call_tr_y > call_orig_y
-    top_a_y = int(re.search(r"\\pos\(\d+,(\d+)\)", top_a).group(1))
-    top_b_y = int(re.search(r"\\pos\(\d+,(\d+)\)", top_b).group(1))
+    m_a = re.search(r"\\pos\(\d+,(\d+)\)", top_a)
+    m_b = re.search(r"\\pos\(\d+,(\d+)\)", top_b)
+    assert m_a is not None and m_b is not None
+    top_a_y = int(m_a.group(1))
+    top_b_y = int(m_b.group(1))
     # Overlapping top-track harmony shifts cleanly below the bilingual call + translation.
     assert top_a_y > call_tr_y
     # Non-overlapping harmony stays at normal top margin (40 + 40 = 80).
@@ -944,7 +947,9 @@ def test_anime_split_singing_layout_and_collision_avoidance():
     s3_tr = next(ln for ln in lines if "seg_0003#tr:zh-CN" in ln)
     t4_tr = next(ln for ln in lines if "seg_0004#tr:zh-CN" in ln)
     call_y = int(call_ln.split(",", 9)[7])
-    s3_orig_y = int(re.search(r"\\pos\(\d+,(\d+)\)", s3_orig).group(1))
+    m_s3 = re.search(r"\\pos\(\d+,(\d+)\)", s3_orig)
+    assert m_s3 is not None
+    s3_orig_y = int(m_s3.group(1))
     assert s3_orig_y > call_y
     assert int(s3_tr.split(",", 9)[7]) > int(t4_tr.split(",", 9)[7])
 
