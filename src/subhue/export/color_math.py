@@ -109,3 +109,10 @@ def mix_colors(colors: list[str]) -> str:
     if not colors:
         return "#FFFFFF"
     return gradient_color(colors, 0.5)
+
+
+def tint_outline(color: str, *, lightness_scale: float = 0.62, chroma_scale: float = 0.85) -> str:
+    """Derive a same-hue darkened/softened outline color in Oklab to avoid hue clashes."""
+    L, a, b = rgb_to_oklab(hex_to_rgb(color))
+    new_L = max(0.18, min(0.88, L * lightness_scale))
+    return rgb_to_hex(oklab_to_rgb((new_L, a * chroma_scale, b * chroma_scale)))

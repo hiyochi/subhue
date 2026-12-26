@@ -1009,3 +1009,38 @@ def test_lyric_color_and_outline_only_apply_to_unmarked_singing_lines():
     assert "\\3c&HE4BC5C&" in l_marked
     assert "\\c&HFDFCE6&" in l_marked_tr
     assert "\\3c&HE4BC5C&" in l_marked_tr
+
+
+def test_colored_outline_mode_tint_and_match():
+    from subhue.export.color_math import ass_bgr, tint_outline
+    from subhue.schema.ir import ColorSpan
+
+    seg = make_segment(
+        "seg_0001",
+        0,
+        2500,
+        "AB",
+        kind="singing",
+        speaker_ids=[],
+        color_spans=[ColorSpan(start_grapheme=0, end_grapheme=1, colors=["#FF3377"])],
+    )
+    ir = make_ir(segments=[seg])
+
+    # tint: marked 'A' gets Oklab darkened same-hue outline; unmarked 'B' keeps Staff-table #3CC4FC.
+    tint_plan = FxPlan(
+        font="TestFont",
+        glow_fx=False,
+        lyric_color="#F4FCFC",
+        lyric_outline_color="#3CC4FC",
+        colored_outline_mode="tint",
+    )
+    tint_line = next(ln for ln in render_ass(ir, tint_plan)["ass_text"].splitlines() if "seg_0001#orig" in ln)
+    expected_tint = ass_bgr(tint_outline("#FF3377"))
+    assert f"\\3c&H{expected_tint}&" in tint_line
+    assert f"\\3c&H{ass_bgr('#3CC4FC')}&" in tint_line
+
+    # match: marked 'A' outline equals fill (#FF3377 -> 7733FF); unmarked 'B' keeps #3CC4FC.
+    match_plan = tint_plan.model_copy(update={"colored_outline_mode": "match"})
+    match_line = next(ln for ln in render_ass(ir, match_plan)["ass_text"].splitlines() if "seg_0001#orig" in ln)
+    assert f"\\3c&H{ass_bgr('#FF3377')}&" in match_line
+    assert f"\\3c&H{ass_bgr('#3CC4FC')}&" in match_line

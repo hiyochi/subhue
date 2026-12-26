@@ -34,6 +34,7 @@ from .color_math import (
     ass_color_tag,
     contrast_color,
     gradient_color,
+    tint_outline,
 )
 
 __all__ = ["ASS_HEADER", "ass_time", "render_ass"]
@@ -62,6 +63,7 @@ def _color_map_for_spans(
     outline_mode: str = "outline",
     outline_color: str = "#101010",
     gradient_range: tuple[float, float] = (0.0, 1.0),
+    colored_outline_mode: str = "fixed",
 ) -> tuple[list[str], list[str]]:
     """Return (primary_colors per grapheme, outline_colors per grapheme)."""
     graphemes = split_graphemes(text)
@@ -71,6 +73,7 @@ def _color_map_for_spans(
     g_lo, g_hi = gradient_range
     align_full = len(spans) == 1 and spans[0].start_grapheme == 0 and spans[0].end_grapheme >= n
     primary: list[str] = []
+    covered: list[bool] = []
     for idx in range(n):
         color: str | None = None
         for span in spans:
@@ -84,8 +87,20 @@ def _color_map_for_spans(
             local_t = (idx + 0.5) / max(n, 1)
             t = g_lo + local_t * (g_hi - g_lo)
             color = fallback_colors[0] if len(fallback_colors) == 1 else gradient_color(fallback_colors, t)
+            covered.append(False)
+        else:
+            covered.append(True)
         primary.append(color.upper())
-    outline = [contrast_color([c]) if outline_mode == "fill" else outline_color for c in primary]
+    outline: list[str] = []
+    for idx, c in enumerate(primary):
+        if outline_mode == "fill":
+            outline.append(contrast_color([c]))
+        elif covered[idx] and colored_outline_mode == "match":
+            outline.append(c)
+        elif covered[idx] and colored_outline_mode == "tint":
+            outline.append(tint_outline(c))
+        else:
+            outline.append(outline_color)
     return primary, outline
 
 
@@ -754,6 +769,7 @@ def render_ass(
                 outline_mode=plan.orig_style.outline_mode,
                 outline_color=active_outline,
                 gradient_range=orig_grad_range,
+                colored_outline_mode=plan.colored_outline_mode if not editable else "fixed",
             )
             emitted_clip = False
             emitted_char_fx = False

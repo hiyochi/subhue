@@ -12,6 +12,7 @@ CharTransition = Literal["none", "fade", "wipe", "focus"]
 VectorShape = Literal["star5", "sparkle4", "bezier_star4", "diamond", "note8", "snowflake"]
 BilingualOrder = Literal["orig_top", "tr_top"]
 SingingLayout = Literal["inherit", "split_orig_top", "split_tr_top"]
+ColoredOutlineMode = Literal["fixed", "match", "tint"]
 
 
 class TitleCard(BaseModel):
@@ -141,6 +142,7 @@ class FxPlan(BaseModel):
     lyric_font_size: int | None = Field(default=None, ge=12, le=200)
     lyric_outline_width: float | None = Field(default=None, ge=0.0)
     lyric_shadow: float | None = Field(default=None, ge=0.0)
+    colored_outline_mode: ColoredOutlineMode = "fixed"
     title_card: TitleCard | None = None
     segment_roles: dict[str, SegmentRole] = Field(default_factory=dict)
     calls: list[CallBadge] = Field(default_factory=list)
