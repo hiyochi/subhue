@@ -16,6 +16,10 @@ aligner = "auto"                   # auto: 演唱段优先 ctc (MMS_FA)，语音
 fonts_dir = "./fonts"
 audio_only_canvas = "1920x1080"
 
+[fonts]
+dir = "~/.local/share/subhue/fonts"  # 全局受管字体目录（不写入项目仓库）
+mirror_prefix = ""                   # 可选：自定义下载镜像前缀（默认直连官方源）
+
 [binaries]
 ffmpeg_path = ""
 ffprobe_path = ""

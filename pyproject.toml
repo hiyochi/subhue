@@ -55,6 +55,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+subhue = ["data/*.json"]
+
 [tool.setuptools.data-files]
 "share/subhue/skill" = ["skill/SKILL.md"]
 "share/subhue/skill/references" = [

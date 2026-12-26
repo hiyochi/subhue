@@ -342,6 +342,94 @@ def _format_install_skill(data: dict[str, Any]) -> str:
     return f"Installed subhue skill v{data.get('version')} -> {data.get('dest')} ({len(files)} files)"
 
 
+def _format_fonts(data: dict[str, Any]) -> str:
+    if "installed" in data and "manual_only" in data and "dry_run" not in data:
+        lines = [
+            (
+                f"Fonts pull -> {data.get('dest_dir')} "
+                f"(installed={len(data.get('installed') or [])}, "
+                f"skipped={len(data.get('skipped') or [])}, "
+                f"failed={len(data.get('failed') or [])}, "
+                f"manual={len(data.get('manual_only') or [])})"
+            )
+        ]
+        for item in data.get("installed") or []:
+            sys_note = " [+system]" if item.get("installed_to_system") else ""
+            lines.append(f"  + {item['id']} ({item.get('file_count', 0)} files){sys_note}")
+        for item in data.get("skipped") or []:
+            sys_note = " [+system]" if item.get("installed_to_system") else ""
+            lines.append(f"  = {item['id']} (cached){sys_note}")
+        for item in data.get("failed") or []:
+            lines.append(f"  ! {item['id']}: {item.get('message')}")
+        for item in data.get("manual_only") or []:
+            lines.append(f"  ~ {item['id']} (manual): {item.get('homepage_url') or ''}")
+        if data.get("system_install_available"):
+            lines.append(f"  tip: run `subhue fonts install-system` to copy into {data.get('system_font_dir')}")
+        return "\n".join(lines)
+    if data.get("dry_run") and "direct" in data and "manual_only" in data:
+        lines = [
+            (
+                f"Fonts pull dry-run -> {data.get('dest_dir')} "
+                f"(direct={len(data.get('direct') or [])}, ~{data.get('estimated_mb', 0)} MB, "
+                f"manual={len(data.get('manual_only') or [])}, install_system={bool(data.get('install_system'))})"
+            )
+        ]
+        for item in data.get("direct") or []:
+            lines.append(f"  - {item['id']:<24} ~{item.get('estimated_mb', 0):>5} MB  {item.get('license')}")
+        for item in data.get("manual_only") or []:
+            lines.append(f"  ~ {item['id']:<24} manual     {item.get('homepage_url') or ''}")
+        return "\n".join(lines)
+    if "counts" in data and "managed_dir" in data and "fonts" in data:
+        counts = data.get("counts") or {}
+        lines = [
+            (
+                f"Fonts status: managed={counts.get('managed', 0)}, "
+                f"system={counts.get('system_installed', 0)}, "
+                f"available={counts.get('available', 0)}/{counts.get('total', 0)}"
+            ),
+            f"  managed_dir: {data.get('managed_dir')}",
+            f"  system_dir:  {data.get('system_font_dir')}",
+        ]
+        for item in data.get("fonts") or []:
+            if item.get("managed") or item.get("system_installed") or item.get("available"):
+                flags = []
+                if item.get("managed"):
+                    flags.append("managed")
+                if item.get("system_installed"):
+                    flags.append("system")
+                if item.get("available") and not flags:
+                    flags.append("available")
+                lines.append(f"  {_ok_badge(True, 'OK', 'NO')} {item['id']:<24} ({', '.join(flags)})")
+        return "\n".join(lines)
+    if "fonts" in data and "packs" in data and "count" in data:
+        lines = [
+            f"Catalog fonts: {data.get('count', 0)} (packs: {', '.join(sorted((data.get('packs') or {}).keys()))}, all-direct)"
+        ]
+        for item in data.get("fonts") or []:
+            mode = "direct" if item.get("source_mode") == "direct" else "manual"
+            mb = f"~{item.get('estimated_mb', 0)}MB" if mode == "direct" else "-"
+            lines.append(
+                f"  [{item.get('lang')}/{item.get('category'):<7}] {item['id']:<24} {mode:<6} {mb:<8} {item.get('license')}"
+            )
+        return "\n".join(lines)
+    if "removed" in data and "not_found" in data:
+        lines = [f"Fonts removed: {len(data.get('removed') or [])}"]
+        for item in data.get("removed") or []:
+            lines.append(
+                f"  - {item['id']} (managed_dir={item.get('removed_managed_dir')}, "
+                f"sys_files={len(item.get('removed_files') or [])})"
+            )
+        for nf in data.get("not_found") or []:
+            lines.append(f"  ? {nf} (not managed)")
+        return "\n".join(lines)
+    if "installed" in data and "system_dir" in data and "missing_managed" in data:
+        lines = [f"Installed to system font dir ({data.get('system_dir')}): {len(data.get('installed') or [])}"]
+        for item in data.get("installed") or []:
+            lines.append(f"  + {item['id']} ({len(item.get('files') or [])} files)")
+        return "\n".join(lines)
+    return json.dumps(data, ensure_ascii=False, indent=2)
+
+
 def format_payload(payload: Any, fmt: str | None = None, *, command: str | None = None) -> str:
     from ..core.sanitize import redact_obj
 
@@ -373,6 +461,12 @@ def format_payload(payload: Any, fmt: str | None = None, *, command: str | None 
         return _format_resume_brief(safe)
     if "counts" in safe and "issues" in safe:
         return _format_lint(safe)
+    if (
+        "system_font_dir" in safe
+        or ("system_dir" in safe and "missing_managed" in safe)
+        or ("removed" in safe and "not_found" in safe)
+    ):
+        return _format_fonts(safe)
     if safe.get("detect_only") or safe.get("update") or ("dest" in safe and "files" in safe and "source" in safe):
         return _format_install_skill(safe)
     _ = command

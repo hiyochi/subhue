@@ -1,0 +1,1756 @@
+{
+  "schema_version": 1,
+  "packs": {
+    "starter": {
+      "label": "Starter (core CJK/JP/EN sans)",
+      "description": "Default recommended subtitle set matching subhue built-in presets (Source Han Sans CN/JP + Poppins)."
+    },
+    "rounded": {
+      "label": "Rounded (friendly / anime / vlog / lyrics)",
+      "description": "Rounded & semi-rounded open-source fonts for ZH/JA/EN."
+    },
+    "lyric": {
+      "label": "Lyric & Editorial (serif / mincho / kai)",
+      "description": "Serif, Mincho, and handwriting-style fonts for cinema, documentaries, and lyrical music."
+    },
+    "variety": {
+      "label": "Variety & Display (POP / punchy titles)",
+      "description": "Bold POP and display fonts for short callouts, variety captions, and hooks."
+    }
+  },
+  "fonts": [
+    {
+      "id": "source-han-sans-cn",
+      "display_name": "思源黑体 (Source Han Sans CN)",
+      "lang": "zh",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/adobe-fonts/source-han-sans/blob/release/LICENSE.txt",
+      "license_raw_url": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/LICENSE.txt",
+      "family_names": ["Source Han Sans CN", "思源黑体 CN"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": ["starter"],
+      "source_mode": "direct",
+      "variable": false,
+      "supports_music_note": true,
+      "homepage_url": "https://github.com/adobe-fonts/source-han-sans",
+      "files": [
+        {
+          "filename": "SourceHanSansCN-Regular.otf",
+          "url": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Regular.otf",
+          "size_mb": 8.04
+        },
+        {
+          "filename": "SourceHanSansCN-Medium.otf",
+          "url": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Medium.otf",
+          "size_mb": 8.02
+        },
+        {
+          "filename": "SourceHanSansCN-Bold.otf",
+          "url": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Bold.otf",
+          "size_mb": 8.17
+        }
+      ],
+      "notes": "通用基准字，与 subhue 内置预设兼容，字库极全且含 ♪。"
+    },
+    {
+      "id": "noto-sans-sc",
+      "display_name": "Noto Sans SC",
+      "lang": "zh",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/google/fonts/tree/main/ofl/notosanssc",
+      "family_names": ["Noto Sans SC"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "supports_music_note": true,
+      "homepage_url": "https://fonts.google.com/specimen/Noto+Sans+SC",
+      "files": [
+        {
+          "filename": "NotoSansSC[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",
+          "size_mb": 16.95
+        }
+      ],
+      "notes": "思源黑体 Google 发行版（可变字重）；libass 若需最稳表现优先选 static 版 source-han-sans-cn。"
+    },
+    {
+      "id": "lxgw-neo-xihei",
+      "display_name": "霞鹜新晰黑 (LXGW Neo XiHei)",
+      "lang": "zh",
+      "category": "sans",
+      "license": "IPA Font License 1.0",
+      "license_url": "https://github.com/lxgw/LxgwNeoXiHei/blob/main/LICENSE.md",
+      "family_names": ["LXGW Neo XiHei", "霞鹜新晰黑"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "supports_music_note": true,
+      "homepage_url": "https://github.com/lxgw/LxgwNeoXiHei",
+      "files": [
+        {
+          "filename": "LXGWNeoXiHei.ttf",
+          "url": "https://github.com/lxgw/LxgwNeoXiHei/releases/latest/download/LXGWNeoXiHei.ttf",
+          "size_mb": 7.13
+        }
+      ],
+      "notes": "基于 IPAex 黑体补全简体字形（IPA 1.0 许可），带轻微人文笔触，温和耐看。"
+    },
+    {
+      "id": "glow-sans",
+      "display_name": "未来荧黑 (Glow Sans)",
+      "lang": "zh",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/welai/glow-sans/blob/master/LICENSE",
+      "family_names": ["Glow Sans SC", "Glow Sans J"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://github.com/welai/glow-sans/releases",
+      "files": [],
+      "notes": "基于思源黑体优化，支持中日双语并提供窄体版本，适合长字幕；请按需从 Release 下载对应字宽。"
+    },
+    {
+      "id": "alibaba-puhuiti",
+      "display_name": "阿里巴巴普惠体",
+      "lang": "zh",
+      "category": "sans",
+      "license": "免费商用（厂商条款）",
+      "family_names": ["Alibaba PuHuiTi 3.0", "Alibaba PuHuiTi 2.0", "Alibaba PuHuiTi"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.alibabafonts.com/",
+      "files": [],
+      "notes": "专为屏幕优化，结构端正；仅常规视频商用，软件内嵌分发前请核对官网最新条款。"
+    },
+    {
+      "id": "harmonyos-sans",
+      "display_name": "HarmonyOS Sans",
+      "lang": "zh",
+      "category": "sans",
+      "license": "免费商用（厂商条款）",
+      "family_names": ["HarmonyOS Sans SC", "HarmonyOS Sans"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://developer.huawei.com/consumer/cn/design/resource/",
+      "files": [],
+      "notes": "现代无衬线大厂字体，字怀开阔、字重丰富；请从华为开发者官网手动下载。"
+    },
+    {
+      "id": "oppo-sans",
+      "display_name": "OPPO Sans",
+      "lang": "zh",
+      "category": "sans",
+      "license": "免费商用（厂商条款）",
+      "family_names": ["OPPO Sans"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.coloros.com/index/newsDetail?id=72",
+      "files": [],
+      "notes": "字形现代简洁，横竖屏均清晰；请从官方渠道下载并确认最新授权。"
+    },
+    {
+      "id": "misans",
+      "display_name": "MiSans",
+      "lang": "zh",
+      "category": "sans",
+      "license": "免费商用（厂商条款）",
+      "family_names": ["MiSans"],
+      "weights_hint": ["Regular", "Medium", "Demibold", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://hyperos.mi.com/font/",
+      "files": [],
+      "notes": "字重丰富、屏幕辨识度高；请从小米官方页面手动下载。"
+    },
+    {
+      "id": "alimama-shuheiti",
+      "display_name": "阿里妈妈数黑体",
+      "lang": "zh",
+      "category": "display",
+      "license": "免费商用（厂商条款）",
+      "family_names": ["Alimama ShuHeiTi"],
+      "weights_hint": ["Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.alibabafonts.com/",
+      "files": [],
+      "notes": "笔画粗壮有力，适合章节标题、重点强调词与封面。"
+    },
+    {
+      "id": "uisdc-title-black",
+      "display_name": "优设标题黑",
+      "lang": "zh",
+      "category": "display",
+      "license": "免费商用（厂商条款）",
+      "family_names": ["YouSheBiaoTiHei"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.uisdc.com/uisdc-first-free-font",
+      "files": [],
+      "notes": "带微斜与几何硬朗感，适合标题、强调词与封面。"
+    },
+    {
+      "id": "open-huninn",
+      "display_name": "jf Open 粉圆 (Huninn)",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/justfont/open-huninn-font/blob/master/LICENSE",
+      "family_names": ["jf-openhuninn-2.1", "Huninn"],
+      "weights_hint": ["Regular"],
+      "packs": ["rounded"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://github.com/justfont/open-huninn-font",
+      "files": [
+        {
+          "filename": "jf-openhuninn-2.1.ttf",
+          "url": "https://github.com/justfont/open-huninn-font/releases/download/v2.1/jf-openhuninn-2.1.ttf",
+          "size_mb": 4.68
+        }
+      ],
+      "notes": "日系柔和圆体，饱满 Q 弹、单字重；繁体字库完善，排大陆简体前建议检查缺字。"
+    },
+    {
+      "id": "resource-han-rounded",
+      "display_name": "资源圆体 (Resource Han Rounded)",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/CyanoHao/Resource-Han-Rounded/blob/master/LICENSE",
+      "family_names": ["Resource Han Rounded CN", "Resource Han Rounded JP"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://github.com/CyanoHao/Resource-Han-Rounded/releases",
+      "files": [],
+      "notes": "覆盖简繁日韩多地区字形，字重齐全；Release 含静态与双轴可变版本，推荐静态字重。"
+    },
+    {
+      "id": "gensen-rounded",
+      "display_name": "源泉圆体 (GenSen Rounded)",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["GenSenRounded TW", "GenSenRounded"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://github.com/ButTaiwan/gensen-font/releases",
+      "files": [],
+      "notes": "基于思源黑体 V2.0 改造，中宫稳健、简繁字符集极完整。"
+    },
+    {
+      "id": "jiangcheng-rounded",
+      "display_name": "江城圆体",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["JiangChengYuanTi"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.maoken.com/",
+      "files": [],
+      "notes": "思源系圆体衍生款，面向大陆简体字形习惯优化，字重齐全。"
+    },
+    {
+      "id": "wenyuan-rounded",
+      "display_name": "文源圆体",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["WenYuanRounded"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://github.com/GuiWonder/WenYuanRounded",
+      "files": [],
+      "notes": "思源系圆体衍生款，大陆简体字形完整。"
+    },
+    {
+      "id": "glow-sans-rounded",
+      "display_name": "未来圆",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Glow Sans Rounded", "未来圆"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://github.com/welai/glow-sans",
+      "files": [],
+      "notes": "由未来荧黑圆角化而来，字形紧致瘦长，适合长句字幕。"
+    },
+    {
+      "id": "alimama-fangyuanti",
+      "display_name": "阿里妈妈方圆体",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "免费商用（厂商条款）",
+      "family_names": ["Alimama FangYuanTi VF"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.alibabafonts.com/",
+      "files": [],
+      "notes": "中文双轴可变准圆体，收录 GB2312 常用 6763 字；注意 libass 对可变轴的兼容性。"
+    },
+    {
+      "id": "chill-round-m",
+      "display_name": "寒蝉半圆体 (ChillRoundM)",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["ChillRoundM"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://github.com/Warren2060/ChillRound",
+      "files": [],
+      "notes": "基于 Zen Maru Gothic 补全 GB2312 简体，末端圆润但转折留有骨力。"
+    },
+    {
+      "id": "chill-round-f",
+      "display_name": "寒蝉全圆体 (ChillRoundF)",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["ChillRoundF"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://github.com/Warren2060/ChillRound",
+      "files": [],
+      "notes": "融合小杉圆体、jf Open 粉圆等并补全大陆简体，正统日系圆润感。"
+    },
+    {
+      "id": "chill-round-gothic",
+      "display_name": "寒蝉圆黑体",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["ChillRoundGothic"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://github.com/Warren2060/ChillRoundGothic",
+      "files": [],
+      "notes": "圆角黑体，简体字库较思源柔黑更全，适合替代思源柔黑排简体。"
+    },
+    {
+      "id": "swei-half-moon",
+      "display_name": "狮尾半月 (Swei Half Moon)",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Swei Half Moon SC", "Swei Half Moon"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://github.com/max32002/swei-half-moon",
+      "files": [],
+      "notes": "思源黑体拔脚微圆改造，偏准圆，字库全。"
+    },
+    {
+      "id": "swei-gothic",
+      "display_name": "狮尾圆体 (Swei Gothic)",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Swei Gothic CJK SC", "Swei Gothic"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://github.com/max32002/swei-gothic",
+      "files": [],
+      "notes": "思源黑体圆体化改造，比狮尾半月更柔和，字库全。"
+    },
+    {
+      "id": "genjyuu-gothic",
+      "display_name": "思源柔黑 (GenJyuu Gothic)",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Gen Jyuu Gothic", "GenJyuuGothic"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "http://jikasei.me/font/genjyuu/",
+      "files": [],
+      "notes": "分 L/标准/X 三档圆度；因基于日版思源，简体缺字较多，简体字幕更推荐寒蝉圆黑体。"
+    },
+    {
+      "id": "maruko-round",
+      "display_name": "马路口圆体",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Maruko", "马路口圆体"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.maoken.com/",
+      "files": [],
+      "notes": "面向 Zen 圆体的简体补字计划，保留日系现代圆体质感。"
+    },
+    {
+      "id": "tsanger-shuyuanti",
+      "display_name": "仓耳舒圆体",
+      "lang": "zh",
+      "category": "rounded",
+      "license": "免费商用（厂商条款）",
+      "family_names": ["TsangerShuYuanT"],
+      "weights_hint": ["W01", "W02", "W03", "W04", "W05"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "http://tsanger.cn/",
+      "files": [],
+      "notes": "含 5 个字重，笔画一端略粗一端略细，轻松有人文呼吸感。"
+    },
+    {
+      "id": "smiley-sans",
+      "display_name": "得意黑 (Smiley Sans)",
+      "lang": "zh",
+      "category": "display",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/atelier-anchor/smiley-sans/blob/main/LICENSE",
+      "family_names": ["Smiley Sans", "得意黑"],
+      "weights_hint": ["Oblique"],
+      "packs": ["variety"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://github.com/atelier-anchor/smiley-sans",
+      "files": [
+        {
+          "filename": "smiley-sans-v2.0.1.zip",
+          "url": "https://github.com/atelier-anchor/smiley-sans/releases/download/v2.0.1/smiley-sans-v2.0.1.zip",
+          "size_mb": 5.51,
+          "include_patterns": ["*.otf"]
+        }
+      ],
+      "notes": "狭长微斜的复古摩登创意黑体，适合短句吐槽、综艺花字与强调词（不适合大段对白）。"
+    },
+    {
+      "id": "jingnan-my-round",
+      "display_name": "荆南麦圆体",
+      "lang": "zh",
+      "category": "display",
+      "license": "免费商用（发布条款请核对原页）",
+      "family_names": ["Kingnam Maiyuan", "荆南麦圆体"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.maoken.com/",
+      "files": [],
+      "notes": "日系 POP 风格的饱满粗圆体，适合综艺花字、可爱风标题。"
+    },
+    {
+      "id": "zcool-kuaile",
+      "display_name": "站酷快乐体",
+      "lang": "zh",
+      "category": "display",
+      "license": "免费商用（厂商条款）",
+      "family_names": ["ZCOOL KuaiLe", "站酷快乐体"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.zcool.com.cn/special/zcoolfonts/",
+      "files": [],
+      "notes": "笔画圆润略带俏皮感，适合轻松吐槽与娱乐向花字。"
+    },
+    {
+      "id": "zcool-gaoduanhei",
+      "display_name": "站酷高端黑",
+      "lang": "zh",
+      "category": "display",
+      "license": "免费商用（厂商条款）",
+      "family_names": ["zcool-gdh", "站酷高端黑"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.zcool.com.cn/special/zcoolfonts/",
+      "files": [],
+      "notes": "字形饱满厚重、冲击力强，常用于综艺大字、重点提示与封面。"
+    },
+    {
+      "id": "pangmenzhengdao-brush",
+      "display_name": "庞门正道粗书体 / 标题体",
+      "lang": "zh",
+      "category": "display",
+      "license": "免费商用（厂商条款）",
+      "family_names": ["PangMenZhengDao-CuShu", "PangMenZhengDao"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.maoken.com/",
+      "files": [],
+      "notes": "粗书体带毛笔气势，适合国风、热血、游戏高光或反差搞笑花字。"
+    },
+    {
+      "id": "source-han-serif-cn",
+      "display_name": "思源宋体 (Source Han Serif CN)",
+      "lang": "zh",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/adobe-fonts/source-han-serif/blob/release/LICENSE.txt",
+      "license_raw_url": "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/LICENSE.txt",
+      "family_names": ["Source Han Serif CN", "思源宋体 CN"],
+      "weights_hint": ["Medium", "Bold"],
+      "packs": ["lyric"],
+      "source_mode": "direct",
+      "variable": false,
+      "supports_music_note": true,
+      "homepage_url": "https://github.com/adobe-fonts/source-han-serif",
+      "files": [
+        {
+          "filename": "SourceHanSerifCN-Medium.otf",
+          "url": "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/SubsetOTF/CN/SourceHanSerifCN-Medium.otf",
+          "size_mb": 11.19
+        },
+        {
+          "filename": "SourceHanSerifCN-Bold.otf",
+          "url": "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/SubsetOTF/CN/SourceHanSerifCN-Bold.otf",
+          "size_mb": 11.53
+        }
+      ],
+      "notes": "电影感、纪录片、抒情歌词首选；建议用 Medium/Bold 防止横画压制后发虚。"
+    },
+    {
+      "id": "lxgw-wenkai",
+      "display_name": "霞鹜文楷 (LXGW WenKai)",
+      "lang": "zh",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/lxgw/LxgwWenKai/blob/main/OFL.txt",
+      "license_raw_url": "https://raw.githubusercontent.com/lxgw/LxgwWenKai/main/OFL.txt",
+      "family_names": ["LXGW WenKai", "霞鹜文楷"],
+      "weights_hint": ["Regular", "Medium"],
+      "packs": ["lyric"],
+      "source_mode": "direct",
+      "variable": false,
+      "supports_music_note": true,
+      "homepage_url": "https://github.com/lxgw/LxgwWenKai",
+      "files": [
+        {
+          "filename": "LXGWWenKai-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/lxgw/LxgwWenKai/main/fonts/TTF/LXGWWenKai-Regular.ttf",
+          "size_mb": 24.73
+        },
+        {
+          "filename": "LXGWWenKai-Medium.ttf",
+          "url": "https://raw.githubusercontent.com/lxgw/LxgwWenKai/main/fonts/TTF/LXGWWenKai-Medium.ttf",
+          "size_mb": 24.6
+        }
+      ],
+      "notes": "温润清雅的开源仿手写楷体，字库极全，屏幕清晰度远超传统楷体。"
+    },
+    {
+      "id": "huiwen-mincho",
+      "display_name": "汇文明朝体",
+      "lang": "zh",
+      "category": "serif",
+      "license": "免费商用（发布条款请核对原页）",
+      "family_names": ["Huiwen-mincho", "汇文明朝体"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://www.maoken.com/",
+      "files": [],
+      "notes": "复刻老铅字印刷质感，适合复古胶片、港片或文艺纪录片。"
+    },
+    {
+      "id": "zhuque-fangsong",
+      "display_name": "朱雀仿宋",
+      "lang": "zh",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Zhuque Fangsong", "朱雀仿宋"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://github.com/TrionesType/zhuque/releases",
+      "files": [],
+      "notes": "专为现代屏幕设计的清晰仿宋，适合古风、书评、人文类视频独白。"
+    },
+    {
+      "id": "source-han-sans-jp",
+      "display_name": "思源黑体 JP (Source Han Sans JP)",
+      "lang": "ja",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/adobe-fonts/source-han-sans/blob/release/LICENSE.txt",
+      "license_raw_url": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/LICENSE.txt",
+      "family_names": ["Source Han Sans JP", "源ノ角ゴシック JP"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": ["starter"],
+      "source_mode": "direct",
+      "variable": false,
+      "supports_music_note": true,
+      "homepage_url": "https://github.com/adobe-fonts/source-han-sans",
+      "files": [
+        {
+          "filename": "SourceHanSansJP-Regular.otf",
+          "url": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/JP/SourceHanSansJP-Regular.otf",
+          "size_mb": 4.35
+        },
+        {
+          "filename": "SourceHanSansJP-Medium.otf",
+          "url": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/JP/SourceHanSansJP-Medium.otf",
+          "size_mb": 4.35
+        },
+        {
+          "filename": "SourceHanSansJP-Bold.otf",
+          "url": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/JP/SourceHanSansJP-Bold.otf",
+          "size_mb": 4.45
+        }
+      ],
+      "notes": "与 subhue Live 预设（live_concert_amber / starry / kfx）直接匹配，体积精简且含 ♪。"
+    },
+    {
+      "id": "noto-sans-jp",
+      "display_name": "Noto Sans JP",
+      "lang": "ja",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Noto Sans JP"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "supports_music_note": true,
+      "homepage_url": "https://fonts.google.com/specimen/Noto+Sans+JP",
+      "files": [
+        {
+          "filename": "NotoSansJP[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf",
+          "size_mb": 9.15
+        }
+      ],
+      "notes": "日文字幕默认基准（可变字重），加描边/阴影后在任何画面背景上都清晰。"
+    },
+    {
+      "id": "biz-udpgothic",
+      "display_name": "BIZ UDPGothic",
+      "lang": "ja",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["BIZ UDPGothic"],
+      "weights_hint": ["Regular", "Bold"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/BIZ+UDPGothic",
+      "files": [
+        {
+          "filename": "BIZUDPGothic-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/bizudpgothic/BIZUDPGothic-Regular.ttf",
+          "size_mb": 4.45
+        },
+        {
+          "filename": "BIZUDPGothic-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/bizudpgothic/BIZUDPGothic-Bold.ttf",
+          "size_mb": 4.43
+        }
+      ],
+      "notes": "UD 通用防误读黑体，浊点/半浊点区分清晰，极适合小字号双语字幕。"
+    },
+    {
+      "id": "zen-kaku-gothic-new",
+      "display_name": "Zen Kaku Gothic New",
+      "lang": "ja",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Zen Kaku Gothic New"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Zen+Kaku+Gothic+New",
+      "files": [
+        {
+          "filename": "ZenKakuGothicNew-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/zenkakugothicnew/ZenKakuGothicNew-Regular.ttf",
+          "size_mb": 2.25
+        },
+        {
+          "filename": "ZenKakuGothicNew-Medium.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/zenkakugothicnew/ZenKakuGothicNew-Medium.ttf",
+          "size_mb": 2.22
+        },
+        {
+          "filename": "ZenKakuGothicNew-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/zenkakugothicnew/ZenKakuGothicNew-Bold.ttf",
+          "size_mb": 2.21
+        }
+      ],
+      "notes": "笔画干练、中宫收紧，粗体也不易糊字，适合解说与清爽风歌词。"
+    },
+    {
+      "id": "ibm-plex-sans-jp",
+      "display_name": "IBM Plex Sans JP",
+      "lang": "ja",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["IBM Plex Sans JP"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/IBM+Plex+Sans+JP",
+      "files": [
+        {
+          "filename": "IBMPlexSansJP-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansjp/IBMPlexSansJP-Regular.ttf",
+          "size_mb": 2.29
+        },
+        {
+          "filename": "IBMPlexSansJP-Medium.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansjp/IBMPlexSansJP-Medium.ttf",
+          "size_mb": 2.28
+        },
+        {
+          "filename": "IBMPlexSansJP-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansjp/IBMPlexSansJP-Bold.ttf",
+          "size_mb": 2.28
+        }
+      ],
+      "notes": "工业设计感强、几何利落，科技评测与日英混排观感极佳。"
+    },
+    {
+      "id": "m-plus-1p",
+      "display_name": "M PLUS 1p",
+      "lang": "ja",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["M PLUS 1p"],
+      "weights_hint": ["Regular", "Bold"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/M+PLUS+1p",
+      "files": [
+        {
+          "filename": "MPLUS1p-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mplus1p/MPLUS1p-Regular.ttf",
+          "size_mb": 1.68
+        },
+        {
+          "filename": "MPLUS1p-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mplus1p/MPLUS1p-Bold.ttf",
+          "size_mb": 1.68
+        }
+      ],
+      "notes": "经典开源日系黑体家族，字形略带现代亲和力。"
+    },
+    {
+      "id": "m-plus-2",
+      "display_name": "M PLUS 2",
+      "lang": "ja",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["M PLUS 2"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/M+PLUS+2",
+      "files": [
+        {
+          "filename": "MPLUS2[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mplus2/MPLUS2%5Bwght%5D.ttf",
+          "size_mb": 4.01
+        }
+      ],
+      "notes": "M PLUS 新一代无衬线黑体（可变字重）。"
+    },
+    {
+      "id": "line-seed-jp",
+      "display_name": "LINE Seed JP",
+      "lang": "ja",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["LINE Seed JP"],
+      "weights_hint": ["Regular", "Bold"],
+      "packs": ["rounded"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/LINE+Seed+JP",
+      "files": [
+        {
+          "filename": "LINESeedJP-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lineseedjp/LINESeedJP-Regular.ttf",
+          "size_mb": 3.49
+        },
+        {
+          "filename": "LINESeedJP-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lineseedjp/LINESeedJP-Bold.ttf",
+          "size_mb": 3.6
+        }
+      ],
+      "notes": "带轻微圆角的现代准圆黑体，兼具清晰度与温和感。"
+    },
+    {
+      "id": "m-plus-rounded-1c",
+      "display_name": "M PLUS Rounded 1c",
+      "lang": "ja",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["M PLUS Rounded 1c"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": ["rounded"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/M+PLUS+Rounded+1c",
+      "files": [
+        {
+          "filename": "MPLUSRounded1c-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mplusrounded1c/MPLUSRounded1c-Regular.ttf",
+          "size_mb": 3.23
+        },
+        {
+          "filename": "MPLUSRounded1c-Medium.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mplusrounded1c/MPLUSRounded1c-Medium.ttf",
+          "size_mb": 3.27
+        },
+        {
+          "filename": "MPLUSRounded1c-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mplusrounded1c/MPLUSRounded1c-Bold.ttf",
+          "size_mb": 3.38
+        }
+      ],
+      "notes": "经典日系圆体，适合动画、生活、音乐及轻松向内容。"
+    },
+    {
+      "id": "zen-maru-gothic",
+      "display_name": "Zen Maru Gothic (Zen 圆体)",
+      "lang": "ja",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Zen Maru Gothic"],
+      "weights_hint": ["Medium", "Bold"],
+      "packs": ["rounded"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Zen+Maru+Gothic",
+      "files": [
+        {
+          "filename": "ZenMaruGothic-Medium.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/zenmarugothic/ZenMaruGothic-Medium.ttf",
+          "size_mb": 3.63
+        },
+        {
+          "filename": "ZenMaruGothic-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/zenmarugothic/ZenMaruGothic-Bold.ttf",
+          "size_mb": 3.6
+        }
+      ],
+      "notes": "线条温润柔和、质感高级，日常对话与抒情歌词均耐看。"
+    },
+    {
+      "id": "kosugi-maru",
+      "display_name": "Kosugi Maru (小杉圆体)",
+      "lang": "ja",
+      "category": "rounded",
+      "license": "Apache 2.0",
+      "license_url": "https://github.com/google/fonts/blob/main/apache/kosugimaru/LICENSE.txt",
+      "license_raw_url": "https://raw.githubusercontent.com/google/fonts/main/apache/kosugimaru/LICENSE.txt",
+      "family_names": ["Kosugi Maru"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Kosugi+Maru",
+      "files": [
+        {
+          "filename": "KosugiMaru-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/apache/kosugimaru/KosugiMaru-Regular.ttf",
+          "size_mb": 3.4
+        }
+      ],
+      "notes": "端正的传统日系圆体，字符间距规整，小字号屏幕显示稳。"
+    },
+    {
+      "id": "rounded-mgenplus",
+      "display_name": "Rounded Mgen+",
+      "lang": "ja",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Rounded Mgen+ 1c", "Rounded Mgen+ 2c"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "http://jikasei.me/font/rounded-mgenplus/",
+      "files": [],
+      "notes": "结合思源黑体与 M+ 的圆角化字体，汉字覆盖极全、7 个字重，日文字幕组高频使用。"
+    },
+    {
+      "id": "corporate-logo-rounded",
+      "display_name": "コーポレート・ロゴ（ラウンド）",
+      "lang": "ja",
+      "category": "rounded",
+      "license": "免费商用（个人/网站条款）",
+      "family_names": ["Corporate Logo Rounded"],
+      "weights_hint": ["Bold"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://logotype.jp/font-corpmaru.html",
+      "files": [],
+      "notes": "现代企业 Logo 风圆角黑体，常用于日系 YouTuber 字幕。"
+    },
+    {
+      "id": "mochiy-pop-one",
+      "display_name": "Mochiy Pop One",
+      "lang": "ja",
+      "category": "display",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Mochiy Pop One"],
+      "weights_hint": ["Regular"],
+      "packs": ["variety"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Mochiy+Pop+One",
+      "files": [
+        {
+          "filename": "MochiyPopOne-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/mochiypopone/MochiyPopOne-Regular.ttf",
+          "size_mb": 4.92
+        }
+      ],
+      "notes": "胖嘟嘟的手写感粗圆 POP，汉字覆盖丰富，综艺吐槽与可爱花字省心。"
+    },
+    {
+      "id": "rocknroll-one",
+      "display_name": "RocknRoll One",
+      "lang": "ja",
+      "category": "display",
+      "license": "SIL OFL 1.1",
+      "family_names": ["RocknRoll One"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/RocknRoll+One",
+      "files": [
+        {
+          "filename": "RocknRollOne-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/rocknrollone/RocknRollOne-Regular.ttf",
+          "size_mb": 2.56
+        }
+      ],
+      "notes": "笔画带跃动感的活力粗体，娱乐感强且辨识度高。"
+    },
+    {
+      "id": "dela-gothic-one",
+      "display_name": "Dela Gothic One",
+      "lang": "ja",
+      "category": "display",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Dela Gothic One"],
+      "weights_hint": ["Regular"],
+      "packs": ["variety"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Dela+Gothic+One",
+      "files": [
+        {
+          "filename": "DelaGothicOne-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/delagothicone/DelaGothicOne-Regular.ttf",
+          "size_mb": 2.39
+        }
+      ],
+      "notes": "极宽极粗、冲击力拉满，适合 10 字以内的爆笑吐槽、重点词与封面。"
+    },
+    {
+      "id": "keifont",
+      "display_name": "けいふぉんと！ (K-Font)",
+      "lang": "ja",
+      "category": "display",
+      "license": "免费商用（个人条款）",
+      "family_names": ["keifont"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://font.sumomo.ne.jp/font_1.html",
+      "files": [],
+      "notes": "经典日系动漫风粗圆 POP，可爱饱满。"
+    },
+    {
+      "id": "ranobe-pop",
+      "display_name": "ラノベPOP (轻小说 POP)",
+      "lang": "ja",
+      "category": "display",
+      "license": "免费商用（个人条款）",
+      "family_names": ["LightNovelPOPv2", "ラノベPOP"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://flopdesign.booth.pm/items/2328262",
+      "files": [],
+      "notes": "动感轻小说风格 POP 体，适合二次元与玩梗字幕。"
+    },
+    {
+      "id": "tanuki-magic",
+      "display_name": "たぬき油性マジック",
+      "lang": "ja",
+      "category": "display",
+      "license": "免费商用（个人条款）",
+      "family_names": ["TanukiMagic"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://tanukifont.com/tanuki-permanent-marker/",
+      "files": [],
+      "notes": "粗油性马克笔手写质感，常用于拟声词、批注与吐槽花字。"
+    },
+    {
+      "id": "851-chikarazuyoku",
+      "display_name": "851チカラヅヨク",
+      "lang": "ja",
+      "category": "display",
+      "license": "免费商用（个人条款）",
+      "family_names": ["851CHIKARA-DZUYOKU"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "manual",
+      "homepage_url": "https://pm85122.onamae.jp/851chika.html",
+      "files": [],
+      "notes": "力量感极强的粗犷手写综艺体，适合高能反转或搞笑大字。"
+    },
+    {
+      "id": "source-han-serif-jp",
+      "display_name": "思源宋体 JP (Source Han Serif JP)",
+      "lang": "ja",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "license_url": "https://github.com/adobe-fonts/source-han-serif/blob/release/LICENSE.txt",
+      "license_raw_url": "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/LICENSE.txt",
+      "family_names": ["Source Han Serif JP", "源ノ明朝 JP"],
+      "weights_hint": ["Medium", "Bold"],
+      "packs": ["lyric"],
+      "source_mode": "direct",
+      "variable": false,
+      "supports_music_note": true,
+      "homepage_url": "https://github.com/adobe-fonts/source-han-serif",
+      "files": [
+        {
+          "filename": "SourceHanSerifJP-Medium.otf",
+          "url": "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/SubsetOTF/JP/SourceHanSerifJP-Medium.otf",
+          "size_mb": 5.99
+        },
+        {
+          "filename": "SourceHanSerifJP-Bold.otf",
+          "url": "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/SubsetOTF/JP/SourceHanSerifJP-Bold.otf",
+          "size_mb": 6.18
+        }
+      ],
+      "notes": "日剧风、文艺独白与歌词首选，体积精简且含 ♪。"
+    },
+    {
+      "id": "noto-serif-jp",
+      "display_name": "Noto Serif JP",
+      "lang": "ja",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Noto Serif JP"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "supports_music_note": true,
+      "homepage_url": "https://fonts.google.com/specimen/Noto+Serif+JP",
+      "files": [
+        {
+          "filename": "NotoSerifJP[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifjp/NotoSerifJP%5Bwght%5D.ttf",
+          "size_mb": 12.95
+        }
+      ],
+      "notes": "Google 发行版日文明朝体（可变字重）。"
+    },
+    {
+      "id": "zen-old-mincho",
+      "display_name": "Zen Old Mincho",
+      "lang": "ja",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Zen Old Mincho"],
+      "weights_hint": ["Medium", "Bold"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Zen+Old+Mincho",
+      "files": [
+        {
+          "filename": "ZenOldMincho-Medium.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/zenoldmincho/ZenOldMincho-Medium.ttf",
+          "size_mb": 5.25
+        },
+        {
+          "filename": "ZenOldMincho-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/zenoldmincho/ZenOldMincho-Bold.ttf",
+          "size_mb": 5.18
+        }
+      ],
+      "notes": "偏古典温润的日文明朝体，适合抒情与叙事字幕。"
+    },
+    {
+      "id": "shippori-mincho",
+      "display_name": "Shippori Mincho (しっぽり明朝)",
+      "lang": "ja",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Shippori Mincho"],
+      "weights_hint": ["Medium", "Bold"],
+      "packs": ["lyric"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Shippori+Mincho",
+      "files": [
+        {
+          "filename": "ShipporiMincho-Medium.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/shipporimincho/ShipporiMincho-Medium.ttf",
+          "size_mb": 8.28
+        },
+        {
+          "filename": "ShipporiMincho-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/shipporimincho/ShipporiMincho-Bold.ttf",
+          "size_mb": 8.17
+        }
+      ],
+      "notes": "保留传统活字印刷笔锋与优雅感，和风与抒情歌词质感极佳。"
+    },
+    {
+      "id": "biz-udpmincho",
+      "display_name": "BIZ UDPMincho",
+      "lang": "ja",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "family_names": ["BIZ UDPMincho"],
+      "weights_hint": ["Regular", "Bold"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/BIZ+UDPMincho",
+      "files": [
+        {
+          "filename": "BIZUDPMincho-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/bizudpmincho/BIZUDPMincho-Regular.ttf",
+          "size_mb": 5.87
+        },
+        {
+          "filename": "BIZUDPMincho-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/bizudpmincho/BIZUDPMincho-Bold.ttf",
+          "size_mb": 6.78
+        }
+      ],
+      "notes": "针对小字号易读性优化的明朝体，横画加粗不易发虚。"
+    },
+    {
+      "id": "klee-one",
+      "display_name": "Klee One (克莱体)",
+      "lang": "ja",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Klee One"],
+      "weights_hint": ["Regular", "SemiBold"],
+      "packs": ["lyric"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Klee+One",
+      "files": [
+        {
+          "filename": "KleeOne-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/kleeone/KleeOne-Regular.ttf",
+          "size_mb": 8.32
+        },
+        {
+          "filename": "KleeOne-SemiBold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/kleeone/KleeOne-SemiBold.ttf",
+          "size_mb": 8.49
+        }
+      ],
+      "notes": "硬笔楷书/教科书体，极具日系书信与青春感，适合抒情歌词与治愈向字幕。"
+    },
+    {
+      "id": "inter",
+      "display_name": "Inter",
+      "lang": "en",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Inter"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Inter",
+      "files": [
+        {
+          "filename": "Inter[opsz,wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf",
+          "size_mb": 0.84
+        }
+      ],
+      "notes": "专为高密度屏幕设计，I / l / 1 区分极清晰，科技与双语副轨首选。"
+    },
+    {
+      "id": "roboto",
+      "display_name": "Roboto",
+      "lang": "en",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Roboto"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Roboto",
+      "files": [
+        {
+          "filename": "Roboto[wdth,wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/roboto/Roboto%5Bwdth%2Cwght%5D.ttf",
+          "size_mb": 0.47
+        }
+      ],
+      "notes": "流媒体经典中性无衬线字，长句阅读疲劳度极低（新版已位于 Google Fonts OFL 目录）。"
+    },
+    {
+      "id": "open-sans",
+      "display_name": "Open Sans",
+      "lang": "en",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Open Sans"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Open+Sans",
+      "files": [
+        {
+          "filename": "OpenSans[wdth,wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/opensans/OpenSans%5Bwdth%2Cwght%5D.ttf",
+          "size_mb": 0.51
+        }
+      ],
+      "notes": "中性耐读，适合 YouTube 与长句科普/解说字幕。"
+    },
+    {
+      "id": "poppins",
+      "display_name": "Poppins",
+      "lang": "en",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Poppins"],
+      "weights_hint": ["Regular", "Medium", "Bold"],
+      "packs": ["starter"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Poppins",
+      "files": [
+        {
+          "filename": "Poppins-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Regular.ttf",
+          "size_mb": 0.15
+        },
+        {
+          "filename": "Poppins-Medium.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Medium.ttf",
+          "size_mb": 0.15
+        },
+        {
+          "filename": "Poppins-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Bold.ttf",
+          "size_mb": 0.15
+        }
+      ],
+      "notes": "静态几何无衬线，圆润饱满、体积极小，与 libass/fontTools 兼容性极好。"
+    },
+    {
+      "id": "montserrat",
+      "display_name": "Montserrat",
+      "lang": "en",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Montserrat"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Montserrat",
+      "files": [
+        {
+          "filename": "Montserrat[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf",
+          "size_mb": 0.71
+        }
+      ],
+      "notes": "现代时尚几何体，欧美短视频爆款字幕与标题高频字。"
+    },
+    {
+      "id": "lato",
+      "display_name": "Lato",
+      "lang": "en",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Lato"],
+      "weights_hint": ["Regular", "Bold"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Lato",
+      "files": [
+        {
+          "filename": "Lato-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Regular.ttf",
+          "size_mb": 0.63
+        },
+        {
+          "filename": "Lato-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Bold.ttf",
+          "size_mb": 0.63
+        }
+      ],
+      "notes": "温润耐读的人文无衬线，适合长对白。"
+    },
+    {
+      "id": "plus-jakarta-sans",
+      "display_name": "Plus Jakarta Sans",
+      "lang": "en",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Plus Jakarta Sans"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Plus+Jakarta+Sans",
+      "files": [
+        {
+          "filename": "PlusJakartaSans[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/plusjakartasans/PlusJakartaSans%5Bwght%5D.ttf",
+          "size_mb": 0.17
+        }
+      ],
+      "notes": "现代精致，设计感强。"
+    },
+    {
+      "id": "barlow-condensed",
+      "display_name": "Barlow Condensed",
+      "lang": "en",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Barlow Condensed"],
+      "weights_hint": ["Regular", "Bold"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Barlow+Condensed",
+      "files": [
+        {
+          "filename": "BarlowCondensed-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/barlowcondensed/BarlowCondensed-Regular.ttf",
+          "size_mb": 0.1
+        },
+        {
+          "filename": "BarlowCondensed-Bold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/barlowcondensed/BarlowCondensed-Bold.ttf",
+          "size_mb": 0.1
+        }
+      ],
+      "notes": "字宽紧凑的静态窄体，适合双语副轨与竖屏长句。"
+    },
+    {
+      "id": "oswald",
+      "display_name": "Oswald",
+      "lang": "en",
+      "category": "sans",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Oswald"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Oswald",
+      "files": [
+        {
+          "filename": "Oswald[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/oswald/Oswald%5Bwght%5D.ttf",
+          "size_mb": 0.16
+        }
+      ],
+      "notes": "经典紧凑窄体标题字。"
+    },
+    {
+      "id": "nunito",
+      "display_name": "Nunito",
+      "lang": "en",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Nunito"],
+      "weights_hint": ["Variable"],
+      "packs": ["rounded"],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Nunito",
+      "files": [
+        {
+          "filename": "Nunito[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/nunito/Nunito%5Bwght%5D.ttf",
+          "size_mb": 0.26
+        }
+      ],
+      "notes": "比例均衡柔和，与中日圆体混排非常协调。"
+    },
+    {
+      "id": "nunito-sans",
+      "display_name": "Nunito Sans",
+      "lang": "en",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Nunito Sans"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Nunito+Sans",
+      "files": [
+        {
+          "filename": "NunitoSans[YTLC,opsz,wdth,wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/nunitosans/NunitoSans%5BYTLC%2Copsz%2Cwdth%2Cwght%5D.ttf",
+          "size_mb": 0.54
+        }
+      ],
+      "notes": "准圆无衬线，平衡感好。"
+    },
+    {
+      "id": "rubik",
+      "display_name": "Rubik",
+      "lang": "en",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Rubik"],
+      "weights_hint": ["Variable"],
+      "packs": ["rounded"],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Rubik",
+      "files": [
+        {
+          "filename": "Rubik[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/rubik/Rubik%5Bwght%5D.ttf",
+          "size_mb": 0.34
+        }
+      ],
+      "notes": "偏方正的微圆角无衬线，适合游戏、科技评测与现代字幕。"
+    },
+    {
+      "id": "quicksand",
+      "display_name": "Quicksand",
+      "lang": "en",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Quicksand"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Quicksand",
+      "files": [
+        {
+          "filename": "Quicksand[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/quicksand/Quicksand%5Bwght%5D.ttf",
+          "size_mb": 0.12
+        }
+      ],
+      "notes": "轻盈圆润，适合生活 Vlog 与清新教程。"
+    },
+    {
+      "id": "varela-round",
+      "display_name": "Varela Round",
+      "lang": "en",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Varela Round"],
+      "weights_hint": ["Regular"],
+      "packs": ["rounded"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Varela+Round",
+      "files": [
+        {
+          "filename": "VarelaRound-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/varelaround/VarelaRound-Regular.ttf",
+          "size_mb": 0.13
+        }
+      ],
+      "notes": "静态几何圆体（jf Open 粉圆拉丁字母同源），混排极协调。"
+    },
+    {
+      "id": "fredoka",
+      "display_name": "Fredoka",
+      "lang": "en",
+      "category": "rounded",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Fredoka"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Fredoka",
+      "files": [
+        {
+          "filename": "Fredoka[wdth,wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/fredoka/Fredoka%5Bwdth%2Cwght%5D.ttf",
+          "size_mb": 0.15
+        }
+      ],
+      "notes": "介于圆体和 POP 之间，适合粗体花字与可爱字幕。"
+    },
+    {
+      "id": "anton",
+      "display_name": "Anton",
+      "lang": "en",
+      "category": "display",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Anton"],
+      "weights_hint": ["Regular"],
+      "packs": ["variety"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Anton",
+      "files": [
+        {
+          "filename": "Anton-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf",
+          "size_mb": 0.16
+        }
+      ],
+      "notes": "欧美短视频（TikTok / Shorts / Reels）最常见的逐词高亮粗窄标题字。"
+    },
+    {
+      "id": "poetsen-one",
+      "display_name": "Poetsen One",
+      "lang": "en",
+      "category": "display",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Poetsen One"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Poetsen+One",
+      "files": [
+        {
+          "filename": "PoetsenOne-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/poetsenone/PoetsenOne-Regular.ttf",
+          "size_mb": 0.19
+        }
+      ],
+      "notes": "饱满厚实带俏皮感的粗圆 POP 体。"
+    },
+    {
+      "id": "lilita-one",
+      "display_name": "Lilita One",
+      "lang": "en",
+      "category": "display",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Lilita One"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Lilita+One",
+      "files": [
+        {
+          "filename": "LilitaOne-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lilitaone/LilitaOne-Regular.ttf",
+          "size_mb": 0.03
+        }
+      ],
+      "notes": "适合加粗描边的英文综艺花字与短视频大字。"
+    },
+    {
+      "id": "sniglet",
+      "display_name": "Sniglet",
+      "lang": "en",
+      "category": "display",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Sniglet"],
+      "weights_hint": ["Regular", "ExtraBold"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Sniglet",
+      "files": [
+        {
+          "filename": "Sniglet-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/sniglet/Sniglet-Regular.ttf",
+          "size_mb": 0.07
+        },
+        {
+          "filename": "Sniglet-ExtraBold.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/sniglet/Sniglet-ExtraBold.ttf",
+          "size_mb": 0.07
+        }
+      ],
+      "notes": "趣味卡通 POP 体，适合搞笑配音与游戏集锦。"
+    },
+    {
+      "id": "luckiest-guy",
+      "display_name": "Luckiest Guy",
+      "lang": "en",
+      "category": "display",
+      "license": "Apache 2.0",
+      "family_names": ["Luckiest Guy"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Luckiest+Guy",
+      "files": [
+        {
+          "filename": "LuckiestGuy-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/apache/luckiestguy/LuckiestGuy-Regular.ttf",
+          "size_mb": 0.07
+        }
+      ],
+      "notes": "卡通复古粗体标题字（Apache 2.0）。"
+    },
+    {
+      "id": "bangers",
+      "display_name": "Bangers",
+      "lang": "en",
+      "category": "display",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Bangers"],
+      "weights_hint": ["Regular"],
+      "packs": ["variety"],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Bangers",
+      "files": [
+        {
+          "filename": "Bangers-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/bangers/Bangers-Regular.ttf",
+          "size_mb": 0.09
+        }
+      ],
+      "notes": "自带美漫爆发感，适合拟声词与冲击花字。"
+    },
+    {
+      "id": "permanent-marker",
+      "display_name": "Permanent Marker",
+      "lang": "en",
+      "category": "display",
+      "license": "Apache 2.0",
+      "family_names": ["Permanent Marker"],
+      "weights_hint": ["Regular"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": false,
+      "homepage_url": "https://fonts.google.com/specimen/Permanent+Marker",
+      "files": [
+        {
+          "filename": "PermanentMarker-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/apache/permanentmarker/PermanentMarker-Regular.ttf",
+          "size_mb": 0.07
+        }
+      ],
+      "notes": "粗马克笔手写体（Apache 2.0），适合冲击花字与手写批注。"
+    },
+    {
+      "id": "merriweather",
+      "display_name": "Merriweather",
+      "lang": "en",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Merriweather"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Merriweather",
+      "files": [
+        {
+          "filename": "Merriweather[opsz,wdth,wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/merriweather/Merriweather%5Bopsz%2Cwdth%2Cwght%5D.ttf",
+          "size_mb": 4.41
+        }
+      ],
+      "notes": "笔画扎实、小字号清晰，适合文艺纪录片与双语副轨。"
+    },
+    {
+      "id": "lora",
+      "display_name": "Lora",
+      "lang": "en",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Lora"],
+      "weights_hint": ["Variable"],
+      "packs": ["lyric"],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Lora",
+      "files": [
+        {
+          "filename": "Lora[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lora/Lora%5Bwght%5D.ttf",
+          "size_mb": 0.2
+        }
+      ],
+      "notes": "屏幕易读衬线体，适合书影音解说与双语歌词副轨。"
+    },
+    {
+      "id": "playfair-display",
+      "display_name": "Playfair Display",
+      "lang": "en",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Playfair Display"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Playfair+Display",
+      "files": [
+        {
+          "filename": "PlayfairDisplay[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf",
+          "size_mb": 0.29
+        }
+      ],
+      "notes": "电影片头与高雅复古标题首选（小字号建议选 Bold 以上）。"
+    },
+    {
+      "id": "libre-baskerville",
+      "display_name": "Libre Baskerville",
+      "lang": "en",
+      "category": "serif",
+      "license": "SIL OFL 1.1",
+      "family_names": ["Libre Baskerville"],
+      "weights_hint": ["Variable"],
+      "packs": [],
+      "source_mode": "direct",
+      "variable": true,
+      "homepage_url": "https://fonts.google.com/specimen/Libre+Baskerville",
+      "files": [
+        {
+          "filename": "LibreBaskerville[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/librebaskerville/LibreBaskerville%5Bwght%5D.ttf",
+          "size_mb": 0.16
+        }
+      ],
+      "notes": "经典优雅衬线体，适合复古片头与抒情英文歌词。"
+    }
+  ]
+}

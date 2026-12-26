@@ -22,7 +22,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
   - Keep normal `lyric` lines crisp (`glow_fx: false`, or `segment_roles[id] = "lyric"`).
   - Reserve soft glow + slight size bump for `chorus` and `hook`.
   - Leave `title_card` and `calls` off unless you have verified timestamps and text (do not guess crowd calls).
-- **CJK + `♪` font check**: `msyh.ttc` lacks `♪`; prefer full-coverage fonts such as `Source Han Sans JP` + `Source Han Sans CN` (or `./fonts/SourceHanSansCN-Bold.otf`). `accent_font` defaults to `null` across built-in presets to avoid commercial font licensing issues; it is validated only against `title_card`, `hook`, and `call` texts when explicitly set (for example, to an installed rounded bold font).
+- **CJK + `♪` font check**: `msyh.ttc` lacks `♪`; prefer full-coverage fonts such as `Source Han Sans JP` + `Source Han Sans CN` (or `./fonts/SourceHanSansCN-Bold.otf`). `accent_font` defaults to `null` across built-in presets to avoid commercial font licensing issues; it is validated only against `title_card`, `hook`, and `call` texts when explicitly set (for example, to an installed rounded bold font). To install recommended open-source fonts (never bundled in the repo), preview with `subhue fonts pull --pack starter --dry-run` and ask the user both which pack to fetch and whether to pass `--install-system` (copies into the current user's OS font dir without admin rights). See `docs/fonts.md` for the full curated list.
 
 ```json
 {

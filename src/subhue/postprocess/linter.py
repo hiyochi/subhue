@@ -191,7 +191,21 @@ def lint_ir(
                 )
     if font_check:
         for missing in font_check.get("missing_fonts") or []:
-            issues.append(_issue("warning", "MISSING_FONT", f"font not found: {missing}", None))
+            hint = None
+            try:
+                from ..core.font_manager import find_catalog_suggestions_for_family
+
+                suggestions = find_catalog_suggestions_for_family(str(missing))
+                if suggestions:
+                    first = suggestions[0]
+                    if first.get("source_mode") == "direct":
+                        hint = f"run `subhue fonts pull {first['id']}` (add --install-system for OS apps)"
+                    elif first.get("homepage_url"):
+                        hint = f"download manually from {first['homepage_url']}"
+            except Exception:
+                hint = None
+            extra = {"hint": hint} if hint else {}
+            issues.append(_issue("warning", "MISSING_FONT", f"font not found: {missing}", None, **extra))
         if font_check.get("missing_glyphs"):
             issues.append(
                 _issue(

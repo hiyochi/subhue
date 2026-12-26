@@ -194,7 +194,7 @@ subhue transcribe assemble --for ./song.mp4
 
 | 类别 | 命令 |
 | --- | --- |
-| 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|pull`、`install-skill`、`update-skill` |
+| 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|pull`、`fonts list\|status\|pull\|install-system\|remove`、`install-skill`、`update-skill` |
 | 工作区与运维 | `probe`、`resume-brief`、`status`、`wait`、`cancel`、`cleanup [--include-remote]` |
 | 流水线 | `transcribe [prepare\|ingest\|assemble]`、`diarize`、`reconcile`、`align`、`refine-timing`、`format-layout`、`shift` |
 | 交互与体检 | `view`、`inspect`、`patch`、`rollback`、`diff`、`lint` |
@@ -242,6 +242,7 @@ subhue update-skill      # 自动发现并同步已安装的 Skill（含自定�
 
 - [AGENT_INSTALL.md](./AGENT_INSTALL.md) — 面向 AI Agent 的安装规范与故障排查
 - [ROADMAP.md](./ROADMAP.md) — 里程碑进度、后端验证矩阵与待办路线图
+- [docs/fonts.md](./docs/fonts.md) — 中日英开源/免费商用字幕字体推荐清单与一键按需下载说明
 - [docs/benchmarks.md](./docs/benchmarks.md) — 单机参考记录、可复现冒烟检查入口与跨平台兼容性说明
 - [CHANGELOG.md](./CHANGELOG.md) — 版本变更记录
 - [subhue.md](./subhue.md) — 初始架构设计方案

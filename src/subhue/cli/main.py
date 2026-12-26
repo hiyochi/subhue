@@ -7,7 +7,7 @@ import typer.core
 
 from .. import SCHEMA_VERSION, __version__
 from ..schema.response import EXIT_USAGE, emit_json
-from . import edit_cmd, env_cmd, io_cmd, pipeline_cmd, workspace_cmd
+from . import edit_cmd, env_cmd, fonts_cmd, io_cmd, pipeline_cmd, workspace_cmd
 from .output import VALID_FORMATS, resolve_output_format, set_output_format
 
 
@@ -207,6 +207,7 @@ def main_callback(
 
 
 env_cmd.register(app)
+fonts_cmd.register(app)
 workspace_cmd.register(app)
 pipeline_cmd.register(app)
 edit_cmd.register(app)

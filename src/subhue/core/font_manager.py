@@ -1,0 +1,826 @@
+from __future__ import annotations
+
+import ctypes
+import fnmatch
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from ..export.fonts import _read_font_names, build_font_index, font_search_dirs
+from ..schema.response import EXIT_NETWORK, EXIT_USAGE, SubhueError
+from .config import expand_path
+from .env_manager import sha256_file, verify_sha256_file
+from .workspace import read_json, write_json_atomic
+
+CATALOG_PATH = Path(__file__).resolve().parent.parent / "data" / "fonts_catalog.json"
+MANIFEST_NAME = "manifest.json"
+FONT_EXTS = {".ttf", ".otf", ".ttc", ".otc"}
+_WIN_REG_FONTS_KEY = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"
+_HWND_BROADCAST = 0xFFFF
+_WM_FONTCHANGE = 0x001D
+_SMTO_ABORTIFHUNG = 0x0002
+_DEFAULT_TIMEOUT = 120.0
+_MAX_ZIP_TOTAL_BYTES = 512 * 1024 * 1024
+
+
+def managed_fonts_dir(cfg: dict[str, Any] | None = None) -> Path:
+    configured = ((cfg or {}).get("fonts") or {}).get("dir") if cfg else None
+    raw = str(configured or os.environ.get("SUBHUE_FONTS_DIR") or "~/.local/share/subhue/fonts")
+    return expand_path(raw)
+
+
+def system_user_font_dir() -> Path:
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA")
+        base = Path(local) if local else Path.home() / "AppData" / "Local"
+        return base / "Microsoft" / "Windows" / "Fonts"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Fonts" / "subhue"
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg_data) if xdg_data else Path.home() / ".local" / "share"
+    return base / "fonts" / "subhue"
+
+
+def _project_fonts_dir(cfg: dict[str, Any], project_dir: Path) -> Path:
+    fonts_cfg = (cfg.get("defaults") or {}).get("fonts_dir") or "./fonts"
+    configured = Path(fonts_cfg)
+    if not configured.is_absolute():
+        configured = project_dir / configured
+    return configured
+
+
+def _manifest_path(root: Path) -> Path:
+    return root / MANIFEST_NAME
+
+
+def read_font_manifest(root: Path) -> dict[str, Any]:
+    path = _manifest_path(root)
+    if not path.is_file():
+        return {"schema_version": 1, "fonts": {}}
+    try:
+        data = read_json(path)
+        if isinstance(data, dict) and isinstance(data.get("fonts"), dict):
+            return data
+    except Exception:
+        pass
+    return {"schema_version": 1, "fonts": {}}
+
+
+def write_font_manifest(root: Path, data: dict[str, Any]) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(_manifest_path(root), data)
+
+
+def load_catalog(path: Path | None = None) -> dict[str, Any]:
+    target = path or CATALOG_PATH
+    if not target.is_file():
+        raise SubhueError(
+            "FONT_CATALOG_MISSING",
+            f"font catalog not found: {target}",
+            exit_code=EXIT_USAGE,
+        )
+    data = read_json(target)
+    if not isinstance(data, dict) or not isinstance(data.get("fonts"), list):
+        raise SubhueError(
+            "FONT_CATALOG_INVALID",
+            f"invalid font catalog format: {target}",
+            exit_code=EXIT_USAGE,
+        )
+    return data
+
+
+def _catalog_index(catalog: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {str(item["id"]): item for item in catalog.get("fonts") or [] if item.get("id")}
+
+
+def find_catalog_suggestions_for_family(family: str, catalog: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    cat = catalog if catalog is not None else load_catalog()
+    wanted = family.strip().lower()
+    if not wanted:
+        return []
+    exact: list[dict[str, Any]] = []
+    partial: list[dict[str, Any]] = []
+    for entry in cat.get("fonts") or []:
+        names = [str(n).strip().lower() for n in (entry.get("family_names") or []) if n]
+        display = str(entry.get("display_name") or "").lower()
+        eid = str(entry.get("id") or "").lower()
+        if wanted in names or wanted == eid:
+            exact.append(entry)
+        elif any(wanted in n or n in wanted for n in names) or wanted in display:
+            partial.append(entry)
+    return exact or partial
+
+
+def list_catalog_fonts(
+    *,
+    lang: str | None = None,
+    category: str | None = None,
+    pack: str | None = None,
+    source_mode: str | None = None,
+    catalog: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    cat = catalog if catalog is not None else load_catalog()
+    items = list(cat.get("fonts") or [])
+    if lang:
+        wanted = lang.strip().lower()
+        items = [x for x in items if str(x.get("lang") or "").lower() == wanted]
+    if category:
+        wanted = category.strip().lower()
+        items = [x for x in items if str(x.get("category") or "").lower() == wanted]
+    if pack:
+        wanted = pack.strip().lower()
+        if wanted == "all-direct":
+            items = [x for x in items if str(x.get("source_mode") or "") == "direct"]
+        else:
+            known_packs = set((cat.get("packs") or {}).keys())
+            if known_packs and wanted not in known_packs:
+                raise SubhueError(
+                    "UNKNOWN_FONT_PACK",
+                    f"unknown font pack: {pack!r}",
+                    exit_code=EXIT_USAGE,
+                    details={"available_packs": sorted(known_packs | {"all-direct"})},
+                )
+            items = [x for x in items if wanted in [str(p).lower() for p in (x.get("packs") or [])]]
+    if source_mode:
+        wanted = source_mode.strip().lower()
+        items = [x for x in items if str(x.get("source_mode") or "").lower() == wanted]
+    return items
+
+
+def resolve_font_selection(
+    ids: list[str] | None,
+    pack: str | None,
+    *,
+    catalog: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    cat = catalog if catalog is not None else load_catalog()
+    by_id = _catalog_index(cat)
+    selected: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def add(entry: dict[str, Any]) -> None:
+        fid = str(entry["id"])
+        if fid not in seen:
+            seen.add(fid)
+            selected.append(entry)
+
+    if pack:
+        for entry in list_catalog_fonts(pack=pack, catalog=cat):
+            add(entry)
+    for fid in ids or []:
+        key = fid.strip()
+        if not key:
+            continue
+        entry = by_id.get(key)
+        if entry is None:
+            raise SubhueError(
+                "UNKNOWN_FONT_ID",
+                f"unknown font id: {key!r}",
+                exit_code=EXIT_USAGE,
+                hint="run `subhue fonts list` to see available ids",
+            )
+        add(entry)
+    if not ids and not pack:
+        for entry in list_catalog_fonts(pack="starter", catalog=cat):
+            add(entry)
+    return selected
+
+
+def _resolve_mirror_url(url: str, mirror_prefix: str | None) -> str:
+    prefix = (mirror_prefix or "").strip()
+    if not prefix:
+        return url
+    if url.startswith(prefix):
+        return url
+    if not prefix.endswith("/"):
+        prefix = prefix + "/"
+    return f"{prefix}{url}"
+
+
+def _entry_estimated_mb(entry: dict[str, Any]) -> float:
+    total = 0.0
+    for f in entry.get("files") or []:
+        total += float(f.get("size_mb") or 0.0)
+    return round(total, 2)
+
+
+def _download_file(url: str, target: Path, *, timeout: float = _DEFAULT_TIMEOUT) -> int:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(f"{target.name}.part")
+    total_bytes = 0
+    try:
+        with httpx.stream("GET", url, follow_redirects=True, timeout=timeout) as resp:
+            resp.raise_for_status()
+            with part.open("wb") as fh:
+                for chunk in resp.iter_bytes(chunk_size=65536):
+                    if chunk:
+                        fh.write(chunk)
+                        total_bytes += len(chunk)
+        part.replace(target)
+        return total_bytes
+    except httpx.HTTPError as exc:
+        if part.exists():
+            part.unlink(missing_ok=True)
+        raise SubhueError(
+            "FONT_DOWNLOAD_FAILED",
+            f"failed to download {url}: {exc}",
+            exit_code=EXIT_NETWORK,
+            details={"url": url},
+        ) from exc
+    except Exception:
+        if part.exists():
+            part.unlink(missing_ok=True)
+        raise
+
+
+def _extract_zip_safe(
+    archive_path: Path,
+    dest_dir: Path,
+    include_patterns: list[str] | None = None,
+) -> list[Path]:
+    extracted: list[Path] = []
+    dest_resolved = dest_dir.resolve()
+    total_uncompressed = 0
+    patterns = [p.lower() for p in (include_patterns or []) if p]
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            member_name = info.filename.replace("\\", "/")
+            if member_name.startswith("/") or ".." in Path(member_name).parts:
+                raise SubhueError(
+                    "FONT_ARCHIVE_UNSAFE",
+                    f"unsafe archive member path rejected: {info.filename}",
+                    exit_code=EXIT_USAGE,
+                )
+            basename = Path(member_name).name
+            suffix = Path(basename).suffix.lower()
+            is_license = basename.lower() in {"license", "license.txt", "license.md", "ofl.txt", "ofl"}
+            if not is_license:
+                if suffix not in FONT_EXTS:
+                    continue
+                if patterns and not any(
+                    fnmatch.fnmatch(basename.lower(), pat) or fnmatch.fnmatch(member_name.lower(), pat)
+                    for pat in patterns
+                ):
+                    continue
+            total_uncompressed += int(info.file_size or 0)
+            if total_uncompressed > _MAX_ZIP_TOTAL_BYTES:
+                raise SubhueError(
+                    "FONT_ARCHIVE_TOO_LARGE",
+                    "archive uncompressed size exceeds safety limit",
+                    exit_code=EXIT_USAGE,
+                )
+            out_path = (dest_dir / basename).resolve()
+            if not str(out_path).startswith(str(dest_resolved) + os.sep) and out_path != dest_resolved:
+                raise SubhueError(
+                    "FONT_ARCHIVE_UNSAFE",
+                    f"unsafe extracted path rejected: {info.filename}",
+                    exit_code=EXIT_USAGE,
+                )
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, out_path.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            extracted.append(out_path)
+    return extracted
+
+
+def _windows_registry_label(font_path: Path) -> str:
+    suffix = font_path.suffix.lower()
+    kind = "OpenType" if suffix == ".otf" else "TrueType"
+    meta_list = _read_font_names(font_path)
+    if meta_list:
+        meta = meta_list[0]
+        fams = meta.get("families") or []
+        styles = meta.get("styles") or []
+        fam = fams[0] if fams else font_path.stem
+        style = styles[0] if styles else ""
+        if style and style.lower() not in {"regular", "normal"}:
+            return f"{fam} {style} ({kind})"
+        return f"{fam} ({kind})"
+    return f"{font_path.stem} ({kind})"
+
+
+def _register_windows_font(label: str, font_path: Path) -> None:
+    if os.name != "nt":
+        return
+    import winreg
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _WIN_REG_FONTS_KEY) as key:
+        winreg.SetValueEx(key, label, 0, winreg.REG_SZ, str(font_path))
+
+
+def _unregister_windows_font(label: str) -> bool:
+    if os.name != "nt":
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WIN_REG_FONTS_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, label)
+            return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return False
+
+
+def _notify_windows_font_change() -> None:
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.user32.SendMessageTimeoutW(
+            _HWND_BROADCAST,
+            _WM_FONTCHANGE,
+            0,
+            0,
+            _SMTO_ABORTIFHUNG,
+            1000,
+            None,
+        )
+    except Exception:
+        pass
+
+
+def _refresh_linux_font_cache() -> bool:
+    if os.name == "nt" or sys.platform == "darwin":
+        return False
+    fc_cache = shutil.which("fc-cache")
+    if not fc_cache:
+        return False
+    try:
+        subprocess.run([fc_cache, "-f"], check=False, capture_output=True, timeout=60)
+        return True
+    except Exception:
+        return False
+
+
+def install_font_files_to_system(
+    font_files: list[Path],
+    *,
+    existing_system_files: list[str] | None = None,
+    sys_dir: Path | None = None,
+) -> dict[str, Any]:
+    target_dir = sys_dir if sys_dir is not None else system_user_font_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    owned = {str(Path(p).resolve()) for p in (existing_system_files or [])}
+    installed_files: list[str] = []
+    registry_values: list[str] = []
+    skipped_conflicts: list[dict[str, str]] = []
+    changed = False
+
+    for src in font_files:
+        if src.suffix.lower() not in FONT_EXTS or not src.is_file():
+            continue
+        dst = target_dir / src.name
+        src_hash = sha256_file(src)
+        if dst.exists():
+            dst_resolved = str(dst.resolve())
+            try:
+                dst_hash = sha256_file(dst)
+            except OSError:
+                dst_hash = ""
+            if dst_resolved not in owned and dst_hash != src_hash:
+                skipped_conflicts.append({"source": str(src), "target": str(dst), "reason": "different_file_exists"})
+                continue
+        if not dst.exists() or sha256_file(dst) != src_hash:
+            shutil.copy2(src, dst)
+            changed = True
+        installed_files.append(str(dst))
+        if os.name == "nt":
+            label = _windows_registry_label(dst)
+            _register_windows_font(label, dst)
+            registry_values.append(label)
+
+    if changed:
+        if os.name == "nt":
+            _notify_windows_font_change()
+        else:
+            _refresh_linux_font_cache()
+
+    return {
+        "system_dir": str(target_dir),
+        "installed_files": installed_files,
+        "registry_values": registry_values,
+        "skipped_conflicts": skipped_conflicts,
+    }
+
+
+def _uninstall_system_files(system_files: list[str], registry_values: list[str]) -> dict[str, Any]:
+    removed_files: list[str] = []
+    removed_registry: list[str] = []
+    for raw_path in system_files:
+        path = Path(raw_path)
+        if path.is_file():
+            try:
+                path.unlink()
+                removed_files.append(str(path))
+            except OSError:
+                pass
+    if os.name == "nt":
+        for label in registry_values:
+            if _unregister_windows_font(label):
+                removed_registry.append(label)
+        if removed_files or removed_registry:
+            _notify_windows_font_change()
+    elif removed_files:
+        _refresh_linux_font_cache()
+    return {"removed_files": removed_files, "removed_registry": removed_registry}
+
+
+def _fetch_entry_into_dir(
+    entry: dict[str, Any],
+    dest_dir: Path,
+    *,
+    mirror_prefix: str | None = None,
+) -> dict[str, Any]:
+    files_spec = list(entry.get("files") or [])
+    if not files_spec:
+        raise SubhueError(
+            "FONT_NO_DIRECT_FILES",
+            f"font {entry.get('id')} has no direct download files",
+            exit_code=EXIT_USAGE,
+        )
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    saved_fonts: list[Path] = []
+    saved_meta: list[dict[str, Any]] = []
+    total_bytes = 0
+
+    for spec in files_spec:
+        raw_url = str(spec["url"])
+        url = _resolve_mirror_url(raw_url, mirror_prefix)
+        filename = str(spec.get("filename") or Path(raw_url.split("?", 1)[0]).name)
+        expected_sha = spec.get("sha256")
+        if filename.lower().endswith(".zip"):
+            with tempfile.TemporaryDirectory(prefix="subhue_font_") as tmp:
+                archive_path = Path(tmp) / filename
+                total_bytes += _download_file(url, archive_path)
+                if expected_sha:
+                    verify_sha256_file(archive_path, str(expected_sha))
+                extracted = _extract_zip_safe(archive_path, dest_dir, spec.get("include_patterns"))
+                for out_path in extracted:
+                    if out_path.suffix.lower() in FONT_EXTS:
+                        saved_fonts.append(out_path)
+                        saved_meta.append(
+                            {
+                                "filename": out_path.name,
+                                "path": str(out_path),
+                                "sha256": sha256_file(out_path),
+                                "url": raw_url,
+                            }
+                        )
+        else:
+            out_path = dest_dir / filename
+            total_bytes += _download_file(url, out_path)
+            if expected_sha:
+                verify_sha256_file(out_path, str(expected_sha))
+            saved_fonts.append(out_path)
+            saved_meta.append(
+                {
+                    "filename": out_path.name,
+                    "path": str(out_path),
+                    "sha256": sha256_file(out_path),
+                    "url": raw_url,
+                }
+            )
+
+    # Best-effort license preservation alongside font files (SIL OFL / Apache / IPA compliance).
+    license_raw_url = entry.get("license_raw_url")
+    if license_raw_url:
+        lic_path = dest_dir / "LICENSE.txt"
+        try:
+            _download_file(_resolve_mirror_url(str(license_raw_url), mirror_prefix), lic_path, timeout=30.0)
+        except Exception:
+            pass
+
+    return {
+        "files": saved_fonts,
+        "meta": saved_meta,
+        "bytes": total_bytes,
+    }
+
+
+def pull_fonts(
+    ids: list[str] | None,
+    pack: str | None,
+    cfg: dict[str, Any],
+    proj_dir: Path,
+    *,
+    dest: str = "global",
+    install_system: bool = False,
+    dry_run: bool = False,
+    mirror: str | None = None,
+    catalog: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if dest not in {"global", "project"}:
+        raise SubhueError(
+            "INVALID_FONT_DEST",
+            f"invalid --dest value: {dest!r} (expected 'global' or 'project')",
+            exit_code=EXIT_USAGE,
+        )
+    selected = resolve_font_selection(ids, pack, catalog=catalog)
+    root = managed_fonts_dir(cfg) if dest == "global" else _project_fonts_dir(cfg, proj_dir)
+    sys_dir = system_user_font_dir()
+    mirror_prefix = mirror or str(
+        (cfg.get("fonts") or {}).get("mirror_prefix") or os.environ.get("SUBHUE_FONT_MIRROR") or ""
+    )
+
+    direct = [e for e in selected if e.get("source_mode") == "direct"]
+    manual = [
+        {
+            "id": e["id"],
+            "display_name": e.get("display_name"),
+            "license": e.get("license"),
+            "homepage_url": e.get("homepage_url"),
+            "notes": e.get("notes"),
+        }
+        for e in selected
+        if e.get("source_mode") != "direct"
+    ]
+
+    est_mb = round(sum(_entry_estimated_mb(e) for e in direct), 2)
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "dest": dest,
+            "dest_dir": str(root),
+            "system_font_dir": str(sys_dir),
+            "install_system": install_system,
+            "estimated_mb": est_mb,
+            "direct": [
+                {
+                    "id": e["id"],
+                    "display_name": e.get("display_name"),
+                    "license": e.get("license"),
+                    "estimated_mb": _entry_estimated_mb(e),
+                    "file_count": len(e.get("files") or []),
+                }
+                for e in direct
+            ],
+            "manual_only": manual,
+            "system_install_available": True,
+        }
+
+    manifest = read_font_manifest(root)
+    manifest_fonts: dict[str, Any] = manifest.setdefault("fonts", {})
+    installed: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    system_conflicts: list[dict[str, str]] = []
+
+    for entry in direct:
+        fid = str(entry["id"])
+        entry_dir = root / fid
+        raw_existing = manifest_fonts.get(fid)
+        existing: dict[str, Any] = raw_existing if isinstance(raw_existing, dict) else {}
+        existing_paths = [Path(m["path"]) for m in (existing.get("files") or []) if m.get("path")]
+        already_complete = (
+            bool(existing_paths)
+            and len(existing_paths) >= len(entry.get("files") or [])
+            and all(p.is_file() for p in existing_paths)
+        )
+        try:
+            if already_complete:
+                font_files = existing_paths
+                status_kind = "skipped"
+                dl_bytes = 0
+            else:
+                res = _fetch_entry_into_dir(entry, entry_dir, mirror_prefix=mirror_prefix or None)
+                font_files = res["files"]
+                dl_bytes = res["bytes"]
+                manifest_fonts[fid] = {
+                    "id": fid,
+                    "display_name": entry.get("display_name"),
+                    "license": entry.get("license"),
+                    "version": entry.get("version"),
+                    "family_names": entry.get("family_names") or [],
+                    "files": res["meta"],
+                    "system_files": existing.get("system_files") or [],
+                    "registry_values": existing.get("registry_values") or [],
+                }
+                status_kind = "installed"
+
+            sys_res = None
+            if install_system:
+                sys_res = install_font_files_to_system(
+                    font_files,
+                    existing_system_files=manifest_fonts.get(fid, {}).get("system_files") or [],
+                    sys_dir=sys_dir,
+                )
+                manifest_fonts[fid]["system_files"] = sys_res["installed_files"]
+                manifest_fonts[fid]["registry_values"] = sys_res["registry_values"]
+                system_conflicts.extend(sys_res["skipped_conflicts"])
+
+            item_summary = {
+                "id": fid,
+                "display_name": entry.get("display_name"),
+                "dir": str(entry_dir),
+                "file_count": len(font_files),
+                "bytes": dl_bytes,
+                "installed_to_system": bool(sys_res and sys_res["installed_files"]),
+            }
+            if status_kind == "installed":
+                installed.append(item_summary)
+            else:
+                skipped.append(item_summary)
+            write_font_manifest(root, manifest)
+        except SubhueError as exc:
+            failed.append({"id": fid, "code": exc.error_code, "message": exc.message})
+        except Exception as exc:
+            failed.append({"id": fid, "code": "FONT_INSTALL_ERROR", "message": f"{type(exc).__name__}: {exc}"})
+
+    if direct and len(failed) == len(direct):
+        raise SubhueError(
+            "FONT_DOWNLOAD_ALL_FAILED",
+            f"all {len(direct)} direct font downloads failed",
+            exit_code=EXIT_NETWORK,
+            hint="check network connectivity or configure --mirror / fonts.mirror_prefix",
+            details={"failed": failed, "manual_only": manual},
+        )
+
+    return {
+        "ok": len(failed) == 0,
+        "dest": dest,
+        "dest_dir": str(root),
+        "system_font_dir": str(sys_dir),
+        "installed_to_system": install_system,
+        "system_install_available": not install_system,
+        "installed": installed,
+        "skipped": skipped,
+        "failed": failed,
+        "manual_only": manual,
+        "system_conflicts": system_conflicts,
+    }
+
+
+def install_managed_fonts_to_system(
+    ids: list[str] | None,
+    pack: str | None,
+    cfg: dict[str, Any],
+    *,
+    sys_dir: Path | None = None,
+) -> dict[str, Any]:
+    root = managed_fonts_dir(cfg)
+    manifest = read_font_manifest(root)
+    manifest_fonts: dict[str, Any] = manifest.get("fonts") or {}
+    if ids or pack:
+        selected_ids = [str(e["id"]) for e in resolve_font_selection(ids, pack)]
+    else:
+        selected_ids = sorted(manifest_fonts.keys())
+
+    target_dir = sys_dir if sys_dir is not None else system_user_font_dir()
+    installed: list[dict[str, Any]] = []
+    missing_managed: list[str] = []
+    conflicts: list[dict[str, str]] = []
+
+    for fid in selected_ids:
+        rec = manifest_fonts.get(fid)
+        if not isinstance(rec, dict):
+            missing_managed.append(fid)
+            continue
+        files = [Path(m["path"]) for m in (rec.get("files") or []) if m.get("path") and Path(m["path"]).is_file()]
+        if not files:
+            missing_managed.append(fid)
+            continue
+        sys_res = install_font_files_to_system(
+            files,
+            existing_system_files=rec.get("system_files") or [],
+            sys_dir=target_dir,
+        )
+        rec["system_files"] = sys_res["installed_files"]
+        rec["registry_values"] = sys_res["registry_values"]
+        conflicts.extend(sys_res["skipped_conflicts"])
+        installed.append(
+            {
+                "id": fid,
+                "files": sys_res["installed_files"],
+                "registry_values": sys_res["registry_values"],
+            }
+        )
+
+    write_font_manifest(root, manifest)
+    return {
+        "ok": True,
+        "system_dir": str(target_dir),
+        "installed": installed,
+        "missing_managed": missing_managed,
+        "skipped_conflicts": conflicts,
+    }
+
+
+def remove_managed_fonts(
+    ids: list[str],
+    cfg: dict[str, Any],
+    *,
+    keep_system: bool = False,
+    system_only: bool = False,
+) -> dict[str, Any]:
+    root = managed_fonts_dir(cfg)
+    manifest = read_font_manifest(root)
+    manifest_fonts: dict[str, Any] = manifest.get("fonts") or {}
+    removed: list[dict[str, Any]] = []
+    not_found: list[str] = []
+
+    for fid in ids:
+        rec = manifest_fonts.get(fid)
+        entry_dir = root / fid
+        if not isinstance(rec, dict) and not entry_dir.exists():
+            not_found.append(fid)
+            continue
+        sys_cleanup = {"removed_files": [], "removed_registry": []}
+        if isinstance(rec, dict) and not keep_system:
+            sys_cleanup = _uninstall_system_files(
+                list(rec.get("system_files") or []),
+                list(rec.get("registry_values") or []),
+            )
+            rec["system_files"] = []
+            rec["registry_values"] = []
+        removed_dir = False
+        if not system_only:
+            if entry_dir.is_dir():
+                shutil.rmtree(entry_dir, ignore_errors=True)
+                removed_dir = True
+            manifest_fonts.pop(fid, None)
+        removed.append(
+            {
+                "id": fid,
+                "removed_managed_dir": removed_dir,
+                **sys_cleanup,
+            }
+        )
+
+    write_font_manifest(root, manifest)
+    return {"ok": True, "removed": removed, "not_found": not_found}
+
+
+def fonts_status(
+    cfg: dict[str, Any],
+    proj_dir: Path,
+    *,
+    catalog: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    cat = catalog if catalog is not None else load_catalog()
+    root = managed_fonts_dir(cfg)
+    sys_dir = system_user_font_dir()
+    manifest = read_font_manifest(root)
+    manifest_fonts: dict[str, Any] = manifest.get("fonts") or {}
+    dirs = font_search_dirs(cfg, proj_dir)
+    index = build_font_index(dirs)
+    known_families = {fam.lower() for entry in index for fam in (entry.get("families") or []) if fam}
+
+    items: list[dict[str, Any]] = []
+    managed_count = 0
+    system_count = 0
+    available_count = 0
+    for entry in cat.get("fonts") or []:
+        fid = str(entry["id"])
+        raw_rec = manifest_fonts.get(fid)
+        rec: dict[str, Any] = raw_rec if isinstance(raw_rec, dict) else {}
+        managed_files = [m["path"] for m in (rec.get("files") or []) if m.get("path") and Path(m["path"]).is_file()]
+        is_managed = bool(managed_files)
+        sys_files = [p for p in (rec.get("system_files") or []) if p and Path(p).is_file()]
+        is_system = bool(sys_files)
+        families = [str(n) for n in (entry.get("family_names") or []) if n]
+        is_available = is_managed or any(fam.lower() in known_families for fam in families)
+        if is_managed:
+            managed_count += 1
+        if is_system:
+            system_count += 1
+        if is_available:
+            available_count += 1
+        items.append(
+            {
+                "id": fid,
+                "display_name": entry.get("display_name"),
+                "lang": entry.get("lang"),
+                "category": entry.get("category"),
+                "license": entry.get("license"),
+                "source_mode": entry.get("source_mode"),
+                "packs": entry.get("packs") or [],
+                "managed": is_managed,
+                "system_installed": is_system,
+                "available": is_available,
+            }
+        )
+
+    return {
+        "ok": True,
+        "managed_dir": str(root),
+        "system_font_dir": str(sys_dir),
+        "search_dirs": [str(d) for d in dirs],
+        "counts": {
+            "total": len(items),
+            "managed": managed_count,
+            "system_installed": system_count,
+            "available": available_count,
+        },
+        "fonts": items,
+    }

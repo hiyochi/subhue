@@ -41,6 +41,10 @@ DEFAULTS: dict[str, Any] = {
         "fonts_dir": "./fonts",
         "audio_only_canvas": "1920x1080",
     },
+    "fonts": {
+        "dir": "",
+        "mirror_prefix": "",
+    },
     "binaries": {"ffmpeg_path": "", "ffprobe_path": "", "ffmpeg_sha256": ""},
     "models": {
         "hf_endpoint": "",

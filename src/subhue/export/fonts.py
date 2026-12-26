@@ -25,6 +25,10 @@ def font_search_dirs(cfg: dict[str, Any], project_dir: Path) -> list[Path]:
         configured = project_dir / configured
     add(configured)
     add(project_dir / "fonts")
+    managed_raw = str(
+        (cfg.get("fonts") or {}).get("dir") or os.environ.get("SUBHUE_FONTS_DIR") or "~/.local/share/subhue/fonts"
+    )
+    add(expand_path(managed_raw))
     if os.name == "nt":
         windir = os.environ.get("WINDIR", r"C:\Windows")
         add(Path(windir) / "Fonts")
