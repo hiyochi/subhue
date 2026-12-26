@@ -64,6 +64,12 @@ The response includes current `revision`, up to 5 prior translated context lines
 - When a segment switches singers mid-line, include `translation_color_spans` aligned to the translated word order.
 - Always submit with `"mode": "translate_only"` and `"base_revision": <revision from view>`.
 
+### Semantic Quality Checklist
+- **Negation & visual context**: double-check negative forms, idioms, and object gags against the video frame (e.g., verify whether a prop is present or missing rather than translating by intuition).
+- **Character names & consistency**: keep proper nouns, character names, honorifics, and recurring catchphrases consistent across the whole run (prefer `glossary.json` and on-screen credits/CAST frames over phonetic ASR guesses).
+- **Natural spoken register**: match tone and pacing to the speaker and genre (crisp conversational phrasing for comedy/essays; poetic/singable flow for lyrics) instead of literal word-for-word translationese.
+- **Concise readability**: keep lines tight enough to read in one glance without sacrificing meaning; keep full punctuation in IR (trailing/inner punctuation cleanup happens only at render time via `FxPlan`).
+
 ```json
 {
   "base_revision": 12,
