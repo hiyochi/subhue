@@ -25,6 +25,9 @@ subhue fonts pull source-han-sans-cn --dest project
 # 下载并一并安装到当前用户的系统字体目录（免管理员权限，方便 Aegisub / VLC / 剪辑软件使用）
 subhue fonts pull --pack starter --install-system
 
+# 强制重拉并更新已安装字体（会自动查询支持动态解析的 GitHub 最新 Release）
+subhue fonts pull --pack starter --force
+
 # 后续补装或卸载受管字体（含清理用户级系统副本及 Windows HKCU 注册表项）
 subhue fonts install-system source-han-sans-cn
 subhue fonts remove source-han-sans-cn

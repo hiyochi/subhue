@@ -435,24 +435,91 @@ def _uninstall_system_files(system_files: list[str], registry_values: list[str])
     return {"removed_files": removed_files, "removed_registry": removed_registry}
 
 
-def _fetch_entry_into_dir(
-    entry: dict[str, Any],
+def _resolve_github_latest_release(spec: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None] | None:
+    """Resolve latest GitHub Release asset(s) via REST API, falling back to /releases/latest redirect."""
+    repo = str(spec.get("repo") or "").strip().strip("/")
+    asset_pattern = str(spec.get("asset_pattern") or "").strip()
+    if not repo or not asset_pattern:
+        return None
+    include_patterns = spec.get("include_patterns")
+    headers = {"User-Agent": "subhue", "Accept": "application/vnd.github+json"}
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    # 1. Try GitHub REST API (handles renamed assets and optional sha256 digest).
+    try:
+        resp = httpx.get(
+            f"https://api.github.com/repos/{repo}/releases/latest",
+            headers=headers,
+            follow_redirects=True,
+            timeout=10.0,
+        )
+        if resp.status_code == 200:
+            payload = resp.json()
+            tag = str(payload.get("tag_name") or "").strip() or None
+            matched: list[dict[str, Any]] = []
+            for asset in payload.get("assets") or []:
+                name = str(asset.get("name") or "")
+                dl_url = str(asset.get("browser_download_url") or "")
+                if not name or not dl_url:
+                    continue
+                if fnmatch.fnmatch(name.lower(), asset_pattern.lower()):
+                    item: dict[str, Any] = {
+                        "filename": name,
+                        "url": dl_url,
+                        "size_mb": round(float(asset.get("size") or 0) / (1024 * 1024), 2),
+                    }
+                    digest = str(asset.get("digest") or "")
+                    if digest.startswith("sha256:") and len(digest) == 71:
+                        item["sha256"] = digest.split(":", 1)[1].lower()
+                    if include_patterns:
+                        item["include_patterns"] = list(include_patterns)
+                    matched.append(item)
+            if matched:
+                return matched, tag
+    except Exception:
+        pass
+
+    # 2. Fallback: follow /releases/latest HEAD redirect (avoids api.github.com rate limits).
+    asset_template = str(spec.get("asset_template") or "").strip()
+    if asset_template:
+        try:
+            resp = httpx.head(
+                f"https://github.com/{repo}/releases/latest",
+                headers={"User-Agent": "subhue"},
+                follow_redirects=False,
+                timeout=10.0,
+            )
+            loc = str(resp.headers.get("location") or "")
+            if "/releases/tag/" in loc:
+                tag = loc.rstrip("/").split("/releases/tag/", 1)[1].strip()
+                if tag:
+                    tag_no_v = tag[1:] if tag.startswith(("v", "V")) else tag
+                    filename = asset_template.format(tag=tag, tag_no_v=tag_no_v)
+                    item = {
+                        "filename": filename,
+                        "url": f"https://github.com/{repo}/releases/download/{tag}/{filename}",
+                        "size_mb": 0.0,
+                    }
+                    if include_patterns:
+                        item["include_patterns"] = list(include_patterns)
+                    return [item], tag
+        except Exception:
+            pass
+
+    return None
+
+
+def _download_spec_list(
+    files_spec: list[dict[str, Any]],
     dest_dir: Path,
     *,
     mirror_prefix: str | None = None,
-) -> dict[str, Any]:
-    files_spec = list(entry.get("files") or [])
-    if not files_spec:
-        raise SubhueError(
-            "FONT_NO_DIRECT_FILES",
-            f"font {entry.get('id')} has no direct download files",
-            exit_code=EXIT_USAGE,
-        )
-    dest_dir.mkdir(parents=True, exist_ok=True)
+) -> tuple[list[Path], list[dict[str, Any]], int]:
     saved_fonts: list[Path] = []
     saved_meta: list[dict[str, Any]] = []
     total_bytes = 0
-
     for spec in files_spec:
         raw_url = str(spec["url"])
         url = _resolve_mirror_url(raw_url, mirror_prefix)
@@ -490,6 +557,46 @@ def _fetch_entry_into_dir(
                     "url": raw_url,
                 }
             )
+    return saved_fonts, saved_meta, total_bytes
+
+
+def _fetch_entry_into_dir(
+    entry: dict[str, Any],
+    dest_dir: Path,
+    *,
+    mirror_prefix: str | None = None,
+) -> dict[str, Any]:
+    pinned_files = list(entry.get("files") or [])
+    gh_spec = entry.get("github_release")
+    resolved_version: str | None = entry.get("version")
+    dynamic_files: list[dict[str, Any]] | None = None
+
+    if isinstance(gh_spec, dict):
+        resolved = _resolve_github_latest_release(gh_spec)
+        if resolved is not None:
+            dynamic_files, resolved_version = resolved
+
+    if not dynamic_files and not pinned_files:
+        raise SubhueError(
+            "FONT_NO_DIRECT_FILES",
+            f"font {entry.get('id')} has no direct download files",
+            exit_code=EXIT_USAGE,
+        )
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    if dynamic_files:
+        try:
+            saved_fonts, saved_meta, total_bytes = _download_spec_list(
+                dynamic_files, dest_dir, mirror_prefix=mirror_prefix
+            )
+        except SubhueError:
+            if not pinned_files:
+                raise
+            saved_fonts, saved_meta, total_bytes = _download_spec_list(
+                pinned_files, dest_dir, mirror_prefix=mirror_prefix
+            )
+            resolved_version = entry.get("version")
+    else:
+        saved_fonts, saved_meta, total_bytes = _download_spec_list(pinned_files, dest_dir, mirror_prefix=mirror_prefix)
 
     # Best-effort license preservation alongside font files (SIL OFL / Apache / IPA compliance).
     license_raw_url = entry.get("license_raw_url")
@@ -504,6 +611,7 @@ def _fetch_entry_into_dir(
         "files": saved_fonts,
         "meta": saved_meta,
         "bytes": total_bytes,
+        "version": resolved_version,
     }
 
 
@@ -516,6 +624,7 @@ def pull_fonts(
     dest: str = "global",
     install_system: bool = False,
     dry_run: bool = False,
+    force: bool = False,
     mirror: str | None = None,
     catalog: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -554,6 +663,7 @@ def pull_fonts(
             "dest_dir": str(root),
             "system_font_dir": str(sys_dir),
             "install_system": install_system,
+            "force": force,
             "estimated_mb": est_mb,
             "direct": [
                 {
@@ -562,6 +672,7 @@ def pull_fonts(
                     "license": e.get("license"),
                     "estimated_mb": _entry_estimated_mb(e),
                     "file_count": len(e.get("files") or []),
+                    "dynamic_latest": isinstance(e.get("github_release"), dict),
                 }
                 for e in direct
             ],
@@ -587,20 +698,32 @@ def pull_fonts(
             and len(existing_paths) >= len(entry.get("files") or [])
             and all(p.is_file() for p in existing_paths)
         )
+        replaced = False
         try:
-            if already_complete:
+            if already_complete and not force:
                 font_files = existing_paths
                 status_kind = "skipped"
                 dl_bytes = 0
+                ver = existing.get("version")
             else:
                 res = _fetch_entry_into_dir(entry, entry_dir, mirror_prefix=mirror_prefix or None)
                 font_files = res["files"]
                 dl_bytes = res["bytes"]
+                ver = res.get("version")
+                replaced = bool(existing_paths)
+                new_resolved = {str(p.resolve()) for p in font_files}
+                if replaced:
+                    for old_path in existing_paths:
+                        if old_path.is_file() and str(old_path.resolve()) not in new_resolved:
+                            try:
+                                old_path.unlink()
+                            except OSError:
+                                pass
                 manifest_fonts[fid] = {
                     "id": fid,
                     "display_name": entry.get("display_name"),
                     "license": entry.get("license"),
-                    "version": entry.get("version"),
+                    "version": ver,
                     "family_names": entry.get("family_names") or [],
                     "files": res["meta"],
                     "system_files": existing.get("system_files") or [],
@@ -609,12 +732,20 @@ def pull_fonts(
                 status_kind = "installed"
 
             sys_res = None
-            if install_system:
+            should_sync_system = install_system or (force and replaced and bool(existing.get("system_files")))
+            if should_sync_system:
+                old_sys_files = list(manifest_fonts.get(fid, {}).get("system_files") or [])
+                old_reg_vals = list(manifest_fonts.get(fid, {}).get("registry_values") or [])
                 sys_res = install_font_files_to_system(
                     font_files,
-                    existing_system_files=manifest_fonts.get(fid, {}).get("system_files") or [],
+                    existing_system_files=old_sys_files,
                     sys_dir=sys_dir,
                 )
+                new_sys_set = {str(Path(p).resolve()) for p in sys_res["installed_files"]}
+                stale_sys = [p for p in old_sys_files if str(Path(p).resolve()) not in new_sys_set]
+                if stale_sys:
+                    stale_reg = [v for v in old_reg_vals if v not in sys_res["registry_values"]]
+                    _uninstall_system_files(stale_sys, stale_reg)
                 manifest_fonts[fid]["system_files"] = sys_res["installed_files"]
                 manifest_fonts[fid]["registry_values"] = sys_res["registry_values"]
                 system_conflicts.extend(sys_res["skipped_conflicts"])
@@ -623,8 +754,10 @@ def pull_fonts(
                 "id": fid,
                 "display_name": entry.get("display_name"),
                 "dir": str(entry_dir),
+                "version": ver,
                 "file_count": len(font_files),
                 "bytes": dl_bytes,
+                "replaced": replaced,
                 "installed_to_system": bool(sys_res and sys_res["installed_files"]),
             }
             if status_kind == "installed":

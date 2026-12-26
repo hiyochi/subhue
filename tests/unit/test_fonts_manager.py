@@ -187,3 +187,149 @@ def test_linter_missing_font_includes_catalog_hint():
     issues = [i for i in res["issues"] if i["code"] == "MISSING_FONT"]
     assert len(issues) == 1
     assert "subhue fonts pull source-han-sans-cn" in issues[0]["hint"]
+
+
+def test_pull_force_updates_and_replaces_stale_files(tmp_path, monkeypatch):
+    managed = tmp_path / "managed_fonts"
+    sys_dir = tmp_path / "sys_fonts"
+    monkeypatch.setenv("SUBHUE_FONTS_DIR", str(managed))
+    monkeypatch.setattr(fm, "_register_windows_font", lambda label, path: None)
+    monkeypatch.setattr(fm, "_unregister_windows_font", lambda label: True)
+    monkeypatch.setattr(fm, "_notify_windows_font_change", lambda: None)
+    monkeypatch.setattr(fm, "_refresh_linux_font_cache", lambda: False)
+    monkeypatch.setattr(fm, "system_user_font_dir", lambda: sys_dir)
+
+    version_state: dict[str, str] = {"ver": "v1.0", "name": "Demo-1.0.ttf"}
+    version_bytes = {"data": b"v1"}
+
+    def fake_resolve(spec):
+        return (
+            [
+                {
+                    "filename": version_state["name"],
+                    "url": f"https://example.com/{version_state['name']}",
+                    "size_mb": 0.1,
+                }
+            ],
+            version_state["ver"],
+        )
+
+    def fake_download(url: str, target: Path, *, timeout: float = 120.0) -> int:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(version_bytes["data"])
+        return len(version_bytes["data"])
+
+    monkeypatch.setattr(fm, "_resolve_github_latest_release", fake_resolve)
+    monkeypatch.setattr(fm, "_download_file", fake_download)
+
+    catalog = {
+        "schema_version": 1,
+        "packs": {"test": {"label": "Test", "description": "Test pack"}},
+        "fonts": [
+            {
+                "id": "demo-gh",
+                "display_name": "Demo GH",
+                "lang": "zh",
+                "category": "rounded",
+                "license": "SIL OFL 1.1",
+                "family_names": ["Demo GH"],
+                "packs": ["test"],
+                "source_mode": "direct",
+                "github_release": {"repo": "example/demo-gh", "asset_pattern": "Demo-*.ttf"},
+                "files": [{"filename": "Demo-1.0.ttf", "url": "https://example.com/Demo-1.0.ttf", "size_mb": 0.1}],
+            }
+        ],
+    }
+
+    cfg = load_config(tmp_path)
+    out1 = fm.pull_fonts(["demo-gh"], None, cfg, tmp_path, install_system=True, catalog=catalog)
+    assert out1["installed"][0]["version"] == "v1.0"
+    assert (managed / "demo-gh" / "Demo-1.0.ttf").is_file()
+    assert (sys_dir / "Demo-1.0.ttf").is_file()
+
+    # Without --force, existing entry is skipped even if upstream has v2.0.
+    version_state.update({"ver": "v2.0", "name": "Demo-2.0.ttf"})
+    version_bytes["data"] = b"v2"
+    out2 = fm.pull_fonts(["demo-gh"], None, cfg, tmp_path, catalog=catalog)
+    assert len(out2["skipped"]) == 1
+    assert len(out2["installed"]) == 0
+
+    # With --force, downloads v2.0, cleans stale v1.0 managed & system copies.
+    out3 = fm.pull_fonts(["demo-gh"], None, cfg, tmp_path, force=True, catalog=catalog)
+    assert len(out3["installed"]) == 1
+    assert out3["installed"][0]["version"] == "v2.0"
+    assert out3["installed"][0]["replaced"] is True
+    assert out3["installed"][0]["installed_to_system"] is True
+    assert (managed / "demo-gh" / "Demo-2.0.ttf").is_file()
+    assert not (managed / "demo-gh" / "Demo-1.0.ttf").exists()
+    assert (sys_dir / "Demo-2.0.ttf").is_file()
+    assert not (sys_dir / "Demo-1.0.ttf").exists()
+
+
+def test_resolve_github_latest_release_api_and_redirect_fallback(monkeypatch):
+    class FakeResp:
+        def __init__(self, status_code: int, payload=None, headers=None):
+            self.status_code = status_code
+            self._payload = payload or {}
+            self.headers = headers or {}
+
+        def json(self):
+            return self._payload
+
+    # API 200 path with sha256 digest.
+    digest_hex = "a" * 64
+    monkeypatch.setattr(
+        fm.httpx,
+        "get",
+        lambda *a, **kw: FakeResp(
+            200,
+            {
+                "tag_name": "v2.2",
+                "assets": [
+                    {
+                        "name": "jf-openhuninn-2.2.ttf",
+                        "browser_download_url": "https://github.com/justfont/open-huninn-font/releases/download/v2.2/jf-openhuninn-2.2.ttf",
+                        "size": 5 * 1024 * 1024,
+                        "digest": f"sha256:{digest_hex}",
+                    }
+                ],
+            },
+        ),
+    )
+    resolved = fm._resolve_github_latest_release(
+        {"repo": "justfont/open-huninn-font", "asset_pattern": "jf-openhuninn-*.ttf"}
+    )
+    assert resolved is not None
+    files, tag = resolved
+    assert tag == "v2.2"
+    assert files[0]["filename"] == "jf-openhuninn-2.2.ttf"
+    assert files[0]["sha256"] == digest_hex
+
+    # API 403 -> HEAD redirect fallback path.
+    monkeypatch.setattr(fm.httpx, "get", lambda *a, **kw: FakeResp(403))
+    monkeypatch.setattr(
+        fm.httpx,
+        "head",
+        lambda *a, **kw: FakeResp(
+            302, headers={"location": "https://github.com/justfont/open-huninn-font/releases/tag/v2.3"}
+        ),
+    )
+    resolved2 = fm._resolve_github_latest_release(
+        {
+            "repo": "justfont/open-huninn-font",
+            "asset_pattern": "jf-openhuninn-*.ttf",
+            "asset_template": "jf-openhuninn-{tag_no_v}.ttf",
+        }
+    )
+    assert resolved2 is not None
+    files2, tag2 = resolved2
+    assert tag2 == "v2.3"
+    assert files2[0]["filename"] == "jf-openhuninn-2.3.ttf"
+    assert files2[0]["url"].endswith("/releases/download/v2.3/jf-openhuninn-2.3.ttf")
+
+
+def test_catalog_github_release_entries_present():
+    cat = fm.load_catalog()
+    by_id = {f["id"]: f for f in cat["fonts"]}
+    assert by_id["open-huninn"]["github_release"]["repo"] == "justfont/open-huninn-font"
+    assert by_id["smiley-sans"]["github_release"]["repo"] == "atelier-anchor/smiley-sans"

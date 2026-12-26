@@ -211,6 +211,11 @@
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://github.com/justfont/open-huninn-font",
+      "github_release": {
+        "repo": "justfont/open-huninn-font",
+        "asset_pattern": "jf-openhuninn-*.ttf",
+        "asset_template": "jf-openhuninn-{tag_no_v}.ttf"
+      },
       "files": [
         {
           "filename": "jf-openhuninn-2.1.ttf",
@@ -430,6 +435,12 @@
       "source_mode": "direct",
       "variable": false,
       "homepage_url": "https://github.com/atelier-anchor/smiley-sans",
+      "github_release": {
+        "repo": "atelier-anchor/smiley-sans",
+        "asset_pattern": "smiley-sans-*.zip",
+        "asset_template": "smiley-sans-{tag}.zip",
+        "include_patterns": ["*.otf"]
+      },
       "files": [
         {
           "filename": "smiley-sans-v2.0.1.zip",

@@ -355,7 +355,9 @@ def _format_fonts(data: dict[str, Any]) -> str:
         ]
         for item in data.get("installed") or []:
             sys_note = " [+system]" if item.get("installed_to_system") else ""
-            lines.append(f"  + {item['id']} ({item.get('file_count', 0)} files){sys_note}")
+            ver_note = f" @{item['version']}" if item.get("version") else ""
+            rep_note = " [updated]" if item.get("replaced") else ""
+            lines.append(f"  + {item['id']}{ver_note} ({item.get('file_count', 0)} files){rep_note}{sys_note}")
         for item in data.get("skipped") or []:
             sys_note = " [+system]" if item.get("installed_to_system") else ""
             lines.append(f"  = {item['id']} (cached){sys_note}")
@@ -371,7 +373,8 @@ def _format_fonts(data: dict[str, Any]) -> str:
             (
                 f"Fonts pull dry-run -> {data.get('dest_dir')} "
                 f"(direct={len(data.get('direct') or [])}, ~{data.get('estimated_mb', 0)} MB, "
-                f"manual={len(data.get('manual_only') or [])}, install_system={bool(data.get('install_system'))})"
+                f"manual={len(data.get('manual_only') or [])}, "
+                f"install_system={bool(data.get('install_system'))}, force={bool(data.get('force'))})"
             )
         ]
         for item in data.get("direct") or []:

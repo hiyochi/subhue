@@ -67,6 +67,7 @@ def _impl_fonts_pull(
     dest: str = "global",
     install_system: bool = False,
     dry_run: bool = False,
+    force: bool = False,
     mirror: str | None = None,
     async_: bool = False,
 ) -> dict[str, Any]:
@@ -78,6 +79,8 @@ def _impl_fonts_pull(
             argv.extend(["--dest", dest])
         if install_system:
             argv.append("--install-system")
+        if force:
+            argv.append("--force")
         if mirror:
             argv.extend(["--mirror", mirror])
         argv.extend(ids or [])
@@ -93,6 +96,7 @@ def _impl_fonts_pull(
         dest=dest,
         install_system=install_system,
         dry_run=dry_run,
+        force=force,
         mirror=mirror,
     )
 
@@ -146,6 +150,9 @@ def fonts_pull_cmd(
         help="also copy and register downloaded fonts into the current user's OS font directory (no admin required)",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="preview files, estimated size, and manual-only entries"),
+    force: bool = typer.Option(
+        False, "--force", help="re-download and replace already installed fonts (resolves latest upstream release)"
+    ),
     mirror: str | None = typer.Option(None, "--mirror", help="optional download mirror prefix"),
     async_: bool = typer.Option(False, "--async", help="run download in background"),
 ) -> None:
@@ -155,6 +162,7 @@ def fonts_pull_cmd(
         dest=dest,
         install_system=install_system,
         dry_run=dry_run,
+        force=force,
         mirror=mirror,
         async_=async_,
     )
