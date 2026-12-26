@@ -1,6 +1,6 @@
 # 字幕推荐字体清单（开源 / 免费商用）
 
-本仓库**不收录、不托管任何字体二进制文件**。字体清单由 [fonts_catalog.json](../src/subhue/data/fonts_catalog.json) 单一数据源维护，支持通过 `subhue fonts` 按需拉取开源直链字体（`direct`），厂商与个人免费商用字体（`manual`）仅提供官方页面指引。
+本仓库**不收录、不托管任何字体二进制文件**。字体清单由 [fonts_catalog.json](../src/subhue/data/fonts_catalog.json) 单一数据源维护，支持通过 `subhue fonts` 按需拉取开源直链字体（`direct`，支持 `.ttf`/`.otf`/`.zip`/`.7z`），厂商与个人免费商用字体（`manual`）仅提供官方页面指引。
 
 > **授权边界说明**：标注 `SIL OFL 1.1`、`Apache 2.0` 或 `IPA Font License 1.0` 的开源字体可自由用于商业视频压制及合规再分发；标注「免费商用」的厂商或个人字体允许常规视频商用，但若涉及软件内嵌分发或商标注册，请以对应官网最新授权说明为准。
 
@@ -71,19 +71,18 @@ subhue fonts remove source-han-sans-cn
 | ID | 字体名称 | `fx_plan` 族名 | 授权 | 获取方式 | 特点与适用场景 |
 | --- | --- | --- | --- | --- | --- |
 | `open-huninn` | jf Open 粉圆 (Huninn) | `jf-openhuninn-2.1` / `Huninn` | SIL OFL 1.1 | `direct`（静态，~4.68 MB） | 日系柔和圆体，饱满 Q 弹、单字重；繁体字库完善，排大陆简体前建议检查缺字。 |
-| `resource-han-rounded` | 资源圆体 (Resource Han Rounded) | `Resource Han Rounded CN` / `Resource Han Rounded JP` | SIL OFL 1.1 | [手动下载](https://github.com/CyanoHao/Resource-Han-Rounded/releases) | 覆盖简繁日韩多地区字形，字重齐全；Release 含静态与双轴可变版本，推荐静态字重。 |
+| `resource-han-rounded` | 资源圆体 (Resource Han Rounded) | `Resource Han Rounded CN` / `Resource Han Rounded JP` | SIL OFL 1.1 | `direct`（静态，~36.68 MB） | 覆盖简繁日韩多地区字形，字重齐全；直链拉取 CN 静态 Regular/Medium/Bold（.7z 自动解压）。 |
 | `gensen-rounded` | 源泉圆体 (GenSen Rounded) | `GenSenRounded TW` / `GenSenRounded` | SIL OFL 1.1 | `direct`（静态，~57.03 MB） | 基于思源黑体 V2.0 改造，中宫稳健、简繁字符集极完整（官方仅发 TW/TC/JP 字形包，默认拉取 TW）。 |
 | `jiangcheng-rounded` | 江城圆体 | `JiangChengYuanTi` | SIL OFL 1.1 | [手动下载](https://www.maoken.com/) | 思源系圆体衍生款，面向大陆简体字形习惯优化，字重齐全。 |
-| `wenyuan-rounded` | 文源圆体 | `WenYuanRounded` | SIL OFL 1.1 | [手动下载](https://github.com/GuiWonder/WenYuanRounded) | 思源系圆体衍生款，大陆简体字形完整。 |
-| `glow-sans-rounded` | 未来圆 | `Glow Sans Rounded` / `未来圆` | SIL OFL 1.1 | [手动下载](https://github.com/welai/glow-sans) | 由未来荧黑圆角化而来，字形紧致瘦长，适合长句字幕。 |
+| `wenyuan-rounded` | 文渊圆体 (WenYuan Rounded) | `WenYuan Rounded SC` / `WenYuan Rounded` | SIL OFL 1.1 | `direct`（静态，~53.16 MB） | 原名「文源圆体」，已更名为「文渊圆体」；直链拉取 SC 静态 Regular/Medium/Bold OTF（.7z 自动解压）。 |
 | `alimama-fangyuanti` | 阿里妈妈方圆体 | `Alimama FangYuanTi VF` | 免费商用（厂商条款） | [手动下载](https://www.alibabafonts.com/) | 中文双轴可变准圆体，收录 GB2312 常用 6763 字；注意 libass 对可变轴的兼容性。 |
 | `chill-round-m` | 寒蝉半圆体 (ChillRoundM) | `ChillRoundM` | SIL OFL 1.1 | `direct`（静态，~6.69 MB） | 基于 Zen Maru Gothic 补全 GB2312 简体，末端圆润但转折留有骨力。 |
 | `chill-round-f` | 寒蝉全圆体 (ChillRoundF) | `ChillRoundF` | SIL OFL 1.1 | `direct`（静态，~15.87 MB） | 融合小杉圆体、jf Open 粉圆等并补全大陆简体，正统日系圆润感（与 ChillRoundM 同仓，钉死 v3.200）。 |
 | `chill-round-gothic` | 寒蝉圆黑体 | `ChillRoundGothic` | SIL OFL 1.1 | `direct`（静态，~50.14 MB） | 圆角黑体，简体字库较思源柔黑更全，适合替代思源柔黑排简体。 |
 | `swei-half-moon` | 狮尾半月 (Swei Half Moon) | `Swei Half Moon CJK SC` / `Swei Half Moon` | SIL OFL 1.1 | `direct`（静态，~38.73 MB） | 思源黑体拔脚微圆改造，偏准圆，字库全。 |
 | `swei-gothic` | 狮尾圆体 (Swei Gothic) | `Swei Gothic CJK SC` / `Swei Gothic` | SIL OFL 1.1 | `direct`（静态，~45.95 MB） | 思源黑体圆体化改造，比狮尾半月更柔和，字库全。 |
-| `genjyuu-gothic` | 思源柔黑 (GenJyuu Gothic) | `Gen Jyuu Gothic` / `GenJyuuGothic` | SIL OFL 1.1 | [手动下载](http://jikasei.me/font/genjyuu/) | 分 L/标准/X 三档圆度；因基于日版思源，简体缺字较多，简体字幕更推荐寒蝉圆黑体。 |
-| `maruko-round` | 马路口圆体 | `Maruko` / `马路口圆体` | SIL OFL 1.1 | [手动下载](https://www.maoken.com/) | 面向 Zen 圆体的简体补字计划，保留日系现代圆体质感。 |
+| `genjyuu-gothic` | 思源柔黑 (GenJyuu Gothic) | `Gen Jyuu Gothic` / `GenJyuuGothic` | SIL OFL 1.1 | `direct`（静态，~102.94 MB） | 经官方 IIJ OSDN 镜像直链下载（jikasei.me 当前返回 502）；因基于日版思源，简体缺字较多，简体字幕更推荐寒蝉圆黑体。 |
+| `maruko-round` | 马路口圆体 (Maruko Gothic) | `Maruko Gothic CJK SC` / `Maruko Gothic` | SIL OFL 1.1 | `direct`（静态，~39.04 MB） | 面向 Zen 圆体的简体补字计划，保留日系现代圆体质感（直链拉取 CJK SC Regular/Medium）。 |
 | `tsanger-shuyuanti` | 仓耳舒圆体 | `TsangerShuYuanT` | 免费商用（厂商条款） | [手动下载](http://tsanger.cn/) | 含 5 个字重，笔画一端略粗一端略细，轻松有人文呼吸感。 |
 
 ### 3. POP / 综艺花字 / 创意标题
@@ -129,7 +128,7 @@ subhue fonts remove source-han-sans-cn
 | `m-plus-rounded-1c` | M PLUS Rounded 1c | `M PLUS Rounded 1c` | SIL OFL 1.1 | `direct`（静态，~9.88 MB） | 经典日系圆体，适合动画、生活、音乐及轻松向内容。 |
 | `zen-maru-gothic` | Zen Maru Gothic (Zen 圆体) | `Zen Maru Gothic` | SIL OFL 1.1 | `direct`（静态，~7.23 MB） | 线条温润柔和、质感高级，日常对话与抒情歌词均耐看。 |
 | `kosugi-maru` | Kosugi Maru (小杉圆体) | `Kosugi Maru` | Apache 2.0 | `direct`（静态，~3.4 MB） | 端正的传统日系圆体，字符间距规整，小字号屏幕显示稳。 |
-| `rounded-mgenplus` | Rounded Mgen+ | `Rounded Mgen+ 1c` / `Rounded Mgen+ 2c` | SIL OFL 1.1 | [手动下载](http://jikasei.me/font/rounded-mgenplus/) | 结合思源黑体与 M+ 的圆角化字体，汉字覆盖极全、7 个字重，日文字幕组高频使用。 |
+| `rounded-mgenplus` | Rounded Mgen+ | `Rounded Mgen+ 1c` / `Rounded Mgen+ 2c` | SIL OFL 1.1 | `direct`（静态，~53.24 MB） | 结合思源黑体与 M+ 的圆角化字体（经官方 IIJ OSDN 镜像 .7z 直链自动解压提取 1c Regular/Medium/Bold）。 |
 | `corporate-logo-rounded` | コーポレート・ロゴ（ラウンド） | `Corporate Logo Rounded` | 免费商用（个人/网站条款） | [手动下载](https://logotype.jp/font-corpmaru.html) | 现代企业 Logo 风圆角黑体，常用于日系 YouTuber 字幕。 |
 
 ### 3. POP / 综艺 / 吐槽花字

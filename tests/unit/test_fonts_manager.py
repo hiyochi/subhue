@@ -333,3 +333,38 @@ def test_catalog_github_release_entries_present():
     by_id = {f["id"]: f for f in cat["fonts"]}
     assert by_id["open-huninn"]["github_release"]["repo"] == "justfont/open-huninn-font"
     assert by_id["smiley-sans"]["github_release"]["repo"] == "atelier-anchor/smiley-sans"
+    assert by_id["resource-han-rounded"]["github_release"]["repo"] == "CyanoHao/Resource-Han-Rounded"
+    assert by_id["wenyuan-rounded"]["github_release"]["repo"] == "takushun-wu/WenYuanFonts"
+    assert "文渊圆体" in by_id["wenyuan-rounded"]["display_name"]
+    assert "glow-sans-rounded" not in by_id
+    for fid in ("resource-han-rounded", "wenyuan-rounded", "maruko-round", "genjyuu-gothic", "rounded-mgenplus"):
+        assert by_id[fid]["source_mode"] == "direct", f"{fid} should be direct"
+
+
+def test_extract_7z_safe_extracts_matching_and_rejects_traversal(tmp_path):
+    import py7zr
+
+    good_7z = tmp_path / "good.7z"
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "Demo-Regular.ttf").write_bytes(b"reg-ttf")
+    (src_dir / "Demo-Thin.ttf").write_bytes(b"thin-ttf")
+    (src_dir / "OFL.txt").write_text("SIL OFL 1.1", encoding="utf-8")
+    with py7zr.SevenZipFile(good_7z, "w") as zf:
+        zf.write(src_dir / "Demo-Regular.ttf", arcname="sub/Demo-Regular.ttf")
+        zf.write(src_dir / "Demo-Thin.ttf", arcname="sub/Demo-Thin.ttf")
+        zf.write(src_dir / "OFL.txt", arcname="sub/OFL.txt")
+
+    out_dir = tmp_path / "out"
+    extracted = fm._extract_7z_safe(good_7z, out_dir, include_patterns=["*Regular*.ttf"])
+    names = {p.name for p in extracted}
+    assert "Demo-Regular.ttf" in names
+    assert "OFL.txt" in names
+    assert "Demo-Thin.ttf" not in names
+
+    bad_7z = tmp_path / "bad.7z"
+    with py7zr.SevenZipFile(bad_7z, "w") as zf:
+        zf.write(src_dir / "Demo-Regular.ttf", arcname="../escape.ttf")
+    with pytest.raises(SubhueError) as exc_info:
+        fm._extract_7z_safe(bad_7z, tmp_path / "out_bad")
+    assert exc_info.value.error_code == "FONT_ARCHIVE_UNSAFE"

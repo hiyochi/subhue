@@ -115,7 +115,17 @@ subhue models pull funasr-fsmn-vad --async       # FunASR VAD
 ## 5. 可选配置与字体检查
 
 1. **配置文件**：需要自定义策略时，复制 `config.example.toml` 为 `config.toml`（不要往里写密钥）。
-2. **中/日文 + `♪` 字体**：`subhue doctor` 会同时扫描项目 `./fonts/` 与系统字体目录，并在 `fonts.resolved_defaults`（含 `path`、`source`、`has_music_note`）和 `fonts.music_note_ready` 中汇报默认字体可用性。**不要仅凭 `fonts.count == 0`（项目目录为空）判断缺少字体**——若 `fonts.music_note_ready` 为 `true`（例如系统字体已安装 `Source Han Sans CN` / `Source Han Sans JP`），则无需往 `./fonts/` 复制任何文件。仅当 `fonts.music_note_ready` 为 `false` 且需要中日混排或 Live 歌词（含 `♪`）时，再提示用户将完整字形字体放入 `./fonts/`（如 `SourceHanSansCN-Bold.otf`）或在系统安装 `Source Han Sans CN` / `Source Han Sans JP`（Windows 默认 `msyh.ttc` 缺少 `♪` 字形）。所有内置预设默认 `accent_font: null`（回退主字体，无商用字体依赖）；仅当用户显式填入本机未安装的强调字体时，才会触发 `FONT_MISSING`。
+2. **中/日文 + `♪` 与推荐字体**：先运行 `subhue fonts status` 并结合 `doctor` 返回的 `fonts.resolved_defaults` 与 `fonts.music_note_ready` 判断本机状态（**不要仅凭项目 `./fonts/` 为空判断缺少字体**；Windows 默认 `msyh.ttc` 缺少 `♪` 字形）。
+   - **主动询问用户是否安装推荐字体**（仓库不托管字体二进制，详见 [docs/fonts.md](./docs/fonts.md)）：
+     - 若 `fonts.music_note_ready` 为 `false`，明确提示用户建议安装 `starter` 包（`Source Han Sans CN` + `Source Han Sans JP` + `Poppins`，约 `38 MB`）；
+     - 即使已就绪，也可以简短提醒用户可按风格按需拉取 `starter` / `rounded` / `lyric` / `variety` 等推荐字体包。
+   - **下载前先 `--dry-run` 并同时询问两件事**：① 拉取哪组字体包（不要默认下载 `all-direct`）；② 是否一并安装到当前用户的系统字体目录（`--install-system`，免管理员权限，方便 Aegisub / VLC / 剪辑软件直接使用）。**严禁静默传 `--install-system`**。
+   ```powershell
+   subhue fonts pull --pack starter --dry-run
+   subhue fonts pull --pack starter                      # 仅下载到 ~/.local/share/subhue/fonts/
+   subhue fonts pull --pack starter --install-system     # 下载并一并安装到用户级系统字体目录
+   ```
+   - 后续需要刷新为上游最新版时可加 `--force`（支持动态解析的 GitHub Release 会自动查询最新 tag；若遇 API 403 限流可配置 `GH_TOKEN` / `GITHUB_TOKEN`）。所有内置预设默认 `accent_font: null`（回退主字体，无商用字体依赖）。
 3. **云端密钥与隐私**：如用户要走云端后端，仅提示其自行配置环境变量或 `.env`（如 `MOSS_API_KEY=...`、`GEMINI_API_KEY=...`），不要索要明文密钥。若用户要求禁止任何媒体上传，在 `config.toml` 中设置 `[policies]` `allow_cloud_upload = false` 或运行命令时加 `--offline`。数据上传矩阵与第三方条款说明见 `README.md`“隐私与数据流向”一节。
 
 ---
@@ -128,15 +138,17 @@ subhue models pull funasr-fsmn-vad --async       # FunASR VAD
 subhue doctor
 subhue env status
 subhue models status
+subhue fonts status
 ```
 
-向用户简洁汇报以下 6 项：
+向用户简洁汇报以下 7 项：
 1. **安装方式与 CLI 路径**（`subhue` 是否正常返回 JSON）
 2. **FFmpeg 能力**（是否具备 `ffprobe`、`libass`、`zscale`）
 3. **硬件环境**（GPU / CUDA / 可用硬编码器）
 4. **已安装托管环境与已缓存模型**
-5. **Skill 安装路径与版本一致性**（可直接读取 `doctor` 返回的 `skill` 字段；提醒后续升级 CLI 后执行 `subhue update-skill` 或 `subhue install-skill --update` 同步更新，可先加 `--dry-run` 预览变更）
-6. **API Key 检测状态**（仅报已配置 / 未配置，绝不输出密钥值）与推荐的第一条测试命令
+5. **字体状态**（`music_note_ready`、已装推荐字体数量，以及是否提示按需执行 `subhue fonts pull --pack starter [--install-system]`）
+6. **Skill 安装路径与版本一致性**（可直接读取 `doctor` 返回的 `skill` 字段；提醒后续升级 CLI 后执行 `subhue update-skill` 或 `subhue install-skill --update` 同步更新，可先加 `--dry-run` 预览变更）
+7. **API Key 检测状态**（仅报已配置 / 未配置，绝不输出密钥值）与推荐的第一条测试命令
 
 ---
 

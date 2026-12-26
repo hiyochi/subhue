@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import py7zr
 
 from ..export.fonts import _read_font_names, build_font_index, font_search_dirs
 from ..schema.response import EXIT_NETWORK, EXIT_USAGE, SubhueError
@@ -292,6 +293,67 @@ def _extract_zip_safe(
     return extracted
 
 
+def _extract_7z_safe(
+    archive_path: Path,
+    dest_dir: Path,
+    include_patterns: list[str] | None = None,
+) -> list[Path]:
+    extracted: list[Path] = []
+    dest_resolved = dest_dir.resolve()
+    total_uncompressed = 0
+    patterns = [p.lower() for p in (include_patterns or []) if p]
+    with py7zr.SevenZipFile(archive_path, mode="r") as archive:
+        selected_names: list[str] = []
+        for info in archive.list():
+            if info.is_directory:
+                continue
+            member_name = info.filename.replace("\\", "/")
+            if member_name.startswith("/") or ".." in Path(member_name).parts:
+                raise SubhueError(
+                    "FONT_ARCHIVE_UNSAFE",
+                    f"unsafe archive member path rejected: {info.filename}",
+                    exit_code=EXIT_USAGE,
+                )
+            basename = Path(member_name).name
+            suffix = Path(basename).suffix.lower()
+            is_license = basename.lower() in {"license", "license.txt", "license.md", "ofl.txt", "ofl"}
+            if not is_license:
+                if suffix not in FONT_EXTS:
+                    continue
+                if patterns and not any(
+                    fnmatch.fnmatch(basename.lower(), pat) or fnmatch.fnmatch(member_name.lower(), pat)
+                    for pat in patterns
+                ):
+                    continue
+            total_uncompressed += int(info.uncompressed or 0)
+            if total_uncompressed > _MAX_ZIP_TOTAL_BYTES:
+                raise SubhueError(
+                    "FONT_ARCHIVE_TOO_LARGE",
+                    "archive uncompressed size exceeds safety limit",
+                    exit_code=EXIT_USAGE,
+                )
+            selected_names.append(info.filename)
+        if not selected_names:
+            return extracted
+        with tempfile.TemporaryDirectory(prefix="subhue_7z_") as tmp_extract:
+            archive.extract(path=Path(tmp_extract), targets=selected_names)
+            for member in selected_names:
+                src_path = Path(tmp_extract) / member
+                if not src_path.is_file():
+                    continue
+                out_path = (dest_dir / Path(member).name).resolve()
+                if not str(out_path).startswith(str(dest_resolved) + os.sep) and out_path != dest_resolved:
+                    raise SubhueError(
+                        "FONT_ARCHIVE_UNSAFE",
+                        f"unsafe extracted path rejected: {member}",
+                        exit_code=EXIT_USAGE,
+                    )
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_path, out_path)
+                extracted.append(out_path)
+    return extracted
+
+
 def _windows_registry_label(font_path: Path) -> str:
     suffix = font_path.suffix.lower()
     kind = "OpenType" if suffix == ".otf" else "TrueType"
@@ -525,13 +587,15 @@ def _download_spec_list(
         url = _resolve_mirror_url(raw_url, mirror_prefix)
         filename = str(spec.get("filename") or Path(raw_url.split("?", 1)[0]).name)
         expected_sha = spec.get("sha256")
-        if filename.lower().endswith(".zip"):
+        lower_name = filename.lower()
+        if lower_name.endswith((".zip", ".7z")):
             with tempfile.TemporaryDirectory(prefix="subhue_font_") as tmp:
                 archive_path = Path(tmp) / filename
                 total_bytes += _download_file(url, archive_path)
                 if expected_sha:
                     verify_sha256_file(archive_path, str(expected_sha))
-                extracted = _extract_zip_safe(archive_path, dest_dir, spec.get("include_patterns"))
+                extractor = _extract_7z_safe if lower_name.endswith(".7z") else _extract_zip_safe
+                extracted = extractor(archive_path, dest_dir, spec.get("include_patterns"))
                 for out_path in extracted:
                     if out_path.suffix.lower() in FONT_EXTS:
                         saved_fonts.append(out_path)

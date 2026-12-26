@@ -332,10 +332,38 @@
         "Bold"
       ],
       "packs": [],
-      "source_mode": "manual",
+      "source_mode": "direct",
       "homepage_url": "https://github.com/CyanoHao/Resource-Han-Rounded/releases",
-      "files": [],
-      "notes": "覆盖简繁日韩多地区字形，字重齐全；Release 含静态与双轴可变版本，推荐静态字重。"
+      "files": [
+        {
+          "filename": "RHR-CN-0.990.7z",
+          "url": "https://github.com/CyanoHao/Resource-Han-Rounded/releases/download/v0.990/RHR-CN-0.990.7z",
+          "size_mb": 36.68,
+          "include_patterns": [
+            "*Regular*.ttf",
+            "*Medium*.ttf",
+            "*Bold*.ttf",
+            "*Regular*.otf",
+            "*Medium*.otf",
+            "*Bold*.otf"
+          ]
+        }
+      ],
+      "notes": "覆盖简繁日韩多地区字形，字重齐全；直链拉取 CN 静态 Regular/Medium/Bold（.7z 自动解压）。",
+      "variable": false,
+      "github_release": {
+        "repo": "CyanoHao/Resource-Han-Rounded",
+        "asset_pattern": "RHR-CN-*.7z",
+        "asset_template": "RHR-CN-{tag_no_v}.7z",
+        "include_patterns": [
+          "*Regular*.ttf",
+          "*Medium*.ttf",
+          "*Bold*.ttf",
+          "*Regular*.otf",
+          "*Medium*.otf",
+          "*Bold*.otf"
+        ]
+      }
     },
     {
       "id": "gensen-rounded",
@@ -402,12 +430,14 @@
     },
     {
       "id": "wenyuan-rounded",
-      "display_name": "文源圆体",
+      "display_name": "文渊圆体 (WenYuan Rounded)",
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
       "family_names": [
-        "WenYuanRounded"
+        "WenYuan Rounded SC",
+        "WenYuan Rounded",
+        "文渊圆体"
       ],
       "weights_hint": [
         "Regular",
@@ -415,31 +445,34 @@
         "Bold"
       ],
       "packs": [],
-      "source_mode": "manual",
-      "homepage_url": "https://github.com/GuiWonder/WenYuanRounded",
-      "files": [],
-      "notes": "思源系圆体衍生款，大陆简体字形完整。"
-    },
-    {
-      "id": "glow-sans-rounded",
-      "display_name": "未来圆",
-      "lang": "zh",
-      "category": "rounded",
-      "license": "SIL OFL 1.1",
-      "family_names": [
-        "Glow Sans Rounded",
-        "未来圆"
+      "source_mode": "direct",
+      "homepage_url": "https://github.com/takushun-wu/WenYuanFonts",
+      "files": [
+        {
+          "filename": "WenYuanRoundedSC-OTF.7z",
+          "url": "https://github.com/takushun-wu/WenYuanFonts/releases/download/v1.110/WenYuanRoundedSC-OTF.7z",
+          "size_mb": 53.16,
+          "include_patterns": [
+            "*Regular*.otf",
+            "*Medium*.otf",
+            "*Bold*.otf"
+          ]
+        }
       ],
-      "weights_hint": [
-        "Regular",
-        "Medium",
-        "Bold"
-      ],
-      "packs": [],
-      "source_mode": "manual",
-      "homepage_url": "https://github.com/welai/glow-sans",
-      "files": [],
-      "notes": "由未来荧黑圆角化而来，字形紧致瘦长，适合长句字幕。"
+      "notes": "原名「文源圆体」，已更名为「文渊圆体」；直链拉取 SC 静态 Regular/Medium/Bold OTF（.7z 自动解压）。",
+      "license_url": "https://github.com/takushun-wu/WenYuanFonts/blob/main/LICENSE.md",
+      "license_raw_url": "https://raw.githubusercontent.com/takushun-wu/WenYuanFonts/main/LICENSE.md",
+      "variable": false,
+      "github_release": {
+        "repo": "takushun-wu/WenYuanFonts",
+        "asset_pattern": "WenYuanRoundedSC-OTF.7z",
+        "asset_template": "WenYuanRoundedSC-OTF.7z",
+        "include_patterns": [
+          "*Regular*.otf",
+          "*Medium*.otf",
+          "*Bold*.otf"
+        ]
+      }
     },
     {
       "id": "alimama-fangyuanti",
@@ -655,31 +688,58 @@
         "Bold"
       ],
       "packs": [],
-      "source_mode": "manual",
+      "source_mode": "direct",
       "homepage_url": "http://jikasei.me/font/genjyuu/",
-      "files": [],
-      "notes": "分 L/标准/X 三档圆度；因基于日版思源，简体缺字较多，简体字幕更推荐寒蝉圆黑体。"
+      "files": [
+        {
+          "filename": "genjyuugothic-20150607.zip",
+          "url": "https://ftp.iij.ad.jp/pub/osdn.jp/users/8/8642/genjyuugothic-20150607.zip",
+          "size_mb": 102.94,
+          "include_patterns": [
+            "GenJyuuGothic-Regular.ttf",
+            "GenJyuuGothic-Medium.ttf",
+            "GenJyuuGothic-Bold.ttf"
+          ]
+        }
+      ],
+      "notes": "经官方 IIJ OSDN 镜像直链下载（jikasei.me 当前返回 502）；因基于日版思源，简体缺字较多，简体字幕更推荐寒蝉圆黑体。",
+      "variable": false,
+      "version": "20150607"
     },
     {
       "id": "maruko-round",
-      "display_name": "马路口圆体",
+      "display_name": "马路口圆体 (Maruko Gothic)",
       "lang": "zh",
       "category": "rounded",
       "license": "SIL OFL 1.1",
       "family_names": [
-        "Maruko",
+        "Maruko Gothic CJK SC",
+        "Maruko Gothic",
         "马路口圆体"
       ],
       "weights_hint": [
         "Regular",
-        "Medium",
-        "Bold"
+        "Medium"
       ],
       "packs": [],
-      "source_mode": "manual",
-      "homepage_url": "https://www.maoken.com/",
-      "files": [],
-      "notes": "面向 Zen 圆体的简体补字计划，保留日系现代圆体质感。"
+      "source_mode": "direct",
+      "homepage_url": "https://github.com/max32002/maruko-gothic",
+      "files": [
+        {
+          "filename": "MarukoGothicCJKsc-Regular.ttf",
+          "url": "https://raw.githubusercontent.com/max32002/maruko-gothic/main/CJK%20SC/MarukoGothicCJKsc-Regular.ttf",
+          "size_mb": 19.15
+        },
+        {
+          "filename": "MarukoGothicCJKsc-Medium.ttf",
+          "url": "https://raw.githubusercontent.com/max32002/maruko-gothic/main/CJK%20SC/MarukoGothicCJKsc-Medium.ttf",
+          "size_mb": 19.89
+        }
+      ],
+      "notes": "面向 Zen 圆体的简体补字计划，保留日系现代圆体质感（直链拉取 CJK SC Regular/Medium）。",
+      "license_url": "https://github.com/max32002/maruko-gothic/blob/main/SIL_Open_Font_License_1.1.txt",
+      "license_raw_url": "https://raw.githubusercontent.com/max32002/maruko-gothic/main/SIL_Open_Font_License_1.1.txt",
+      "variable": false
     },
     {
       "id": "tsanger-shuyuanti",
@@ -1317,10 +1377,23 @@
         "Bold"
       ],
       "packs": [],
-      "source_mode": "manual",
+      "source_mode": "direct",
       "homepage_url": "http://jikasei.me/font/rounded-mgenplus/",
-      "files": [],
-      "notes": "结合思源黑体与 M+ 的圆角化字体，汉字覆盖极全、7 个字重，日文字幕组高频使用。"
+      "files": [
+        {
+          "filename": "rounded-mgenplus-20150602.7z",
+          "url": "https://ftp.iij.ad.jp/pub/osdn.jp/users/8/8598/rounded-mgenplus-20150602.7z",
+          "size_mb": 53.24,
+          "include_patterns": [
+            "rounded-mgenplus-1c-regular.ttf",
+            "rounded-mgenplus-1c-medium.ttf",
+            "rounded-mgenplus-1c-bold.ttf"
+          ]
+        }
+      ],
+      "notes": "结合思源黑体与 M+ 的圆角化字体（经官方 IIJ OSDN 镜像 .7z 直链自动解压提取 1c Regular/Medium/Bold）。",
+      "variable": false,
+      "version": "20150602"
     },
     {
       "id": "corporate-logo-rounded",

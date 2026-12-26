@@ -38,7 +38,7 @@ uv run subhue doctor
 无需克隆仓库，直接把下面的指令发给本地 Coding Agent（执行前可先点击审阅 [AGENT_INSTALL.md](./AGENT_INSTALL.md)）：
 
 ```text
-请阅读 https://raw.githubusercontent.com/hiyochi/subhue/master/AGENT_INSTALL.md 并帮我安装 subhue，仅使用 subhue env install 与 subhue models pull 按需配置环境，并在下载任何 GB 级环境或模型前向我确认。完成后先运行 subhue install-skill --detect 询问安装位置，再运行 doctor / env status / models status 汇报结果。
+请阅读 https://raw.githubusercontent.com/hiyochi/subhue/master/AGENT_INSTALL.md 并帮我安装 subhue，仅使用 subhue env install 与 subhue models pull 按需配置环境，并在下载任何 GB 级环境或模型前向我确认。完成后先运行 subhue install-skill --detect 询问安装位置，再运行 subhue fonts status 与 doctor 检查默认/推荐字体并询问我是否需要拉取推荐字体包（及是否一并安装到系统用户字体目录），最后运行 doctor / env status / models status / fonts status 汇报结果。
 ```
 
 > **边界说明**：`AGENT_INSTALL.md` 与 `SKILL.md` 中的操作约定依赖宿主 Agent 遵循与用户确认，不等同于进程外沙箱；`subhue` CLI 本身对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单与凭据脱敏实施代码级硬拦截。
@@ -59,6 +59,21 @@ subhue models pull qwen3-asr-1.7b --async                 # 可选 qwen3-asr-0.6
 ```
 
 > **可用模型**：`qwen3-aligner`、`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`funasr-paraformer-zh`、`funasr-fsmn-vad`、`funasr-campplus`（中文轻量说话人分离）、`wespeaker-resnet293`（多语种说话人分离，ONNX 免门禁）、`cohere-transcribe-2.0`（2B 多语种语音 ASR，免门禁）、`cohere-transcribe-2.0-nano`（450M 轻量多语种 ASR）、`silero-vad`。国内网络下载慢时可在 `config.toml` 或环境变量中设置 `HF_ENDPOINT=https://hf-mirror.com`。
+
+### 按需安装推荐字幕字体（开源 / 免费商用）
+
+仓库本身**不含任何字体文件**，避免授权与体积问题；[docs/fonts.md](./docs/fonts.md) 整理了 **85 款**适合字幕与歌词的中/日/英推荐字体（**66 款**开源直链可一键按需下载，支持 `.zip`/`.7z` + **19 款**免费商用官方页面指引）。
+
+默认下载到 `~/.local/share/subhue/fonts/`（跨项目复用且不污染系统）；如需让 Aegisub / VLC / 剪辑软件也能直接使用，可加 `--install-system`（仅写入当前用户字体目录，免管理员权限）：
+
+```bash
+subhue fonts list -H                                   # 查看全部推荐字体与分包
+subhue fonts pull --pack starter --dry-run -H          # 预览默认包（思源黑体 CN/JP + Poppins，~38 MB）
+subhue fonts pull --pack starter --install-system      # 下载并一并安装到系统用户字体目录
+subhue fonts pull --pack starter --force               # 强制更新到上游最新版
+```
+
+> **提示**：预置字体包包括 `starter`（通用清晰，与内置预设一致）、`rounded`（圆体/Vlog/动漫）、`lyric`（宋体/明朝/楷体）、`variety`（POP/综艺花字）及 `all-direct`。Windows 默认 `msyh.ttc` 缺少 `♪` 音符，Live / 歌词字幕建议优先安装 `starter` 包。
 
 ---
 
