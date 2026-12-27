@@ -117,8 +117,8 @@ subhue models pull funasr-fsmn-vad --async       # FunASR VAD
 1. **配置文件**：需要自定义策略时，复制 `config.example.toml` 为 `config.toml`（不要往里写密钥）。
 2. **中/日文 + `♪` 与推荐字体**：先运行 `subhue fonts status` 并结合 `doctor` 返回的 `fonts.resolved_defaults` 与 `fonts.music_note_ready` 判断本机状态（**不要仅凭项目 `./fonts/` 为空判断缺少字体**；Windows 默认 `msyh.ttc` 缺少 `♪` 字形）。
    - **主动询问用户是否安装推荐字体**（仓库不托管字体二进制，详见 [docs/fonts.md](./docs/fonts.md)）：
-     - 若 `fonts.music_note_ready` 为 `false`，明确提示用户建议安装 `starter` 包（`Source Han Sans CN` + `Source Han Sans JP` + `Poppins` + `ChillRoundM` + `Smiley Sans`，约 `50 MB`）；
-     - 即使已就绪，也可以简短提醒用户可按风格按需拉取 `starter` / `rounded` / `lyric` / `variety` 或精选全风格合集 `complete`（22 款，约 `205 MB`）。
+     - 若 `fonts.music_note_ready` 为 `false`，明确提示用户建议安装 `starter` 包（`Source Han Sans CN` + `Source Han Sans JP` + `Poppins` + `WenYuan Rounded SC` + `Smiley Sans`，约 `97 MB`）；
+     - 即使已就绪，也可以简短提醒用户可按风格按需拉取 `starter` / `rounded` / `lyric` / `variety` 或精选全风格合集 `complete`（23 款，约 `258 MB`）。
    - **下载前先 `--dry-run` 并同时询问两件事**：① 拉取哪组字体包（不要默认下载 `all-direct`）；② 是否一并安装到当前用户的系统字体目录（`--install-system`，免管理员权限，方便 Aegisub / VLC / 剪辑软件直接使用）。**严禁静默传 `--install-system`**。
    ```powershell
    subhue fonts pull --pack starter --dry-run

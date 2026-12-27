@@ -18,7 +18,7 @@ subhue fonts pull --pack starter --dry-run -H
 
 # 按包下载（starter | rounded | lyric | variety | complete | all-direct）
 subhue fonts pull --pack starter
-subhue fonts pull --pack complete --async              # 精选全风格合集（22 款，~205 MB）
+subhue fonts pull --pack complete --async              # 精选全风格合集（23 款，~258 MB）
 
 # 仅下载到当前项目 ./fonts/ 目录
 subhue fonts pull source-han-sans-cn --dest project
@@ -46,11 +46,11 @@ subhue fonts remove source-han-sans-cn
 
 | Pack | 定位 | 预计体积 | 包含直链字体 |
 | --- | --- | --- | --- |
-| `starter` | 默认推荐字幕包，匹配内置预设（思源黑体 CN/JP + Poppins + 寒蝉半圆体 + 得意黑） | ~50.03 MB | `source-han-sans-cn`, `chill-round-m`, `smiley-sans`, `source-han-sans-jp`, `poppins` |
-| `rounded` | 中/日/英开源圆体与准圆体，适合 Vlog、日常、动漫与歌词 | ~36.3 MB | `open-huninn`, `chill-round-m`, `line-seed-jp`, `m-plus-rounded-1c`, `zen-maru-gothic`, `nunito`, `rubik`, `varela-round` |
+| `starter` | 默认推荐字幕包，匹配内置预设（思源黑体 CN/JP + Poppins + 文渊圆体 + 得意黑） | ~96.5 MB | `source-han-sans-cn`, `wenyuan-rounded`, `smiley-sans`, `source-han-sans-jp`, `poppins` |
+| `rounded` | 中/日/英开源圆体与准圆体，适合 Vlog、日常、动漫与歌词 | ~89.46 MB | `open-huninn`, `wenyuan-rounded`, `chill-round-m`, `line-seed-jp`, `m-plus-rounded-1c`, `zen-maru-gothic`, `nunito`, `rubik`, `varela-round` |
 | `lyric` | 宋体、明朝体与硬笔楷书，适合电影、纪录片与抒情歌词 | ~117.68 MB | `source-han-serif-cn`, `lxgw-wenkai`, `source-han-serif-jp`, `shippori-mincho`, `klee-one`, `lora` |
 | `variety` | 粗圆 POP 与冲击展示体，适合短句吐槽、综艺花字与标题 | ~13.07 MB | `smiley-sans`, `mochiy-pop-one`, `dela-gothic-one`, `anton`, `bangers` |
-| `complete` | 精选全风格合集（starter ∪ rounded ∪ lyric ∪ variety，22 款约 205 MB，覆盖全部 11 套内置预设） | ~204.88 MB | 合集（`starter` ∪ `rounded` ∪ `lyric` ∪ `variety`，共 22 款） |
+| `complete` | 精选全风格合集（starter ∪ rounded ∪ lyric ∪ variety，23 款约 258 MB，覆盖全部 11 套内置预设） | ~258.04 MB | 合集（`starter` ∪ `rounded` ∪ `lyric` ∪ `variety`，共 23 款） |
 | `all-direct` | 全部可直链下载的开源字体（体积较大，请先 `--dry-run`） | ~947.04 MB | 所有 68 款 `source_mode = direct` 条目 |
 
 ## 一、中文字体
@@ -209,17 +209,17 @@ subhue fonts remove source-han-sans-cn
 ## 实用选型与搭配建议
 
 - **通用清晰风**：`source-han-sans-cn` + `source-han-sans-jp` + `poppins` / `inter` / `roboto`
-- **柔和圆体风**：`chill-round-m` / `resource-han-rounded` / `gensen-rounded` + `m-plus-rounded-1c` / `zen-maru-gothic` + `nunito`
-- **克制准圆风**：`chill-round-m` / `alimama-fangyuanti` + `line-seed-jp` / `zen-maru-gothic` + `rubik`
+- **柔和圆体风**：`wenyuan-rounded` / `resource-han-rounded` / `gensen-rounded` + `m-plus-rounded-1c` / `zen-maru-gothic` + `nunito`
+- **克制准圆风**：`wenyuan-rounded` / `swei-half-moon` / `alimama-fangyuanti` + `line-seed-jp` / `zen-maru-gothic` + `rubik`
 - **文艺 / 歌词风**：`source-han-serif-cn` / `lxgw-wenkai` + `shippori-mincho` / `klee-one` + `lora`
 - **内置预设对应字体包**：
-  - `starter`（~50 MB）：覆盖 `anime` / `landscape` / `portrait` / `square` / `live_concert_multi` / `live_concert_amber` / `live_concert_starry`（`ChillRoundM`）/ `live_concert_kfx`（`Smiley Sans`）/ `variety_pop`（`Smiley Sans`）
-  - `rounded`（~36 MB）：覆盖 `rounded_soft`（`Zen Maru Gothic` + `ChillRoundM`）
+  - `starter`（~97 MB）：覆盖 `anime` / `landscape` / `portrait` / `square` / `live_concert_multi` / `live_concert_amber` / `live_concert_starry`（`WenYuan Rounded SC`）/ `live_concert_kfx`（`Smiley Sans`）/ `variety_pop`（`Smiley Sans`）
+  - `rounded`（~89 MB）：覆盖 `rounded_soft`（`Zen Maru Gothic` + `WenYuan Rounded SC`）
   - `lyric`（~118 MB）：覆盖 `lyric_cinema`（`Source Han Serif JP/CN`）
   - `variety`（~13 MB）：覆盖 `variety_pop`（搭配 `starter` 的 `Source Han Sans CN` + `Smiley Sans`）
-  - `complete`（~205 MB）：精选全风格合集，一次覆盖全部 11 套内置预设（不到 `all-direct` ~947 MB 的四分之一）
+  - `complete`（~258 MB）：精选全风格合集，一次覆盖全部 11 套内置预设（远小于 `all-direct` ~947 MB）
 - **静态 vs 可变字体**：`libass` 与字体子集化对静态 `.otf` / `.ttf` 兼容性最佳；表中标注「可变」的字体若在旧播放器出现字重异常，请改选静态版本。
-- **特殊符号提示**：部分系统字体（如 `msyh.ttc`）缺少 `♪` 音符符号；`Source Han Sans CN/JP`、`Source Han Serif CN/JP`、`LXGW WenKai` 均完整包含 `♪`。
+- **特殊符号提示**：部分系统字体（如 `msyh.ttc`）缺少 `♪` 音符符号；`Source Han Sans CN/JP`、`Source Han Serif CN/JP`、`WenYuan Rounded SC`、`LXGW WenKai` 均完整包含 `♪`。
 - **常见下载汇总**：
   - 开源字体：[Google Fonts](https://fonts.google.com/)、GitHub 搜索对应英文仓库名
   - 中文免费商用汇总：猫啃网（maoken.com）、100font.com

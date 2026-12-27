@@ -69,7 +69,7 @@ def test_cli_fonts_list_status_and_dry_run(tmp_path, monkeypatch):
     assert data["ok"] is True
     assert data["count"] >= 3
     ids = {item["id"] for item in data["fonts"]}
-    assert {"source-han-sans-cn", "source-han-sans-jp", "poppins", "chill-round-m", "smiley-sans"}.issubset(ids)
+    assert {"source-han-sans-cn", "source-han-sans-jp", "poppins", "wenyuan-rounded", "smiley-sans"}.issubset(ids)
 
     res_human = runner.invoke(app, ["fonts", "list", "--pack", "starter", "-H"])
     assert res_human.exit_code == 0

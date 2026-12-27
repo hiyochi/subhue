@@ -70,12 +70,12 @@ subhue models pull qwen3-asr-1.7b --async                 # 可选 qwen3-asr-0.6
 
 ```bash
 subhue fonts list -H                                   # 查看全部推荐字体与分包
-subhue fonts pull --pack starter --dry-run -H          # 预览默认包（思源黑体 CN/JP + Poppins + 寒蝉半圆 + 得意黑，~50 MB）
+subhue fonts pull --pack starter --dry-run -H          # 预览默认包（思源黑体 CN/JP + Poppins + 文渊圆体 + 得意黑，~97 MB）
 subhue fonts pull --pack starter --install-system      # 下载并一并安装到系统用户字体目录
 subhue fonts pull --pack starter --force               # 强制更新到上游最新版
 ```
 
-> **提示**：预置字体包包括 `starter`（通用清晰 + Live 强调，~50 MB）、`rounded`（圆体/Vlog/动漫，~36 MB）、`lyric`（宋体/明朝/楷体，~118 MB）、`variety`（POP/综艺花字，~13 MB）、`complete`（**精选全风格合集**，22 款 ~205 MB，覆盖全部 11 套内置预设）及 `all-direct`（全部 68 款直链，~947 MB）。Windows 默认 `msyh.ttc` 缺少 `♪` 音符，Live / 歌词字幕建议优先安装 `starter` 或 `complete`。
+> **提示**：预置字体包包括 `starter`（通用清晰 + Live 强调，~97 MB）、`rounded`（圆体/Vlog/动漫，~89 MB）、`lyric`（宋体/明朝/楷体，~118 MB）、`variety`（POP/综艺花字，~13 MB）、`complete`（**精选全风格合集**，23 款 ~258 MB，覆盖全部 11 套内置预设）及 `all-direct`（全部 68 款直链，~947 MB）。Windows 默认 `msyh.ttc` 缺少 `♪` 音符，Live / 歌词字幕建议优先安装 `starter` 或 `complete`。
 
 ---
 
@@ -145,13 +145,13 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 | `square.json` | 通用方屏 | `Source Han Sans CN`、`70/48`、`bottom: 160` 安全区 |
 | `live_concert_multi.json` | 通用多人 Live | `Source Han Sans CN`、`render_mode: "clip"`、`68/46`、中性多色 |
 | `live_concert_amber.json` | 暖金清爽 Live | `Source Han Sans JP/CN`、`#663618` 描边、`glow_fx: false`、纯白 `\kf` 预扫色、`note8` 音符 |
-| `live_concert_starry.json` | 粉紫星空 Live | `#480634` 主描边、`#901466` 副歌柔光、`#144672` MC 描边、`bezier_star4` 粒子、`accent_font: ChillRoundM` |
+| `live_concert_starry.json` | 粉紫星空 Live | `#480634` 主描边、`#901466` 副歌柔光、`#144672` MC 描边、`bezier_star4` 粒子、`accent_font: WenYuan Rounded SC` |
 | `live_concert_kfx.json` | 番剧 OP / Live 逐字特效 | `karaoke_style: "swap"` 主边换色、`bezier_star4` 粒子、`hook_split_tone: true`、`accent_font: Smiley Sans` |
-| `rounded_soft.json` | 圆体 / Vlog / 轻松日常 | `Zen Maru Gothic` + `ChillRoundM`（对应 `rounded` 字体包） |
+| `rounded_soft.json` | 圆体 / Vlog / 轻松日常 | `Zen Maru Gothic` + `WenYuan Rounded SC`（对应 `rounded` 字体包） |
 | `lyric_cinema.json` | 电影感 / 抒情歌词 | `Source Han Serif JP/CN` 柔和淡入淡出（对应 `lyric` 字体包） |
 | `variety_pop.json` | 综艺 / 吐槽花字 | `Source Han Sans CN` + `accent_font: Smiley Sans` 高对比粗边（对应 `starter` / `variety` 包） |
 
-> `subhue suggest-fx` 会按有效彩色像素面积采样画面主色自动推荐 `amber` / `starry` / `multi`，并按画面亮度自适应描边与柔光。所有内置预设仅引用清单中的 `SIL OFL 1.1` 开源字体（无商用字体授权隐患）；执行 `subhue fonts pull --pack starter`（~50 MB）即可覆盖默认与 Live 强调字体。
+> `subhue suggest-fx` 会按有效彩色像素面积采样画面主色自动推荐 `amber` / `starry` / `multi`，并按画面亮度自适应描边与柔光。所有内置预设仅引用清单中的 `SIL OFL 1.1` 开源字体（无商用字体授权隐患）；执行 `subhue fonts pull --pack starter`（~97 MB）即可覆盖默认与 Live 强调字体。
 
 ---
 
