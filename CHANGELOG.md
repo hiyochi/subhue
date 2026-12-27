@@ -254,7 +254,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.12...HEAD
+[0.1.12]: https://github.com/hiyochi/subhue/compare/v0.1.11...v0.1.12
+[0.1.11]: https://github.com/hiyochi/subhue/compare/v0.1.10...v0.1.11
+[0.1.10]: https://github.com/hiyochi/subhue/compare/v0.1.9...v0.1.10
+[0.1.9]: https://github.com/hiyochi/subhue/compare/v0.1.8...v0.1.9
+[0.1.8]: https://github.com/hiyochi/subhue/compare/v0.1.7...v0.1.8
+[0.1.7]: https://github.com/hiyochi/subhue/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/hiyochi/subhue/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/hiyochi/subhue/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/hiyochi/subhue/compare/v0.1.3...v0.1.4
