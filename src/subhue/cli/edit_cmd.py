@@ -129,7 +129,9 @@ def _impl_view(
             "proposals": proposals,
             "summary": ws.manifest.get("reconcile_summary"),
             "speakers": {k: v.model_dump(mode="json") for k, v in ir.speakers.items()},
-            "next": "apply `subhue patch --mode reconcile_resolve`",
+            "next": 'apply `subhue patch --file <patch.json>` with {"mode": "reconcile_resolve", "base_revision": '
+            + str(ir.revision)
+            + "}",
         }
     total = len(ir.segments)
     start, end = _parse_window(window, total)
@@ -137,7 +139,11 @@ def _impl_view(
         context_segs = ir.segments[max(0, start - context) : start]
         window_segs = ir.segments[start:end]
         lookahead_segs = ir.segments[end : min(total, end + 3)]
-        next_hint = "apply `subhue patch --mode translate_only` with base_revision = revision"
+        next_hint = (
+            'apply `subhue patch --file <patch.json>` with {"mode": "translate_only", "base_revision": '
+            + str(ir.revision)
+            + "}"
+        )
         if stage == "04_aligned":
             next_hint = "run `subhue refine-timing` (or `subhue unfreeze` later if structure changes are needed) before translating"
         elif stage in {"01_raw", "02_proposed", "03_resolved"}:
@@ -444,6 +450,7 @@ def _impl_lint(
     dirs = font_search_dirs(cfg, ws.project_dir)
     all_text = "".join([s.text for s in ir.segments] + [t for s in ir.segments for t in s.translations.values()])
     effective_display_mode = display_mode
+    target_language: str | None = None
     font_check = None
     try:
         if fx_plan or display_mode is not None:
@@ -451,6 +458,7 @@ def _impl_lint(
 
             plan = load_fx_plan(fx_plan, display_mode=display_mode)
             effective_display_mode = plan.display_mode
+            target_language = plan.translation_language
             if fx_plan:
                 font_check = check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
             else:
@@ -470,6 +478,7 @@ def _impl_lint(
         max_cps_speech=max_cps_speech,
         max_cps_singing=max_cps_singing,
         display_mode=effective_display_mode,
+        target_language=target_language,
     )
     stale_stages = stale_summary(ws)
     out = {
@@ -478,6 +487,7 @@ def _impl_lint(
         "revision": ir.revision,
         "counts": result["counts"],
         "issues": result["issues"],
+        "coverage": result["coverage"],
         "stale": stale_stages,
         "font_check": font_check,
     }

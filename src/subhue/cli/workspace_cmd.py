@@ -15,24 +15,31 @@ from .common import guarded, project_dir
 
 def _suggest_next(ws: Workspace, stages: dict) -> list[str]:
     hints: list[str] = []
-    if not ws.has_stage("01_raw"):
-        return ["run `subhue transcribe --for <video>`"]
-    if not ws.has_stage("02_proposed") and not ws.has_stage("03_resolved"):
-        hints.append("optionally run `subhue reconcile --for <video> --ref <lyrics>`")
-    if ws.has_stage("02_proposed") and not ws.has_stage("03_resolved"):
-        hints.append("run `subhue view --for <video> --with-ref` then `subhue patch --mode reconcile_resolve`")
-    if not ws.has_stage("04_aligned"):
-        hints.append("run `subhue align --for <video>`")
-    if not ws.has_stage("05_timed"):
-        hints.append(
-            "run `subhue refine-timing --for <video>` (complete any `reconcile`/`resegment`/split edits first)"
-        )
+    if not ws.has_stage("01_raw") and not ws.has_stage("05_timed"):
+        return ["run `subhue transcribe --for <video>` or `subhue import-sub --for <video> --file <sub.srt> --init`"]
+    if ws.has_stage("01_raw"):
+        if not ws.has_stage("02_proposed") and not ws.has_stage("03_resolved") and not ws.has_stage("05_timed"):
+            hints.append("optionally run `subhue reconcile --for <video> --ref <lyrics>`")
+        if ws.has_stage("02_proposed") and not ws.has_stage("03_resolved"):
+            hints.append(
+                'run `subhue view --for <video> --with-ref` then `subhue patch --for <video> --file <patch.json>` (with "mode": "reconcile_resolve")'
+            )
+        if not ws.has_stage("04_aligned") and not ws.has_stage("05_timed"):
+            hints.append("run `subhue align --for <video>`")
+        if not ws.has_stage("05_timed"):
+            hints.append(
+                "run `subhue refine-timing --for <video>` (complete any `reconcile`/`resegment`/split edits first)"
+            )
     if ws.has_stage("05_timed") and not ws.has_stage("06_translated"):
-        hints.append("run `subhue view --compact` and `subhue patch --mode translate_only`")
+        hints.append(
+            'run `subhue view --for <video> --compact` then `subhue patch --for <video> --file <patch.json>` (with "mode": "translate_only", "base_revision": <rev>)'
+        )
     if ws.has_stage("06_translated") and not ws.has_stage("07_formatted"):
         hints.append("run `subhue format-layout --for <video>`")
     if ws.has_stage("07_formatted"):
-        hints.append("run `subhue lint`, `subhue preview-frame`, then `subhue burn` or `subhue mux`")
+        hints.append(
+            "run `subhue lint --for <video>`, `subhue preview-frame --for <video>`, then `subhue burn` or `subhue mux`"
+        )
     stale = [s for s, info in stages.items() if info.get("stale")]
     if stale:
         hints.insert(0, f"stale stages detected ({', '.join(stale)}); re-run them before export/burn")
@@ -164,15 +171,43 @@ def _impl_status(job: str | None = None) -> dict:
     return {"ok": True, "jobs": jobs, "workspaces": workspaces}
 
 
-def _impl_wait(job: str | None = None, timeout: float = 0.0) -> dict:
+def _impl_wait(job: str | None = None, timeout: float = 0.0, check: bool = False) -> dict:
+    from ..schema.response import EXIT_USAGE
+
     jobs = list_jobs(project_dir())
     if job is None:
         running = [j for j in jobs if j.get("status") == "running"]
         if not running:
-            return {"ok": True, "job": None, "message": "no running jobs"}
+            return {"ok": True, "job": None, "job_ok": True, "message": "no running jobs"}
         job = running[-1]["job_id"]
     result = wait_job(project_dir(), job, timeout=timeout)
-    return {"ok": True, "job": result}
+    status = result.get("status")
+    job_exit = result.get("exit_code")
+    job_ok = status == "succeeded" and not result.get("timed_out")
+    if check:
+        if result.get("timed_out"):
+            raise SubhueError(
+                "JOB_TIMEOUT",
+                f"job {job} did not finish within {timeout}s",
+                exit_code=EXIT_USAGE,
+                hint=f"check status with `subhue status --job {job}` before retrying",
+                details={"job": result},
+            )
+        if status != "succeeded":
+            code = int(job_exit) if isinstance(job_exit, int) and job_exit > 0 else EXIT_USAGE
+            raise SubhueError(
+                "JOB_FAILED",
+                f"job {job} finished with status {status}",
+                exit_code=code,
+                details={"job": result},
+            )
+    return {
+        "ok": True,
+        "job_ok": job_ok,
+        "job_status": status,
+        "job_exit_code": job_exit,
+        "job": result,
+    }
 
 
 def _impl_cancel(job: str) -> dict:
@@ -269,8 +304,11 @@ def status_cmd(job: str | None = typer.Option(None, "--job")) -> None:
 def wait_cmd(
     job: str | None = typer.Option(None, "--job"),
     timeout: float = typer.Option(0.0, "--timeout", help="seconds; 0 waits forever"),
+    check: bool = typer.Option(
+        False, "--check", help="exit non-zero if job fails, crashes, is cancelled, or times out"
+    ),
 ) -> None:
-    return guarded(_impl_wait)(job, timeout)
+    return guarded(_impl_wait)(job, timeout, check)
 
 
 def cancel_cmd(job: str = typer.Argument(...)) -> None:

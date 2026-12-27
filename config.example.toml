@@ -1,6 +1,7 @@
 [policies]
 allow_cloud_upload = true
 auto_install_policy = "ask"        # never | ask | light_only
+# 以下 confirm_* 阈值当前仅作为配置元数据默认值保存，CLI 尚未自动弹窗拦截
 confirm_cloud_over_minutes = 10
 confirm_local_over_minutes = 30
 confirm_burn_over_minutes = 5
@@ -66,7 +67,7 @@ align_mode = "auto"
 aligner = "qwen3"
 
 [profiles.podcast]
-provider_chain = ["qwen3-asr", "faster-whisper", "cohere-asr", "deepgram"]
+provider_chain = ["qwen3-asr", "faster-whisper", "cohere-asr"]
 modality = "audio"
 vocal_sep = false
 align_mode = "direct"

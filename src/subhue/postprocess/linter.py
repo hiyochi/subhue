@@ -47,6 +47,46 @@ def _default_speech_cps(text: str, language: str | None) -> float:
     return 10.0 if _is_cjk_speech(text, language) else 20.0
 
 
+def _is_delivery_excluded(seg) -> bool:
+    return seg.kind in {"sound_event", "music"} or bool(seg.ext.get("exclude_from_delivery"))
+
+
+def compute_translation_coverage(
+    ir: TranscriptIR,
+    *,
+    display_mode: str | None = None,
+    target_language: str | None = None,
+) -> dict[str, Any]:
+    eligible = [s for s in ir.segments if s.text.strip() and not _is_delivery_excluded(s)]
+    all_langs = sorted({lang for s in ir.segments for lang, val in s.translations.items() if val and val.strip()})
+    eff_lang = target_language or (
+        all_langs[0] if len(all_langs) == 1 else ("zh-CN" if display_mode == "translated_only" else None)
+    )
+    missing_ids: list[str] = []
+    present = 0
+    for seg in eligible:
+        if eff_lang:
+            val = seg.translations.get(eff_lang)
+        else:
+            val = next((v for v in seg.translations.values() if v and v.strip()), None)
+        if val and val.strip():
+            present += 1
+        else:
+            missing_ids.append(seg.id)
+    total = len(eligible)
+    ratio = round(present / total, 4) if total > 0 else 1.0
+    return {
+        "display_mode": display_mode or "bilingual",
+        "target_language": eff_lang,
+        "available_languages": all_langs,
+        "total_segments": total,
+        "translated_segments": present,
+        "missing_segments": len(missing_ids),
+        "missing_seg_ids": missing_ids,
+        "coverage_ratio": ratio,
+    }
+
+
 def lint_ir(
     ir: TranscriptIR,
     *,
@@ -55,10 +95,14 @@ def lint_ir(
     max_cps_speech: float | None = None,
     max_cps_singing: float = 16.0,
     display_mode: str | None = None,
+    target_language: str | None = None,
 ) -> dict[str, Any]:
     issues: list[dict[str, Any]] = []
     seen_translations = any(seg.translations for seg in ir.segments)
     translation_langs = {lang for seg in ir.segments for lang in seg.translations}
+    coverage = compute_translation_coverage(ir, display_mode=display_mode, target_language=target_language)
+    strict_tr_only = display_mode == "translated_only"
+    eff_tr_lang = coverage["target_language"] if strict_tr_only else None
     by_track: dict[int, list] = {}
     for seg in ir.segments:
         by_track.setdefault(seg.track, []).append(seg)
@@ -142,8 +186,35 @@ def lint_ir(
         for span in seg.color_spans:
             if span.end_grapheme > orig_len:
                 issues.append(_issue("error", "COLOR_SPAN_OUT_OF_RANGE", "color span exceeds text length", seg.id))
-        if seen_translations and display_mode != "original_only":
-            for lang in translation_langs:
+        if strict_tr_only and not _is_delivery_excluded(seg):
+            assert eff_tr_lang is not None
+            tr = seg.translations.get(eff_tr_lang)
+            if not tr or not tr.strip():
+                issues.append(
+                    _issue(
+                        "error",
+                        "MISSING_TRANSLATION",
+                        f"missing required translation [{eff_tr_lang}] for translated_only delivery",
+                        seg.id,
+                    )
+                )
+            else:
+                tr_spans = seg.translation_color_spans.get(eff_tr_lang, [])
+                for span in tr_spans:
+                    if span.end_grapheme > grapheme_len(tr):
+                        issues.append(
+                            _issue(
+                                "error",
+                                "TRANSLATION_COLOR_SPAN_OUT_OF_RANGE",
+                                f"translation color span exceeds text length [{eff_tr_lang}]",
+                                seg.id,
+                            )
+                        )
+        elif seen_translations and display_mode != "original_only":
+            langs_to_check = set(translation_langs)
+            if target_language:
+                langs_to_check.add(target_language)
+            for lang in sorted(langs_to_check):
                 tr = seg.translations.get(lang)
                 if not tr or not tr.strip():
                     issues.append(_issue("warning", "MISSING_TRANSLATION", f"missing translation [{lang}]", seg.id))
@@ -231,4 +302,4 @@ def lint_ir(
     counts = {"error": 0, "warning": 0, "info": 0}
     for item in issues:
         counts[item["severity"]] = counts.get(item["severity"], 0) + 1
-    return {"ok": counts["error"] == 0, "counts": counts, "issues": issues}
+    return {"ok": counts["error"] == 0, "counts": counts, "issues": issues, "coverage": coverage}

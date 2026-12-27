@@ -6,7 +6,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from ..schema.response import EXIT_USAGE, SubhueError
+from ..schema.response import EXIT_POLICY, EXIT_USAGE, SubhueError
 
 CLOUD_PROVIDERS = {
     "gemini": "GEMINI_API_KEY",
@@ -100,7 +100,7 @@ DEFAULTS: dict[str, Any] = {
             "aligner": "auto",
         },
         "podcast": {
-            "provider_chain": ["qwen3-asr", "faster-whisper", "cohere-asr", "deepgram"],
+            "provider_chain": ["qwen3-asr", "faster-whisper", "cohere-asr"],
             "modality": "audio",
             "vocal_sep": False,
             "align_mode": "direct",
@@ -351,6 +351,17 @@ def select_provider_from_chain(
         return candidate, skipped
     if eligible_locals:
         return eligible_locals[0], skipped
+    blocked_reasons = {s.get("reason") for s in skipped}
+    if offline or not allow_cloud or blocked_reasons & {"offline_mode", "cloud_upload_disabled"}:
+        # Never fall back to a provider that was skipped due to offline or cloud policy.
+        install_opts = [p for p in ("qwen3-asr", "faster-whisper", "funasr", "cohere-asr")]
+        raise SubhueError(
+            "NO_ELIGIBLE_PROVIDER",
+            "no eligible provider available under current offline/cloud policy",
+            exit_code=EXIT_POLICY,
+            hint="install a local ASR backend (e.g. `subhue env install align-qwen` or `local-asr`) or relax --offline / allow_cloud_upload",
+            details={"skipped": skipped, "local_options": install_opts},
+        )
     return chain[-1], skipped
 
 

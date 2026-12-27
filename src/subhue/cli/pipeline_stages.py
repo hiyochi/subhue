@@ -144,7 +144,7 @@ def impl_reconcile(
         "ref_kind": ref_kind,
         "default_kind": default_kind,
         **result.summary,
-        "next": "run `subhue view --with-ref` then `subhue patch --mode reconcile_resolve`",
+        "next": 'run `subhue view --with-ref` then `subhue patch --file <patch.json>` (with "mode": "reconcile_resolve")',
     }
 
 
@@ -204,7 +204,7 @@ def impl_refine_timing(
         "shot_cuts": len(shot_points),
         **report,
         "frozen": bool(freeze),
-        "next": "run `subhue view --compact` then `subhue patch --mode translate_only` (run `subhue unfreeze` if you still need structural edits)",
+        "next": 'run `subhue view --compact` then `subhue patch --file <patch.json>` (with "mode": "translate_only", "base_revision": <rev>) (run `subhue unfreeze` if you still need structural edits)',
     }
 
 

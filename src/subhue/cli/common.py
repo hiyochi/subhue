@@ -117,10 +117,10 @@ def workspace_required(video: str | None, work_dir: str | None) -> Workspace:
 
 _STAGE_RERUN_HINTS = {
     "02_proposed": "reconcile",
-    "03_resolved": "patch --mode reconcile_resolve",
+    "03_resolved": 'patch --file <patch.json> (with "mode": "reconcile_resolve")',
     "04_aligned": "align",
     "05_timed": "refine-timing",
-    "06_translated": "patch --mode translate_only",
+    "06_translated": 'patch --file <patch.json> (with "mode": "translate_only")',
     "07_formatted": "format-layout",
 }
 

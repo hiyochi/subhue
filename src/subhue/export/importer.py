@@ -343,6 +343,94 @@ def import_events(
     return new_ir, report
 
 
+def build_ir_from_events(
+    events: list[dict[str, Any]],
+    *,
+    media: dict[str, Any],
+    source_file: str | Path,
+    language: str | None = None,
+    default_kind: str = "speech",
+    min_next_seg_num: int = 1,
+) -> tuple[TranscriptIR, dict[str, Any]]:
+    from ..schema.ir import MediaInfo, SourceInfo
+
+    sorted_events = sorted(
+        [ev for ev in events if ev.get("kind") != "fx"],
+        key=lambda e: (int(e["start_ms"]), int(e["end_ms"])),
+    )
+    segments: list[Segment] = []
+    stripped_style_events = 0
+    empty_skipped = 0
+    clamped_segments: list[str] = []
+    duration_ms = int(media.get("duration_ms") or 0)
+    limit_ms = duration_ms + 500 if duration_ms > 0 else 0
+    next_num = max(1, int(min_next_seg_num))
+    for ev in sorted_events:
+        raw_text = str(ev.get("raw_text") or "")
+        if ASS_TAG_RE.search(raw_text):
+            stripped_style_events += 1
+        lines = ev.get("lines")
+        if lines:
+            text = " ".join(part.strip() for part in lines if part.strip())
+        else:
+            text = str(ev.get("text") or "").strip()
+        if not text:
+            empty_skipped += 1
+            continue
+        start_ms = max(0, int(ev["start_ms"]))
+        end_ms = max(start_ms, int(ev["end_ms"]))
+        seg_id = f"seg_{next_num:04d}"
+        if limit_ms and end_ms > limit_ms:
+            end_ms = limit_ms
+            start_ms = min(start_ms, end_ms)
+            clamped_segments.append(seg_id)
+        next_num += 1
+        seg_kind = default_kind if default_kind in {"speech", "singing", "sound_event", "music"} else "speech"
+        segments.append(
+            Segment(
+                id=seg_id,
+                start_ms=start_ms,
+                end_ms=end_ms,
+                text=text,
+                language=language,
+                kind=seg_kind,
+                text_source="manual",
+                ext={"imported": True, "imported_from": Path(source_file).name},
+            )
+        )
+    media_info = MediaInfo.model_validate(media)
+    source_info = SourceInfo(
+        profile="external_subtitle",
+        provider="import_sub",
+        primary_language=language,
+    )
+    ir = TranscriptIR(
+        revision=1,
+        media=media_info,
+        source=source_info,
+        segments=segments,
+    )
+    unpreserved: list[str] = []
+    if stripped_style_events:
+        unpreserved.append(f"inline override tags/positioning stripped on {stripped_style_events} event(s)")
+    if Path(source_file).suffix.lower() in {".ass", ".ssa"}:
+        unpreserved.append("external ASS header styles, effects, and script metadata are not imported into IR")
+    if clamped_segments:
+        unpreserved.append(f"clamped end_ms to media duration limit on {len(clamped_segments)} segment(s)")
+    report = {
+        "initialized": True,
+        "source_file": str(source_file),
+        "segments_imported": len(segments),
+        "empty_events_skipped": empty_skipped,
+        "stripped_style_events": stripped_style_events,
+        "clamped_segments": clamped_segments,
+        "preserved": ["timing (start_ms, end_ms)", "dialogue text"],
+        "unpreserved": unpreserved,
+        "next_seg_num": next_num,
+    }
+    return ir, report
+
+
 def _apply_orig_event(seg: Segment, ev: dict[str, Any], report: dict[str, Any]) -> bool:
     changed = False
     new_start = int(ev["start_ms"])

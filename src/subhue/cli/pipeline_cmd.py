@@ -139,8 +139,13 @@ def _resolve_profile_cfg(
 ) -> tuple[str, dict[str, Any], list[dict[str, str]]]:
     name, profile = resolve_profile(cfg, profile_arg)
     if not profile:
-        profile = {"provider_chain": ["gemini", "host_agent", "qwen3-asr"], "modality": "video", "fps": 1}
-        name = name or "live_concert"
+        available = sorted(cfg.get("profiles", {}).keys())
+        raise SubhueError(
+            "UNKNOWN_PROFILE",
+            f"unknown profile: {profile_arg!r}",
+            hint=f"choose one of: {', '.join(available)}",
+            details={"profile": profile_arg, "options": available},
+        )
     if model:
         profile["model"] = model
     _apply_default_qwen_asr_model(profile, cfg)

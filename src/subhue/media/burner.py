@@ -272,20 +272,28 @@ def burn(
     cfr: float | None = None,
     range_ms: tuple[int, int] | None = None,
     cover_image: str | Path | None = None,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
+    from ..schema.response import SubhueError
+
     src = Path(src_video).expanduser().resolve()
     out = Path(out_file).expanduser().resolve()
     if out == src:
-        from ..schema.response import SubhueError
-
         raise SubhueError("OUTPUT_OVERWRITES_SOURCE", "refusing to overwrite source video")
+    if out.exists() and not overwrite:
+        raise SubhueError(
+            "OUTPUT_EXISTS",
+            f"output file already exists: {out}",
+            hint="pass --overwrite to replace it or choose a different --out path",
+            details={"output": str(out)},
+        )
     out.parent.mkdir(parents=True, exist_ok=True)
     source_size = src.stat().st_size if src.exists() else 0
     check_disk_space(out, int(source_size * 1.2) + 16 * 1024 * 1024)
     staged_ass = retime_ass(ass_text, range_ms[0], range_ms[1]) if range_ms else ass_text
     stage_root = workspace_dir / "burn_stage" / uuid.uuid4().hex[:8]
     stage = stage_subtitle_files(stage_root, staged_ass, font_files)
-    part = out.with_name(out.name + ".part" + out.suffix)
+    part = out.with_name(f"{out.name}.{uuid.uuid4().hex[:8]}.part{out.suffix}")
     command = build_burn_command(
         src_video=str(src),
         out_file=str(part),

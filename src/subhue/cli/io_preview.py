@@ -213,8 +213,10 @@ def run_preview_frame(
         scale_factor = h / max(int(rendered["play_res"]["y"]), 1)
         orig_line_count = None
         tr_line_count = 0
-        if seg is not None:
+        expected_present: bool | None = False
+        if seg is not None and seg.text.strip():
             orig_line_count = 1 + len([b for b in seg.layout.orig_breaks if b > 0])
+            expected_present = True
             if plan.display_mode in {"bilingual", "translated_only"}:
                 tr_text = seg.translations.get(plan.translation_language)
                 if tr_text:
@@ -223,6 +225,8 @@ def run_preview_frame(
                     )
             if plan.display_mode == "translated_only":
                 orig_line_count = 0
+        elif seg is not None:
+            expected_present = None
         telemetry = bbox_telemetry(
             with_png,
             base_png,
@@ -231,6 +235,7 @@ def run_preview_frame(
             orig_lines=orig_line_count,
             tr_lines=tr_line_count,
         )
+        telemetry["expected_present"] = expected_present
         telemetry["font_fallback"] = bool(
             rendered_info["font_check"].get("missing_fonts") or rendered_info["font_check"].get("missing_glyphs")
         )
@@ -283,10 +288,26 @@ def run_preview_frame(
         sheet_img.save(sheet_path)
         result["contact_sheet"] = str(sheet_path)
         result["contact_sheet_layout"] = {"cols": cols, "rows": rows}
+    expected_frames = sum(1 for f in frames if f["telemetry"].get("expected_present") is True)
+    present_frames = sum(1 for f in frames if f["telemetry"].get("subtitle_present"))
+    missing_frames = sum(
+        1
+        for f in frames
+        if f["telemetry"].get("expected_present") is True and not f["telemetry"].get("subtitle_present")
+    )
+    unknown_frames = sum(1 for f in frames if f["telemetry"].get("expected_present") is None)
     result.update(
         {
             "single": [f["image_path"] for f in frames],
-            "telemetry_ok": all(
+            "telemetry_summary": {
+                "total_frames": len(frames),
+                "expected_frames": expected_frames,
+                "present_frames": present_frames,
+                "missing_frames": missing_frames,
+                "unknown_frames": unknown_frames,
+            },
+            "telemetry_ok": missing_frames == 0
+            and all(
                 not f["telemetry"].get("overflow_lines") and not f["telemetry"].get("safe_zone_violation")
                 for f in frames
                 if f["telemetry"].get("subtitle_present")

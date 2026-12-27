@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
+import re
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +18,12 @@ from ..export.fonts import (
     subset_font,
 )
 from ..export.fx_suggest import build_fx_suggestion, list_style_presets, save_style_preset
-from ..export.importer import import_events, parse_subtitle_file
+from ..export.importer import build_ir_from_events, import_events, parse_subtitle_file
 from ..export.srt_vtt import render_srt, render_vtt
 from ..media.burner import QUALITY_CRF
 from ..media.burner import burn as run_burn
 from ..media.ffmpeg import probe_media, run_binary
+from ..postprocess.linter import compute_translation_coverage
 from ..schema.fx_plan import FxPlan
 from ..schema.response import EXIT_DEPENDENCY, SubhueError
 from .common import (
@@ -94,6 +98,97 @@ def _render_with_font_check(
     }
 
 
+def _sanitize_slug(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("._-") or "sub"
+
+
+def _fmt_range_tag(ms: int) -> str:
+    h, rem = divmod(max(0, int(ms)), 3_600_000)
+    m, rem = divmod(rem, 60_000)
+    s, milli = divmod(rem, 1000)
+    base = f"{h:02d}h{m:02d}m{s:02d}s" if h else f"{m:02d}m{s:02d}s"
+    return f"{base}{milli:03d}" if milli else base
+
+
+def _default_burn_path(
+    ws,
+    plan: FxPlan,
+    container_name: str,
+    revision: int,
+    range_ms: tuple[int, int] | None,
+) -> Path:
+    stem = Path(ws.manifest["video"]["name"]).stem
+    fp = _sanitize_slug(str(ws.manifest["video"].get("fingerprint") or "")[:6])
+    mode = plan.display_mode
+    lang = _sanitize_slug(plan.translation_language)
+    mode_tag = mode if mode == "original_only" else f"{lang}.{mode}"
+    rev_tag = f"r{int(revision):03d}"
+    if range_ms:
+        rtag = f"{_fmt_range_tag(range_ms[0])}-{_fmt_range_tag(range_ms[1])}"
+        return ws.project_dir / f"{stem}.preview.{rtag}.{mode_tag}.{rev_tag}.{fp}.{container_name}"
+    return ws.project_dir / f"{stem}.{mode_tag}.{rev_tag}.{fp}.subhue.{container_name}"
+
+
+def _check_delivery_coverage(
+    ir,
+    plan: FxPlan,
+    *,
+    allow_incomplete: bool = False,
+    context: str = "delivery",
+) -> tuple[dict[str, Any], list[str]]:
+    coverage = compute_translation_coverage(
+        ir,
+        display_mode=plan.display_mode,
+        target_language=plan.translation_language,
+    )
+    warnings: list[str] = []
+    if plan.display_mode == "original_only":
+        return coverage, warnings
+    missing = int(coverage["missing_segments"])
+    if missing <= 0:
+        return coverage, warnings
+    lang = coverage["target_language"] or plan.translation_language
+    sample_ids = coverage["missing_seg_ids"][:10]
+    if plan.display_mode == "translated_only":
+        if not allow_incomplete:
+            raise SubhueError(
+                "INCOMPLETE_TRANSLATION",
+                f"{context} blocked: {missing}/{coverage['total_segments']} segment(s) missing [{lang}] translation in translated_only mode",
+                hint="translate missing segments or pass --allow-incomplete to generate an incomplete draft",
+                details={"coverage": coverage, "missing_sample_ids": sample_ids},
+            )
+        warnings.append(
+            f"incomplete translated_only draft: {missing}/{coverage['total_segments']} segment(s) missing [{lang}] ({', '.join(sample_ids)})"
+        )
+    else:
+        warnings.append(
+            f"partial translation coverage: {missing}/{coverage['total_segments']} segment(s) missing [{lang}] ({', '.join(sample_ids)})"
+        )
+    return coverage, warnings
+
+
+def _probe_streams_summary(path: str | Path, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    proc = run_binary(
+        cfg,
+        "ffprobe",
+        ["-v", "error", "-print_format", "json", "-show_streams", str(Path(path).resolve())],
+    )
+    raw = json.loads(proc.stdout or "{}")
+    out: list[dict[str, Any]] = []
+    for st in raw.get("streams", []) or []:
+        tags = st.get("tags") or {}
+        out.append(
+            {
+                "index": st.get("index"),
+                "codec_type": st.get("codec_type"),
+                "codec_name": st.get("codec_name"),
+                "language": tags.get("language"),
+                "title": tags.get("title"),
+            }
+        )
+    return out
+
+
 def _impl_export(
     video: str | None,
     work_dir: str | None,
@@ -102,12 +197,14 @@ def _impl_export(
     editable: bool = False,
     out: str | None = None,
     display_mode: str | None = None,
+    allow_incomplete: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
     plan = _load_plan(fx_plan, display_mode=display_mode)
+    coverage, cov_warnings = _check_delivery_coverage(ir, plan, allow_incomplete=allow_incomplete, context="export")
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir, editable=editable)
     fmt = format.lower()
     if fmt not in {"ass", "srt", "vtt", "all"}:
@@ -147,9 +244,10 @@ def _impl_export(
         "editable": editable,
         "stats": rendered_info["rendered"]["stats"],
         "play_res": rendered_info["rendered"]["play_res"],
+        "coverage": coverage,
         "font_check": rendered_info["font_check"],
         "degraded": rendered_info["degraded"],
-        "warnings": rendered_info["warnings"],
+        "warnings": [*cov_warnings, *rendered_info["warnings"]],
     }
 
 
@@ -157,17 +255,62 @@ def _impl_import_sub(
     video: str | None,
     work_dir: str | None,
     file: str,
+    init: bool = False,
+    language: str | None = None,
+    kind: str = "speech",
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     path = Path(file).expanduser()
     if not path.is_file():
         raise SubhueError("SUBTITLE_NOT_FOUND", f"subtitle file not found: {path}")
-    stage, ir = load_latest(ws)
-    require_fresh(ws, stage)
     try:
         events = parse_subtitle_file(path)
     except Exception as exc:
         raise SubhueError("SUBTITLE_PARSE_ERROR", f"failed to parse subtitle: {exc}") from exc
+    if init:
+        if ws.latest_stage() is not None:
+            raise SubhueError(
+                "WORKSPACE_ALREADY_INITIALIZED",
+                "workspace already contains transcript stages; omit --init to round-trip import into existing IR",
+            )
+        from .ir_builders import ensure_media
+
+        cfg = load_config(project_dir())
+        media = ensure_media(ws, cfg)
+        new_ir, report = build_ir_from_events(
+            events,
+            media=media,
+            source_file=path,
+            language=language,
+            default_kind=kind,
+            min_next_seg_num=ws.next_seg_num(),
+        )
+        target_stage = "05_timed"
+        with ws.lock():
+            ws.load_manifest()
+            ws.record_next_seg_num(int(report.get("next_seg_num") or 1))
+            ws.manifest["provider"] = "import_sub"
+            ws.manifest["profile"] = "external_subtitle"
+            ws.manifest["frozen"] = False
+            ws.write_stage(target_stage, new_ir)
+        return {
+            "ok": True,
+            "workspace": str(ws.run_dir),
+            "stage": target_stage,
+            "revision": new_ir.revision,
+            "initialized": True,
+            "report": report,
+            "hint": "run `subhue format-layout`, `subhue preview-frame`, `subhue burn`, or `subhue mux` (or translate via `subhue view --compact` + `subhue patch --file <patch.json>`)",
+        }
+    latest = ws.latest_stage()
+    if not latest:
+        raise SubhueError(
+            "STAGE_MISSING",
+            "no transcript snapshots found in workspace",
+            hint="run `subhue transcribe` first, or pass `--init` to initialize a workspace from this external subtitle",
+        )
+    stage, ir = load_latest(ws)
+    require_fresh(ws, stage)
     new_ir, report = import_events(ir, events, min_next_seg_num=ws.next_seg_num())
     target_stage = "06_translated" if stage == "07_formatted" else stage
     rev = len(ws.list_patch_revs()) + 1
@@ -248,6 +391,8 @@ def _impl_burn(
     out: str | None = None,
     async_: bool = False,
     display_mode: str | None = None,
+    allow_incomplete: bool = False,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -273,6 +418,10 @@ def _impl_burn(
             args.append("--preserve-hdr")
         if allow_font_fallback:
             args.append("--allow-font-fallback")
+        if allow_incomplete:
+            args.append("--allow-incomplete")
+        if overwrite:
+            args.append("--overwrite")
         if cover:
             args += ["--cover", cover]
         if cfr:
@@ -312,6 +461,7 @@ def _impl_burn(
             hint="provide a cover image or use `subhue mux`",
         )
     plan = _load_plan(fx_plan, display_mode=display_mode)
+    coverage, cov_warnings = _check_delivery_coverage(ir, plan, allow_incomplete=allow_incomplete, context="burn")
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir, editable=editable)
     font_check = rendered_info["font_check"]
     if (font_check.get("missing_fonts") or font_check.get("missing_glyphs")) and not allow_font_fallback:
@@ -351,11 +501,7 @@ def _impl_burn(
             exit_code=EXIT_DEPENDENCY,
             hint="run `subhue env install ffmpeg`",
         )
-    out_path = (
-        Path(out).expanduser()
-        if out
-        else (ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.subhue.{container_name}")
-    )
+    out_path = Path(out).expanduser() if out else _default_burn_path(ws, plan, container_name, ir.revision, range_ms)
     hdr_mode = "tonemap" if hdr_tonemap else ("preserve" if preserve_hdr else None)
     result = run_burn(
         src_video=ws.manifest["video"]["path"],
@@ -373,8 +519,9 @@ def _impl_burn(
         cfr=cfr,
         range_ms=range_ms,
         cover_image=cover,
+        overwrite=overwrite,
     )
-    warnings = list(rendered_info["warnings"])
+    warnings = [*cov_warnings, *rendered_info["warnings"]]
     if media.get("is_vfr") and not cfr:
         warnings.append("VFR source: fps passthrough enabled")
     if media.get("audio_codec") and container_name == "mp4":
@@ -386,6 +533,8 @@ def _impl_burn(
         "ok": True,
         "workspace": str(ws.run_dir),
         "stage": stage,
+        "is_trial_range": bool(range_ms),
+        "coverage": coverage,
         "warnings": warnings,
         "hdr_reference_white_nits": cfg["burn"].get("hdr_reference_white_nits", 203) if preserve_hdr else None,
         **result,
@@ -399,12 +548,15 @@ def _impl_mux(
     editable: bool = False,
     out: str | None = None,
     display_mode: str | None = None,
+    allow_incomplete: bool = False,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
     plan = _load_plan(fx_plan, display_mode=display_mode)
+    coverage, cov_warnings = _check_delivery_coverage(ir, plan, allow_incomplete=allow_incomplete, context="mux")
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir, editable=editable)
     font_check = rendered_info["font_check"]
     if font_check.get("missing_fonts"):
@@ -443,16 +595,38 @@ def _impl_mux(
     sub_path = subset_dir / "sub.ass"
     sub_path.write_text(rendered_info["rendered"]["ass_text"], encoding="utf-8-sig")
     src = str(Path(ws.manifest["video"]["path"]).resolve())
-    out_path = (
-        Path(out).expanduser() if out else (ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.subhue.mkv")
-    )
+    src_streams = _probe_streams_summary(src, cfg)
+    existing_sub_count = sum(1 for s in src_streams if s.get("codec_type") == "subtitle")
+    if out:
+        out_path = Path(out).expanduser()
+    else:
+        fp = _sanitize_slug(str(ws.manifest["video"].get("fingerprint") or "")[:6])
+        lang_slug = _sanitize_slug(plan.translation_language)
+        mode_tag = plan.display_mode if plan.display_mode == "original_only" else f"{lang_slug}.{plan.display_mode}"
+        out_path = (
+            ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.{mode_tag}.r{ir.revision:03d}.{fp}.subhue.mkv"
+        )
     if out_path.resolve() == Path(src).resolve():
         raise SubhueError("OUTPUT_OVERWRITES_SOURCE", "refusing to overwrite source")
+    if out_path.exists() and not overwrite:
+        raise SubhueError(
+            "OUTPUT_EXISTS",
+            f"output file already exists: {out_path}",
+            hint="pass --overwrite to replace it or choose a different --out path",
+            details={"output": str(out_path)},
+        )
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    part = out_path.with_name(out_path.name + ".part.mkv")
+    part = out_path.with_name(f"{out_path.name}.{uuid.uuid4().hex[:8]}.part.mkv")
     args: list[str] = ["-y", "-v", "error", "-i", src, "-i", str(sub_path)]
-    args += ["-map", "0", "-map", "1:0", "-c", "copy", "-c:s", "ass"]
-    args += ["-metadata:s:s:0", "language=und"]
+    # Copy all input streams verbatim; only encode & tag the newly appended subtitle track.
+    args += ["-map", "0", "-map", "1:0", "-c", "copy", f"-c:s:{existing_sub_count}", "ass"]
+    new_sub_lang = _sanitize_slug(plan.translation_language) if plan.display_mode == "translated_only" else "und"
+    args += [
+        f"-metadata:s:s:{existing_sub_count}",
+        f"language={new_sub_lang}",
+        f"-metadata:s:s:{existing_sub_count}",
+        f"title=Subhue ({plan.display_mode})",
+    ]
     for att, mime in attachments:
         args += [
             "-attach",
@@ -470,6 +644,8 @@ def _impl_mux(
     if probed.get("duration_ms", 0) <= 0:
         part.unlink(missing_ok=True)
         raise SubhueError("MUX_VERIFY_FAILED", "muxed output has zero duration")
+    out_tracks = _probe_streams_summary(part, cfg)
+    total_sub_count = sum(1 for s in out_tracks if s.get("codec_type") == "subtitle")
     os.replace(part, out_path)
     return {
         "ok": True,
@@ -478,9 +654,13 @@ def _impl_mux(
         "output": str(out_path),
         "size_bytes": out_path.stat().st_size,
         "attachments": [str(a) for a, _ in attachments],
-        "subtitle_streams": 1,
+        "existing_subtitle_streams": existing_sub_count,
+        "added_subtitle_streams": 1,
+        "subtitle_streams": total_sub_count,
+        "tracks": out_tracks,
+        "coverage": coverage,
         "font_check": font_check,
-        "warnings": rendered_info["warnings"],
+        "warnings": [*cov_warnings, *rendered_info["warnings"]],
     }
 
 
@@ -492,16 +672,26 @@ def export_cmd(
     editable: bool = typer.Option(False, "--editable"),
     out: str | None = typer.Option(None, "--out"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
+    allow_incomplete: bool = typer.Option(
+        False, "--allow-incomplete", help="allow exporting translated_only drafts with missing translations"
+    ),
 ) -> None:
-    return guarded(_impl_export)(video, work_dir, format, fx_plan, editable, out, display_mode)
+    return guarded(_impl_export)(video, work_dir, format, fx_plan, editable, out, display_mode, allow_incomplete)
 
 
 def import_sub_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
     file: str = typer.Option(..., "--file"),
+    init: bool = typer.Option(
+        False, "--init", help="initialize a new workspace from an external subtitle without running ASR"
+    ),
+    language: str | None = typer.Option(None, "--language", help="primary language code for --init"),
+    kind: str = typer.Option(
+        "speech", "--kind", help="default segment kind for --init (speech | singing | sound_event | music)"
+    ),
 ) -> None:
-    return guarded(_impl_import_sub)(video, work_dir, file)
+    return guarded(_impl_import_sub)(video, work_dir, file, init, language, kind)
 
 
 def preview_frame_cmd(
@@ -538,6 +728,10 @@ def burn_cmd(
     out: str | None = typer.Option(None, "--out"),
     async_: bool = typer.Option(False, "--async"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
+    allow_incomplete: bool = typer.Option(
+        False, "--allow-incomplete", help="allow burning translated_only drafts with missing translations"
+    ),
+    overwrite: bool = typer.Option(False, "--overwrite", help="allow overwriting an existing output file"),
 ) -> None:
     return guarded(_impl_burn)(
         video,
@@ -556,6 +750,8 @@ def burn_cmd(
         out,
         async_,
         display_mode,
+        allow_incomplete,
+        overwrite,
     )
 
 
@@ -566,8 +762,12 @@ def mux_cmd(
     editable: bool = typer.Option(False, "--editable"),
     out: str | None = typer.Option(None, "--out"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
+    allow_incomplete: bool = typer.Option(
+        False, "--allow-incomplete", help="allow muxing translated_only drafts with missing translations"
+    ),
+    overwrite: bool = typer.Option(False, "--overwrite", help="allow overwriting an existing output file"),
 ) -> None:
-    return guarded(_impl_mux)(video, work_dir, fx_plan, editable, out, display_mode)
+    return guarded(_impl_mux)(video, work_dir, fx_plan, editable, out, display_mode, allow_incomplete, overwrite)
 
 
 def _impl_suggest_fx(

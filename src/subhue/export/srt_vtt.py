@@ -20,13 +20,15 @@ def _apply_breaks(text: str, breaks: list[int]) -> str:
 def _segment_lines(seg: Segment, plan: FxPlan) -> list[str]:
     lang = plan.translation_language
     orig = _apply_breaks(seg.text, seg.layout.orig_breaks)
+    mode = plan.display_mode
+    if mode == "translated_only":
+        tr_text = seg.translations.get(lang) or ""
+        tr = _apply_breaks(tr_text, seg.layout.tr_breaks.get(lang, [])) if tr_text else ""
+        return [tr] if tr else []
     tr_text = seg.translations.get(lang) or next(iter(seg.translations.values()), "")
     tr = _apply_breaks(tr_text, seg.layout.tr_breaks.get(lang, [])) if tr_text else ""
-    mode = plan.display_mode
     if mode == "original_only":
         return [orig] if orig else []
-    if mode == "translated_only":
-        return [tr] if tr else []
     lines: list[str] = []
     if orig:
         lines.append(orig)
@@ -78,11 +80,11 @@ def render_srt(ir: TranscriptIR, plan: FxPlan) -> str:
 
 
 def render_vtt(ir: TranscriptIR, plan: FxPlan) -> str:
-    blocks: list[str] = ["WEBVTT\n"]
+    blocks: list[str] = ["WEBVTT"]
     for seg in sorted(ir.segments, key=lambda s: (s.start_ms, s.track)):
         lines = [_escape_vtt_line(line) for line in _sanitize_srt_lines(_segment_lines(seg, plan))]
         if not lines:
             continue
         cue_id = seg.id.replace("\r", "").replace("\n", " ").replace("-->", "->")
         blocks.append(f"{cue_id}\n{_vtt_time(seg.start_ms)} --> {_vtt_time(seg.end_ms)}\n" + "\n".join(lines))
-    return "\n".join(blocks) + "\n"
+    return "\n\n".join(blocks) + "\n"
