@@ -46,11 +46,11 @@ subhue fonts remove source-han-sans-cn
 
 | Pack | 定位 | 预计体积 | 包含直链字体 |
 | --- | --- | --- | --- |
-| `starter` | Default recommended subtitle set matching built-in presets (Source Han Sans CN/JP + Poppins + ChillRoundM + Smiley Sans). | ~50.03 MB | `source-han-sans-cn`, `chill-round-m`, `smiley-sans`, `source-han-sans-jp`, `poppins` |
-| `rounded` | Rounded & semi-rounded open-source fonts for ZH/JA/EN. | ~36.3 MB | `open-huninn`, `chill-round-m`, `line-seed-jp`, `m-plus-rounded-1c`, `zen-maru-gothic`, `nunito`, `rubik`, `varela-round` |
-| `lyric` | Serif, Mincho, and handwriting-style fonts for cinema, documentaries, and lyrical music. | ~117.68 MB | `source-han-serif-cn`, `lxgw-wenkai`, `source-han-serif-jp`, `shippori-mincho`, `klee-one`, `lora` |
-| `variety` | Bold POP and display fonts for short callouts, variety captions, and hooks. | ~13.07 MB | `smiley-sans`, `mochiy-pop-one`, `dela-gothic-one`, `anton`, `bangers` |
-| `complete` | Balanced all-styles collection (union of starter, rounded, lyric, and variety; 22 fonts, ~205 MB, covering all 11 built-in presets). | ~204.88 MB | 合集（`starter` ∪ `rounded` ∪ `lyric` ∪ `variety`，共 22 款） |
+| `starter` | 默认推荐字幕包，匹配内置预设（思源黑体 CN/JP + Poppins + 寒蝉半圆体 + 得意黑） | ~50.03 MB | `source-han-sans-cn`, `chill-round-m`, `smiley-sans`, `source-han-sans-jp`, `poppins` |
+| `rounded` | 中/日/英开源圆体与准圆体，适合 Vlog、日常、动漫与歌词 | ~36.3 MB | `open-huninn`, `chill-round-m`, `line-seed-jp`, `m-plus-rounded-1c`, `zen-maru-gothic`, `nunito`, `rubik`, `varela-round` |
+| `lyric` | 宋体、明朝体与硬笔楷书，适合电影、纪录片与抒情歌词 | ~117.68 MB | `source-han-serif-cn`, `lxgw-wenkai`, `source-han-serif-jp`, `shippori-mincho`, `klee-one`, `lora` |
+| `variety` | 粗圆 POP 与冲击展示体，适合短句吐槽、综艺花字与标题 | ~13.07 MB | `smiley-sans`, `mochiy-pop-one`, `dela-gothic-one`, `anton`, `bangers` |
+| `complete` | 精选全风格合集（starter ∪ rounded ∪ lyric ∪ variety，22 款约 205 MB，覆盖全部 11 套内置预设） | ~204.88 MB | 合集（`starter` ∪ `rounded` ∪ `lyric` ∪ `variety`，共 22 款） |
 | `all-direct` | 全部可直链下载的开源字体（体积较大，请先 `--dry-run`） | ~947.04 MB | 所有 68 款 `source_mode = direct` 条目 |
 
 ## 一、中文字体
