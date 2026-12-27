@@ -125,11 +125,14 @@ def _match_plain_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> list[
     return out
 
 
-def _new_id(existing: set[str]) -> str:
+def _new_id(existing: set[str], id_cursor: list[int] | None = None) -> str:
     nums = [int(m.group(1)) for s in existing if (m := re.match(r"seg_(\d+)$", s))]
-    num = max(nums + [0]) + 1
+    base = max(nums + [0]) + 1
+    num = max(base, id_cursor[0]) if id_cursor is not None else base
     while f"seg_{num:04d}" in existing:
         num += 1
+    if id_cursor is not None:
+        id_cursor[0] = num + 1
     new_id = f"seg_{num:04d}"
     existing.add(new_id)
     return new_id
@@ -203,11 +206,18 @@ def _find_parent_segment(
     return segments[0] if segments else None
 
 
-def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[TranscriptIR, dict[str, Any]]:
+def import_events(
+    ir: TranscriptIR,
+    events: list[dict[str, Any]],
+    *,
+    min_next_seg_num: int | None = None,
+) -> tuple[TranscriptIR, dict[str, Any]]:
     if events and all(ev.get("kind") == "unmarked" for ev in events):
         events = _match_plain_events(ir, events)
     new_ir = ir.model_copy(deep=True)
     existing_ids = {s.id for s in new_ir.segments}
+    nums = [int(m.group(1)) for s in existing_ids if (m := re.match(r"seg_(\d+)$", s))]
+    id_cursor = [max(max(nums, default=0) + 1, int(min_next_seg_num or 1))]
     by_id = {s.id: s for s in new_ir.segments}
     orig_events: dict[str, list[dict[str, Any]]] = {}
     tr_events: dict[tuple[str, str], dict[str, Any]] = {}
@@ -263,7 +273,7 @@ def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[Trans
             report["updated"].append(seg_id)
         insert_pos = new_ir.segments.index(seg)
         for extra in extra_events:
-            new_id = _new_id(existing_ids)
+            new_id = _new_id(existing_ids, id_cursor)
             new_seg = Segment(
                 id=new_id,
                 chapter_id=seg.chapter_id,
@@ -294,11 +304,26 @@ def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[Trans
         seg = by_id.get(seg_id)
         if seg is None:
             continue
-        seg.translations[lang] = ev["text"]
-        report["translations_updated"].append(f"{seg_id}:{lang}")
+        old_tr = seg.translations.get(lang, "")
+        new_tr = ev["text"]
+        if new_tr != old_tr:
+            seg.translations[lang] = new_tr
+            seg.layout.tr_breaks.pop(lang, None)
+            existing_tr_spans = seg.translation_color_spans.get(lang)
+            if existing_tr_spans:
+                migrated, dirty = _migrate_color_spans(old_tr, new_tr, existing_tr_spans)
+                if migrated:
+                    seg.translation_color_spans[lang] = migrated
+                else:
+                    seg.translation_color_spans.pop(lang, None)
+                if dirty:
+                    seg.ext["color_spans_dirty"] = True
+                    if seg.id not in report["color_spans_dirty"]:
+                        report["color_spans_dirty"].append(seg.id)
+            report["translations_updated"].append(f"{seg_id}:{lang}")
 
     for ev in sorted(unmarked, key=lambda e: e["start_ms"]):
-        new_id = _new_id(existing_ids)
+        new_id = _new_id(existing_ids, id_cursor)
         seg = Segment(
             id=new_id,
             start_ms=ev["start_ms"],
@@ -314,6 +339,7 @@ def import_events(ir: TranscriptIR, events: list[dict[str, Any]]) -> tuple[Trans
     new_ir.revision = ir.revision + 1
     new_ir = TranscriptIR.model_validate(new_ir.model_dump(mode="python"))
     report["stale"] = bool(report["deleted_segments"] or report["split_created"] or report["new_segments"])
+    report["next_seg_num"] = id_cursor[0]
     return new_ir, report
 
 

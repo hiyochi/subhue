@@ -83,6 +83,11 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+def _max_seg_num(ir: TranscriptIR) -> int:
+    nums = [int(m.group(1)) for s in ir.segments if (m := re.match(r"seg_(\d+)$", s.id))]
+    return max(nums, default=0)
+
+
 class Workspace:
     def __init__(self, project_dir: Path, run_dir: Path) -> None:
         self.project_dir = project_dir
@@ -314,14 +319,19 @@ class Workspace:
             write_json_atomic(path, ir.model_dump(mode="json"))
             sha = file_sha256(path)
             upstream = self._upstream_hash(stage)
+            translated_count = sum(1 for s in ir.segments if any(v.strip() for v in s.translations.values()))
             stages[stage] = {
                 "file": STAGE_FILES[stage],
                 "sha256": sha,
                 "upstream_hash": upstream,
                 "revision": ir.revision,
                 "stale": False,
+                "translated_count": translated_count,
+                "total_count": len(ir.segments),
                 "updated_at": now_iso(),
             }
+            next_num = max(int(self.manifest.get("next_seg_num") or 1), _max_seg_num(ir) + 1)
+            self.manifest["next_seg_num"] = next_num
             if not skip_downstream and prev_sha != sha:
                 idx = STAGE_ORDER.index(stage)
                 for downstream in STAGE_ORDER[idx + 1 :]:
@@ -330,6 +340,18 @@ class Workspace:
             self.manifest["current_revision"] = ir.revision
             self.save_manifest()
             return stages[stage]
+
+    def next_seg_num(self) -> int:
+        self.load_manifest()
+        return max(1, int(self.manifest.get("next_seg_num") or 1))
+
+    def record_next_seg_num(self, value: int) -> None:
+        with self.lock():
+            self.load_manifest()
+            cur = max(1, int(self.manifest.get("next_seg_num") or 1))
+            if value > cur:
+                self.manifest["next_seg_num"] = int(value)
+                self.save_manifest()
 
     def _stage_revision(self, path: Path) -> int:
         try:

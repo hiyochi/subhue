@@ -74,12 +74,17 @@ class PatchRequest(BaseModel):
     operations: list[PatchOperation] = Field(default_factory=list)
 
 
-def _new_seg_id(ir: TranscriptIR, start_index: int) -> str:
+def _max_seg_num(ir: TranscriptIR) -> int:
+    nums = [int(m.group(1)) for s in ir.segments if (m := re.match(r"seg_(\d+)$", s.id))]
+    return max(nums, default=0)
+
+
+def _new_seg_id(ir: TranscriptIR, id_cursor: list[int]) -> str:
     existing = {s.id for s in ir.segments}
-    nums = [int(m.group(1)) for s in existing if (m := re.match(r"seg_(\d+)$", s))]
-    next_num = max(nums + [start_index - 1]) + 1
+    next_num = max(id_cursor[0], _max_seg_num(ir) + 1)
     while f"seg_{next_num:04d}" in existing:
         next_num += 1
+    id_cursor[0] = next_num + 1
     return f"seg_{next_num:04d}"
 
 
@@ -117,7 +122,12 @@ def _split_times(start: int, end: int, weights: list[int]) -> list[tuple[int, in
     return out
 
 
-def _adopt_proposal(ir: TranscriptIR, op: PatchOperation, accept_fields: list[str] | None) -> str:
+def _adopt_proposal(
+    ir: TranscriptIR,
+    op: PatchOperation,
+    accept_fields: list[str] | None,
+    id_cursor: list[int],
+) -> str:
     if not op.proposal_id:
         raise SubhueError("PATCH_INVALID", "adopt_proposal requires proposal_id")
     proposal = next((p for p in ir.reconcile_proposals if p.proposal_id == op.proposal_id), None)
@@ -187,7 +197,6 @@ def _adopt_proposal(ir: TranscriptIR, op: PatchOperation, accept_fields: list[st
             weights = [max(grapheme_len(line.text), 1) for line in lines]
             times = _split_times(src.start_ms, src.end_ms, weights)
             base_speakers = list(src.speaker_ids)
-            next_index = len(ir.segments) + 1
             created: list[Segment] = []
             for idx, (line, (start, end)) in enumerate(zip(lines, times)):
                 if idx == 0:
@@ -195,7 +204,7 @@ def _adopt_proposal(ir: TranscriptIR, op: PatchOperation, accept_fields: list[st
                     seg.start_ms, seg.end_ms = start, end
                 else:
                     seg = Segment(
-                        id=_new_seg_id(ir, next_index),
+                        id=_new_seg_id(ir, id_cursor),
                         chapter_id=src.chapter_id,
                         start_ms=start,
                         end_ms=end,
@@ -204,7 +213,6 @@ def _adopt_proposal(ir: TranscriptIR, op: PatchOperation, accept_fields: list[st
                         speaker_ids=list(base_speakers),
                         track=src.track,
                     )
-                    next_index += 1
                     created.append(seg)
                 seg.words = []
                 apply_line(seg, line)
@@ -260,7 +268,7 @@ def _merge_segments(ir: TranscriptIR, op: PatchOperation) -> str:
     return f"merged {len(segs)} segments into {target.id}"
 
 
-def _split_segment(ir: TranscriptIR, op: PatchOperation) -> str:
+def _split_segment(ir: TranscriptIR, op: PatchOperation, id_cursor: list[int]) -> str:
     seg = _find_segment(ir, op.seg_id)
     graphemes = split_graphemes(seg.text)
     if op.parts:
@@ -276,7 +284,6 @@ def _split_segment(ir: TranscriptIR, op: PatchOperation) -> str:
     weights = [max(grapheme_len(t), 1) for t in texts]
     times = _split_times(seg.start_ms, seg.end_ms, weights)
     created: list[Segment] = []
-    next_index = len(ir.segments) + 1
     for idx, (text, (start, end)) in enumerate(zip(texts, times)):
         part_meta = op.parts[idx] if op.parts else {}
         if idx == 0:
@@ -285,7 +292,7 @@ def _split_segment(ir: TranscriptIR, op: PatchOperation) -> str:
             target.start_ms, target.end_ms = start, end
         else:
             target = Segment(
-                id=_new_seg_id(ir, next_index),
+                id=_new_seg_id(ir, id_cursor),
                 chapter_id=seg.chapter_id,
                 start_ms=start,
                 end_ms=end,
@@ -296,7 +303,6 @@ def _split_segment(ir: TranscriptIR, op: PatchOperation) -> str:
                 speaker_ids=list(seg.speaker_ids),
                 track=seg.track,
             )
-            next_index += 1
             created.append(target)
         target.color_spans = []
         target.words = []
@@ -314,6 +320,7 @@ def apply_patch(
     request: PatchRequest,
     *,
     structure_frozen: bool = False,
+    min_next_seg_num: int | None = None,
 ) -> tuple[TranscriptIR, dict[str, Any]]:
     if request.base_revision != ir.revision:
         raise SubhueError(
@@ -328,6 +335,7 @@ def apply_patch(
         "proofread": _PROOFREAD_OPS,
     }[request.mode]
     new_ir = ir.model_copy(deep=True)
+    id_cursor = [max(_max_seg_num(new_ir) + 1, int(min_next_seg_num or 1))]
     summaries: list[str] = []
     structural = False
     for op in request.operations:
@@ -361,7 +369,7 @@ def apply_patch(
                         {"id": "unfreeze", "label": "unlock structure edits", "command": ["subhue", "unfreeze"]},
                     ],
                 )
-            summaries.append(_adopt_proposal(new_ir, op, op.fields))
+            summaries.append(_adopt_proposal(new_ir, op, op.fields, id_cursor))
             structural = True
         elif op.op == "reject_proposal":
             if not op.proposal_id:
@@ -539,7 +547,7 @@ def apply_patch(
         elif op.op == "merge_segments":
             summaries.append(_merge_segments(new_ir, op))
         elif op.op == "split_segment":
-            summaries.append(_split_segment(new_ir, op))
+            summaries.append(_split_segment(new_ir, op, id_cursor))
         elif op.op == "set_timing":
             seg = _find_segment(new_ir, op.seg_id)
             if op.start_ms is None and op.end_ms is None:
@@ -576,4 +584,5 @@ def apply_patch(
         "structural_changed": structural,
         "revision": new_ir.revision,
         "proposal_count": len(new_ir.reconcile_proposals),
+        "next_seg_num": id_cursor[0],
     }

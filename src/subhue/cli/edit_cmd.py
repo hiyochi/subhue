@@ -267,7 +267,7 @@ def _impl_patch(
             require_fresh(ws, base_stage)
         ir = ws.load_stage(base_stage)
         frozen = bool(ws.manifest.get("frozen"))
-        new_ir, summary = apply_patch(ir, request, structure_frozen=frozen)
+        new_ir, summary = apply_patch(ir, request, structure_frozen=frozen, min_next_seg_num=ws.next_seg_num())
         return {
             "ok": True,
             "dry_run": True,
@@ -283,7 +283,8 @@ def _impl_patch(
             require_fresh(ws, base_stage)
         ir = ws.load_stage(base_stage)
         frozen = bool(ws.manifest.get("frozen"))
-        new_ir, summary = apply_patch(ir, request, structure_frozen=frozen)
+        new_ir, summary = apply_patch(ir, request, structure_frozen=frozen, min_next_seg_num=ws.next_seg_num())
+        ws.record_next_seg_num(int(summary.get("next_seg_num") or 1))
         rev = len(ws.list_patch_revs()) + 1
         ws.record_patch(
             rev, raw if isinstance(raw, dict) else request.model_dump(), ir, new_ir, target_stage=target_stage
@@ -470,16 +471,24 @@ def _impl_lint(
         max_cps_singing=max_cps_singing,
         display_mode=effective_display_mode,
     )
+    stale_stages = stale_summary(ws)
     out = {
         "ok": result["ok"],
         "stage": stage,
         "revision": ir.revision,
         "counts": result["counts"],
         "issues": result["issues"],
-        "stale": stale_summary(ws),
+        "stale": stale_stages,
         "font_check": font_check,
     }
-    if strict and not result["ok"]:
+    if strict and (not result["ok"] or stale_stages):
+        if stale_stages and result["ok"]:
+            raise SubhueError(
+                "STALE_SNAPSHOT",
+                f"downstream snapshots are stale: {', '.join(stale_stages)}",
+                hint="re-run the affected stages or rollback upstream changes",
+                details=out,
+            )
         raise SubhueError("LINT_FAILED", "lint found blocking errors", details=out)
     return out
 

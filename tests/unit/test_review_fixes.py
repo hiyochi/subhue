@@ -615,3 +615,174 @@ def test_align_auto_routes_reference_to_qwen3_and_pads_chunks(monkeypatch) -> No
     assert isinstance(multi, list) and len(multi) == 2
     assert multi[0]["start_ms"] == 2000  # 5000 - 3000
     assert multi[0]["end_ms"] == 23000  # 20000 + 3000
+
+
+def test_patch_monotonic_seg_id_and_manifest_counts(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from subhue.cli.edit_cmd import _impl_patch
+    from subhue.core.workspace import Workspace
+
+    video = tmp_path / "ids.mp4"
+    video.write_bytes(b"IDS0" + b"0" * 32)
+    ws = Workspace.create(tmp_path, video)
+    ir = _make_ir(
+        [
+            Segment(id="seg_0001", start_ms=0, end_ms=2000, text="one two", translations={"zh-CN": "一二"}),
+            Segment(id="seg_0002", start_ms=2100, end_ms=3000, text="three"),
+            Segment(id="seg_0003", start_ms=3100, end_ms=4000, text="four"),
+        ]
+    )
+    entry = ws.write_stage("03_resolved", ir)
+    assert entry["translated_count"] == 1
+    assert entry["total_count"] == 3
+    assert ws.next_seg_num() == 4
+
+    monkeypatch.setattr("subhue.cli.edit_cmd.workspace_required", lambda *a, **k: ws)
+    p1 = tmp_path / "p1.json"
+    p1.write_text(
+        json.dumps(
+            {
+                "base_revision": 0,
+                "mode": "proofread",
+                "operations": [{"op": "merge_segments", "seg_ids": ["seg_0002", "seg_0003"]}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    _impl_patch(None, str(ws.run_dir), str(p1))
+    assert ws.next_seg_num() == 4
+    after_merge = ws.load_stage("03_resolved")
+    assert [s.id for s in after_merge.segments] == ["seg_0001", "seg_0002"]
+
+    p2 = tmp_path / "p2.json"
+    p2.write_text(
+        json.dumps(
+            {
+                "base_revision": 1,
+                "mode": "proofread",
+                "operations": [{"op": "split_segment", "seg_id": "seg_0001", "split_grapheme": 4}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    _impl_patch(None, str(ws.run_dir), str(p2))
+    after_split = ws.load_stage("03_resolved")
+    assert "seg_0003" not in [s.id for s in after_split.segments]
+    assert "seg_0004" in [s.id for s in after_split.segments]
+    assert ws.next_seg_num() == 5
+
+
+def test_shift_diarize_and_strict_lint_reject_stale(tmp_path: Path, monkeypatch) -> None:
+    from subhue.cli.edit_cmd import _impl_lint
+    from subhue.cli.pipeline_stages import impl_diarize, impl_shift
+    from subhue.core.workspace import Workspace
+    from subhue.schema.response import SubhueError
+
+    video = tmp_path / "stale.mp4"
+    video.write_bytes(b"STAL" + b"0" * 32)
+    ws = Workspace.create(tmp_path, video)
+    ir = _make_ir([Segment(id="seg_0001", start_ms=500, end_ms=2000, text="Hello")])
+    ws.write_stage("06_translated", ir)
+    ws.write_stage("07_formatted", ir)
+    ir_updated = ir.model_copy(deep=True)
+    ir_updated.revision = 1
+    ws.write_stage("06_translated", ir_updated)
+
+    monkeypatch.setattr("subhue.cli.pipeline_stages.workspace_required", lambda *a, **k: ws)
+    monkeypatch.setattr("subhue.cli.edit_cmd.workspace_required", lambda *a, **k: ws)
+
+    with pytest.raises(SubhueError) as shift_exc:
+        impl_shift(None, str(ws.run_dir), offset_ms=500)
+    assert shift_exc.value.error_code == "STALE_SNAPSHOT"
+    assert shift_exc.value.details["stale_stages"] == ["07_formatted"]
+    assert "format-layout" in (shift_exc.value.hint or "")
+
+    with pytest.raises(SubhueError) as diar_exc:
+        impl_diarize(None, str(ws.run_dir))
+    assert diar_exc.value.error_code == "STALE_SNAPSHOT"
+
+    # Confirm 07_formatted remained stale instead of being silently cleared.
+    ws.refresh_stale()
+    assert ws.manifest["stages"]["07_formatted"]["stale"] is True
+
+    with pytest.raises(SubhueError) as lint_exc:
+        _impl_lint(None, str(ws.run_dir), strict=True)
+    assert lint_exc.value.error_code == "STALE_SNAPSHOT"
+
+
+def test_import_events_updates_tr_breaks_and_color_spans() -> None:
+    from subhue.export.importer import import_events
+    from subhue.schema.ir import ColorSpan
+
+    ir = _make_ir(
+        [
+            Segment(
+                id="seg_0001",
+                start_ms=0,
+                end_ms=3000,
+                text="キラキラ",
+                translations={"zh-CN": "闪闪发光闪闪发光"},
+                translation_color_spans={"zh-CN": [ColorSpan(start_grapheme=0, end_grapheme=8, colors=["#FFEE22"])]},
+                layout={"orig_breaks": [], "tr_breaks": {"zh-CN": [4]}},
+            )
+        ]
+    )
+    new_ir, report = import_events(
+        ir,
+        [
+            {"seg_id": "seg_0001", "kind": "orig", "start_ms": 0, "end_ms": 3000, "text": "キラキラ"},
+            {"seg_id": "seg_0001", "kind": "tr:zh-CN", "start_ms": 0, "end_ms": 3000, "text": "闪闪"},
+        ],
+    )
+    seg = new_ir.segments[0]
+    assert seg.translations["zh-CN"] == "闪闪"
+    assert "zh-CN" not in seg.layout.tr_breaks
+    assert seg.translation_color_spans["zh-CN"][0].end_grapheme == 2
+    assert seg.ext["color_spans_dirty"] is True
+    assert "seg_0001" in report["color_spans_dirty"]
+    assert "seg_0001:zh-CN" in report["translations_updated"]
+
+
+def test_clean_render_text_is_index_preserving_and_mirror_uses_orig_spans() -> None:
+    from subhue.export.ass_renderer import _clean_render_text, render_ass
+    from subhue.export.color_math import ass_bgr, gradient_color
+    from subhue.postprocess.linter import lint_ir
+    from subhue.schema.fx_plan import FxPlan
+    from subhue.schema.ir import ColorSpan, Speaker, SpeakerStyle
+
+    raw = "你好 ，世界"
+    cleaned = _clean_render_text(raw, is_cjk_target=True, strip_trailing=False, replace_inner_cjk=True)
+    assert len(cleaned) == len(raw)
+    assert cleaned == "你好  世界"
+
+    seg = Segment(
+        id="seg_0001",
+        start_ms=0,
+        end_ms=3000,
+        text="前半后半",
+        speaker_ids=["spk_0"],
+        color_spans=[
+            ColorSpan(start_grapheme=0, end_grapheme=2, colors=["#FF0000"]),
+            ColorSpan(start_grapheme=2, end_grapheme=4, colors=["#0000FF"]),
+        ],
+        translations={"zh-CN": "译文四字"},
+    )
+    ir = TranscriptIR(
+        media=MediaInfo(
+            file_name="test.mp4",
+            fingerprint="fp",
+            duration_ms=10_000,
+            display_width=1920,
+            display_height=1080,
+        ),
+        speakers={"spk_0": Speaker(name="Default", style=SpeakerStyle(color="#FFFFFF"))},
+        segments=[seg],
+    )
+    out = render_ass(ir, FxPlan(display_mode="bilingual", bilingual_gradient_align=False))
+    tr_line = next(ln for ln in out["ass_text"].splitlines() if "#tr:zh-CN" in ln)
+    expected_first = gradient_color(["#FF0000", "#0000FF"], 0.5 / 4)
+    assert f"&H{ass_bgr(expected_first)}&" in tr_line.upper()
+
+    lint = lint_ir(ir)
+    assert any(i["code"] == "RELAY_COLOR_NO_TR_SPANS" and i["severity"] == "info" for i in lint["issues"])

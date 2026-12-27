@@ -168,11 +168,12 @@ def _impl_import_sub(
         events = parse_subtitle_file(path)
     except Exception as exc:
         raise SubhueError("SUBTITLE_PARSE_ERROR", f"failed to parse subtitle: {exc}") from exc
-    new_ir, report = import_events(ir, events)
+    new_ir, report = import_events(ir, events, min_next_seg_num=ws.next_seg_num())
     target_stage = "06_translated" if stage == "07_formatted" else stage
     rev = len(ws.list_patch_revs()) + 1
     with ws.lock():
         ws.load_manifest()
+        ws.record_next_seg_num(int(report.get("next_seg_num") or 1))
         ws.record_patch(
             rev,
             {"mode": "import_sub", "base_revision": ir.revision, "operations": [], "source_file": str(path)},

@@ -154,6 +154,16 @@ _TRAILING_PUNCT = frozenset("，、。；：,.;:")
 _INNER_CJK_PUNCT = frozenset("，、；")
 
 
+def _span_palette_colors(spans: list[ColorSpan]) -> list[str]:
+    colors: list[str] = []
+    for sp in spans:
+        for c in sp.colors:
+            cu = c.upper()
+            if cu not in colors:
+                colors.append(cu)
+    return colors
+
+
 def _clean_render_text(
     text: str,
     *,
@@ -166,16 +176,9 @@ def _clean_render_text(
         return text
     gs = split_graphemes(text)
     if replace_inner_cjk and is_cjk_target:
-        cleaned: list[str] = []
         last_idx = len(gs) - 1
-        for i, g in enumerate(gs):
-            if g in _INNER_CJK_PUNCT and 0 < i < last_idx:
-                if cleaned and cleaned[-1].isspace():
-                    continue
-                cleaned.append(" ")
-            else:
-                cleaned.append(g)
-        gs = cleaned
+        # Keep strictly 1:1 grapheme replacement so breaks and color_spans never shift.
+        gs = [" " if (g in _INNER_CJK_PUNCT and 0 < i < last_idx) else g for i, g in enumerate(gs)]
     if strip_trailing:
         while gs and gs[-1] in _TRAILING_PUNCT:
             # Preserve ellipses like "..." or "..".
@@ -992,6 +995,9 @@ def render_ass(
         if plan.display_mode in {"bilingual", "translated_only"} and tr_text:
             tr_spans = seg.translation_color_spans.get(lang, [])
             tr_breaks = seg.layout.tr_breaks.get(lang, [])
+            tr_fallback = (
+                _span_palette_colors(seg.color_spans) or fallback if (not tr_spans and seg.color_spans) else fallback
+            )
             if plan.translation_style.color_mode == "solid":
                 tr_fill_hex = (
                     plan.lyric_color
@@ -1014,8 +1020,8 @@ def render_ass(
                 tr_outline, _ = _color_map_for_spans(
                     tr_text,
                     tr_spans,
-                    fallback,
-                    fallback[0],
+                    tr_fallback,
+                    tr_fallback[0],
                     outline_mode="outline",
                     gradient_range=tr_grad_range,
                 )
@@ -1023,8 +1029,8 @@ def render_ass(
                 tr_primary, _ = _color_map_for_spans(
                     tr_text,
                     tr_spans,
-                    fallback,
-                    fallback[0],
+                    tr_fallback,
+                    tr_fallback[0],
                     outline_mode="outline",
                     gradient_range=tr_grad_range,
                 )

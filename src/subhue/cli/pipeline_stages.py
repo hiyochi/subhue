@@ -350,6 +350,7 @@ def impl_diarize(
     stage, ir = load_latest(ws)
     if stage is None or ir is None:
         raise SubhueError("STAGE_MISSING", "no transcript stage found to diarize; run transcribe first")
+    require_fresh(ws, stage)
     if not ir.segments:
         return {
             "ok": True,
@@ -447,6 +448,7 @@ def impl_shift(
     stage, ir = load_latest(ws)
     if stage is None or ir is None:
         raise SubhueError("STAGE_MISSING", "no stage found to shift")
+    require_fresh(ws, stage)
     report = shift_timeline(ir, offset_ms=offset_ms, section=section)
     with ws.lock():
         ws.load_manifest()

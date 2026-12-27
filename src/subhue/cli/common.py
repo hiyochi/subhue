@@ -115,15 +115,35 @@ def workspace_required(video: str | None, work_dir: str | None) -> Workspace:
     return ws
 
 
+_STAGE_RERUN_HINTS = {
+    "02_proposed": "reconcile",
+    "03_resolved": "patch --mode reconcile_resolve",
+    "04_aligned": "align",
+    "05_timed": "refine-timing",
+    "06_translated": "patch --mode translate_only",
+    "07_formatted": "format-layout",
+}
+
+
 def require_fresh(ws: Workspace, stage: str) -> None:
+    from ..core.workspace import STAGE_ORDER
+
     ws.refresh_stale()
-    info = ws.manifest.get("stages", {}).get(stage, {})
+    stages = ws.manifest.get("stages", {})
+    info = stages.get(stage, {})
     if info.get("stale"):
+        stale_stages = [s for s in STAGE_ORDER if ws.has_stage(s) and stages.get(s, {}).get("stale")]
+        rerun_cmds = [_STAGE_RERUN_HINTS[s] for s in stale_stages if s in _STAGE_RERUN_HINTS]
+        hint = (
+            f"re-run stale stages ({', '.join(rerun_cmds)}) or rollback upstream changes"
+            if rerun_cmds
+            else "re-run the affected stages or rollback upstream changes"
+        )
         raise SubhueError(
             "STALE_SNAPSHOT",
             f"stage {stage} is stale relative to upstream",
-            hint="re-run the affected stages or rollback upstream changes",
-            details={"stage": stage},
+            hint=hint,
+            details={"stage": stage, "stale_stages": stale_stages},
         )
 
 

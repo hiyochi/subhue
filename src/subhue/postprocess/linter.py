@@ -148,13 +148,25 @@ def lint_ir(
                 if not tr or not tr.strip():
                     issues.append(_issue("warning", "MISSING_TRANSLATION", f"missing translation [{lang}]", seg.id))
                 else:
-                    for span in seg.translation_color_spans.get(lang, []):
+                    tr_spans = seg.translation_color_spans.get(lang, [])
+                    for span in tr_spans:
                         if span.end_grapheme > grapheme_len(tr):
                             issues.append(
                                 _issue(
                                     "error",
                                     "TRANSLATION_COLOR_SPAN_OUT_OF_RANGE",
                                     f"translation color span exceeds text length [{lang}]",
+                                    seg.id,
+                                )
+                            )
+                    if not tr_spans and len(seg.color_spans) > 1:
+                        distinct_span_colors = {c.upper() for sp in seg.color_spans for c in sp.colors}
+                        if len(distinct_span_colors) > 1:
+                            issues.append(
+                                _issue(
+                                    "info",
+                                    "RELAY_COLOR_NO_TR_SPANS",
+                                    f"source has multi-span relay colors but translation [{lang}] has no translation_color_spans; mirror will fall back to a whole-line gradient",
                                     seg.id,
                                 )
                             )
