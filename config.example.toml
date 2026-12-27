@@ -1,7 +1,13 @@
 [policies]
+interaction_mode = "interactive"   # interactive | unattended（也可通过 SUBHUE_NON_INTERACTIVE=1 或 --non-interactive 开启）
 allow_cloud_upload = true
-auto_install_policy = "ask"        # never | ask | light_only
-# 以下 confirm_* 阈值当前仅作为配置元数据默认值保存，CLI 尚未自动弹窗拦截
+allow_keyterms_upload = true       # 云端 ASR 是否允许随请求上传 --keyterms 热词
+allow_policy_local_fallback = true # exit 25 策略拦截后是否允许切本地回退
+allow_noncommercial_models = true  # 商用交付可设为 false（避免 MMS_FA 等 CC BY-NC 4.0 权重）
+allow_incomplete_delivery = false  # 是否默认允许输出残缺的 translated_only 草稿
+allow_overwrite = false            # burn/mux 是否默认允许覆盖已有输出文件
+auto_install_policy = "ask"        # never | ask | light_only（unattended 下 ask 等同 never）
+# 以下 confirm_* 阈值在 interactive 模式下仅作提醒；在 unattended 或 `plan --check` 下超限会直接拦截
 confirm_cloud_over_minutes = 10
 confirm_local_over_minutes = 30
 confirm_burn_over_minutes = 5
@@ -10,7 +16,11 @@ max_cloud_tokens_per_run = 2000000
 
 [defaults]
 profile = "auto"                   # auto 或锁死为具体 profile 名
+profile_fallback = ""              # 无人值守遇到模糊素材时使用的保底 profile（留空则沿用 profile 或拦截）
 aligner = "auto"                   # auto: 演唱段优先 ctc (MMS_FA)，语音段 11 语种内优先 qwen3，否则回退 ctc
+display_mode = ""                  # 留空沿用 CLI/fx_plan 默认；可选 bilingual | original_only | translated_only
+translation_language = ""          # 留空沿用 fx_plan 默认（zh-CN）
+style_preset = ""                  # 可选：默认样式预设名（如 landscape / anime / live_concert_multi）
 # qwen_asr_model = "qwen3-asr-0.6b" # 可选 qwen3-asr-1.7b（需先 models pull）；留空时由 Agent 按素材决定
 # vocal_sep_engine = "demucs"       # 可选 audio-separator（MDX-NET，默认 UVR-MDX-NET-Voc_FT.onnx）
 # vocal_sep_model = "UVR-MDX-NET-Voc_FT.onnx"
@@ -20,6 +30,8 @@ audio_only_canvas = "1920x1080"
 [fonts]
 dir = "~/.local/share/subhue/fonts"  # 全局受管字体目录（不写入项目仓库）
 mirror_prefix = ""                   # 可选：自定义下载镜像前缀（默认直连官方源）
+default_pack = "starter"             # 无人值守/默认推荐拉取的字体包
+install_system = false               # 无人值守下是否同步安装到系统用户字体目录
 preferred_style = "rounded"          # 全局默认字体风格：rounded | sans | serif | display
 # [fonts.chains]                     # 可选：按语种覆盖有序候选字体链（优先使用本机已装的第一个）
 # zh = ["WenYuan Rounded SC", "Swei Half Moon CJK SC", "Source Han Sans CN"]
@@ -125,5 +137,7 @@ format = "auto"                    # auto（默认：TTY 终端 human，管道/�
 default_quality = "high"           # archival | high | balanced | web
 default_hwaccel = "auto"           # auto | cpu | nvenc | qsv | videotoolbox | amf
 default_container = "mp4"
+hdr_mode = ""                      # 留空需显式传参；可选 tonemap | preserve | fail
+output_action = "mux"              # 无人值守默认交付方式：mux | burn | export_only
 hdr_reference_white_nits = 203
 prefer_soft_mux_hint = true

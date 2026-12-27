@@ -8,6 +8,7 @@ import typer
 from ..align import run_alignment
 from ..core.config import (
     CLOUD_PROVIDERS,
+    is_unattended,
     load_config,
     resolve_align_mode,
     resolve_profile,
@@ -30,10 +31,11 @@ from ..providers.kanaria import KanariaProvider
 from ..providers.moss_local import MossLocalProvider
 from ..providers.qwen_asr import QwenAsrProvider, resolve_qwen_asr_model, select_qwen_asr_model
 from ..providers.whisper import WhisperProvider
-from ..schema.response import SubhueError
+from ..schema.response import EXIT_POLICY, SubhueError
 from .common import (
     guarded,
     project_dir,
+    record_decision,
     require_fresh,
     start_background,
     workspace_required,
@@ -243,9 +245,55 @@ def _impl_transcribe(
             description=f"transcribe {ws.manifest.get('video', {}).get('name')}",
         )
     media = _ensure_media(ws, cfg)
-    profile_name, profile, skipped_providers = _resolve_profile_cfg(cfg, profile_arg, provider, model, offline=offline)
+    unattended, unattended_source = is_unattended(cfg)
+    policies = cfg.get("policies", {})
+    effective_profile_arg = profile_arg
+    profile_fallback = str((cfg.get("defaults") or {}).get("profile_fallback") or "").strip()
+    auto_decisions: list[dict[str, Any]] = []
+    if profile_arg == "auto" and unattended and profile_fallback:
+        effective_profile_arg = profile_fallback
+        auto_decisions.append(
+            {
+                "kind": "profile_fallback",
+                "value": profile_fallback,
+                "source": unattended_source,
+                "reason": "auto profile resolved to defaults.profile_fallback in unattended mode",
+            }
+        )
+    profile_name, profile, skipped_providers = _resolve_profile_cfg(
+        cfg, effective_profile_arg, provider, model, offline=offline
+    )
     use_center = _resolve_center_channel(media, profile, center_channel)
     prov_name = str(profile.get("provider") or "gemini")
+    duration_min = (media.get("duration_ms") or 0) / 60_000.0
+    if fill_blocked_chunks and not bool(policies.get("allow_policy_local_fallback", True)):
+        raise SubhueError(
+            "POLICY_LOCAL_FALLBACK_DISABLED",
+            "local backfill for policy-blocked chunks is disabled by policies.allow_policy_local_fallback",
+            exit_code=EXIT_POLICY,
+            hint="enable policies.allow_policy_local_fallback in config.toml to backfill blocked chunks locally",
+        )
+    if unattended:
+        if prov_name in CLOUD_PROVIDERS:
+            cloud_limit = float(policies.get("confirm_cloud_over_minutes", 10))
+            if duration_min > cloud_limit:
+                raise SubhueError(
+                    "DURATION_THRESHOLD_EXCEEDED",
+                    f"source ({duration_min:.1f}m) exceeds confirm_cloud_over_minutes ({cloud_limit:g}m) in unattended mode",
+                    exit_code=EXIT_POLICY,
+                    hint="raise policies.confirm_cloud_over_minutes or switch to a local provider",
+                    details={"duration_minutes": round(duration_min, 2), "limit_minutes": cloud_limit},
+                )
+        elif prov_name != "host_agent":
+            local_limit = float(policies.get("confirm_local_over_minutes", 30))
+            if duration_min > local_limit:
+                raise SubhueError(
+                    "DURATION_THRESHOLD_EXCEEDED",
+                    f"source ({duration_min:.1f}m) exceeds confirm_local_over_minutes ({local_limit:g}m) in unattended mode",
+                    exit_code=EXIT_POLICY,
+                    hint="raise policies.confirm_local_over_minutes or choose a lighter profile",
+                    details={"duration_minutes": round(duration_min, 2), "limit_minutes": local_limit},
+                )
     sep_stage = resolve_vocal_sep_stage(profile, prov_name)
     sep_engine = _resolve_vocal_sep_engine(cfg, profile, vocal_sep_engine)
     sep_model = vocal_sep_model or profile.get("vocal_sep_model") or cfg.get("defaults", {}).get("vocal_sep_model")
@@ -301,6 +349,20 @@ def _impl_transcribe(
             result["warnings"] = warnings
         return result
     resolved_keyterms = _parse_keyterms(keyterms, ref)
+    keyterms_warnings: list[str] = []
+    if resolved_keyterms and prov_name in CLOUD_PROVIDERS and not bool(policies.get("allow_keyterms_upload", True)):
+        auto_decisions.append(
+            {
+                "kind": "keyterms_upload",
+                "value": "stripped",
+                "source": "config",
+                "reason": f"omitted {len(resolved_keyterms)} keyterm(s) because policies.allow_keyterms_upload=false",
+            }
+        )
+        keyterms_warnings.append(
+            f"omitted {len(resolved_keyterms)} keyterm(s) because policies.allow_keyterms_upload=false"
+        )
+        resolved_keyterms = []
     ctx_extra: dict[str, Any] = {"language": language, "center_channel": use_center}
     if resolved_keyterms:
         ctx_extra["keyterms"] = resolved_keyterms
@@ -413,6 +475,12 @@ def _impl_transcribe(
         result_payload["keyterms_ignored_reason"] = output.report["keyterms_ignored_reason"]
     if isinstance(output.report, dict) and output.report.get("diarization"):
         result_payload["diarization"] = output.report["diarization"]
+    for dec in auto_decisions:
+        record_decision(ws, "transcribe", dec["kind"], dec["value"], source=dec["source"], reason=dec["reason"])
+    if auto_decisions:
+        result_payload["auto_decisions"] = auto_decisions
+    if keyterms_warnings:
+        result_payload.setdefault("warnings", []).extend(keyterms_warnings)
     return result_payload
 
 
@@ -536,6 +604,9 @@ def _impl_align(
     if manifest.get("qwen_asr_model"):
         profile["qwen_asr_model"] = manifest["qwen_asr_model"]
     _apply_default_qwen_asr_model(profile, cfg)
+    allow_noncommercial = bool(cfg.get("policies", {}).get("allow_noncommercial_models", True))
+    align_decisions: list[dict[str, Any]] = []
+    explicit_aligner = aligner
     if aligner == "auto":
         default_aligner = cfg["defaults"].get("aligner", "auto")
         if default_aligner != "auto":
@@ -551,6 +622,23 @@ def _impl_align(
             aligner = "qwen3"
         else:
             aligner = "auto"
+    if not allow_noncommercial and aligner == "ctc":
+        if explicit_aligner == "ctc":
+            raise SubhueError(
+                "NONCOMMERCIAL_MODEL_BLOCKED",
+                "MMS_FA (ctc aligner default weights) is licensed CC BY-NC 4.0 while policies.allow_noncommercial_models=false",
+                exit_code=EXIT_POLICY,
+                hint="pass --aligner qwen3 or --aligner cohere, or enable policies.allow_noncommercial_models",
+            )
+        aligner = "qwen3"
+        align_decisions.append(
+            {
+                "kind": "aligner_license_switch",
+                "value": "qwen3",
+                "source": "config",
+                "reason": "avoided ctc (MMS_FA CC BY-NC 4.0) because policies.allow_noncommercial_models=false",
+            }
+        )
     if vocal_sep is None:
         vocal_sep = bool(profile.get("vocal_sep")) and bool(media.get("has_video"))
     sep_engine = _resolve_vocal_sep_engine(cfg, profile, vocal_sep_engine or manifest.get("vocal_sep_engine"))
@@ -621,6 +709,10 @@ def _impl_align(
         )
     if warnings:
         align_result["warnings"] = warnings
+    for dec in align_decisions:
+        record_decision(ws, "align", dec["kind"], dec["value"], source=dec["source"], reason=dec["reason"])
+    if align_decisions:
+        align_result["auto_decisions"] = align_decisions
     if refine_timing:
         refine_res = _impl_refine_timing(video, str(ws.run_dir))
         align_result["refine_timing"] = refine_res

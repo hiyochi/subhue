@@ -8,6 +8,10 @@ import typer
 
 from ..core.config import (
     CLOUD_PROVIDERS,
+    configured_display_mode,
+    configured_hdr_mode,
+    effective_auto_install_policy,
+    is_unattended,
     load_config,
     resolve_align_mode,
     resolve_vocal_sep_stage,
@@ -15,7 +19,7 @@ from ..core.config import (
 from ..core.workspace import Workspace
 from ..media.ffmpeg import probe_media, run_binary
 from ..postprocess.linter import compute_translation_coverage, lint_ir
-from ..schema.response import SubhueError
+from ..schema.response import EXIT_POLICY, SubhueError
 from .common import (
     guarded,
     load_fx_plan,
@@ -64,12 +68,28 @@ def _impl_plan(
     offline: bool = False,
     display_mode: str | None = None,
     fx_plan: str | None = None,
+    check: bool = False,
+    non_interactive: bool = False,
 ) -> dict[str, Any]:
     cfg = load_config(project_dir())
-    plan = load_fx_plan(fx_plan, display_mode=display_mode)
-    profile_name, profile, skipped = _resolve_profile_cfg(cfg, profile_arg, provider, model, offline=offline)
+    unattended, unattended_source = is_unattended(cfg, cli_flag=non_interactive)
+    effective_profile_arg = profile_arg
+    profile_fallback = str((cfg.get("defaults") or {}).get("profile_fallback") or "").strip()
+    if profile_arg == "auto" and unattended and profile_fallback:
+        effective_profile_arg = profile_fallback
+    plan = load_fx_plan(fx_plan, display_mode=display_mode, cfg=cfg)
+    display_mode_source = (
+        "cli"
+        if display_mode is not None
+        else ("fx_plan" if fx_plan else ("config" if configured_display_mode(cfg) is not None else "default"))
+    )
+    profile_name, profile, skipped = _resolve_profile_cfg(cfg, effective_profile_arg, provider, model, offline=offline)
     chosen = str(profile.get("provider") or "")
-    allow_cloud = bool(cfg.get("policies", {}).get("allow_cloud_upload", True))
+    policies = cfg.get("policies", {})
+    allow_cloud = bool(policies.get("allow_cloud_upload", True))
+    allow_noncommercial = bool(policies.get("allow_noncommercial_models", True))
+    auto_install_policy = effective_auto_install_policy(cfg, unattended=unattended)
+    hdr_mode_cfg = configured_hdr_mode(cfg)
     is_cloud = chosen in CLOUD_PROVIDERS
     will_upload = is_cloud or chosen == "host_agent"
     recipient = PROVIDER_RECIPIENTS.get(chosen, "local (no media upload)")
@@ -111,7 +131,8 @@ def _impl_plan(
                 media_summary = {"path": str(target_path.resolve()), "probe_unavailable": True}
 
     licenses: list[dict[str, str]] = []
-    if aligner == "ctc" or (aligner == "auto" and profile_name in {"live_concert", "studio_mv"}):
+    uses_mms_fa = aligner == "ctc" or (aligner == "auto" and profile_name in {"live_concert", "studio_mv"})
+    if uses_mms_fa:
         licenses.append(
             {
                 "component": "MMS_FA (ctc aligner default weights)",
@@ -120,17 +141,56 @@ def _impl_plan(
             }
         )
 
-    policies = cfg.get("policies", {})
+    enforce_gates = unattended or check
+    gate_checks: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
     auth_notes: list[dict[str, Any]] = []
+
+    def _add_gate(
+        gate: str, status: str, message: str, *, config_key: str | None = None, fix: str | None = None
+    ) -> None:
+        entry: dict[str, Any] = {"gate": gate, "status": status, "message": message}
+        if config_key:
+            entry["config_key"] = config_key
+        if fix:
+            entry["fix"] = fix
+        gate_checks.append(entry)
+        if status == "blocked":
+            blockers.append(entry)
+
     if is_cloud:
-        auth_notes.append(
-            {
-                "kind": "cloud_upload",
-                "required": True,
-                "message": f"media will be uploaded to {recipient}",
-            }
-        )
+        if not allow_cloud:
+            msg = f"cloud upload is disabled while provider {chosen!r} requires uploading to {recipient}"
+            _add_gate(
+                "cloud_upload",
+                "blocked",
+                msg,
+                config_key="policies.allow_cloud_upload",
+                fix="enable policies.allow_cloud_upload or pass --offline / choose a local provider",
+            )
+            auth_notes.append({"kind": "cloud_upload", "required": True, "message": msg})
+        else:
+            _add_gate(
+                "cloud_upload",
+                "ok" if unattended else "confirm",
+                f"media will be uploaded to {recipient}",
+                config_key="policies.allow_cloud_upload",
+            )
+            auth_notes.append(
+                {
+                    "kind": "cloud_upload",
+                    "required": True,
+                    "message": f"media will be uploaded to {recipient}",
+                }
+            )
     if chosen == "host_agent":
+        _add_gate(
+            "host_agent_protocol",
+            "blocked" if enforce_gates else "confirm",
+            "host_agent requires the 3-step subcommands: prepare, ingest, assemble (not standalone unattended CLI)",
+            config_key="defaults.profile",
+            fix="select a cloud or local provider profile for unattended CLI runs",
+        )
         auth_notes.append(
             {
                 "kind": "host_agent_protocol",
@@ -139,17 +199,75 @@ def _impl_plan(
             }
         )
     duration_min = (media_summary.get("duration_ms") or 0) / 60_000.0 if media_summary else 0.0
-    if is_cloud and duration_min > float(policies.get("confirm_cloud_over_minutes", 10)):
-        auth_notes.append(
-            {
-                "kind": "duration_threshold",
-                "advisory_only": True,
-                "message": f"source ({duration_min:.1f}m) exceeds confirm_cloud_over_minutes ({policies.get('confirm_cloud_over_minutes', 10)}m)",
-            }
+    cloud_limit = float(policies.get("confirm_cloud_over_minutes", 10))
+    local_limit = float(policies.get("confirm_local_over_minutes", 30))
+    burn_limit = float(policies.get("confirm_burn_over_minutes", 5))
+    if is_cloud and duration_min > cloud_limit:
+        msg = f"source ({duration_min:.1f}m) exceeds confirm_cloud_over_minutes ({cloud_limit:g}m)"
+        _add_gate(
+            "cloud_duration_threshold",
+            "blocked" if enforce_gates else "advisory",
+            msg,
+            config_key="policies.confirm_cloud_over_minutes",
+            fix="raise policies.confirm_cloud_over_minutes or switch to a local provider",
         )
+        auth_notes.append({"kind": "duration_threshold", "advisory_only": not enforce_gates, "message": msg})
+    if not will_upload and duration_min > local_limit:
+        msg = f"source ({duration_min:.1f}m) exceeds confirm_local_over_minutes ({local_limit:g}m)"
+        _add_gate(
+            "local_duration_threshold",
+            "blocked" if enforce_gates else "advisory",
+            msg,
+            config_key="policies.confirm_local_over_minutes",
+            fix="raise policies.confirm_local_over_minutes or use a lighter profile",
+        )
+        auth_notes.append({"kind": "duration_threshold", "advisory_only": not enforce_gates, "message": msg})
+    output_action = str((cfg.get("burn") or {}).get("output_action") or "mux").strip().lower()
+    if output_action == "burn" and duration_min > burn_limit:
+        msg = f"source ({duration_min:.1f}m) exceeds confirm_burn_over_minutes ({burn_limit:g}m)"
+        _add_gate(
+            "burn_duration_threshold",
+            "blocked" if enforce_gates else "advisory",
+            msg,
+            config_key="policies.confirm_burn_over_minutes",
+            fix="raise policies.confirm_burn_over_minutes or switch burn.output_action to mux",
+        )
+    if uses_mms_fa and not allow_noncommercial:
+        _add_gate(
+            "noncommercial_model",
+            "blocked" if enforce_gates else "confirm",
+            "MMS_FA (ctc aligner default weights) is licensed CC BY-NC 4.0 while allow_noncommercial_models=false",
+            config_key="policies.allow_noncommercial_models",
+            fix="set defaults.aligner to 'cohere' or 'qwen3', or allow non-commercial models",
+        )
+    if media_summary and media_summary.get("is_hdr"):
+        if hdr_mode_cfg in {"tonemap", "preserve"}:
+            _add_gate(
+                "hdr_mode",
+                "ok",
+                f"HDR source will use configured burn.hdr_mode={hdr_mode_cfg!r}",
+                config_key="burn.hdr_mode",
+            )
+        else:
+            _add_gate(
+                "hdr_mode",
+                "blocked" if enforce_gates else "confirm",
+                "HDR source requires an explicit processing mode (tonemap or preserve)",
+                config_key="burn.hdr_mode",
+                fix="set burn.hdr_mode = 'tonemap' or 'preserve' (or pass --hdr-tonemap / --preserve-hdr to burn)",
+            )
+    _add_gate(
+        "auto_install_policy",
+        "ok",
+        f"effective auto_install_policy={auto_install_policy!r}",
+        config_key="policies.auto_install_policy",
+    )
 
-    return {
+    payload: dict[str, Any] = {
         "ok": True,
+        "unattended": unattended,
+        "unattended_source": unattended_source,
+        "ready": len(blockers) == 0,
         "profile": profile_name,
         "provider": chosen,
         "provider_tier": PROVIDER_TIERS.get(chosen, "experimental"),
@@ -163,21 +281,49 @@ def _impl_plan(
         "translation_language": plan.translation_language,
         "data_policy": {
             "allow_cloud_upload": allow_cloud,
+            "allow_keyterms_upload": bool(policies.get("allow_keyterms_upload", True)),
+            "allow_policy_local_fallback": bool(policies.get("allow_policy_local_fallback", True)),
+            "allow_noncommercial_models": allow_noncommercial,
             "offline": offline,
             "will_upload_media": will_upload,
             "recipient": recipient,
         },
+        "resolved_defaults": {
+            "display_mode": plan.display_mode,
+            "display_mode_source": display_mode_source,
+            "translation_language": plan.translation_language,
+            "profile_fallback": profile_fallback or None,
+            "style_preset": str((cfg.get("defaults") or {}).get("style_preset") or "").strip() or None,
+            "auto_install_policy": auto_install_policy,
+            "font_pack": str((cfg.get("fonts") or {}).get("default_pack") or "starter"),
+            "install_system_fonts": bool((cfg.get("fonts") or {}).get("install_system", False)),
+            "hdr_mode": hdr_mode_cfg or None,
+            "output_action": output_action,
+            "allow_overwrite": bool(policies.get("allow_overwrite", False)),
+            "allow_incomplete_delivery": bool(policies.get("allow_incomplete_delivery", False)),
+        },
+        "gate_checks": gate_checks,
+        "blockers": blockers,
         "licenses": licenses,
         "cost_estimate": {"status": "unknown", "basis": "depends on provider billing and media length"},
         "media_summary": media_summary,
         "authorization_notes": auth_notes,
         "policy_thresholds": {
-            "advisory_only": True,
+            "advisory_only": not enforce_gates,
             "confirm_cloud_over_minutes": policies.get("confirm_cloud_over_minutes"),
             "confirm_local_over_minutes": policies.get("confirm_local_over_minutes"),
             "confirm_burn_over_minutes": policies.get("confirm_burn_over_minutes"),
         },
     }
+    if check and blockers:
+        raise SubhueError(
+            "UNATTENDED_GATE_BLOCKED",
+            f"plan preflight check blocked by {len(blockers)} gate(s)",
+            exit_code=EXIT_POLICY,
+            hint="resolve the listed config_key / CLI options before running unattended",
+            details=payload,
+        )
+    return payload
 
 
 def _verify_artifact(path: Path, cfg: dict[str, Any], expected_segments: int) -> tuple[dict[str, Any], list[str]]:
@@ -331,8 +477,12 @@ def plan_cmd(
     offline: bool = typer.Option(False, "--offline"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
     fx_plan: str | None = typer.Option(None, "--fx-plan"),
+    check: bool = typer.Option(False, "--check", help="enforce all policy gates and exit non-zero when blocked"),
+    non_interactive: bool = typer.Option(False, "--non-interactive", help="evaluate gates using unattended mode rules"),
 ) -> None:
-    return guarded(_impl_plan)(video, work_dir, profile_arg, provider, model, offline, display_mode, fx_plan)
+    return guarded(_impl_plan)(
+        video, work_dir, profile_arg, provider, model, offline, display_mode, fx_plan, check, non_interactive
+    )
 
 
 def verify_cmd(

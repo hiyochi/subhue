@@ -183,7 +183,44 @@ def stale_summary(ws: Workspace) -> list[str]:
 VALID_DISPLAY_MODES = {"bilingual", "original_only", "translated_only"}
 
 
-def load_fx_plan(file: str | None, *, display_mode: str | None = None):
+def record_decision(
+    ws: Workspace,
+    stage: str,
+    kind: str,
+    value: Any,
+    *,
+    reason: str = "",
+    source: str = "auto",
+) -> None:
+    """Append a structured audit entry to manifest['decisions']."""
+    from ..core.workspace import now_iso
+
+    with ws.lock():
+        ws.load_manifest()
+        decisions = ws.manifest.setdefault("decisions", [])
+        if not isinstance(decisions, list):
+            decisions = []
+            ws.manifest["decisions"] = decisions
+        decisions.append(
+            {
+                "ts": now_iso(),
+                "stage": stage,
+                "kind": kind,
+                "value": value,
+                "source": source,
+                "reason": reason,
+            }
+        )
+        ws.save_manifest()
+
+
+def load_fx_plan(
+    file: str | None,
+    *,
+    display_mode: str | None = None,
+    cfg: dict[str, Any] | None = None,
+):
+    from ..core.config import configured_display_mode
     from ..core.workspace import read_json
     from ..schema.fx_plan import FxPlan
 
@@ -195,6 +232,16 @@ def load_fx_plan(file: str | None, *, display_mode: str | None = None):
         )
     if not file:
         plan = FxPlan()
+        if cfg is not None:
+            updates: dict[str, Any] = {}
+            cfg_mode = configured_display_mode(cfg)
+            if cfg_mode is not None and display_mode is None:
+                updates["display_mode"] = cfg_mode
+            cfg_lang = str((cfg.get("defaults") or {}).get("translation_language") or "").strip()
+            if cfg_lang:
+                updates["translation_language"] = cfg_lang
+            if updates:
+                plan = plan.model_copy(update=updates)
     else:
         path = Path(file).expanduser()
         if not path.is_file():

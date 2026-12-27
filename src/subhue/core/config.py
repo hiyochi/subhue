@@ -31,7 +31,13 @@ MULTIMODAL_PROVIDERS = {"gemini", "host_agent"}
 
 DEFAULTS: dict[str, Any] = {
     "policies": {
+        "interaction_mode": "interactive",
         "allow_cloud_upload": True,
+        "allow_keyterms_upload": True,
+        "allow_policy_local_fallback": True,
+        "allow_noncommercial_models": True,
+        "allow_incomplete_delivery": False,
+        "allow_overwrite": False,
         "auto_install_policy": "ask",
         "confirm_cloud_over_minutes": 10,
         "confirm_local_over_minutes": 30,
@@ -41,7 +47,11 @@ DEFAULTS: dict[str, Any] = {
     },
     "defaults": {
         "profile": "auto",
+        "profile_fallback": "",
         "aligner": "auto",
+        "display_mode": "",
+        "translation_language": "",
+        "style_preset": "",
         "fonts_dir": "./fonts",
         "audio_only_canvas": "1920x1080",
     },
@@ -50,6 +60,8 @@ DEFAULTS: dict[str, Any] = {
         "mirror_prefix": "",
         "preferred_style": "rounded",
         "chains": {},
+        "default_pack": "starter",
+        "install_system": False,
     },
     "binaries": {"ffmpeg_path": "", "ffprobe_path": "", "ffmpeg_sha256": ""},
     "models": {
@@ -155,10 +167,67 @@ DEFAULTS: dict[str, Any] = {
         "default_quality": "high",
         "default_hwaccel": "auto",
         "default_container": "mp4",
+        "hdr_mode": "",
+        "output_action": "mux",
         "hdr_reference_white_nits": 203,
         "prefer_soft_mux_hint": True,
     },
 }
+
+
+VALID_INTERACTION_MODES = {"interactive", "unattended"}
+VALID_AUTO_INSTALL_POLICIES = {"never", "ask", "light_only"}
+VALID_HDR_MODES = {"", "tonemap", "preserve", "fail"}
+VALID_OUTPUT_ACTIONS = {"mux", "burn", "export_only"}
+
+
+def is_unattended(cfg: dict[str, Any], *, cli_flag: bool = False) -> tuple[bool, str]:
+    """Return (enabled, source) for unattended / non-interactive execution mode."""
+    if cli_flag:
+        return True, "cli"
+    env_raw = os.environ.get("SUBHUE_NON_INTERACTIVE", "").strip().lower()
+    if env_raw in {"1", "true", "yes", "on"}:
+        return True, "env"
+    mode = str((cfg.get("policies") or {}).get("interaction_mode") or "interactive").strip().lower()
+    if mode == "unattended":
+        return True, "config"
+    return False, "default"
+
+
+def effective_auto_install_policy(cfg: dict[str, Any], *, unattended: bool) -> str:
+    """Normalize auto_install_policy; `ask` degrades to `never` in unattended mode."""
+    raw = str((cfg.get("policies") or {}).get("auto_install_policy") or "ask").strip().lower()
+    if raw not in VALID_AUTO_INSTALL_POLICIES:
+        raw = "ask"
+    if unattended and raw == "ask":
+        return "never"
+    return raw
+
+
+def configured_hdr_mode(cfg: dict[str, Any]) -> str:
+    raw = str((cfg.get("burn") or {}).get("hdr_mode") or "").strip().lower()
+    if raw not in VALID_HDR_MODES:
+        raise SubhueError(
+            "BAD_HDR_MODE_CONFIG",
+            f"invalid burn.hdr_mode in config: {raw!r}",
+            exit_code=EXIT_USAGE,
+            details={"options": ["", "tonemap", "preserve", "fail"]},
+        )
+    return raw
+
+
+def configured_display_mode(cfg: dict[str, Any]) -> str | None:
+    raw = str((cfg.get("defaults") or {}).get("display_mode") or "").strip()
+    if not raw:
+        return None
+    if raw not in {"bilingual", "original_only", "translated_only"}:
+        raise SubhueError(
+            "BAD_DISPLAY_MODE",
+            f"invalid defaults.display_mode in config: {raw!r}",
+            exit_code=EXIT_USAGE,
+            details={"options": ["bilingual", "original_only", "translated_only"]},
+        )
+    return raw
 
 
 def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:

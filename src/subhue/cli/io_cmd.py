@@ -43,6 +43,7 @@ from .common import (
     parse_range_ms,
     plan_font_families,
     project_dir,
+    record_decision,
     require_fresh,
     start_background,
     workspace_required,
@@ -223,8 +224,13 @@ def _impl_export(
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
-    plan = _load_plan(fx_plan, display_mode=display_mode)
-    coverage, cov_warnings = _check_delivery_coverage(ir, plan, allow_incomplete=allow_incomplete, context="export")
+    plan = _load_plan(fx_plan, display_mode=display_mode, cfg=cfg)
+    effective_allow_incomplete = allow_incomplete or bool(
+        cfg.get("policies", {}).get("allow_incomplete_delivery", False)
+    )
+    coverage, cov_warnings = _check_delivery_coverage(
+        ir, plan, allow_incomplete=effective_allow_incomplete, context="export"
+    )
     source_fp = str((ws.manifest.get("video") or {}).get("fingerprint") or "")
     rendered_info = _render_with_font_check(
         ir, plan, cfg, ws.project_dir, editable=editable, source_fingerprint=source_fp or None
@@ -569,20 +575,33 @@ def _impl_burn(
     require_fresh(ws, stage)
     media = ir.media.model_dump(mode="json")
     media["video_path"] = ws.manifest["video"]["path"]
+    from ..core.config import configured_hdr_mode
+    from ..schema.response import EXIT_POLICY
+
+    auto_decisions: list[dict[str, Any]] = []
     if media.get("is_hdr") and not hdr_tonemap and not preserve_hdr:
-        raise SubhueError(
-            "HDR_DECISION_REQUIRED",
-            "source is HDR; choose an explicit processing mode",
-            hint="use --hdr-tonemap for SDR or --preserve-hdr to keep 10-bit HDR",
-            options=[
-                {"id": "hdr_tonemap", "label": "tone map to BT.709 SDR", "flag": "--hdr-tonemap"},
-                {
-                    "id": "preserve_hdr",
-                    "label": "preserve HDR with 203-nit subtitle adaptation",
-                    "flag": "--preserve-hdr",
-                },
-            ],
-        )
+        cfg_hdr = configured_hdr_mode(cfg)
+        if cfg_hdr == "tonemap":
+            hdr_tonemap = True
+            auto_decisions.append({"kind": "hdr_mode", "value": "tonemap", "source": "config"})
+        elif cfg_hdr == "preserve":
+            preserve_hdr = True
+            auto_decisions.append({"kind": "hdr_mode", "value": "preserve", "source": "config"})
+        else:
+            raise SubhueError(
+                "HDR_DECISION_REQUIRED",
+                "source is HDR; choose an explicit processing mode",
+                exit_code=EXIT_POLICY if cfg_hdr == "fail" else 2,
+                hint="use --hdr-tonemap for SDR, --preserve-hdr for 10-bit HDR, or set burn.hdr_mode in config.toml",
+                options=[
+                    {"id": "hdr_tonemap", "label": "tone map to BT.709 SDR", "flag": "--hdr-tonemap"},
+                    {
+                        "id": "preserve_hdr",
+                        "label": "preserve HDR with 203-nit subtitle adaptation",
+                        "flag": "--preserve-hdr",
+                    },
+                ],
+            )
     has_video = bool(media.get("has_video"))
     if not has_video and not cover:
         raise SubhueError(
@@ -590,8 +609,18 @@ def _impl_burn(
             "audio-only source requires --cover IMAGE_PATH for burn",
             hint="provide a cover image or use `subhue mux`",
         )
-    plan = _load_plan(fx_plan, display_mode=display_mode)
-    coverage, cov_warnings = _check_delivery_coverage(ir, plan, allow_incomplete=allow_incomplete, context="burn")
+    plan = _load_plan(fx_plan, display_mode=display_mode, cfg=cfg)
+    effective_allow_incomplete = allow_incomplete or bool(
+        cfg.get("policies", {}).get("allow_incomplete_delivery", False)
+    )
+    if not allow_incomplete and effective_allow_incomplete:
+        auto_decisions.append({"kind": "allow_incomplete_delivery", "value": True, "source": "config"})
+    effective_overwrite = overwrite or bool(cfg.get("policies", {}).get("allow_overwrite", False))
+    if not overwrite and effective_overwrite:
+        auto_decisions.append({"kind": "allow_overwrite", "value": True, "source": "config"})
+    coverage, cov_warnings = _check_delivery_coverage(
+        ir, plan, allow_incomplete=effective_allow_incomplete, context="burn"
+    )
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir, editable=editable)
     font_check = rendered_info["font_check"]
     if (font_check.get("missing_fonts") or font_check.get("missing_glyphs")) and not allow_font_fallback:
@@ -649,8 +678,10 @@ def _impl_burn(
         cfr=cfr,
         range_ms=range_ms,
         cover_image=cover,
-        overwrite=overwrite,
+        overwrite=effective_overwrite,
     )
+    for dec in auto_decisions:
+        record_decision(ws, "burn", dec["kind"], dec["value"], source=dec["source"])
     warnings = [*cov_warnings, *rendered_info["warnings"]]
     if media.get("is_vfr") and not cfr:
         warnings.append("VFR source: fps passthrough enabled")
@@ -659,7 +690,7 @@ def _impl_burn(
 
         if is_incompatible_mp4_audio(media.get("audio_codec")):
             warnings.append(f"audio {media.get('audio_codec')} incompatible with mp4; transcoded to AAC 320k")
-    return {
+    burn_payload: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "stage": stage,
@@ -669,6 +700,9 @@ def _impl_burn(
         "hdr_reference_white_nits": cfg["burn"].get("hdr_reference_white_nits", 203) if preserve_hdr else None,
         **result,
     }
+    if auto_decisions:
+        burn_payload["auto_decisions"] = auto_decisions
+    return burn_payload
 
 
 def _impl_mux(
@@ -685,8 +719,14 @@ def _impl_mux(
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
-    plan = _load_plan(fx_plan, display_mode=display_mode)
-    coverage, cov_warnings = _check_delivery_coverage(ir, plan, allow_incomplete=allow_incomplete, context="mux")
+    plan = _load_plan(fx_plan, display_mode=display_mode, cfg=cfg)
+    effective_allow_incomplete = allow_incomplete or bool(
+        cfg.get("policies", {}).get("allow_incomplete_delivery", False)
+    )
+    effective_overwrite = overwrite or bool(cfg.get("policies", {}).get("allow_overwrite", False))
+    coverage, cov_warnings = _check_delivery_coverage(
+        ir, plan, allow_incomplete=effective_allow_incomplete, context="mux"
+    )
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir, editable=editable)
     font_check = rendered_info["font_check"]
     if font_check.get("missing_fonts"):
@@ -738,7 +778,7 @@ def _impl_mux(
         )
     if out_path.resolve() == Path(src).resolve():
         raise SubhueError("OUTPUT_OVERWRITES_SOURCE", "refusing to overwrite source")
-    if out_path.exists() and not overwrite:
+    if out_path.exists() and not effective_overwrite:
         raise SubhueError(
             "OUTPUT_EXISTS",
             f"output file already exists: {out_path}",

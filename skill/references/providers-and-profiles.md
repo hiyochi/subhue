@@ -103,6 +103,14 @@ No API key required; reuses the exact same stitching math as `gemini`.
   - `subhue status --job <id>` (probes PID liveness; dead jobs flip to `crashed`).
   - `subhue wait --job <id> --timeout <sec> [--check]` (without `--check`, query returns `ok: true` with `job_ok` / `job_status` / `job_exit_code`; with `--check`, propagates non-zero exit code on failure/timeout).
   - `subhue cancel <id>` (terminates isolated process tree safely and cleans `.part` files).
-  - `subhue plan --for <video> --profile <profile> [--offline]` (inspects resolved provider, `provider_tier`, `data_policy.recipient`, licenses, and advisory duration thresholds before execution).
+  - `subhue plan --for <video> --profile <profile> [--offline] [--check] [--non-interactive]` (inspects resolved provider, `provider_tier`, `data_policy.recipient`, `resolved_defaults`, `gate_checks`, `blockers`, licenses, and duration thresholds; `--check` exits `25` with `UNATTENDED_GATE_BLOCKED` when any enforced gate fails).
   - `subhue relink -w <workdir> --video <new_path> [--force]` (updates moved source media path with fingerprint verification).
   - `subhue resume-brief` (workspace overview including `host_agent` progress, `stale_stages`, `missing_inputs`, and `can_retry_safely`).
+
+## Unattended / Non-Interactive Policy Mode
+
+Enable with `policies.interaction_mode = "unattended"` in `config.toml`, environment variable `SUBHUE_NON_INTERACTIVE=1`, or `--non-interactive` on `plan`. Default precedence for `display_mode` is `CLI flag > fx_plan.json > config.toml [defaults] > FxPlan default`.
+
+- **Pre-authorization flags (`[policies]`)**: `allow_cloud_upload`, `allow_keyterms_upload` (when `false`, cloud `transcribe` strips keyterms and logs a decision), `allow_policy_local_fallback`, `allow_noncommercial_models` (when `false`, `align` avoids `MMS_FA` `CC BY-NC 4.0`—auto-switching profile defaults to `qwen3` and rejecting explicit `--aligner ctc`), `allow_incomplete_delivery`, `allow_overwrite`, `auto_install_policy` (`ask` degrades to `never` in unattended mode), and `confirm_*_over_minutes` (enforced as `EXIT_POLICY` blockers in unattended mode and `plan --check`).
+- **Defaults (`[defaults]`, `[fonts]`, `[burn]`)**: `profile_fallback`, `display_mode`, `translation_language`, `style_preset`, `fonts.default_pack`, `fonts.install_system`, `burn.hdr_mode` (`"" | "tonemap" | "preserve" | "fail"`), and `burn.output_action` (`"mux" | "burn" | "export_only"`).
+- **Audit trail**: automatic policy decisions made during `transcribe`, `align`, and `burn` are returned in `auto_decisions` and appended to `manifest.json`'s `decisions` array.
