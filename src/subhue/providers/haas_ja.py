@@ -90,6 +90,8 @@ class HaasJaProvider(Provider):
         mode = str(ctx.profile.get("haas_mode") or "verbatim").strip().lower()
         if mode not in {"verbatim", "intended"}:
             mode = "verbatim"
+        # Single-pass up to 180s avoids Haas-ja chunk-boundary drops at 30s and runs faster.
+        chunk_seconds = max(30, min(300, int(ctx.profile.get("haas_chunk_seconds") or 180)))
         keyterms = resolve_keyterms(ctx)
         cmd = [
             str(python),
@@ -99,6 +101,8 @@ class HaasJaProvider(Provider):
             str(audio),
             "--mode",
             mode,
+            "--chunk-seconds",
+            str(chunk_seconds),
         ]
         for term in keyterms:
             cmd.extend(["--word", term])

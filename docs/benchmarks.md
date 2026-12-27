@@ -93,7 +93,7 @@
 | **ASR** | `funasr-nano`（25 s 分块 + 重复惩罚 `1.05`） | `short`（70 s）/ `multi_talk`（160 s） | `17.4s` / `31.05s` | 零崩溃、零复读（修复前 >30 s 报 `2666 vs 2048`） |
 | **ASR** | `moss-local`（0.9B，免 `trust_remote_code`） | `en15`（17 s）/ `short`（70 s） | `8.64s` / `40.84s` | `9` 段（`22.8 tok/s`）/ `16` 段带标点与说话人标签 |
 | **ASR** | **`kanaria`（纯 CPU INT8 ONNX，~275 MB）** | `short`（70 s）/ `multi_talk`（160 s） | **`10.49s` / `15.49s`** | `6.7×` / `10.3×` 实时，40 ms 逐字时间戳，命中 `若葉睦`/`渡瀬ゆずき` |
-| **ASR** | **`haas-ja-v1.5-int8`（ONNX，733 MB，零 NeMo）** | `short`（70 s）/ `multi_talk`（160 s） | **`3.29s` / `4.85s`** | `21.3×` / `33×` 实时，`intended` + 热词精准命中 `渡瀬結月`/`若葉睦` |
+| **ASR** | **`haas-ja-v1.5-int8`（ONNX，733 MB，零 NeMo）** | `short`（70 s）/ `multi_talk`（160 s） | **`3.29s` / `4.85–8.81s`** | `--chunk-seconds 180` 完整保留开场首句；串联 `resegment` + `align cohere` 共 `23.87s`（`53/53 aligned`、`0` 未对齐词） |
 | **ASR（对照）** | `cohere-2b` / `qwen3-1.7b`（GPU） | `short`（70 s）/ `multi_talk`（160 s） | `30.7s/29.3s`｜`45.9s/81.2s` | 专有名词与标点对照见上 |
 
 ### 多语种 CTC 与中文 FunASR
