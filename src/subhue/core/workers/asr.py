@@ -423,15 +423,84 @@ def _task_transcribe_cohere_asr(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _load_moss_local_bundle(model_path: str, dtype: Any, device: str) -> tuple[Any, Any]:
+    """Load MOSS-Transcribe-Diarize with native transformers classes (no trust_remote_code)."""
+    import json
+    from pathlib import Path
+
+    from safetensors.torch import load_file  # ty: ignore[import-not-found]
+    from transformers import (  # ty: ignore[import-not-found]
+        GenerationConfig,
+        MossTranscribeDiarizeConfig,
+        MossTranscribeDiarizeForConditionalGeneration,
+        MossTranscribeDiarizeProcessor,
+        PreTrainedTokenizerFast,
+    )
+    from transformers.models.moss_transcribe_diarize.feature_extraction_moss_transcribe_diarize import (  # ty: ignore[import-not-found]
+        MossTranscribeDiarizeFeatureExtractor,
+    )
+
+    snap = Path(model_path)
+    cfg_path = snap / "config.json"
+    raw_cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
+    is_legacy_repo = "adaptor_input_dim" in raw_cfg
+    if not is_legacy_repo:
+        processor = MossTranscribeDiarizeProcessor.from_pretrained(model_path, local_files_only=True)
+        model = (
+            MossTranscribeDiarizeForConditionalGeneration.from_pretrained(
+                model_path,
+                dtype=dtype,
+                local_files_only=True,
+            )
+            .to(device)
+            .eval()
+        )
+        return processor, model
+
+    raw_cfg.pop("adaptor_input_dim", None)
+    raw_cfg.pop("auto_map", None)
+    config = MossTranscribeDiarizeConfig.from_dict(raw_cfg)
+    fe = MossTranscribeDiarizeFeatureExtractor.from_pretrained(model_path, local_files_only=True)
+    tok = PreTrainedTokenizerFast.from_pretrained(model_path, local_files_only=True)
+    processor = MossTranscribeDiarizeProcessor(feature_extractor=fe, tokenizer=tok)
+    chat_tpl = snap / "chat_template.jinja"
+    if chat_tpl.is_file():
+        processor.chat_template = chat_tpl.read_text(encoding="utf-8")
+
+    state_dict: dict[str, Any] = {}
+    for sf_file in sorted(snap.glob("*.safetensors")):
+        for key, tensor in load_file(str(sf_file), device="cpu").items():
+            new_key = key
+            if new_key.startswith("model.whisper_encoder."):
+                new_key = "model.audio_tower." + new_key[len("model.whisper_encoder.") :]
+            elif new_key.startswith("model.vq_adaptor.layers.0."):
+                new_key = "model.multi_modal_projector.linear_1." + new_key[len("model.vq_adaptor.layers.0.") :]
+            elif new_key.startswith("model.vq_adaptor.layers.2."):
+                new_key = "model.multi_modal_projector.linear_2." + new_key[len("model.vq_adaptor.layers.2.") :]
+            elif new_key.startswith("model.vq_adaptor.layers.3."):
+                new_key = "model.multi_modal_projector.norm." + new_key[len("model.vq_adaptor.layers.3.") :]
+            state_dict[new_key] = tensor
+
+    model = MossTranscribeDiarizeForConditionalGeneration(config)
+    model.load_state_dict(state_dict, strict=False)
+    model.tie_weights()
+    if (snap / "generation_config.json").is_file():
+        model.generation_config = GenerationConfig.from_pretrained(model_path, local_files_only=True)
+    model = model.to(device=device, dtype=dtype).eval()
+    return processor, model
+
+
+_MOSS_LOCAL_DEFAULT_PROMPT = (
+    "请将音频转写为文本，每一段需以起始时间戳和说话人编号（[S01]、[S02]、[S03]…）开头，"
+    "正文为对应的语音内容，并在段末标注结束时间戳，以清晰标明该段语音范围。"
+)
+
+
 def _task_transcribe_moss_local(payload: dict[str, Any]) -> dict[str, Any]:
     """Local end-to-end ASR + speaker diarization via OpenMOSS-Team/MOSS-Transcribe-Diarize (0.9B, Apache-2.0)."""
     try:
         import soundfile as sf  # ty: ignore[import-not-found]
         import torch  # ty: ignore[import-not-found]
-        from transformers import (  # ty: ignore[import-not-found]
-            MossTranscribeDiarizeForConditionalGeneration,
-            MossTranscribeDiarizeProcessor,
-        )
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"transformers>=5.27.0 / torch / soundfile unavailable for moss-local: {exc}")
 
@@ -448,26 +517,24 @@ def _task_transcribe_moss_local(payload: dict[str, Any]) -> dict[str, Any]:
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
-    processor = MossTranscribeDiarizeProcessor.from_pretrained(model_path, local_files_only=True)
-    model = (
-        MossTranscribeDiarizeForConditionalGeneration.from_pretrained(
-            model_path,
-            dtype=dtype,
-            local_files_only=True,
-        )
-        .to(device)
-        .eval()
-    )
-    req_kwargs: dict[str, Any] = {}
+    processor, model = _load_moss_local_bundle(model_path, dtype, device)
+    prompt = str(payload.get("prompt") or _MOSS_LOCAL_DEFAULT_PROMPT)
     keywords = payload.get("keywords")
     if keywords:
-        req_kwargs["keywords"] = keywords
+        kw_str = ", ".join(str(k) for k in keywords) if isinstance(keywords, list) else str(keywords)
+        if kw_str.strip():
+            prompt = f"{prompt}热词提示：{kw_str}"
+    req_kwargs: dict[str, Any] = {"return_tensors": "pt", "prompt": prompt}
     inputs = processor.apply_transcription_request(audio_path, **req_kwargs).to(device)
     if "input_features" in inputs and hasattr(inputs["input_features"], "to"):
         inputs["input_features"] = inputs["input_features"].to(dtype=dtype)
     max_new_tokens = max(256, int(payload.get("max_new_tokens") or 4096))
     with torch.inference_mode():
-        generated = model.generate(**inputs, max_new_tokens=max_new_tokens)
+        generated = model.generate(
+            **inputs,
+            max_new_tokens=max_new_tokens,
+            do_sample=False,
+        )
     in_len = inputs["input_ids"].shape[1] if "input_ids" in inputs else 0
     trimmed = generated[:, in_len:] if in_len else generated
     raw_text = processor.decode(trimmed[0], skip_special_tokens=True, return_format="raw")
@@ -538,20 +605,38 @@ def _task_transcribe_funasr_nano(payload: dict[str, Any]) -> dict[str, Any]:
         req_kwargs["language"] = str(lang_raw)
     if payload.get("keywords"):
         req_kwargs["keywords"] = payload["keywords"]
-    inputs = processor.apply_transcription_request(audio=samples, **req_kwargs).to(device)
-    if "input_features" in inputs and hasattr(inputs["input_features"], "to"):
-        inputs["input_features"] = inputs["input_features"].to(dtype=dtype)
+    chunk_ms = max(10_000, min(30_000, int(payload.get("chunk_ms") or 25_000)))
+    spans = _plan_energy_valley_spans(samples, 16000, chunk_ms) if duration_ms > chunk_ms else [(0, duration_ms)]
     max_new_tokens = max(128, int(payload.get("max_new_tokens") or 512))
-    with torch.inference_mode():
-        generated = model.generate(**inputs, max_new_tokens=max_new_tokens)
-    in_len = inputs["input_ids"].shape[1] if "input_ids" in inputs else 0
-    trimmed = generated[:, in_len:] if in_len else generated
-    text = str(processor.decode(trimmed, skip_special_tokens=True, strip_prefix=True)[0]).strip()
-    segments = [{"start_ms": 0, "end_ms": max(0, duration_ms), "text": text}] if text else []
+    segments: list[dict[str, Any]] = []
+    texts: list[str] = []
+    for s_ms, e_ms in spans:
+        s_idx = max(0, min(len(samples), int(s_ms / 1000.0 * 16000)))
+        e_idx = max(s_idx + 1, min(len(samples), int(e_ms / 1000.0 * 16000)))
+        chunk = samples[s_idx:e_idx]
+        inputs = processor.apply_transcription_request(audio=chunk, **req_kwargs).to(device)
+        if "input_features" in inputs and hasattr(inputs["input_features"], "to"):
+            inputs["input_features"] = inputs["input_features"].to(dtype=dtype)
+        chunk_max_tokens = min(max_new_tokens, max(128, int((e_ms - s_ms) / 1000.0 * 16)))
+        with torch.inference_mode():
+            generated = model.generate(
+                **inputs,
+                max_new_tokens=chunk_max_tokens,
+                repetition_penalty=float(payload.get("repetition_penalty") or 1.05),
+            )
+        in_len = inputs["input_ids"].shape[1] if "input_ids" in inputs else 0
+        trimmed = generated[:, in_len:] if in_len else generated
+        piece = str(processor.decode(trimmed, skip_special_tokens=True, strip_prefix=True)[0]).strip()
+        if piece:
+            segments.append({"start_ms": s_ms, "end_ms": e_ms, "text": piece})
+            texts.append(piece)
+    text = " ".join(texts).strip()
     return {
         "segments": segments,
         "text": text,
         "duration_ms": duration_ms,
         "language": lang_raw,
         "model": repo_or_path,
+        "chunk_strategy": "energy_valley" if len(spans) > 1 else "single",
+        "chunks": len(spans),
     }

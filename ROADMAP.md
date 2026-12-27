@@ -21,20 +21,20 @@
 | **云端 ASR / 多模态** | `assemblyai` | 🟡 Mock / 单测 | 尚未做真实 Key 端到端回归 |
 | **宿主反转控制** | `host_agent` | ✅ 真片实测（本地回退） | 160 秒日语访谈切为 3 片，已验证关键帧、续跑、换轨、合并、对齐和 SRT 导出。宿主模型独立生成多模态草稿仍待验收。 |
 | **本地离线 ASR** | `qwen3-asr`（0.6B / 1.7B） | ✅ 真片实测 | 默认 15s `energy_valley` 切分 + 塌缩二分重试，需显式传入 `--language` |
-| **本地离线 ASR** | `faster-whisper`（`small` / `large-v3` / `large-v3-turbo`） | 🟢 合成 + 对照实测 | 默认 `condition_on_previous_text=False` 抑制 BGM/静音复读；适合语音与快速草稿 |
+| **本地离线 ASR** | `faster-whisper`（`small` / `large-v3` / `large-v3-turbo`） | ✅ 真片实测 | 默认 `condition_on_previous_text=False` 抑制 BGM/静音复读；原混音 Live 零幻觉；适合语音与快速草稿 |
 | **本地离线 ASR** | `cohere-asr`（`2.0` / `2.0-nano`） | ✅ 真片实测 | `Apache-2.0` 免门禁，复用 `local-asr`（`transformers>=5.27.0`），14 语种（不含 `ru`）含自动检测与 10 ms 词时间戳；2B 版 160 s 访谈 `6.04 s`（`26.5×`）、峰值 `~5.0 GB` VRAM，`nano` 版 `3.85 s`（`41.6×`）、`~1.6 GB`；Live 混音会循环，演唱仍需干声或 `qwen3-asr` |
-| **本地离线 ASR** | `moss-local`（`MOSS-Transcribe-Diarize` 0.9B） | 🟡 单测覆盖 | `Apache-2.0`，复用 `local-asr` 原生 `transformers>=5.27.0`，端到端转写 + 说话人 + 时间戳 |
-| **本地离线 ASR** | `funasr-nano`（`Fun-ASR-Nano-2512-hf` 0.8B） | 🟡 单测覆盖 | `Apache-2.0`，复用 `local-asr` 原生 `transformers>=5.27.0`，覆盖中/英/日与方言 |
+| **本地离线 ASR** | `moss-local`（`MOSS-Transcribe-Diarize` 0.9B） | ✅ 真片实测 | `Apache-2.0`，免 `trust_remote_code` 自动兼容原权重键名；17 s 英文 `8.64 s`（9 段）、70 s 日语 `40.84 s`（16 段带标点与说话人） |
+| **本地离线 ASR** | `funasr-nano`（`Fun-ASR-Nano-2512-hf` 0.8B） | ✅ 真片实测 | `Apache-2.0`，25 s `energy_valley` 分块 + `repetition_penalty=1.05`；70 s 日语 `17.4 s`、160 s 多人日语 `31.05 s` 零复读 |
 | **本地离线 ASR** | `funasr`（`paraformer-zh` + `fsmn-vad`） | ✅ 真实录音对照 | 中文样本的干净 / 加噪字符错误率为 0% / 4.5%。韩、俄、阿拉伯、法语对照表现差，不应把当前中文模型用于这些语种。 |
-| **声学对齐** | `ctc`（`torchaudio` `MMS_FA`，20 ms） | ✅ 真片和多语种录音 | 日语访谈 89 段精对齐、4 段插值。另有 8 种语言的 FLEURS 短样本对齐记录。**权重协议为 `CC-BY-NC 4.0`（非商用）** |
-| **声学对齐** | `qwen3`（`Qwen3-ForcedAligner-0.6B`，80 ms） | 🟢 合成 + 分窗回归 | `Apache-2.0`；默认窗口上限已由 240 s 收紧至 `120 s` 以减少长音频漂移 |
-| **声学对齐** | `cohere`（`cohere-transcribe-2.0`，10 ms） | 🟡 单测覆盖 | `Apache-2.0`，跳过解码器直接对齐已知文本并报告 `unaligned_words`；中/日对齐误差待真片实测 |
+| **声学对齐** | `ctc`（`torchaudio` `MMS_FA`，20 ms） | ✅ 真片和多语种录音 | 日语访谈 71/72（8.11 s）。另有 8 种语言的 FLEURS 短样本对齐记录。**权重协议为 `CC-BY-NC 4.0`（非商用）** |
+| **声学对齐** | `qwen3`（`Qwen3-ForcedAligner-0.6B`，80 ms） | ✅ 真片实测 | `Apache-2.0`；有时序段落默认窗口已收紧至 `15 s`（160 s 日语访谈由 `10/72` 提至 `64/72`），`reference` 占位歌词保留 `120 s` |
+| **声学对齐** | `cohere`（`cohere-transcribe-2.0`，10 ms） | ✅ 真片实测 | `Apache-2.0`，30 s 窗实测 160 s 日语访谈 `70/72`（`0` 未对齐）、`Bench-S` BS-RoFormer 干声 `18/18`（`100%`） |
 | **声学对齐** | `sofa`（`qiuqiao/SOFA`，歌声专用） | 🟡 单测覆盖 | `MIT`，可选外部 ONNX / PyTorch 推理（`SUBHUE_SOFA_DIR` + `SUBHUE_SOFA_MODEL`），内置纯 Python TextGrid / HTK 解析 |
 | **声学对齐** | `anchor` / `dtw` | 🟢 合成端到端 | 基于 `faster-whisper` 词锚点 + 字符级加权 DTW（非 Cross-Attention 矩阵） |
 | **人声分离** | `demucs`（`htdemucs`） | ✅ 真片实测 | 默认引擎，速度快约 1.8× |
-| **人声分离** | `audio-separator`（`UVR-MDX-NET-Voc_FT.onnx` / RoFormer） | ✅ 真片实测 | 支持 `--vocal-sep-model bs-roformer` / `mel-band-roformer` / `melband-roformer-bleedless` 别名 |
+| **人声分离** | `audio-separator`（`UVR-MDX-NET-Voc_FT.onnx` / RoFormer） | ✅ 真片实测 | `bs-roformer` `Bench-S` 干声 `RMS=0.1315/Peak=0.8625`，CTC `18/18 aligned` |
 | **本地说话人分离** | `wespeaker-resnet293`（ONNX） | ✅ 真片实测 | `CC-BY-4.0` 免门禁 ~109 MB；4 人日语访谈 + `ward` 聚类 + `h264_nvenc` 试烧跑通 |
-| **本地说话人分离** | `nemotron-3-diarization`（Sortformer） | 🟡 单测覆盖 | 复用 `local-asr` 原生 `transformers>=5.27.0`，端到端支持最多 8 人及重叠语音（统计 `overlapping_turns`） |
+| **本地说话人分离** | `nemotron-3-diarization`（Sortformer） | ✅ 真片实测 | 160 s 多人日语访谈 `9.75 s`（~16.4× 实时），平滑后 `54` turns、`3` 说话人、`12` 处重叠说话 |
 | **本地说话人分离** | `funasr-campplus`（`cam++`） | ✅ 真片实测 | 中文轻量默认（~28 MB，免门禁）；日语相近女声区分度弱于 `wespeaker-resnet293` |
 
 图例：`✅` 真实复杂媒体实测 ｜ `🟢` 合成媒体端到端验证 ｜ `🟡` Mock / 单元测试覆盖

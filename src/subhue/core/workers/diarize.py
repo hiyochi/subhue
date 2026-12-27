@@ -37,6 +37,36 @@ def normalize_diarize_model(value: str | None) -> str:
     return str(value).strip()
 
 
+def smooth_turns(
+    turns: list[dict[str, Any]],
+    *,
+    merge_gap_ms: int = 120,
+    min_turn_ms: int = 100,
+) -> list[dict[str, Any]]:
+    """Merge short same-speaker gaps and drop ultra-short flicker blips from frame-level diarization."""
+    by_spk: dict[str, list[tuple[int, int]]] = {}
+    for t in turns:
+        spk = str(t.get("speaker_id") or "")
+        s = max(0, int(t.get("start_ms", 0)))
+        e = max(s, int(t.get("end_ms", s)))
+        if e > s:
+            by_spk.setdefault(spk, []).append((s, e))
+    smoothed: list[dict[str, Any]] = []
+    for spk, intervals in by_spk.items():
+        intervals.sort()
+        merged: list[list[int]] = []
+        for s, e in intervals:
+            if merged and s <= merged[-1][1] + merge_gap_ms:
+                merged[-1][1] = max(merged[-1][1], e)
+            else:
+                merged.append([s, e])
+        for s, e in merged:
+            if e - s >= min_turn_ms:
+                smoothed.append({"start_ms": s, "end_ms": e, "speaker_id": spk})
+    smoothed.sort(key=lambda t: (int(t["start_ms"]), int(t["end_ms"]), str(t["speaker_id"])))
+    return smoothed
+
+
 def count_overlapping_turns(turns: list[dict[str, Any]]) -> int:
     """Count pairs of speaker turns from different speakers that overlap in time."""
     ordered = sorted(turns, key=lambda t: (int(t.get("start_ms", 0)), int(t.get("end_ms", 0))))
@@ -737,14 +767,15 @@ def _task_diarize_nemotron(payload: dict[str, Any]) -> dict[str, Any]:
     with torch.inference_mode():
         logits = model(**inputs).logits
     raw_turns = processor.extract_speaker_dict(logits, inputs.get("attention_mask"), threshold=threshold)[0]
-    turns: list[dict[str, Any]] = []
+    raw_out_turns: list[dict[str, Any]] = []
     for entry in raw_turns:
         if not isinstance(entry, dict):
             continue
         s_ms = max(0, round(float(entry.get("Start", 0.0)) * 1000.0))
         e_ms = max(s_ms, round(float(entry.get("End", 0.0)) * 1000.0))
         spk_idx = int(entry.get("Speaker", 0))
-        turns.append({"start_ms": s_ms, "end_ms": e_ms, "speaker_id": f"spk_{spk_idx}"})
+        raw_out_turns.append({"start_ms": s_ms, "end_ms": e_ms, "speaker_id": f"spk_{spk_idx}"})
+    turns = smooth_turns(raw_out_turns)
     segments = [(max(0, int(seg.get("start_ms", 0))), max(0, int(seg.get("end_ms", 0)))) for seg in raw_segments]
     segment_speakers, speakers = map_turns_to_segments(segments, turns)
     return {

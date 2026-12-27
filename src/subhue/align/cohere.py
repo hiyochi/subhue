@@ -27,7 +27,7 @@ def align_with_cohere(
     speech_intervals: list[tuple[int, int]] | None = None,
     section: str | None = None,
     model: str | None = None,
-    max_window_ms: int = 120_000,
+    max_window_ms: int | None = None,
 ) -> dict[str, Any]:
     """Standalone forced alignment using Cohere Transcribe 2 encoder alignment heads (10 ms, Apache 2.0)."""
     targets = [seg for seg in ir.segments if seg.text.strip() and (section is None or seg.chapter_id == section)]
@@ -56,8 +56,11 @@ def align_with_cohere(
         base = str(raw).strip().lower().replace("_", "-").split("-")[0]
         return base if base in COHERE_SUPPORTED_LANGUAGES else None
 
+    effective_window_ms = (
+        max(10_000, int(max_window_ms)) if max_window_ms is not None else (120_000 if is_coarse_ref else 30_000)
+    )
     for track_id, track_segs in tracks.items():
-        windows = window_segments(track_segs, max_window_ms=max(10_000, int(max_window_ms)))
+        windows = window_segments(track_segs, max_window_ms=effective_window_ms)
         for win_idx, win_segs in enumerate(windows):
             win_start = 0 if (is_coarse_ref and len(windows) == 1) else max(0, min(s.start_ms for s in win_segs) - 300)
             win_end = (

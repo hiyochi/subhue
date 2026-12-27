@@ -19,6 +19,7 @@ from subhue.core.workers.diarize import (
     count_overlapping_turns,
     map_turns_to_segments,
     normalize_diarize_model,
+    smooth_turns,
 )
 from subhue.media.vocal_sep import resolve_audio_separator_model
 from subhue.providers import diarize as diarize_provider
@@ -64,10 +65,10 @@ def test_faster_whisper_turbo_and_no_condition_on_previous_text(monkeypatch):
     assert captured_kwargs["condition_on_previous_text"] is True
 
 
-def test_qwen3_default_window_tightened_to_120s(monkeypatch):
-    s1 = make_segment("seg_0001", 0, 50_000, "first", language="en")
-    s2 = make_segment("seg_0002", 150_000, 200_000, "second", language="en")
-    ir = make_ir(segments=[s1, s2], media=make_media(duration_ms=210_000))
+def test_qwen3_default_window_tightened_for_timed_and_reference(monkeypatch):
+    s1 = make_segment("seg_0001", 0, 10_000, "first", language="en")
+    s2 = make_segment("seg_0002", 20_000, 30_000, "second", language="en")
+    ir = make_ir(segments=[s1, s2], media=make_media(duration_ms=60_000))
 
     captured: dict[str, Any] = {}
 
@@ -76,7 +77,7 @@ def test_qwen3_default_window_tightened_to_120s(monkeypatch):
         return {
             "results": [
                 {"segment_id": "seg_0001", "words": [{"text": "first", "start_ms": 0, "end_ms": 1000}]},
-                {"segment_id": "seg_0002", "words": [{"text": "second", "start_ms": 150_000, "end_ms": 151_000}]},
+                {"segment_id": "seg_0002", "words": [{"text": "second", "start_ms": 20_000, "end_ms": 21_000}]},
             ]
         }
 
@@ -84,6 +85,12 @@ def test_qwen3_default_window_tightened_to_120s(monkeypatch):
     report = qwen3.align_with_qwen(ir, {}, audio_path="fake.wav")
     assert report["windows"] == 2
     assert "windows" in captured["payload"]
+
+    # Coarse reference keeps 120s windowing instead of fragmenting placeholder equal-weight times.
+    ref_ir = make_ir(segments=[s1, s2], media=make_media(duration_ms=60_000))
+    ref_ir.source.provider = "reference"
+    ref_report = qwen3.align_with_qwen(ref_ir, {}, audio_path="fake.wav")
+    assert ref_report["windows"] == 1
 
 
 def test_audio_separator_roformer_aliases():
@@ -210,6 +217,12 @@ def test_nemotron_diarize_helpers_and_dispatch(tmp_path: Path, monkeypatch):
         {"start_ms": 5500, "end_ms": 7000, "speaker_id": "spk_0"},
     ]
     assert count_overlapping_turns(turns) == 1
+    noisy = [
+        {"start_ms": 100, "end_ms": 140, "speaker_id": "spk_0"},
+        {"start_ms": 500, "end_ms": 600, "speaker_id": "spk_0"},
+        {"start_ms": 680, "end_ms": 900, "speaker_id": "spk_0"},
+    ]
+    assert smooth_turns(noisy) == [{"start_ms": 500, "end_ms": 900, "speaker_id": "spk_0"}]
     seg_spks, speakers = map_turns_to_segments([(0, 1500), (2500, 4800)], turns)
     assert [s["speaker_id"] for s in seg_spks] == ["spk_0", "spk_1"]
     assert set(speakers) == {"spk_0", "spk_1"}
