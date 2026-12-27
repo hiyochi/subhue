@@ -285,6 +285,47 @@ def test_rounded_default_profile_chains_and_screencast_sans():
     assert res_cli_style["fx_plan"]["font"] == "WenYuan Rounded SC"
 
 
+def test_resolution_scaling_original_only_boost_and_multi_preset():
+    # 1. live_concert_multi harmonized with amber/starry/kfx.
+    multi, _ = load_style_preset("live_concert_multi")
+    assert multi["orig_style"]["font_size"] == 48
+    assert multi["translation_style"]["font_size"] == 50
+
+    # 2. original_only promotes small tr_top orig font_size (38 -> 54 on landscape 1080p).
+    ir_1080 = _make_ir([_seg(1, 0, 2000, "Hello world", kind="speech")])
+    res_orig = build_fx_suggestion(
+        ir_1080,
+        {},
+        sample_frames=False,
+        display_mode="original_only",
+        installed_families={"source han sans cn"},
+    )
+    assert res_orig["fx_plan"]["orig_style"]["font_size"] == 54
+    assert any("original_only mode" in a for a in res_orig["adjustments"])
+
+    # 3. 4K (2160p) scales landscape metrics 2.0x; 720p scales 0.67x.
+    ir_4k = _make_ir([_seg(1, 0, 2000, "你好世界", kind="speech")])
+    ir_4k.media.display_width = 3840
+    ir_4k.media.display_height = 2160
+    res_4k = build_fx_suggestion(ir_4k, {}, sample_frames=False, installed_families={"source han sans cn"})
+    assert res_4k["fx_plan"]["orig_style"]["font_size"] == 76
+    assert res_4k["fx_plan"]["translation_style"]["font_size"] == 108
+    assert res_4k["fx_plan"]["safe_zones"]["bottom"] == 96
+    assert any("3840x2160" in a and "2.00x" in a for a in res_4k["adjustments"])
+
+    ir_720 = _make_ir([_seg(1, 0, 2000, "你好世界", kind="speech")])
+    ir_720.media.display_width = 1280
+    ir_720.media.display_height = 720
+    res_720 = build_fx_suggestion(ir_720, {}, sample_frames=False, installed_families={"source han sans cn"})
+    assert res_720["fx_plan"]["orig_style"]["font_size"] == 25
+    assert res_720["fx_plan"]["translation_style"]["font_size"] == 36
+    assert any("1280x720" in a and "0.67x" in a for a in res_720["adjustments"])
+
+    # 4. 1080p stays untouched (no scaling adjustment).
+    res_1080 = build_fx_suggestion(ir_1080, {}, sample_frames=False, installed_families={"source han sans cn"})
+    assert not any("scaled preset metrics" in a for a in res_1080["adjustments"])
+
+
 def test_suggest_segment_roles_chorus_mc_hook_and_vocalize():
     segs = [
         _seg(1, 0, 3000, "それでは聴いてください！", kind="speech"),

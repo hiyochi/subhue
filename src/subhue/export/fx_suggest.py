@@ -578,6 +578,65 @@ def _family_installed(family: str | None, installed: set[str]) -> bool:
     return any(low == item or low in item or item in low for item in installed)
 
 
+def _scale_plan_for_resolution(
+    plan_data: dict[str, Any],
+    aspect_profile: str,
+    display_height: int | None,
+) -> tuple[float, int] | None:
+    """Scale preset pixel metrics from design base height (1920p portrait, 1080p otherwise)."""
+    base_h = 1920 if aspect_profile == "portrait" else 1080
+    if not display_height or display_height <= 0:
+        return None
+    if abs(display_height - base_h) / base_h < 0.05:
+        return None
+    scale = max(0.4, min(4.0, float(display_height) / float(base_h)))
+
+    def _si(val: Any, *, min_pos: int = 1) -> int:
+        n = int(val)
+        return max(min_pos, round(n * scale)) if n > 0 else 0
+
+    def _sf(val: Any) -> float:
+        return round(float(val) * scale, 2)
+
+    orig = dict(plan_data.get("orig_style") or {})
+    for key in ("font_size", "margin_v", "margin_h", "top_margin_v"):
+        if key in orig and orig[key] is not None:
+            orig[key] = _si(orig[key], min_pos=12 if key == "font_size" else 1)
+    for key in ("outline_width", "shadow", "spacing"):
+        if key in orig and orig[key] is not None:
+            orig[key] = _sf(orig[key])
+    plan_data["orig_style"] = orig
+
+    tr = dict(plan_data.get("translation_style") or {})
+    for key in ("font_size", "margin_v", "gap"):
+        if key in tr and tr[key] is not None:
+            tr[key] = _si(tr[key], min_pos=12 if key == "font_size" else 1)
+    for key in ("outline_width", "shadow", "spacing"):
+        if key in tr and tr[key] is not None:
+            tr[key] = _sf(tr[key])
+    plan_data["translation_style"] = tr
+
+    sz = dict(plan_data.get("safe_zones") or {})
+    for key in ("top", "bottom", "left", "right"):
+        if key in sz and sz[key] is not None:
+            sz[key] = _si(sz[key], min_pos=1)
+    plan_data["safe_zones"] = sz
+
+    if plan_data.get("lyric_font_size") is not None:
+        plan_data["lyric_font_size"] = _si(plan_data["lyric_font_size"], min_pos=12)
+    for key in (
+        "lyric_outline_width",
+        "lyric_shadow",
+        "text_blur",
+        "glow_blur",
+        "glow_outline_add",
+        "chorus_glow_blur",
+    ):
+        if plan_data.get(key) is not None:
+            plan_data[key] = _sf(plan_data[key])
+    return scale, base_h
+
+
 def _resolve_profile_safe(cfg: dict[str, Any], profile: str | None) -> dict[str, Any]:
     if not profile or str(profile).strip().lower() in {"auto", "external_subtitle"}:
         return {}
@@ -714,6 +773,27 @@ def build_fx_suggestion(
         merged_chains.update(profile_dict["font_candidates"])
 
     effective_display_mode = display_mode or str(plan_data.get("display_mode") or "bilingual")
+
+    if effective_display_mode == "original_only":
+        orig_s = dict(plan_data.get("orig_style") or {})
+        tr_s = dict(plan_data.get("translation_style") or {})
+        old_sz = int(orig_s.get("font_size") or 0)
+        tr_sz = int(tr_s.get("font_size") or 0)
+        if old_sz > 0 and tr_sz > old_sz:
+            orig_s["font_size"] = tr_sz
+            if float(orig_s.get("outline_width") or 0.0) < float(tr_s.get("outline_width") or 0.0):
+                orig_s["outline_width"] = tr_s["outline_width"]
+            plan_data["orig_style"] = orig_s
+            adjustments.append(f"original_only mode: promoted orig_style.font_size {old_sz} -> {tr_sz}")
+
+    aspect = ir.media.aspect_profile or "landscape"
+    scaled_info = _scale_plan_for_resolution(plan_data, aspect, ir.media.display_height)
+    if scaled_info is not None:
+        scale_val, base_h = scaled_info
+        adjustments.append(
+            f"scaled preset metrics for {ir.media.display_width}x{ir.media.display_height} "
+            f"({scale_val:.2f}x from {base_h}p base)"
+        )
 
     if not preset:
         known_families = (

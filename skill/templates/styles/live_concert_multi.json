@@ -7,31 +7,32 @@
   "translation_font": null,
   "translation_language": "zh-CN",
   "safe_zones": {
-    "top": 90,
-    "bottom": 220,
-    "left": 90,
-    "right": 90
+    "top": 36,
+    "bottom": 32,
+    "left": 40,
+    "right": 40
   },
   "orig_style": {
     "alignment": 2,
-    "margin_v": 220,
-    "margin_h": 100,
-    "font_size": 68,
+    "margin_v": 62,
+    "margin_h": 40,
+    "font_size": 48,
     "outline_mode": "outline",
     "outline_color": "#101010",
-    "outline_width": 3.5,
-    "shadow": 1.5,
+    "outline_width": 3.0,
+    "shadow": 1.2,
     "max_lines": 2,
-    "top_margin_v": 100
+    "top_margin_v": 44
   },
   "translation_style": {
     "color_mode": "mirror",
     "fallback_color": "#FFFFFF",
-    "font_size": 46,
+    "font_size": 50,
     "outline_color": "#101010",
-    "outline_width": 2.2,
-    "margin_v": 110,
-    "gap": 14
+    "outline_width": 3.2,
+    "shadow": 1.2,
+    "margin_v": 0,
+    "gap": 0
   },
   "layers": {
     "fx": 0,

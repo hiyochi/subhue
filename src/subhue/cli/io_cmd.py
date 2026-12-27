@@ -990,6 +990,55 @@ def _impl_suggest_fx(
             )
         else:
             warnings.append("bilingual style match skipped: orig/translation font files not resolved locally")
+    elif (
+        not preset
+        and plan.display_mode == "bilingual"
+        and plan.translation_font
+        and plan.translation_font.lower() != plan.font.lower()
+    ):
+        from ..export.style_match import measure_font_ink_metrics
+
+        resolved = font_check.get("resolved") or {}
+        ref_info = resolved.get(plan.font)
+        tr_info = resolved.get(plan.translation_font)
+        if isinstance(ref_info, dict) and isinstance(tr_info, dict) and ref_info.get("path") and tr_info.get("path"):
+            try:
+                tr_is_primary = plan.bilingual_order == "tr_top"
+                prim_info, sec_info = (tr_info, ref_info) if tr_is_primary else (ref_info, tr_info)
+                orig_lang_hint = (result.get("font_selection") or {}).get("orig_lang")
+                prim_lang = plan.translation_language if tr_is_primary else orig_lang_hint
+                sec_lang = orig_lang_hint if tr_is_primary else plan.translation_language
+                prim_m = measure_font_ink_metrics(
+                    prim_info["path"], int(prim_info.get("font_number", 0)), lang_hint=prim_lang
+                )
+                sec_m = measure_font_ink_metrics(
+                    sec_info["path"], int(sec_info.get("font_number", 0)), lang_hint=sec_lang
+                )
+                prim_area = max(prim_m["ink_w"] * prim_m["ink_h"], 1e-6)
+                sec_area = max(sec_m["ink_w"] * sec_m["ink_h"], 1e-6)
+                # Preserve the preset's intentional size ratio while compensating cross-font ink difference (0.85..1.20).
+                factor = max(0.85, min(1.20, (prim_area / sec_area) ** 0.5))
+                if abs(factor - 1.0) >= 0.05:
+                    target_key = "orig_style" if tr_is_primary else "translation_style"
+                    sec_style = dict(result["fx_plan"].get(target_key) or {})
+                    old_sz = int(sec_style.get("font_size") or 44)
+                    new_sz = max(12, round(old_sz * factor))
+                    if new_sz != old_sz:
+                        sec_style["font_size"] = new_sz
+                        result["fx_plan"][target_key] = sec_style
+                        plan = FxPlan.model_validate(result["fx_plan"])
+                        bilingual_match = {
+                            "mode": "auto_mixed_font",
+                            "target_style": target_key,
+                            "factor": round(factor, 3),
+                            "old_font_size": old_sz,
+                            "font_size": new_sz,
+                        }
+                        adjustments.append(
+                            f"mixed-font ink compensation on {target_key}: {old_sz} -> {new_sz} ({factor:.2f}x)"
+                        )
+            except Exception:
+                pass
     if font_check.get("missing_fonts") or font_check.get("missing_glyphs"):
         warnings.append("recommended preset has missing fonts/glyphs; update font fields before burn")
     out_path_str: str | None = None
