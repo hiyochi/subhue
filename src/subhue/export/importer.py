@@ -431,6 +431,146 @@ def build_ir_from_events(
     return ir, report
 
 
+import json
+
+SUBHUE_META_RE = re.compile(r"^;\s*Subhue-([A-Za-z0-9-]+):\s*(.+?)\s*$")
+
+
+def read_subhue_metadata(path: str | Path) -> dict[str, Any]:
+    """Read Subhue revision/fingerprint metadata from ASS header comments or sidecar JSON."""
+    file_path = Path(path)
+    meta: dict[str, Any] = {}
+    if file_path.suffix.lower() in {".ass", ".ssa"} and file_path.is_file():
+        try:
+            with file_path.open("r", encoding="utf-8-sig", errors="replace") as fh:
+                for idx, line in enumerate(fh):
+                    if idx > 80:
+                        break
+                    stripped = line.strip()
+                    if stripped.startswith("[") and stripped.lower() != "[script info]":
+                        break
+                    m = SUBHUE_META_RE.match(stripped)
+                    if not m:
+                        continue
+                    key = m.group(1).lower().replace("-", "_")
+                    val = m.group(2).strip()
+                    if key in {"base_revision", "segment_count"}:
+                        try:
+                            meta[key] = int(val)
+                        except ValueError:
+                            meta[key] = val
+                    else:
+                        meta[key] = val
+        except OSError:
+            pass
+    sidecar = file_path.with_name(file_path.name + ".subhue.meta.json")
+    if sidecar.is_file():
+        try:
+            raw = json.loads(sidecar.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    meta.setdefault(k, v)
+        except Exception:
+            pass
+    return meta
+
+
+def _seg_fields_sig(seg: Segment) -> tuple[Any, ...]:
+    return (seg.text, seg.start_ms, seg.end_ms, tuple(sorted(seg.translations.items())))
+
+
+def preview_import(
+    ir: TranscriptIR,
+    events: list[dict[str, Any]],
+    *,
+    base_ir: TranscriptIR | None = None,
+    base_revision: int | None = None,
+    source_fingerprint: str | None = None,
+    expected_fingerprint: str | None = None,
+    min_next_seg_num: int | None = None,
+) -> tuple[TranscriptIR, dict[str, Any]]:
+    """Run import_events without mutating disk state and detect revision/3-way conflicts."""
+    new_ir, report = import_events(ir, events, min_next_seg_num=min_next_seg_num)
+    conflicts: list[dict[str, Any]] = []
+    preserved_concurrent: list[str] = []
+    fingerprint_mismatch = bool(
+        source_fingerprint and expected_fingerprint and source_fingerprint != expected_fingerprint
+    )
+    revision_mismatch = base_revision is not None and base_revision != ir.revision
+    if base_ir is not None and revision_mismatch:
+        base_map = {s.id: s for s in base_ir.segments}
+        cur_map = {s.id: s for s in ir.segments}
+        imp_map = {s.id: s for s in new_ir.segments}
+        for sid, bseg in base_map.items():
+            cseg = cur_map.get(sid)
+            iseg = imp_map.get(sid)
+            cur_changed = (cseg is None) or (_seg_fields_sig(cseg) != _seg_fields_sig(bseg))
+            imp_changed = (iseg is None) or (_seg_fields_sig(iseg) != _seg_fields_sig(bseg))
+            # User did not touch this segment, but agent updated it since export: preserve agent's version!
+            if cur_changed and not imp_changed:
+                if cseg is None:
+                    new_ir.segments = [s for s in new_ir.segments if s.id != sid]
+                else:
+                    for idx, seg in enumerate(new_ir.segments):
+                        if seg.id == sid:
+                            new_ir.segments[idx] = cseg.model_copy(deep=True)
+                            break
+                for key in ("updated", "time_only", "text_changed", "color_spans_dirty", "deleted_segments"):
+                    if sid in report[key]:
+                        report[key].remove(sid)
+                report["translations_updated"] = [
+                    item for item in report["translations_updated"] if not item.startswith(f"{sid}:")
+                ]
+                preserved_concurrent.append(sid)
+                continue
+            if cur_changed and imp_changed:
+                if cseg is not None and iseg is not None and _seg_fields_sig(cseg) == _seg_fields_sig(iseg):
+                    continue
+                fields: list[str] = []
+                if cseg is None or iseg is None:
+                    fields.append("deleted")
+                else:
+                    if cseg.text != bseg.text and iseg.text != bseg.text and cseg.text != iseg.text:
+                        fields.append("text")
+                    if (
+                        (cseg.start_ms != bseg.start_ms or cseg.end_ms != bseg.end_ms)
+                        and (iseg.start_ms != bseg.start_ms or iseg.end_ms != bseg.end_ms)
+                        and (cseg.start_ms != iseg.start_ms or cseg.end_ms != iseg.end_ms)
+                    ):
+                        fields.append("timing")
+                    if (
+                        cseg.translations != bseg.translations
+                        and iseg.translations != bseg.translations
+                        and cseg.translations != iseg.translations
+                    ):
+                        fields.append("translations")
+                if fields:
+                    conflicts.append({"seg_id": sid, "fields": fields})
+    elif revision_mismatch:
+        # Without a base snapshot we conservatively report segments modified by the import.
+        touched = set(report["text_changed"]) | set(report["time_only"]) | set(report["deleted_segments"])
+        for sid in sorted(touched):
+            conflicts.append({"seg_id": sid, "fields": ["unknown_base_revision"]})
+    report["preserved_concurrent"] = preserved_concurrent
+    report["base_revision"] = base_revision
+    report["current_revision"] = ir.revision
+    report["revision_mismatch"] = revision_mismatch
+    report["fingerprint_mismatch"] = fingerprint_mismatch
+    report["conflicts"] = conflicts
+    report["diff_summary"] = {
+        "updated": len(report["updated"]),
+        "time_only": len(report["time_only"]),
+        "text_changed": len(report["text_changed"]),
+        "translations_updated": len(report["translations_updated"]),
+        "split_created": len(report["split_created"]),
+        "new_segments": len(report["new_segments"]),
+        "deleted_segments": len(report["deleted_segments"]),
+        "preserved_concurrent": len(preserved_concurrent),
+        "conflicts": len(conflicts),
+    }
+    return new_ir, report
+
+
 def _apply_orig_event(seg: Segment, ev: dict[str, Any], report: dict[str, Any]) -> bool:
     changed = False
     new_start = int(ev["start_ms"])

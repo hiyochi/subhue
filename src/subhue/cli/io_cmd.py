@@ -18,7 +18,12 @@ from ..export.fonts import (
     subset_font,
 )
 from ..export.fx_suggest import build_fx_suggestion, list_style_presets, save_style_preset
-from ..export.importer import build_ir_from_events, import_events, parse_subtitle_file
+from ..export.importer import (
+    build_ir_from_events,
+    parse_subtitle_file,
+    preview_import,
+    read_subhue_metadata,
+)
 from ..export.srt_vtt import render_srt, render_vtt
 from ..media.burner import QUALITY_CRF
 from ..media.burner import burn as run_burn
@@ -55,6 +60,7 @@ def _render_with_font_check(
     project: Path,
     *,
     editable: bool = False,
+    source_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     dirs = font_search_dirs(cfg, project)
     font_families_guess = plan_font_families(plan)
@@ -65,7 +71,14 @@ def _render_with_font_check(
         if isinstance(info, dict) and info.get("path")
     }
     families: list[str] = []
-    rendered = render_ass(ir, plan, editable=editable, font_families_out=families, font_files=resolved_map)
+    rendered = render_ass(
+        ir,
+        plan,
+        editable=editable,
+        font_families_out=families,
+        font_files=resolved_map,
+        source_fingerprint=source_fingerprint,
+    )
     font_check = (
         pre_check
         if set(rendered["font_families"]) == set(font_families_guess)
@@ -80,7 +93,14 @@ def _render_with_font_check(
     ):
         plan = plan.model_copy(update={"render_mode": "char"})
         families = []
-        rendered = render_ass(ir, plan, editable=editable, font_families_out=families, font_files=resolved_map)
+        rendered = render_ass(
+            ir,
+            plan,
+            editable=editable,
+            font_families_out=families,
+            font_files=resolved_map,
+            source_fingerprint=source_fingerprint,
+        )
         degraded = True
         warnings.append("clip render degraded to char due to missing font/glyph coverage")
     if font_check.get("missing_fonts"):
@@ -205,7 +225,10 @@ def _impl_export(
     require_fresh(ws, stage)
     plan = _load_plan(fx_plan, display_mode=display_mode)
     coverage, cov_warnings = _check_delivery_coverage(ir, plan, allow_incomplete=allow_incomplete, context="export")
-    rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir, editable=editable)
+    source_fp = str((ws.manifest.get("video") or {}).get("fingerprint") or "")
+    rendered_info = _render_with_font_check(
+        ir, plan, cfg, ws.project_dir, editable=editable, source_fingerprint=source_fp or None
+    )
     fmt = format.lower()
     if fmt not in {"ass", "srt", "vtt", "all"}:
         raise SubhueError("BAD_FORMAT", f"unsupported format: {format}")
@@ -226,16 +249,28 @@ def _impl_export(
         out_dir.mkdir(parents=True, exist_ok=True)
         targets = {f: out_dir / f"{video_stem}.{f}" for f in formats}
     files: dict[str, str] = {}
+    editable_meta: dict[str, Any] | None = None
     for f in formats:
         target = targets[f]
         if f == "ass":
             target.write_text(rendered_info["rendered"]["ass_text"], encoding="utf-8-sig")
+            if editable:
+                editable_meta = {
+                    "base_revision": ir.revision,
+                    "source_fingerprint": source_fp or None,
+                    "display_mode": rendered_info["plan"].display_mode,
+                    "translation_language": rendered_info["plan"].translation_language,
+                    "segment_count": len(ir.segments),
+                }
+                sidecar = target.with_name(target.name + ".subhue.meta.json")
+                write_json_atomic(sidecar, editable_meta)
+                files["meta"] = str(sidecar)
         elif f == "srt":
             target.write_text(render_srt(ir, rendered_info["plan"]), encoding="utf-8")
         else:
             target.write_text(render_vtt(ir, rendered_info["plan"]), encoding="utf-8")
         files[f] = str(target)
-    return {
+    payload: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "stage": stage,
@@ -249,6 +284,43 @@ def _impl_export(
         "degraded": rendered_info["degraded"],
         "warnings": [*cov_warnings, *rendered_info["warnings"]],
     }
+    if editable_meta is not None:
+        payload["editable_meta"] = editable_meta
+    return payload
+
+
+def _load_base_ir_snapshot(ws, base_rev: int | None):
+    if base_rev is None:
+        return None
+    from ..core.workspace import STAGE_ORDER, read_json
+    from ..schema.ir import migrate_ir
+
+    patches_dir = ws.patches_dir()
+    candidate = patches_dir / f"rev_{base_rev + 1:04d}.before.json"
+    if candidate.is_file():
+        try:
+            loaded = migrate_ir(read_json(candidate))
+            if loaded.revision == base_rev:
+                return loaded
+        except Exception:
+            pass
+    if patches_dir.is_dir():
+        for before_file in sorted(patches_dir.glob("rev_*.before.json"), reverse=True):
+            try:
+                raw = read_json(before_file)
+                if raw.get("revision") == base_rev:
+                    return migrate_ir(raw)
+            except Exception:
+                continue
+    for st in reversed(STAGE_ORDER):
+        if ws.has_stage(st):
+            try:
+                loaded = ws.load_stage(st)
+                if loaded.revision == base_rev:
+                    return loaded
+            except Exception:
+                continue
+    return None
 
 
 def _impl_import_sub(
@@ -258,6 +330,9 @@ def _impl_import_sub(
     init: bool = False,
     language: str | None = None,
     kind: str = "speech",
+    dry_run: bool = False,
+    base_revision: int | None = None,
+    allow_conflicts: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     path = Path(file).expanduser()
@@ -285,6 +360,16 @@ def _impl_import_sub(
             default_kind=kind,
             min_next_seg_num=ws.next_seg_num(),
         )
+        if dry_run:
+            return {
+                "ok": True,
+                "dry_run": True,
+                "workspace": str(ws.run_dir),
+                "stage": "05_timed",
+                "revision": new_ir.revision,
+                "initialized": True,
+                "report": report,
+            }
         target_stage = "05_timed"
         with ws.lock():
             ws.load_manifest()
@@ -311,7 +396,51 @@ def _impl_import_sub(
         )
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
-    new_ir, report = import_events(ir, events, min_next_seg_num=ws.next_seg_num())
+    file_meta = read_subhue_metadata(path)
+    eff_base_rev = base_revision if base_revision is not None else file_meta.get("base_revision")
+    if isinstance(eff_base_rev, str) and eff_base_rev.isdigit():
+        eff_base_rev = int(eff_base_rev)
+    elif not isinstance(eff_base_rev, int):
+        eff_base_rev = None
+    ws_fp = str((ws.manifest.get("video") or {}).get("fingerprint") or "") or None
+    file_fp = str(file_meta.get("source_fingerprint") or "") or None
+    base_ir = (
+        _load_base_ir_snapshot(ws, eff_base_rev) if (eff_base_rev is not None and eff_base_rev != ir.revision) else None
+    )
+    new_ir, report = preview_import(
+        ir,
+        events,
+        base_ir=base_ir,
+        base_revision=eff_base_rev,
+        source_fingerprint=file_fp,
+        expected_fingerprint=ws_fp,
+        min_next_seg_num=ws.next_seg_num(),
+    )
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "workspace": str(ws.run_dir),
+            "stage": stage,
+            "revision": ir.revision,
+            "next_revision": new_ir.revision,
+            "file_meta": file_meta,
+            "report": report,
+        }
+    if report.get("fingerprint_mismatch") and not allow_conflicts:
+        raise SubhueError(
+            "IMPORT_SOURCE_MISMATCH",
+            f"subtitle file fingerprint ({file_fp}) does not match workspace video ({ws_fp})",
+            hint="verify you are importing into the right workspace, or pass --allow-conflicts to override",
+            details={"report": report},
+        )
+    if report.get("conflicts") and not allow_conflicts:
+        raise SubhueError(
+            "IMPORT_CONFLICT",
+            f"import conflicts with concurrent edits ({len(report['conflicts'])} segment(s))",
+            hint="inspect with `subhue import-sub --dry-run` and resolve conflicts, or pass --allow-conflicts",
+            details={"report": report},
+        )
     target_stage = "06_translated" if stage == "07_formatted" else stage
     rev = len(ws.list_patch_revs()) + 1
     with ws.lock():
@@ -331,6 +460,7 @@ def _impl_import_sub(
         "stage": target_stage,
         "revision": new_ir.revision,
         "patch_rev": rev,
+        "file_meta": file_meta,
         "report": report,
         "hint": "re-run `subhue format-layout` or `subhue export` to bake final effects",
     }
@@ -690,8 +820,17 @@ def import_sub_cmd(
     kind: str = typer.Option(
         "speech", "--kind", help="default segment kind for --init (speech | singing | sound_event | music)"
     ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="preview diff and conflicts without writing workspace"),
+    base_revision: int | None = typer.Option(
+        None, "--base-revision", help="override expected base revision for conflict detection"
+    ),
+    allow_conflicts: bool = typer.Option(
+        False, "--allow-conflicts", help="force import even when revision/3-way conflicts or source mismatch occur"
+    ),
 ) -> None:
-    return guarded(_impl_import_sub)(video, work_dir, file, init, language, kind)
+    return guarded(_impl_import_sub)(
+        video, work_dir, file, init, language, kind, dry_run, base_revision, allow_conflicts
+    )
 
 
 def preview_frame_cmd(

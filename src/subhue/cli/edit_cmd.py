@@ -190,6 +190,16 @@ def _impl_view(
     }
 
 
+def _fmt_ms_tc(ms: int) -> str:
+    h, rem = divmod(max(0, int(ms)), 3_600_000)
+    m, rem = divmod(rem, 60_000)
+    s, milli = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d}.{milli:03d}" if h else f"{m:02d}:{s:02d}.{milli:03d}"
+
+
+_USER_REVIEW_CODES = {"HALLUCINATION", "REPEAT_LOOP", "ALIGN_COLLAPSED", "ALIGN_LONG_CUE", "ALIGNMENT_STALE"}
+
+
 def _impl_inspect(
     video: str | None,
     work_dir: str | None,
@@ -205,13 +215,29 @@ def _impl_inspect(
     for issue in issues:
         if issue["seg_id"]:
             by_seg.setdefault(issue["seg_id"], []).append(issue)
-    segs = {s.id: s for s in ir.segments}
+    seg_index = {s.id: idx for idx, s in enumerate(ir.segments)}
     items = []
     for seg_id, seg_issues in list(by_seg.items())[:limit]:
-        seg = segs.get(seg_id)
+        idx = seg_index.get(seg_id)
+        seg = ir.segments[idx] if idx is not None else None
+        prev_ctx = None
+        next_ctx = None
+        if idx is not None:
+            if idx > 0:
+                p = ir.segments[idx - 1]
+                prev_ctx = {"id": p.id, "text": p.text}
+            if idx + 1 < len(ir.segments):
+                n = ir.segments[idx + 1]
+                next_ctx = {"id": n.id, "text": n.text}
+        issue_codes = {i["code"] for i in seg_issues}
+        needs_user_review = bool(issue_codes & _USER_REVIEW_CODES)
         items.append(
             {
                 "seg_id": seg_id,
+                "timecode": f"{_fmt_ms_tc(seg.start_ms)}–{_fmt_ms_tc(seg.end_ms)}" if seg else None,
+                "needs_user_review": needs_user_review,
+                "suggested_action": "confirm_with_user" if needs_user_review else "auto_fix_and_recheck",
+                "context": {"prev": prev_ctx, "next": next_ctx},
                 "segment": _seg_payload(seg) if seg else None,
                 "issues": seg_issues,
             }
@@ -219,8 +245,11 @@ def _impl_inspect(
     return {
         "ok": True,
         "stage": stage,
+        "revision": ir.revision,
         "counts": result["counts"],
+        "coverage": result["coverage"],
         "total_issues": len(issues),
+        "user_review_count": sum(1 for item in items if item["needs_user_review"]),
         "items": items,
     }
 

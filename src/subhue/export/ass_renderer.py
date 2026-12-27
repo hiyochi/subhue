@@ -282,6 +282,7 @@ def render_ass(
     editable: bool = False,
     font_families_out: list[str] | None = None,
     font_files: dict[str, tuple[str | Any, int]] | None = None,
+    source_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     plan = plan or FxPlan()
     editable = editable or plan.editable
@@ -336,8 +337,21 @@ def render_ass(
     scale_y = play_y / 1080.0
     extra_styles, hook_size, _call_size = build_extra_styles(plan, roles_used, scale_y=scale_y, editable=editable)
 
+    header = (
+        ASS_HEADER.replace("{play_x}", str(play_x)).replace("{play_y}", str(play_y)).replace("TV.709", ycbcr_matrix)
+    )
+    if editable:
+        meta_comments = [
+            f"; Subhue-Base-Revision: {ir.revision}",
+            f"; Subhue-Display-Mode: {plan.display_mode}",
+            f"; Subhue-Translation-Language: {plan.translation_language}",
+            f"; Subhue-Segment-Count: {len(segments)}",
+        ]
+        if source_fingerprint:
+            meta_comments.insert(1, f"; Subhue-Source-Fingerprint: {source_fingerprint}")
+        header = header + "\n".join(meta_comments) + "\n"
     lines: list[str] = [
-        ASS_HEADER.replace("{play_x}", str(play_x)).replace("{play_y}", str(play_y)).replace("TV.709", ycbcr_matrix),
+        header,
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
         style_line(

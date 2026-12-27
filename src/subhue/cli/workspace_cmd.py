@@ -67,6 +67,11 @@ def _ws_brief(ws: Workspace) -> dict:
     total_count = latest_info.get("total_count")
     if total_count is None and ir is not None:
         total_count = len(ir.segments)
+    stale_stages = [s for s in STAGE_ORDER if stages.get(s, {}).get("stale")]
+    missing_inputs: list[str] = []
+    if not ws.has_stage("01_raw") and not ws.has_stage("05_timed"):
+        missing_inputs.append("transcript (01_raw via transcribe or 05_timed via import-sub --init)")
+    running_jobs = [j for j in jobs if j.get("status") == "running"]
     return {
         "workspace": str(ws.run_dir),
         "video": manifest.get("video"),
@@ -74,6 +79,9 @@ def _ws_brief(ws: Workspace) -> dict:
         "revision": manifest.get("current_revision"),
         "frozen": manifest.get("frozen", False),
         "latest_stage": latest,
+        "stale_stages": stale_stages,
+        "missing_inputs": missing_inputs,
+        "can_retry_safely": not running_jobs,
         "segments": len(ir.segments) if ir else 0,
         "translated_count": translated_count if translated_count is not None else 0,
         "total_count": total_count if total_count is not None else 0,
