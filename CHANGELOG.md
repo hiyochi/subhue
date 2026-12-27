@@ -14,12 +14,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 新增纯日语 ONNX ASR 后端 `--provider kanaria`（`Parakeet-Inc/kanaria` ~275 MB INT8 ONNX，零新依赖，40 ms 逐字时间戳）与 `--provider haas-ja`（`third-intelligence/Haas-ja-v1.5-ONNX` 733 MB INT8，零 NeMo，支持 `verbatim`/`intended` 与 `--word` 热词）。
 - `MODEL_REGISTRY` 新增 `faster-whisper-large-v3-turbo`；`audio-separator` 新增 `bs-roformer` / `mel-band-roformer` / `melband-roformer-bleedless` / `mdx` 模型别名。
 - `README.md`、`ROADMAP.md`、`skill/references/providers-and-profiles.md` 与 `align/ctc.py` 显式补充 `MMS_FA` 默认权重 `CC-BY-NC 4.0`（非商用）协议提示与可商用替代方案。
+- 暴露翻译进度计数并新增流程串联开关（`02f9edd`，含 Skill 文档更新）。
 
 ### Changed
 - `qwen3` 与 `cohere` 强制对齐在有时序段落上的默认 `max_window_ms` 收紧至 `15 s` 与 `30 s`（`reference` 占位歌词保留 `120 s`）；160 s 多人日语访谈上 `qwen3` 精对齐由 `10/72` 提升至 `64/72` 且更快。
 - `faster-whisper` 默认启用 `condition_on_previous_text=False` 以抑制 BGM / 静音复读幻觉。
 - `haas-ja` 默认 `--chunk-seconds 180` 避免 30 s 分块边界吞掉开场首句；端到端 `haas-ja → resegment → align --aligner cohere` 在 160 s 多人日语访谈上总耗时 `23.87 s`（`53/53` 精对齐、`0` 未对齐词）。
 - `skill/SKILL.md`、`docs/benchmarks.md` 与 `ROADMAP.md` 同步更新最新模型选型路由与 RTX 3060 Ti 真片基准数据。
+
+### Fixed
+- 修复 stale guard、`seg_id` 复用与颜色索引等代码审查问题（`423d873`）。
 
 ## [0.1.9] - 2026-12-26
 
