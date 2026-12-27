@@ -73,6 +73,11 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
         "env": "local-asr",
         "kind": "asr",
     },
+    "faster-whisper-large-v3-turbo": {
+        "repo_id": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        "env": "local-asr",
+        "kind": "asr",
+    },
     "funasr-paraformer-zh": {
         "repo_id": "funasr/paraformer-zh",
         "env": "local-asr",
@@ -93,6 +98,21 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
         "env": "local-asr",
         "kind": "diarize",
         "allow_patterns": ["config.yaml", "voxceleb_resnet293_LM.onnx"],
+    },
+    "nemotron-3-diarization": {
+        "repo_id": "nvidia/Nemotron-3-Diarization",
+        "env": "local-asr",
+        "kind": "diarize",
+    },
+    "moss-transcribe-diarize": {
+        "repo_id": "OpenMOSS-Team/MOSS-Transcribe-Diarize",
+        "env": "local-asr",
+        "kind": "asr",
+    },
+    "fun-asr-nano-2512": {
+        "repo_id": "FunAudioLLM/Fun-ASR-Nano-2512-hf",
+        "env": "local-asr",
+        "kind": "asr",
     },
     "cohere-transcribe-2.0": {
         "repo_id": "CohereLabs/cohere-transcribe-2.0",

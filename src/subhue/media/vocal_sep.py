@@ -11,6 +11,26 @@ from .ffmpeg import extract_stereo_source
 
 VOCAL_SEP_ENGINES = {"demucs", "audio-separator"}
 
+AUDIO_SEPARATOR_MODEL_ALIASES: dict[str, str] = {
+    "mdx": "UVR-MDX-NET-Voc_FT.onnx",
+    "mdx-net": "UVR-MDX-NET-Voc_FT.onnx",
+    "bs-roformer": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+    "bs_roformer": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+    "mel-band-roformer": "vocals_mel_band_roformer.ckpt",
+    "mel_band_roformer": "vocals_mel_band_roformer.ckpt",
+    "melband-roformer": "vocals_mel_band_roformer.ckpt",
+    "melband-roformer-bleedless": "mel_band_roformer_kim_ft2_bleedless_unwa.ckpt",
+}
+
+
+def resolve_audio_separator_model(value: str | None) -> str | None:
+    if not value:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    return AUDIO_SEPARATOR_MODEL_ALIASES.get(raw.lower(), raw)
+
 
 def normalize_vocal_sep_engine(value: str | None) -> str:
     raw = str(value or "demucs").strip().lower()
@@ -39,9 +59,12 @@ def separate_vocals(
     model_filename: str | None = None,
 ) -> dict[str, Any]:
     chosen_engine = normalize_vocal_sep_engine(engine)
+    resolved_model = (
+        resolve_audio_separator_model(model_filename) if chosen_engine == "audio-separator" else model_filename
+    )
     target = stem_vocals_path(workspace_dir)
     meta_path = target.with_suffix(".meta.json")
-    expected_meta = {"engine": chosen_engine, "model": model_filename or None}
+    expected_meta = {"engine": chosen_engine, "model": resolved_model or None}
     if reuse and target.is_file() and target.stat().st_size > 0:
         meta_matches = False
         if meta_path.is_file():
@@ -53,7 +76,7 @@ def separate_vocals(
                 )
             except Exception:
                 meta_matches = False
-        elif chosen_engine == "demucs" and not model_filename:
+        elif chosen_engine == "demucs" and not resolved_model:
             # Backward compatibility for stems produced before sidecar metadata existed.
             meta_matches = True
         if meta_matches:
@@ -74,8 +97,8 @@ def separate_vocals(
             "output_path": str(tmp_out),
             "engine": chosen_engine,
         }
-        if model_filename:
-            payload["model_filename"] = model_filename
+        if resolved_model:
+            payload["model_filename"] = resolved_model
         res = run_worker(
             "vocal-sep",
             "vocal_sep",
@@ -89,7 +112,7 @@ def separate_vocals(
             raise SubhueError("VOCAL_SEP_FAILED", "vocal separation produced no output")
         os.replace(tmp_out, target)
         meta_path.write_text(
-            json.dumps({"engine": res.get("engine") or chosen_engine, "model": model_filename or None}),
+            json.dumps({"engine": res.get("engine") or chosen_engine, "model": resolved_model or None}),
             encoding="utf-8",
         )
         out: dict[str, Any] = {"path": str(target), "cached": False, "engine": res.get("engine") or chosen_engine}

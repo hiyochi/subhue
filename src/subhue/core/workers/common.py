@@ -22,6 +22,8 @@ _FASTER_WHISPER_REPOS = {
     "medium.en": "Systran/faster-whisper-medium.en",
     "large-v2": "Systran/faster-whisper-large-v2",
     "large-v3": "Systran/faster-whisper-large-v3",
+    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+    "turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
     "distil-large-v3": "Systran/faster-distil-whisper-large-v3",
 }
 
@@ -57,16 +59,34 @@ _COHERE_ASR_REPOS = {
     "coherelabs/cohere-transcribe-2.0-nano": "CohereLabs/cohere-transcribe-2.0-nano",
 }
 
+_MOSS_LOCAL_REPOS = {
+    "moss-local": "OpenMOSS-Team/MOSS-Transcribe-Diarize",
+    "moss-transcribe-diarize": "OpenMOSS-Team/MOSS-Transcribe-Diarize",
+    "openmoss-team/moss-transcribe-diarize": "OpenMOSS-Team/MOSS-Transcribe-Diarize",
+}
+
+_FUNASR_NANO_REPOS = {
+    "funasr-nano": "FunAudioLLM/Fun-ASR-Nano-2512-hf",
+    "fun-asr-nano": "FunAudioLLM/Fun-ASR-Nano-2512-hf",
+    "fun-asr-nano-2512": "FunAudioLLM/Fun-ASR-Nano-2512-hf",
+    "fun-asr-nano-2512-hf": "FunAudioLLM/Fun-ASR-Nano-2512-hf",
+    "funaudiollm/fun-asr-nano-2512-hf": "FunAudioLLM/Fun-ASR-Nano-2512-hf",
+}
+
 _MODEL_PULL_NAMES = {
     "Qwen/Qwen3-ForcedAligner-0.6B": "qwen3-aligner",
     "Qwen/Qwen3-ASR-0.6B": "qwen3-asr-0.6b",
     "Qwen/Qwen3-ASR-1.7B": "qwen3-asr-1.7b",
     "Systran/faster-whisper-small": "faster-whisper-small",
     "Systran/faster-whisper-large-v3": "faster-whisper-large-v3",
+    "mobiuslabsgmbh/faster-whisper-large-v3-turbo": "faster-whisper-large-v3-turbo",
     "funasr/paraformer-zh": "funasr-paraformer-zh",
     "funasr/fsmn-vad": "funasr-fsmn-vad",
     "funasr/campplus": "funasr-campplus",
     "Wespeaker/wespeaker-voxceleb-resnet293-LM": "wespeaker-resnet293",
+    "nvidia/Nemotron-3-Diarization": "nemotron-3-diarization",
+    "OpenMOSS-Team/MOSS-Transcribe-Diarize": "moss-transcribe-diarize",
+    "FunAudioLLM/Fun-ASR-Nano-2512-hf": "fun-asr-nano-2512",
     "CohereLabs/cohere-transcribe-2.0": "cohere-transcribe-2.0",
     "CohereLabs/cohere-transcribe-2.0-nano": "cohere-transcribe-2.0-nano",
     "onnx-community/silero-vad": "silero-vad",
@@ -166,6 +186,24 @@ def _resolve_cohere_asr_repo(value: Any) -> str:
     if Path(raw).exists():
         return raw
     return _COHERE_ASR_REPOS.get(raw.lower(), raw)
+
+
+def _resolve_moss_local_repo(value: Any) -> str:
+    raw = "" if value is None else str(value).strip()
+    if not raw:
+        return "OpenMOSS-Team/MOSS-Transcribe-Diarize"
+    if Path(raw).exists():
+        return raw
+    return _MOSS_LOCAL_REPOS.get(raw.lower(), raw)
+
+
+def _resolve_funasr_nano_repo(value: Any) -> str:
+    raw = "" if value is None else str(value).strip()
+    if not raw:
+        return "FunAudioLLM/Fun-ASR-Nano-2512-hf"
+    if Path(raw).exists():
+        return raw
+    return _FUNASR_NANO_REPOS.get(raw.lower(), raw)
 
 
 def _qwen_language_name(code: str | None) -> str | None:

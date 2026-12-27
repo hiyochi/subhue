@@ -21,15 +21,20 @@
 | **云端 ASR / 多模态** | `assemblyai` | 🟡 Mock / 单测 | 尚未做真实 Key 端到端回归 |
 | **宿主反转控制** | `host_agent` | ✅ 真片实测（本地回退） | 160 秒日语访谈切为 3 片，已验证关键帧、续跑、换轨、合并、对齐和 SRT 导出。宿主模型独立生成多模态草稿仍待验收。 |
 | **本地离线 ASR** | `qwen3-asr`（0.6B / 1.7B） | ✅ 真片实测 | 默认 15s `energy_valley` 切分 + 塌缩二分重试，需显式传入 `--language` |
-| **本地离线 ASR** | `faster-whisper`（`small` / `large-v3`） | 🟢 合成 + 对照实测 | 主歌/MC 准确率好，但长歌高能副歌易漏识；适合语音与快速草稿 |
+| **本地离线 ASR** | `faster-whisper`（`small` / `large-v3` / `large-v3-turbo`） | 🟢 合成 + 对照实测 | 默认 `condition_on_previous_text=False` 抑制 BGM/静音复读；适合语音与快速草稿 |
 | **本地离线 ASR** | `cohere-asr`（`2.0` / `2.0-nano`） | ✅ 真片实测 | `Apache-2.0` 免门禁，复用 `local-asr`（`transformers>=5.27.0`），14 语种（不含 `ru`）含自动检测与 10 ms 词时间戳；2B 版 160 s 访谈 `6.04 s`（`26.5×`）、峰值 `~5.0 GB` VRAM，`nano` 版 `3.85 s`（`41.6×`）、`~1.6 GB`；Live 混音会循环，演唱仍需干声或 `qwen3-asr` |
+| **本地离线 ASR** | `moss-local`（`MOSS-Transcribe-Diarize` 0.9B） | 🟡 单测覆盖 | `Apache-2.0`，复用 `local-asr` 原生 `transformers>=5.27.0`，端到端转写 + 说话人 + 时间戳 |
+| **本地离线 ASR** | `funasr-nano`（`Fun-ASR-Nano-2512-hf` 0.8B） | 🟡 单测覆盖 | `Apache-2.0`，复用 `local-asr` 原生 `transformers>=5.27.0`，覆盖中/英/日与方言 |
 | **本地离线 ASR** | `funasr`（`paraformer-zh` + `fsmn-vad`） | ✅ 真实录音对照 | 中文样本的干净 / 加噪字符错误率为 0% / 4.5%。韩、俄、阿拉伯、法语对照表现差，不应把当前中文模型用于这些语种。 |
-| **声学对齐** | `ctc`（`torchaudio` `MMS_FA`，20 ms） | ✅ 真片和多语种录音 | 日语访谈 89 段精对齐、4 段插值。另有 8 种语言的 FLEURS 短样本对齐记录。 |
-| **声学对齐** | `qwen3`（`Qwen3-ForcedAligner-0.6B`，80ms） | 🟢 合成 + 分窗回归 | `podcast` / `variety_drama` / `screencast` / `short_clip` 默认首选 |
+| **声学对齐** | `ctc`（`torchaudio` `MMS_FA`，20 ms） | ✅ 真片和多语种录音 | 日语访谈 89 段精对齐、4 段插值。另有 8 种语言的 FLEURS 短样本对齐记录。**权重协议为 `CC-BY-NC 4.0`（非商用）** |
+| **声学对齐** | `qwen3`（`Qwen3-ForcedAligner-0.6B`，80 ms） | 🟢 合成 + 分窗回归 | `Apache-2.0`；默认窗口上限已由 240 s 收紧至 `120 s` 以减少长音频漂移 |
+| **声学对齐** | `cohere`（`cohere-transcribe-2.0`，10 ms） | 🟡 单测覆盖 | `Apache-2.0`，跳过解码器直接对齐已知文本并报告 `unaligned_words`；中/日对齐误差待真片实测 |
+| **声学对齐** | `sofa`（`qiuqiao/SOFA`，歌声专用） | 🟡 单测覆盖 | `MIT`，可选外部 ONNX / PyTorch 推理（`SUBHUE_SOFA_DIR` + `SUBHUE_SOFA_MODEL`），内置纯 Python TextGrid / HTK 解析 |
 | **声学对齐** | `anchor` / `dtw` | 🟢 合成端到端 | 基于 `faster-whisper` 词锚点 + 字符级加权 DTW（非 Cross-Attention 矩阵） |
 | **人声分离** | `demucs`（`htdemucs`） | ✅ 真片实测 | 默认引擎，速度快约 1.8× |
-| **人声分离** | `audio-separator`（`UVR-MDX-NET-Voc_FT.onnx`） | ✅ 真片实测 | 可选 `--vocal-sep-engine audio-separator` |
+| **人声分离** | `audio-separator`（`UVR-MDX-NET-Voc_FT.onnx` / RoFormer） | ✅ 真片实测 | 支持 `--vocal-sep-model bs-roformer` / `mel-band-roformer` / `melband-roformer-bleedless` 别名 |
 | **本地说话人分离** | `wespeaker-resnet293`（ONNX） | ✅ 真片实测 | `CC-BY-4.0` 免门禁 ~109 MB；4 人日语访谈 + `ward` 聚类 + `h264_nvenc` 试烧跑通 |
+| **本地说话人分离** | `nemotron-3-diarization`（Sortformer） | 🟡 单测覆盖 | 复用 `local-asr` 原生 `transformers>=5.27.0`，端到端支持最多 8 人及重叠语音（统计 `overlapping_turns`） |
 | **本地说话人分离** | `funasr-campplus`（`cam++`） | ✅ 真片实测 | 中文轻量默认（~28 MB，免门禁）；日语相近女声区分度弱于 `wespeaker-resnet293` |
 
 图例：`✅` 真实复杂媒体实测 ｜ `🟢` 合成媒体端到端验证 ｜ `🟡` Mock / 单元测试覆盖
@@ -46,7 +51,9 @@
 - 部分系统默认 CJK 字体（如 Windows `msyh.ttc`）缺少 `♪` 等符号字形，交付前建议配合 `subhue lint --fx-plan --strict` 检查并提供完整字形字体。
 - `dtw` 当前为「词锚点 + 字符级加权 DTW」，尚未直接读取 Whisper Cross-Attention 权重。
 - 长歌 Live 个别拖音/互动句在自动 CTC 对齐后仍可能出现 `ALIGN_LONG_CUE`，可通过 `subhue patch`（`set_timing`）按需精修。
-- 本地纯声纹分离（`campplus` / `wespeaker-resnet293`）不支持重叠说话分离；多人音色相近且含笑声抢话时建议显式传 `--num-speakers` 或使用 `gemini` / `host_agent` 多模态角色锚定。
+- 本地纯声纹分离（`campplus` / `wespeaker-resnet293`）不支持重叠说话分离；需要重叠分离时可选 `--diarize-model nemotron-3-diarization`，或使用 `gemini` / `host_agent` 多模态角色锚定。
+- `torchaudio.pipelines.MMS_FA` 默认权重遵循 `CC-BY-NC 4.0`（非商用）；商用场景请改用 `qwen3`、`cohere` 或 `sofa` 对齐器。
+- `FireRedASR2-AED`（Apache-2.0，中文与方言专精）暂未内置，因其需独立仓库依赖且无原生 `transformers` 模型类；后续如需要可作为可选外部适配器接入并复用 `energy_valley` ≤60 s 切分。
 
 ### 下一步计划
 - **多形态真实素材回归**。由真实对白构造的双音轨 5.1 测试已跑通中置提取与 Qwen3 对齐。还需原生 5.1 混音素材，以及由支持音视频输入的宿主模型独立生成多分片草稿的验收。

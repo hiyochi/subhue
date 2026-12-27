@@ -19,6 +19,8 @@ LOCAL_PROVIDER_ENVS = {
     "faster-whisper": "local-asr",
     "whisper": "local-asr",
     "funasr": "local-asr",
+    "funasr-nano": "local-asr",
+    "moss-local": "local-asr",
     "cohere-asr": "local-asr",
     "cohere": "local-asr",
     "cohere-transcribe": "local-asr",

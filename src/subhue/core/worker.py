@@ -30,6 +30,7 @@ try:
     from subhue.core.workers.align_media import (  # noqa: F401
         _align_items_to_dicts,
         _normalize_vocal_sep_engine,
+        _task_align_cohere,
         _task_align_qwen,
         _task_ctc_align,
         _task_silero_vad,
@@ -47,12 +48,16 @@ try:
         _task_qwen_asr_chunks,
         _task_transcribe_cohere_asr,
         _task_transcribe_faster_whisper,
+        _task_transcribe_funasr_nano,
+        _task_transcribe_moss_local,
     )
     from subhue.core.workers.common import (  # noqa: F401
         _COHERE_ASR_REPOS,
         _FASTER_WHISPER_REPOS,
         _FUNASR_HF_REPOS,
+        _FUNASR_NANO_REPOS,
         _MODEL_PULL_NAMES,
+        _MOSS_LOCAL_REPOS,
         _QWEN_ASR_REPOS,
         _QWEN_LANG_MAP,
         _fail,
@@ -61,12 +66,15 @@ try:
         _resolve_cohere_asr_repo,
         _resolve_faster_whisper_model,
         _resolve_funasr_model,
+        _resolve_funasr_nano_repo,
         _resolve_hf_model_path,
+        _resolve_moss_local_repo,
         _resolve_qwen_asr_repo,
         _snapshot_complete,
     )
     from subhue.core.workers.diarize import (
         _task_diarize_campplus,
+        _task_diarize_nemotron,
     )
 except BaseException as _exc:
     _emit_fatal_json("WORKER_IMPORT_ERROR", f"{type(_exc).__name__}: {_exc}")
@@ -74,7 +82,10 @@ except BaseException as _exc:
 TASKS = {
     "transcribe_faster_whisper": _task_transcribe_faster_whisper,
     "transcribe_cohere_asr": _task_transcribe_cohere_asr,
+    "transcribe_moss_local": _task_transcribe_moss_local,
+    "transcribe_funasr_nano": _task_transcribe_funasr_nano,
     "align_qwen": _task_align_qwen,
+    "align_cohere": _task_align_cohere,
     "vocal_sep": _task_vocal_sep,
     "asr_funasr": _task_asr_funasr,
     "align_ctc": _task_ctc_align,
@@ -82,6 +93,7 @@ TASKS = {
     "transcribe_qwen_asr_chunks": _task_qwen_asr_chunks,
     "silero_vad": _task_silero_vad,
     "diarize_campplus": _task_diarize_campplus,
+    "diarize_nemotron": _task_diarize_nemotron,
     "diarize_speakers": _task_diarize_campplus,
 }
 

@@ -12,6 +12,24 @@ from .common import _fail, _qwen_language_name, _resolve_hf_model_path
 
 DEFAULT_AUDIO_SEPARATOR_MODEL = "UVR-MDX-NET-Voc_FT.onnx"
 
+_AUDIO_SEPARATOR_MODEL_ALIASES = {
+    "mdx": "UVR-MDX-NET-Voc_FT.onnx",
+    "mdx-net": "UVR-MDX-NET-Voc_FT.onnx",
+    "bs-roformer": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+    "bs_roformer": "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+    "mel-band-roformer": "vocals_mel_band_roformer.ckpt",
+    "mel_band_roformer": "vocals_mel_band_roformer.ckpt",
+    "melband-roformer": "vocals_mel_band_roformer.ckpt",
+    "melband-roformer-bleedless": "mel_band_roformer_kim_ft2_bleedless_unwa.ckpt",
+}
+
+
+def _resolve_audio_separator_model(model_filename: str | None) -> str:
+    raw = str(model_filename or DEFAULT_AUDIO_SEPARATOR_MODEL).strip()
+    if not raw:
+        return DEFAULT_AUDIO_SEPARATOR_MODEL
+    return _AUDIO_SEPARATOR_MODEL_ALIASES.get(raw.lower(), raw)
+
 
 def _normalize_vocal_sep_engine(value: Any) -> str:
     raw = str(value or "demucs").strip().lower()
@@ -220,6 +238,185 @@ def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
     return _align_window_batch(_load_qwen_aligner(payload.get("model_path")), payload)
 
 
+def _load_cohere_aligner(model_path_override: str | None) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    try:
+        import numpy as np  # ty: ignore[import-not-found]
+        import soundfile as sf  # ty: ignore[import-not-found]
+        import torch  # ty: ignore[import-not-found]
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor  # ty: ignore[import-not-found]
+    except Exception as exc:
+        _fail("DEPENDENCY_MISSING", f"transformers>=5.27.0 / torch / soundfile unavailable: {exc}")
+
+    from .common import _resolve_cohere_asr_repo
+
+    repo_or_path = _resolve_cohere_asr_repo(model_path_override)
+    model_path = _resolve_hf_model_path(repo_or_path, required=True)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    processor = AutoProcessor.from_pretrained(model_path, local_files_only=True)
+    model = AutoModelForSpeechSeq2Seq.from_pretrained(model_path, dtype=dtype, local_files_only=True)
+    model = model.to(device).eval()
+
+    audio_cache: dict[str, tuple[Any, int]] = {}
+
+    def _load_audio(path: str) -> tuple[Any, int]:
+        if path not in audio_cache:
+            data, sr = sf.read(path, dtype="float32")
+            if getattr(data, "ndim", 1) > 1:
+                data = np.mean(data, axis=1)
+            audio_cache[path] = (data, int(sr))
+        return audio_cache[path]
+
+    def _align_clip(
+        audio_input: Any,
+        text: str,
+        *,
+        language: str | None,
+        offset_ms: int,
+        end_bound: int | None,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
+        if not text.strip():
+            return [], [], None
+        inputs = processor.apply_transcription_request(audio_input, language=language).to(device, dtype=dtype)
+        with torch.inference_mode():
+            encoder_outputs = model.get_encoder()(
+                input_features=inputs["input_features"],
+                attention_mask=inputs.get("attention_mask"),
+                output_hidden_states=True,
+            )
+            alignment_logits = model.get_alignment_logits(
+                encoder_outputs,
+                inputs["input_features"],
+                inputs.get("attention_mask"),
+            )
+        aligned = processor.align_word_timestamps(
+            transcriptions=[text],
+            alignment_logits=alignment_logits,
+            attention_mask=inputs["attention_mask"],
+            language=language,
+            audio_chunk_index=inputs.get("audio_chunk_index"),
+        )
+        entry = aligned[0] if isinstance(aligned, list) and aligned else (aligned if isinstance(aligned, dict) else {})
+        raw_chunks = entry.get("chunks") or []
+        words: list[dict[str, Any]] = []
+        for item in raw_chunks:
+            if not isinstance(item, dict):
+                continue
+            ts = item.get("timestamp")
+            if not (isinstance(ts, (tuple, list)) and len(ts) == 2 and ts[0] is not None and ts[1] is not None):
+                continue
+            s_ms = max(0, round(float(ts[0]) * 1000)) + offset_ms
+            e_ms = max(s_ms, round(float(ts[1]) * 1000) + offset_ms)
+            words.append({"text": str(item.get("text") or ""), "start_ms": s_ms, "end_ms": e_ms})
+        words = _clamp_word_dicts(words, offset_ms, end_bound)
+        unaligned = list(entry.get("unaligned_words") or [])
+        err = entry.get("alignment_error")
+        return words, unaligned, (str(err) if err else None)
+
+    def align(payload: dict[str, Any]) -> dict[str, Any]:
+        items = payload.get("items", [])
+        results: list[dict[str, Any]] = []
+        unaligned_total: list[dict[str, Any]] = []
+        errors: list[str] = []
+        lang_raw = payload.get("language")
+        lang = str(lang_raw).strip().lower().split("-")[0] if lang_raw else None
+        if lang == "auto":
+            lang = None
+
+        if payload.get("joint_window") and items and payload.get("audio_path"):
+            data, sr = _load_audio(str(payload["audio_path"]))
+            win_start = max(0, int(payload.get("window_start_ms", 0)))
+            win_end_raw = payload.get("window_end_ms")
+            win_end = int(win_end_raw) if win_end_raw is not None else None
+            s_idx = max(0, min(len(data), int(win_start / 1000.0 * sr)))
+            e_idx = len(data) if win_end is None else max(s_idx + 1, min(len(data), int(win_end / 1000.0 * sr)))
+            seg_texts = [str(it.get("text", "")) for it in items]
+            joined = " ".join(t for t in seg_texts if t.strip())
+            all_words, unaligned, err = _align_clip(
+                data[s_idx:e_idx],
+                joined,
+                language=lang,
+                offset_ms=win_start,
+                end_bound=win_end,
+            )
+            if unaligned:
+                unaligned_total.extend(unaligned)
+            if err:
+                errors.append(err)
+
+            def _count_key(s: str) -> int:
+                return sum(1 for ch in s if ch.isalnum()) or len(s.strip())
+
+            cursor = 0
+            total_words = len(all_words)
+            seg_counts = [_count_key(t) for t in seg_texts]
+            for seg_idx, item in enumerate(items):
+                target = seg_counts[seg_idx]
+                if seg_idx == len(items) - 1:
+                    seg_words = all_words[cursor:]
+                    cursor = total_words
+                else:
+                    got = 0
+                    start_cur = cursor
+                    while cursor < total_words and got < target:
+                        got += _count_key(all_words[cursor]["text"])
+                        cursor += 1
+                    seg_words = all_words[start_cur:cursor]
+                seg_words = _realign_tokens_to_text(seg_words, seg_texts[seg_idx])
+                results.append({"segment_id": item["segment_id"], "words": seg_words})
+            out: dict[str, Any] = {"results": results, "aligner": "cohere", "model": repo_or_path}
+            if unaligned_total:
+                out["unaligned_words"] = unaligned_total
+            if errors:
+                out["alignment_errors"] = errors
+            return out
+
+        for item in items:
+            a_path = item.get("audio_path") or payload.get("audio_path")
+            if not a_path:
+                results.append({"segment_id": item["segment_id"], "words": []})
+                continue
+            data, sr = _load_audio(str(a_path))
+            offset_ms = max(0, int(item.get("offset_ms", 0)))
+            end_ms_raw = item.get("end_ms")
+            end_bound = int(end_ms_raw) if end_ms_raw is not None else None
+            s_idx = max(0, min(len(data), int(offset_ms / 1000.0 * sr)))
+            e_idx = len(data) if end_bound is None else max(s_idx + 1, min(len(data), int(end_bound / 1000.0 * sr)))
+            item_lang_raw = item.get("language") or lang
+            item_lang = str(item_lang_raw).strip().lower().split("-")[0] if item_lang_raw else None
+            if item_lang == "auto":
+                item_lang = None
+            item_text = str(item.get("text", ""))
+            words, unaligned, err = _align_clip(
+                data[s_idx:e_idx],
+                item_text,
+                language=item_lang,
+                offset_ms=offset_ms,
+                end_bound=end_bound,
+            )
+            words = _realign_tokens_to_text(words, item_text)
+            row: dict[str, Any] = {"segment_id": item["segment_id"], "words": words}
+            if unaligned:
+                row["unaligned_words"] = unaligned
+                unaligned_total.extend(unaligned)
+            if err:
+                row["error"] = err
+                errors.append(err)
+            results.append(row)
+        out = {"results": results, "aligner": "cohere", "model": repo_or_path}
+        if unaligned_total:
+            out["unaligned_words"] = unaligned_total
+        if errors:
+            out["alignment_errors"] = errors
+        return out
+
+    return align
+
+
+def _task_align_cohere(payload: dict[str, Any]) -> dict[str, Any]:
+    return _align_window_batch(_load_cohere_aligner(payload.get("model_path")), payload)
+
+
 def _separate_with_audio_separator(input_path: str, output_path: str, model_filename: str | None) -> dict[str, Any]:
     try:
         from audio_separator.separator import Separator  # ty: ignore[import-not-found]
@@ -227,7 +424,7 @@ def _separate_with_audio_separator(input_path: str, output_path: str, model_file
         _fail("DEPENDENCY_MISSING", f"audio-separator unavailable: {exc}")
     import uuid
 
-    chosen_model = str(model_filename or DEFAULT_AUDIO_SEPARATOR_MODEL).strip()
+    chosen_model = _resolve_audio_separator_model(model_filename)
     out_file = Path(output_path)
     tmp_dir = out_file.parent / f"_audio_separator_tmp_{uuid.uuid4().hex[:8]}"
     tmp_dir.mkdir(parents=True, exist_ok=True)

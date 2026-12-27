@@ -163,17 +163,19 @@ def diarize_segments(
     model: str = "cam++",
     cluster_method: str = "ward",
 ) -> dict[str, Any]:
+    normalized = normalize_diarize_model(model)
+    task = "diarize_nemotron" if normalized == "nemotron-3-diarization" else "diarize_campplus"
     payload: dict[str, Any] = {
         "audio_path": str(audio_path),
         "segments": segments,
-        "model": normalize_diarize_model(model),
+        "model": normalized,
         "cluster_method": cluster_method,
         "max_speakers": max_speakers,
         "similarity_threshold": similarity_threshold,
     }
     if num_speakers is not None:
         payload["num_speakers"] = num_speakers
-    return run_worker("local-asr", "diarize_campplus", payload, cfg, timeout=3600)
+    return run_worker("local-asr", task, payload, cfg, timeout=3600)
 
 
 def apply_diarization_to_output(
@@ -207,15 +209,18 @@ def apply_diarization_to_output(
 
     output.speakers = speakers
     output.capabilities = {**output.capabilities, "has_diarization": True}
+    diar_report: dict[str, Any] = {
+        "engine": diar_result.get("engine", "campplus"),
+        "model": diar_result.get("model", "cam++"),
+        "cluster_method": diar_result.get("cluster_method", "spectral"),
+        "speakers": len(speakers),
+        "turns": len(turns),
+    }
+    if diar_result.get("overlapping_turns") is not None:
+        diar_report["overlapping_turns"] = int(diar_result["overlapping_turns"])
     output.report = {
         **output.report,
-        "diarization": {
-            "engine": diar_result.get("engine", "campplus"),
-            "model": diar_result.get("model", "cam++"),
-            "cluster_method": diar_result.get("cluster_method", "spectral"),
-            "speakers": len(speakers),
-            "turns": len(turns),
-        },
+        "diarization": diar_report,
     }
     return output
 

@@ -429,7 +429,7 @@ def impl_diarize(
     with ws.lock():
         ws.load_manifest()
         ws.write_stage(stage, ir)
-    return {
+    diar_out: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "stage": stage,
@@ -444,6 +444,9 @@ def impl_diarize(
         "stale": stale_summary(ws),
         "next": "use `subhue patch` (rename_speaker) to assign speaker names and colors",
     }
+    if diar.get("overlapping_turns") is not None:
+        diar_out["overlapping_turns"] = int(diar["overlapping_turns"])
+    return diar_out
 
 
 def impl_shift(

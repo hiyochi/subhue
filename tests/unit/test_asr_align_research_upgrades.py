@@ -1,0 +1,299 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import make_ir, make_media, make_segment
+
+from subhue.align import cohere as cohere_align
+from subhue.align import qwen3, run_alignment
+from subhue.align import sofa as sofa_align
+from subhue.cli.pipeline_cmd import _provider_for
+from subhue.core import worker
+from subhue.core.config import DEFAULTS, LOCAL_PROVIDER_ENVS
+from subhue.core.runner import MODEL_REGISTRY
+from subhue.core.workers import align_media
+from subhue.core.workers import diarize as diarize_worker
+from subhue.core.workers.diarize import (
+    count_overlapping_turns,
+    map_turns_to_segments,
+    normalize_diarize_model,
+)
+from subhue.media.vocal_sep import resolve_audio_separator_model
+from subhue.providers import diarize as diarize_provider
+from subhue.providers.base import ProviderContext, ProviderOutput, ProviderSegment
+from subhue.providers.funasr_nano import FunAsrNanoProvider
+from subhue.providers.moss_local import MossLocalProvider
+from subhue.schema.response import EXIT_DEPENDENCY, SubhueError
+
+
+def test_faster_whisper_turbo_and_no_condition_on_previous_text(monkeypatch):
+    assert MODEL_REGISTRY["faster-whisper-large-v3-turbo"]["repo_id"] == "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+    assert worker._FASTER_WHISPER_REPOS["large-v3-turbo"] == "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+    assert worker._MODEL_PULL_NAMES["mobiuslabsgmbh/faster-whisper-large-v3-turbo"] == "faster-whisper-large-v3-turbo"
+
+    captured_kwargs: dict[str, Any] = {}
+
+    class FakeModel:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, audio, **kwargs):
+            captured_kwargs.update(kwargs)
+            return [], type("Info", (), {"language": "ja"})()
+
+    import sys
+    import types
+
+    fake_fw = types.SimpleNamespace(WhisperModel=FakeModel)
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake_fw)
+    monkeypatch.setattr("subhue.core.workers.asr._resolve_faster_whisper_model", lambda name: "fake-path")
+    monkeypatch.setattr("subhue.core.workers.asr._load_wav_mono16", lambda path: [0.0] * 160)
+
+    res = worker._task_transcribe_faster_whisper(
+        {"audio_path": "fake.wav", "model": "large-v3-turbo", "language": "ja"}
+    )
+    assert res["model"] == "large-v3-turbo"
+    assert captured_kwargs["condition_on_previous_text"] is False
+    assert captured_kwargs["vad_filter"] is True
+
+    worker._task_transcribe_faster_whisper(
+        {"audio_path": "fake.wav", "model": "large-v3-turbo", "condition_on_previous_text": True}
+    )
+    assert captured_kwargs["condition_on_previous_text"] is True
+
+
+def test_qwen3_default_window_tightened_to_120s(monkeypatch):
+    s1 = make_segment("seg_0001", 0, 50_000, "first", language="en")
+    s2 = make_segment("seg_0002", 150_000, 200_000, "second", language="en")
+    ir = make_ir(segments=[s1, s2], media=make_media(duration_ms=210_000))
+
+    captured: dict[str, Any] = {}
+
+    def fake_run_worker(extra, task, payload, cfg, timeout=3600):
+        captured["payload"] = payload
+        return {
+            "results": [
+                {"segment_id": "seg_0001", "words": [{"text": "first", "start_ms": 0, "end_ms": 1000}]},
+                {"segment_id": "seg_0002", "words": [{"text": "second", "start_ms": 150_000, "end_ms": 151_000}]},
+            ]
+        }
+
+    monkeypatch.setattr(qwen3, "run_worker", fake_run_worker)
+    report = qwen3.align_with_qwen(ir, {}, audio_path="fake.wav")
+    assert report["windows"] == 2
+    assert "windows" in captured["payload"]
+
+
+def test_audio_separator_roformer_aliases():
+    assert resolve_audio_separator_model("bs-roformer") == "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
+    assert resolve_audio_separator_model("mel-band-roformer") == "vocals_mel_band_roformer.ckpt"
+    assert (
+        resolve_audio_separator_model("melband-roformer-bleedless") == "mel_band_roformer_kim_ft2_bleedless_unwa.ckpt"
+    )
+    assert resolve_audio_separator_model("mdx") == "UVR-MDX-NET-Voc_FT.onnx"
+    assert resolve_audio_separator_model("custom.ckpt") == "custom.ckpt"
+    assert align_media._resolve_audio_separator_model("bs-roformer") == "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
+
+
+def test_cohere_standalone_forced_alignment(monkeypatch):
+    assert "align_cohere" in worker.TASKS
+    s1 = make_segment("seg_0001", 0, 2000, "Hello world", language="en")
+    s1.ext["alignment_status"] = "coarse"
+    ir = make_ir(segments=[s1])
+    ir.source.provider = "reference"
+    ir.media.duration_ms = 3000
+
+    captured: dict[str, Any] = {}
+
+    def fake_run_worker(extra, task, payload, cfg, timeout=3600):
+        captured["extra"] = extra
+        captured["task"] = task
+        captured["payload"] = payload
+        return {
+            "results": [
+                {
+                    "segment_id": "seg_0001",
+                    "words": [
+                        {"text": "Hello", "start_ms": 200, "end_ms": 600},
+                        {"text": "world", "start_ms": 620, "end_ms": 1100},
+                    ],
+                }
+            ],
+            "unaligned_words": [{"text": "ghost", "index": 2}],
+            "alignment_errors": ["truncated tail"],
+        }
+
+    monkeypatch.setattr(cohere_align, "run_worker", fake_run_worker)
+    report = run_alignment(ir, {}, aligner="cohere", audio_path="fake.wav")
+    assert captured["extra"] == "local-asr"
+    assert captured["task"] == "align_cohere"
+    assert report["aligner"] == "cohere"
+    assert report["aligned"] == 1
+    assert report["unaligned_words"] == [{"text": "ghost", "index": 2}]
+    assert report["warnings"] == ["truncated tail"]
+    assert s1.ext["aligner"] == "cohere"
+    assert (s1.start_ms, s1.end_ms) == (200, 1100)
+
+
+def test_sofa_parsers_and_missing_config(tmp_path: Path):
+    tg = """
+    File type = "ooTextFile"
+    Object class = "TextGrid"
+    item [1]:
+        class = "IntervalTier"
+        name = "phones"
+        intervals [1]:
+            xmin = 0.0
+            xmax = 0.1
+            text = "sil"
+        intervals [2]:
+            xmin = 0.1
+            xmax = 0.3
+            text = "a"
+    item [2]:
+        class = "IntervalTier"
+        name = "words"
+        intervals [1]:
+            xmin = 0.0
+            xmax = 0.1
+            text = "sp"
+        intervals [2]:
+            xmin = 0.1
+            xmax = 0.55
+            text = "la"
+        intervals [3]:
+            xmin = 0.55
+            xmax = 1.2
+            text = "la"
+    """
+    words = sofa_align.parse_textgrid(tg)
+    assert words == [
+        {"text": "la", "start_ms": 100, "end_ms": 550},
+        {"text": "la", "start_ms": 550, "end_ms": 1200},
+    ]
+
+    htk = "0 1000000 sil\n1000000 5000000 ni\n5000000 9500000 hao\n"
+    assert sofa_align.parse_htk_lab(htk) == [
+        {"text": "ni", "start_ms": 100, "end_ms": 500},
+        {"text": "hao", "start_ms": 500, "end_ms": 950},
+    ]
+
+    cmd_onnx = sofa_align._build_sofa_cmd("python", tmp_path, tmp_path / "m.onnx", tmp_path)
+    assert "onnx_infer.py" in cmd_onnx[1]
+    assert "--onnx" in cmd_onnx
+
+    cmd_ckpt = sofa_align._build_sofa_cmd("python", tmp_path, tmp_path / "m.ckpt", tmp_path)
+    assert "infer.py" in cmd_ckpt[1]
+    assert "--ckpt" in cmd_ckpt
+
+    ir = make_ir(segments=[make_segment("seg_0001", 0, 1000, "la la", kind="singing")])
+    with pytest.raises(SubhueError) as exc:
+        run_alignment(ir, {}, aligner="sofa", audio_path=None)
+    assert exc.value.error_code == "DEPENDENCY_MISSING"
+    assert exc.value.exit_code == EXIT_DEPENDENCY
+
+    degraded = run_alignment(ir, {}, aligner="sofa", audio_path=None, degrade=True)
+    assert degraded["degraded"] is True
+
+
+def test_nemotron_diarize_helpers_and_dispatch(tmp_path: Path, monkeypatch):
+    assert MODEL_REGISTRY["nemotron-3-diarization"]["repo_id"] == "nvidia/Nemotron-3-Diarization"
+    assert "diarize_nemotron" in worker.TASKS
+    assert normalize_diarize_model("sortformer") == "nemotron-3-diarization"
+    assert normalize_diarize_model("nemotron") == "nemotron-3-diarization"
+
+    turns = [
+        {"start_ms": 0, "end_ms": 3000, "speaker_id": "spk_0"},
+        {"start_ms": 2000, "end_ms": 5000, "speaker_id": "spk_1"},
+        {"start_ms": 5500, "end_ms": 7000, "speaker_id": "spk_0"},
+    ]
+    assert count_overlapping_turns(turns) == 1
+    seg_spks, speakers = map_turns_to_segments([(0, 1500), (2500, 4800)], turns)
+    assert [s["speaker_id"] for s in seg_spks] == ["spk_0", "spk_1"]
+    assert set(speakers) == {"spk_0", "spk_1"}
+
+    captured: dict[str, Any] = {}
+
+    def fake_run_worker(extra, task, payload, cfg, timeout=3600):
+        captured["task"] = task
+        captured["payload"] = payload
+        return {"segment_speakers": seg_spks, "turns": turns, "speakers": speakers, "overlapping_turns": 1}
+
+    monkeypatch.setattr(diarize_provider, "run_worker", fake_run_worker)
+    res = diarize_provider.diarize_segments(
+        tmp_path / "a.wav",
+        [{"start_ms": 0, "end_ms": 1500}],
+        DEFAULTS,
+        model="sortformer",
+    )
+    assert captured["task"] == "diarize_nemotron"
+    assert res["overlapping_turns"] == 1
+
+    out = ProviderOutput(
+        provider="cohere-asr",
+        segments=[ProviderSegment(start_ms=0, end_ms=1500, text="hi")],
+    )
+    applied = diarize_provider.apply_diarization_to_output(
+        out, {**res, "engine": "nemotron", "model": "nemotron-3-diarization"}
+    )
+    assert applied.report["diarization"]["overlapping_turns"] == 1
+    assert hasattr(diarize_worker, "_task_diarize_nemotron")
+
+
+def test_moss_local_and_funasr_nano_providers(tmp_path: Path, monkeypatch):
+    audio = tmp_path / "sample.wav"
+    audio.write_bytes(b"RIFF")
+
+    assert MODEL_REGISTRY["moss-transcribe-diarize"]["repo_id"] == "OpenMOSS-Team/MOSS-Transcribe-Diarize"
+    assert MODEL_REGISTRY["fun-asr-nano-2512"]["repo_id"] == "FunAudioLLM/Fun-ASR-Nano-2512-hf"
+    assert LOCAL_PROVIDER_ENVS["moss-local"] == "local-asr"
+    assert LOCAL_PROVIDER_ENVS["funasr-nano"] == "local-asr"
+    assert "transcribe_moss_local" in worker.TASKS
+    assert "transcribe_funasr_nano" in worker.TASKS
+
+    moss_prov = _provider_for("moss-local", DEFAULTS)
+    assert isinstance(moss_prov, MossLocalProvider)
+    monkeypatch.setattr("subhue.providers.moss_local.prepare_analysis_audio", lambda ctx: (audio, False))
+    monkeypatch.setattr(
+        "subhue.providers.moss_local.run_worker",
+        lambda extra, task, payload, cfg, timeout=0: {
+            "segments": [
+                {"start_ms": 0, "end_ms": 1500, "speaker_id": "spk_0", "text": "hello"},
+                {"start_ms": 1600, "end_ms": 3000, "speaker_id": "spk_1", "text": "world"},
+            ],
+            "model": "OpenMOSS-Team/MOSS-Transcribe-Diarize",
+        },
+    )
+    ctx = ProviderContext(
+        cfg=DEFAULTS,
+        profile={},
+        workspace_dir=tmp_path,
+        media_path=audio,
+        media={"duration_ms": 3000},
+        profile_name="podcast",
+        project_dir=tmp_path,
+        extra={"language": "en", "keyterms": ["Subhue"], "auto_color": True},
+    )
+    moss_out = moss_prov.transcribe(ctx)
+    assert moss_out.provider == "moss-local"
+    assert moss_out.capabilities["has_diarization"] is True
+    assert len(moss_out.segments) == 2
+    assert set(moss_out.speakers) == {"spk_0", "spk_1"}
+    assert moss_out.speakers["spk_0"]["style"]["color"] != "#FFFFFF"
+
+    nano_prov = _provider_for("funasr-nano", DEFAULTS)
+    assert isinstance(nano_prov, FunAsrNanoProvider)
+    monkeypatch.setattr("subhue.providers.funasr_nano.prepare_analysis_audio", lambda ctx: (audio, False))
+    monkeypatch.setattr("subhue.providers.funasr_nano.diarize_provider_output", lambda ctx, a, out: out)
+    monkeypatch.setattr(
+        "subhue.providers.funasr_nano.run_worker",
+        lambda extra, task, payload, cfg, timeout=0: {
+            "segments": [{"start_ms": 0, "end_ms": 2000, "text": "こんにちは"}],
+            "model": "FunAudioLLM/Fun-ASR-Nano-2512-hf",
+        },
+    )
+    nano_out = nano_prov.transcribe(ctx)
+    assert nano_out.provider == "funasr-nano"
+    assert nano_out.segments[0].text == "こんにちは"

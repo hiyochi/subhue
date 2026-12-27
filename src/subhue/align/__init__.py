@@ -49,6 +49,26 @@ def run_alignment(
                 section=section,
                 asr_model=qwen_asr_model,
             )
+        if chosen == "cohere":
+            from .cohere import align_with_cohere
+
+            return align_with_cohere(
+                ir,
+                cfg,
+                audio_path=audio_path,
+                speech_intervals=speech_intervals,
+                section=section,
+                model=model,
+            )
+        if chosen == "sofa":
+            from .sofa import align_with_sofa
+
+            return align_with_sofa(
+                ir,
+                cfg,
+                audio_path=audio_path,
+                section=section,
+            )
         if chosen == "ctc":
             from .ctc import align_with_ctc
 

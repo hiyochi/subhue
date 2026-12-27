@@ -19,7 +19,7 @@ from .helpers import (
 )
 
 QWEN3_LANGUAGES = {"zh", "en", "ja", "ko", "yue", "fr", "de", "es", "ru", "ar", "pt"}
-COARSE_BOUND_PROVIDERS = {"reference", "host_agent", "gemini", "moss"}
+COARSE_BOUND_PROVIDERS = {"reference", "host_agent", "gemini", "moss", "moss-local", "funasr-nano"}
 
 __all__ = [
     "QWEN3_LANGUAGES",
@@ -47,6 +47,7 @@ def align_with_qwen(
     scoped: bool = False,
     section: str | None = None,
     asr_model: str | None = None,
+    max_window_ms: int = 120_000,
 ) -> dict[str, Any]:
     targets = [
         seg
@@ -89,7 +90,7 @@ def align_with_qwen(
             warnings.append(f"qwen3 anchor chunking skipped ({type(exc).__name__}): {exc}")
             cached_asr_chunks = None
     for track_id, track_segs in tracks.items():
-        windows = window_segments(track_segs, max_window_ms=240_000)
+        windows = window_segments(track_segs, max_window_ms=max(10_000, int(max_window_ms)))
         for win_idx, win_segs in enumerate(windows):
             win_start = 0 if (is_coarse_ref and len(windows) == 1) else max(0, min(s.start_ms for s in win_segs) - 300)
             win_end = (

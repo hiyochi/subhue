@@ -10,7 +10,9 @@ from .common import (
     _resolve_cohere_asr_repo,
     _resolve_faster_whisper_model,
     _resolve_funasr_model,
+    _resolve_funasr_nano_repo,
     _resolve_hf_model_path,
+    _resolve_moss_local_repo,
     _resolve_qwen_asr_repo,
 )
 
@@ -25,7 +27,8 @@ def _task_transcribe_faster_whisper(payload: dict[str, Any]) -> dict[str, Any]:
     transcribe_kwargs: dict[str, Any] = {
         "word_timestamps": True,
         "language": payload.get("language"),
-        "vad_filter": True,
+        "vad_filter": bool(payload.get("vad_filter", True)),
+        "condition_on_previous_text": bool(payload.get("condition_on_previous_text", False)),
     }
     if payload.get("hotwords"):
         transcribe_kwargs["hotwords"] = str(payload["hotwords"])
@@ -417,4 +420,138 @@ def _task_transcribe_cohere_asr(payload: dict[str, Any]) -> dict[str, Any]:
         "language": language,
         "model": repo_or_path,
         "ts_error": ts_error,
+    }
+
+
+def _task_transcribe_moss_local(payload: dict[str, Any]) -> dict[str, Any]:
+    """Local end-to-end ASR + speaker diarization via OpenMOSS-Team/MOSS-Transcribe-Diarize (0.9B, Apache-2.0)."""
+    try:
+        import soundfile as sf  # ty: ignore[import-not-found]
+        import torch  # ty: ignore[import-not-found]
+        from transformers import (  # ty: ignore[import-not-found]
+            MossTranscribeDiarizeForConditionalGeneration,
+            MossTranscribeDiarizeProcessor,
+        )
+    except Exception as exc:
+        _fail("DEPENDENCY_MISSING", f"transformers>=5.27.0 / torch / soundfile unavailable for moss-local: {exc}")
+
+    repo_or_path = _resolve_moss_local_repo(payload.get("model_path"))
+    model_path = _resolve_hf_model_path(repo_or_path, required=True)
+    audio_path = str(payload["audio_path"])
+    duration_ms = 0
+    try:
+        info = sf.info(audio_path)
+        if info.frames > 0 and info.samplerate > 0:
+            duration_ms = round(info.frames / info.samplerate * 1000)
+    except Exception:
+        pass
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    processor = MossTranscribeDiarizeProcessor.from_pretrained(model_path, local_files_only=True)
+    model = (
+        MossTranscribeDiarizeForConditionalGeneration.from_pretrained(
+            model_path,
+            dtype=dtype,
+            local_files_only=True,
+        )
+        .to(device)
+        .eval()
+    )
+    req_kwargs: dict[str, Any] = {}
+    keywords = payload.get("keywords")
+    if keywords:
+        req_kwargs["keywords"] = keywords
+    inputs = processor.apply_transcription_request(audio_path, **req_kwargs).to(device)
+    if "input_features" in inputs and hasattr(inputs["input_features"], "to"):
+        inputs["input_features"] = inputs["input_features"].to(dtype=dtype)
+    max_new_tokens = max(256, int(payload.get("max_new_tokens") or 4096))
+    with torch.inference_mode():
+        generated = model.generate(**inputs, max_new_tokens=max_new_tokens)
+    in_len = inputs["input_ids"].shape[1] if "input_ids" in inputs else 0
+    trimmed = generated[:, in_len:] if in_len else generated
+    raw_text = processor.decode(trimmed[0], skip_special_tokens=True, return_format="raw")
+    parsed = processor.extract_speaker_dict(str(raw_text))
+    segments: list[dict[str, Any]] = []
+    if isinstance(parsed, list):
+        for seg in parsed:
+            if not isinstance(seg, dict):
+                continue
+            text = str(seg.get("Content") or "").strip()
+            if not text:
+                continue
+            s_ms = max(0, round(float(seg.get("Start", 0.0)) * 1000.0))
+            e_ms = max(s_ms, round(float(seg.get("End", 0.0)) * 1000.0))
+            spk_idx = int(seg.get("Speaker", 0))
+            segments.append({"start_ms": s_ms, "end_ms": e_ms, "speaker_id": f"spk_{spk_idx}", "text": text})
+    elif str(parsed).strip():
+        segments.append(
+            {"start_ms": 0, "end_ms": max(0, duration_ms), "speaker_id": "spk_0", "text": str(parsed).strip()}
+        )
+
+    return {
+        "segments": segments,
+        "raw_text": str(raw_text),
+        "duration_ms": duration_ms,
+        "model": repo_or_path,
+    }
+
+
+def _task_transcribe_funasr_nano(payload: dict[str, Any]) -> dict[str, Any]:
+    """Local multilingual ASR via FunAudioLLM/Fun-ASR-Nano-2512-hf (0.8B, Apache-2.0)."""
+    try:
+        import soundfile as sf  # ty: ignore[import-not-found]
+        import torch  # ty: ignore[import-not-found]
+        from transformers import (  # ty: ignore[import-not-found]
+            FunAsrNanoForConditionalGeneration,
+            FunAsrNanoProcessor,
+        )
+    except Exception as exc:
+        _fail("DEPENDENCY_MISSING", f"transformers>=5.27.0 / torch / soundfile unavailable for funasr-nano: {exc}")
+
+    repo_or_path = _resolve_funasr_nano_repo(payload.get("model_path"))
+    model_path = _resolve_hf_model_path(repo_or_path, required=True)
+    audio_path = str(payload["audio_path"])
+    duration_ms = 0
+    try:
+        info = sf.info(audio_path)
+        if info.frames > 0 and info.samplerate > 0:
+            duration_ms = round(info.frames / info.samplerate * 1000)
+    except Exception:
+        pass
+    samples = _load_wav_mono16(audio_path)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    processor = FunAsrNanoProcessor.from_pretrained(model_path, local_files_only=True)
+    model = (
+        FunAsrNanoForConditionalGeneration.from_pretrained(
+            model_path,
+            dtype=dtype,
+            local_files_only=True,
+        )
+        .to(device)
+        .eval()
+    )
+    req_kwargs: dict[str, Any] = {}
+    lang_raw = payload.get("language")
+    if lang_raw:
+        req_kwargs["language"] = str(lang_raw)
+    if payload.get("keywords"):
+        req_kwargs["keywords"] = payload["keywords"]
+    inputs = processor.apply_transcription_request(audio=samples, **req_kwargs).to(device)
+    if "input_features" in inputs and hasattr(inputs["input_features"], "to"):
+        inputs["input_features"] = inputs["input_features"].to(dtype=dtype)
+    max_new_tokens = max(128, int(payload.get("max_new_tokens") or 512))
+    with torch.inference_mode():
+        generated = model.generate(**inputs, max_new_tokens=max_new_tokens)
+    in_len = inputs["input_ids"].shape[1] if "input_ids" in inputs else 0
+    trimmed = generated[:, in_len:] if in_len else generated
+    text = str(processor.decode(trimmed, skip_special_tokens=True, strip_prefix=True)[0]).strip()
+    segments = [{"start_ms": 0, "end_ms": max(0, duration_ms), "text": text}] if text else []
+    return {
+        "segments": segments,
+        "text": text,
+        "duration_ms": duration_ms,
+        "language": lang_raw,
+        "model": repo_or_path,
     }

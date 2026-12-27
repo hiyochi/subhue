@@ -1,3 +1,10 @@
+"""CTC forced alignment via torchaudio's MMS_FA pipeline (20 ms frame step).
+
+Note: Meta MMS_FA pretrained weights are distributed under CC-BY-NC 4.0 (non-commercial).
+For commercial-friendly forced alignment, prefer ``--aligner qwen3`` (Apache-2.0),
+``--aligner cohere`` (Apache-2.0), or ``--aligner sofa`` (MIT, singing-oriented).
+"""
+
 from __future__ import annotations
 
 from pathlib import Path

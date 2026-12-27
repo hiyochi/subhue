@@ -16,6 +16,13 @@ _WESPEAKER_REPOS = {
     ),
 }
 _CAMPPLUS_ALIASES = {"", "cam++", "campplus", "funasr-campplus"}
+_NEMOTRON_ALIASES = {
+    "nemotron",
+    "nemotron-3-diarization",
+    "nemotron3-diarization",
+    "sortformer",
+    "nvidia/nemotron-3-diarization",
+}
 _VALID_CLUSTER_METHODS = {"ward", "spectral", "kmeans", "agglomerative"}
 
 
@@ -25,7 +32,26 @@ def normalize_diarize_model(value: str | None) -> str:
         return "cam++"
     if low in _WESPEAKER_REPOS:
         return "wespeaker-resnet293"
+    if low in _NEMOTRON_ALIASES:
+        return "nemotron-3-diarization"
     return str(value).strip()
+
+
+def count_overlapping_turns(turns: list[dict[str, Any]]) -> int:
+    """Count pairs of speaker turns from different speakers that overlap in time."""
+    ordered = sorted(turns, key=lambda t: (int(t.get("start_ms", 0)), int(t.get("end_ms", 0))))
+    overlaps = 0
+    for i in range(len(ordered)):
+        a_end = int(ordered[i].get("end_ms", 0))
+        a_spk = str(ordered[i].get("speaker_id") or "")
+        for j in range(i + 1, len(ordered)):
+            b_start = int(ordered[j].get("start_ms", 0))
+            if b_start >= a_end:
+                break
+            b_spk = str(ordered[j].get("speaker_id") or "")
+            if b_spk != a_spk:
+                overlaps += 1
+    return overlaps
 
 
 def _is_wespeaker_model(model_name: str) -> bool:
@@ -662,4 +688,72 @@ def _task_diarize_campplus(payload: dict[str, Any]) -> dict[str, Any]:
         "cluster_method": used_method,
         "engine": engine,
         "model": model_name,
+    }
+
+
+def map_turns_to_segments(
+    segments: list[tuple[int, int]],
+    turns: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Assign each segment the speaker with maximum temporal overlap across diarization turns."""
+    speakers: dict[str, Any] = {}
+    segment_speakers: list[dict[str, Any]] = []
+    for idx, (s, e) in enumerate(segments):
+        best_spk = assign_speaker_for_word(s, e, turns, "spk_0")
+        speakers.setdefault(best_spk, {"name": best_spk.replace("spk_", "Speaker "), "style": {"color": "#FFFFFF"}})
+        segment_speakers.append({"index": idx, "start_ms": s, "end_ms": e, "speaker_id": best_spk})
+    return segment_speakers, speakers
+
+
+def _task_diarize_nemotron(payload: dict[str, Any]) -> dict[str, Any]:
+    """End-to-end overlap-capable speaker diarization via nvidia/Nemotron-3-Diarization (up to 8 speakers)."""
+    audio_path = str(payload.get("audio_path") or "")
+    raw_segments = payload.get("segments") or []
+    repo_id = "nvidia/Nemotron-3-Diarization"
+    if not audio_path or not raw_segments:
+        return {
+            "segment_speakers": [],
+            "turns": [],
+            "speakers": {},
+            "num_speakers_detected": 0,
+            "overlapping_turns": 0,
+            "engine": "nemotron",
+            "model": "nemotron-3-diarization",
+        }
+    try:
+        import torch  # ty: ignore[import-not-found]
+        from transformers import AutoModelForAudioFrameClassification, AutoProcessor  # ty: ignore[import-not-found]
+    except Exception as exc:
+        _fail("DEPENDENCY_MISSING", f"transformers>=5.27.0 / torch unavailable for Nemotron diarization: {exc}")
+
+    model_path = _resolve_hf_model_path(repo_id, required=True)
+    threshold = float(payload.get("threshold") or payload.get("similarity_threshold") or 0.5)
+    samples = _load_wav_mono16(audio_path)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    processor = AutoProcessor.from_pretrained(model_path, local_files_only=True)
+    model = AutoModelForAudioFrameClassification.from_pretrained(model_path, local_files_only=True).to(device).eval()
+    sr = int(getattr(getattr(processor, "feature_extractor", None), "sampling_rate", 16000) or 16000)
+    inputs = processor(samples, sampling_rate=sr, return_tensors="pt").to(device)
+    with torch.inference_mode():
+        logits = model(**inputs).logits
+    raw_turns = processor.extract_speaker_dict(logits, inputs.get("attention_mask"), threshold=threshold)[0]
+    turns: list[dict[str, Any]] = []
+    for entry in raw_turns:
+        if not isinstance(entry, dict):
+            continue
+        s_ms = max(0, round(float(entry.get("Start", 0.0)) * 1000.0))
+        e_ms = max(s_ms, round(float(entry.get("End", 0.0)) * 1000.0))
+        spk_idx = int(entry.get("Speaker", 0))
+        turns.append({"start_ms": s_ms, "end_ms": e_ms, "speaker_id": f"spk_{spk_idx}"})
+    segments = [(max(0, int(seg.get("start_ms", 0))), max(0, int(seg.get("end_ms", 0)))) for seg in raw_segments]
+    segment_speakers, speakers = map_turns_to_segments(segments, turns)
+    return {
+        "segment_speakers": segment_speakers,
+        "turns": turns,
+        "speakers": speakers,
+        "num_speakers_detected": len(speakers),
+        "overlapping_turns": count_overlapping_turns(turns),
+        "cluster_method": "end_to_end",
+        "engine": "nemotron",
+        "model": "nemotron-3-diarization",
     }

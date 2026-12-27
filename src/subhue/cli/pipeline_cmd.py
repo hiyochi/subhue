@@ -22,8 +22,10 @@ from ..providers.base import ProviderContext
 from ..providers.cloud_asr import CloudAsrProvider
 from ..providers.cohere_asr import CohereAsrProvider, resolve_cohere_asr_model
 from ..providers.funasr import FunAsrProvider
+from ..providers.funasr_nano import FunAsrNanoProvider
 from ..providers.gemini import GeminiProvider
 from ..providers.gemini import fill_blocked_chunks as _fill_blocked_chunks
+from ..providers.moss_local import MossLocalProvider
 from ..providers.qwen_asr import QwenAsrProvider, resolve_qwen_asr_model, select_qwen_asr_model
 from ..providers.whisper import WhisperProvider
 from ..schema.response import SubhueError
@@ -91,6 +93,10 @@ def _provider_for(name: str, cfg: dict[str, Any]):
         return WhisperProvider()
     if name == "funasr":
         return FunAsrProvider()
+    if name in {"funasr-nano", "fun-asr-nano"}:
+        return FunAsrNanoProvider()
+    if name in {"moss-local", "moss-transcribe-diarize"}:
+        return MossLocalProvider()
     if name in {"cohere-asr", "cohere", "cohere-transcribe"}:
         return CohereAsrProvider()
     if name in {"deepgram", "assemblyai", "moss"}:
@@ -104,6 +110,8 @@ def _provider_for(name: str, cfg: dict[str, Any]):
                 "qwen3-asr",
                 "faster-whisper",
                 "funasr",
+                "funasr-nano",
+                "moss-local",
                 "cohere-asr",
                 "deepgram",
                 "assemblyai",
@@ -700,7 +708,9 @@ def diarize_cmd(
     auto_color: bool = typer.Option(
         False, "--auto-color/--no-auto-color", help="assign default high-contrast colors to uncolored speakers"
     ),
-    diarize_model: str = typer.Option("cam++", "--diarize-model", help="campplus | wespeaker-resnet293"),
+    diarize_model: str = typer.Option(
+        "cam++", "--diarize-model", help="campplus | wespeaker-resnet293 | nemotron-3-diarization"
+    ),
     cluster_method: str = typer.Option("ward", "--cluster-method", help="ward | spectral | kmeans | agglomerative"),
     async_: bool = typer.Option(False, "--async"),
 ) -> None:
@@ -785,7 +795,9 @@ def _build_transcribe_app() -> typer.Typer:
             False, "--auto-color/--no-auto-color", help="assign default high-contrast colors to uncolored speakers"
         ),
         diarize_model: str | None = typer.Option(
-            None, "--diarize-model", help="campplus | wespeaker-resnet293 (defaults to campplus)"
+            None,
+            "--diarize-model",
+            help="campplus | wespeaker-resnet293 | nemotron-3-diarization (defaults to campplus)",
         ),
         cluster_method: str | None = typer.Option(
             None, "--cluster-method", help="ward | spectral | kmeans | agglomerative (defaults to ward)"
