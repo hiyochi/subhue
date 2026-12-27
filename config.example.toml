@@ -113,7 +113,7 @@ modality = "audio"
 vocal_sep_stage = "pre_transcribe"
 
 [cli]
-format = "json"                    # json（默认，供 Agent/脚本解析）| pretty（缩进 JSON）| human（终端精简排版）
+format = "auto"                    # auto（默认：TTY 终端 human，管道/非 TTY 紧凑 json）| json | pretty | human
 
 [burn]
 default_quality = "high"           # archival | high | balanced | web

@@ -1,0 +1,59 @@
+{
+  "version": "1.0.0",
+  "display_mode": "bilingual",
+  "bilingual_order": "tr_top",
+  "strip_trailing_punct": true,
+  "replace_inner_cjk_punct": true,
+  "render_mode": "char",
+  "clip_steps": 20,
+  "font": "Zen Maru Gothic",
+  "translation_font": "ChillRoundM",
+  "accent_font": "ChillRoundM",
+  "bold": false,
+  "translation_bold": true,
+  "translation_language": "zh-CN",
+  "safe_zones": {
+    "top": 48,
+    "bottom": 48,
+    "left": 72,
+    "right": 72
+  },
+  "orig_style": {
+    "alignment": 2,
+    "margin_v": 6,
+    "margin_h": 72,
+    "font_size": 40,
+    "spacing": 0.8,
+    "outline_mode": "outline",
+    "outline_color": "#2A1F1D",
+    "outline_width": 2.4,
+    "shadow": 0.5,
+    "max_lines": 2,
+    "top_margin_v": 48
+  },
+  "translation_style": {
+    "color_mode": "solid",
+    "fallback_color": "#FFFFFF",
+    "font_size": 52,
+    "spacing": 1.2,
+    "outline_color": "#2A1F1D",
+    "outline_width": 2.8,
+    "shadow": 0.6,
+    "margin_v": 0,
+    "gap": 8
+  },
+  "layers": {
+    "fx": 0,
+    "tr": 1,
+    "orig": 2,
+    "harmony": 3
+  },
+  "collision_avoidance": true,
+  "glow_fx": false,
+  "text_blur": 0.6,
+  "fade_in_ms": 140,
+  "fade_out_ms": 140,
+  "suppress_continuous_fade": true,
+  "continuous_gap_ms": 80,
+  "karaoke": false
+}

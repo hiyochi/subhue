@@ -73,6 +73,25 @@ def test_cli_version_formats():
 
 
 def test_env_and_config_format_precedence(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("CI", raising=False)
+
+    class FakeTty:
+        def __init__(self, tty: bool):
+            self._tty = tty
+
+        def isatty(self) -> bool:
+            return self._tty
+
+    # auto resolves to human on TTY, json on pipe/CI.
+    monkeypatch.setattr(output.sys, "stdout", FakeTty(True))
+    assert output.resolve_output_format(None, tmp_path) == "human"
+    assert output.resolve_output_format("auto", tmp_path) == "human"
+    monkeypatch.setenv("CI", "true")
+    assert output.resolve_output_format(None, tmp_path) == "json"
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(output.sys, "stdout", FakeTty(False))
+    assert output.resolve_output_format(None, tmp_path) == "json"
+
     (tmp_path / "config.toml").write_text('[cli]\nformat = "pretty"\n', encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     assert output.resolve_output_format(None, tmp_path) == "pretty"

@@ -187,6 +187,25 @@ def start_async(
     return latest
 
 
+def update_job_progress_from_env(progress: dict[str, Any]) -> None:
+    job_id = os.environ.get("SUBHUE_JOB_ID")
+    root = os.environ.get("SUBHUE_PROJECT_ROOT")
+    if not job_id or not root:
+        return
+    try:
+        path = job_path(root, job_id)
+        if not path.is_file():
+            return
+        job = read_json(path)
+        if job.get("status") != "running":
+            return
+        job["heartbeat_at"] = now_iso()
+        job["progress"] = progress
+        write_json_atomic(path, job)
+    except Exception:
+        return
+
+
 def finish_job_from_env(exit_code: int, result: dict[str, Any] | None = None) -> None:
     job_id = os.environ.get("SUBHUE_JOB_ID")
     root = os.environ.get("SUBHUE_PROJECT_ROOT")

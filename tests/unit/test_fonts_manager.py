@@ -69,7 +69,7 @@ def test_cli_fonts_list_status_and_dry_run(tmp_path, monkeypatch):
     assert data["ok"] is True
     assert data["count"] >= 3
     ids = {item["id"] for item in data["fonts"]}
-    assert {"source-han-sans-cn", "source-han-sans-jp", "poppins"}.issubset(ids)
+    assert {"source-han-sans-cn", "source-han-sans-jp", "poppins", "chill-round-m", "smiley-sans"}.issubset(ids)
 
     res_human = runner.invoke(app, ["fonts", "list", "--pack", "starter", "-H"])
     assert res_human.exit_code == 0
@@ -368,3 +368,192 @@ def test_extract_7z_safe_extracts_matching_and_rejects_traversal(tmp_path):
     with pytest.raises(SubhueError) as exc_info:
         fm._extract_7z_safe(bad_7z, tmp_path / "out_bad")
     assert exc_info.value.error_code == "FONT_ARCHIVE_UNSAFE"
+
+
+def test_human_font_progress_tty_and_non_tty():
+    import io
+
+    from subhue.cli.fonts_cmd import _HumanFontProgress
+
+    class Utf8Buf(io.StringIO):
+        encoding = "utf-8"
+
+    tty_buf = Utf8Buf()
+    rep = _HumanFontProgress(stream=tty_buf, is_tty=True, bar_width=10)
+    rep({"event": "font_start", "font_id": "poppins", "index": 1, "total_fonts": 1})
+    rep({"event": "file_start", "font_id": "poppins", "filename": "Poppins-Regular.ttf", "total_bytes": 1000})
+    rep(
+        {
+            "event": "file_progress",
+            "font_id": "poppins",
+            "filename": "Poppins-Regular.ttf",
+            "downloaded_bytes": 500,
+            "total_bytes": 1000,
+        }
+    )
+    rep(
+        {
+            "event": "file_done",
+            "font_id": "poppins",
+            "filename": "Poppins-Regular.ttf",
+            "downloaded_bytes": 1000,
+            "total_bytes": 1000,
+        }
+    )
+    out_tty = tty_buf.getvalue()
+    assert "[1/1] poppins" in out_tty
+    assert "\r" in out_tty
+    assert "100%" in out_tty
+    assert "█" * 10 in out_tty
+    assert out_tty.endswith("\n")
+
+    # Unknown total size still prints bytes without crashing.
+    unknown_buf = Utf8Buf()
+    rep_unk = _HumanFontProgress(stream=unknown_buf, is_tty=True, bar_width=10)
+    rep_unk({"event": "file_start", "font_id": "x", "filename": "x.ttf", "total_bytes": 0})
+    rep_unk({"event": "file_done", "font_id": "x", "filename": "x.ttf", "downloaded_bytes": 2048, "total_bytes": 0})
+    assert "2.0 KB" in unknown_buf.getvalue()
+
+    # Non-TTY emits clean newline logs without carriage returns.
+    pipe_buf = Utf8Buf()
+    rep_pipe = _HumanFontProgress(stream=pipe_buf, is_tty=False)
+    rep_pipe({"event": "font_start", "font_id": "poppins", "index": 1, "total_fonts": 1})
+    rep_pipe({"event": "file_start", "font_id": "poppins", "filename": "Poppins-Regular.ttf", "total_bytes": 1000})
+    rep_pipe(
+        {
+            "event": "file_progress",
+            "font_id": "poppins",
+            "filename": "Poppins-Regular.ttf",
+            "downloaded_bytes": 500,
+            "total_bytes": 1000,
+        }
+    )
+    rep_pipe(
+        {
+            "event": "file_done",
+            "font_id": "poppins",
+            "filename": "Poppins-Regular.ttf",
+            "downloaded_bytes": 1000,
+            "total_bytes": 1000,
+        }
+    )
+    out_pipe = pipe_buf.getvalue()
+    assert "\r" not in out_pipe
+    assert "downloading Poppins-Regular.ttf" in out_pipe
+    assert "50%" in out_pipe
+    assert "done Poppins-Regular.ttf" in out_pipe
+
+
+def test_pull_fonts_emits_progress_events(tmp_path, monkeypatch):
+    managed = tmp_path / "managed_fonts"
+    monkeypatch.setenv("SUBHUE_FONTS_DIR", str(managed))
+
+    def fake_download(url: str, target: Path, *, timeout: float = 120.0, on_bytes=None) -> int:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if on_bytes is not None:
+            on_bytes(0, 10)
+            on_bytes(10, 10)
+        target.write_bytes(b"0123456789")
+        return 10
+
+    monkeypatch.setattr(fm, "_download_file", fake_download)
+    catalog = {
+        "schema_version": 1,
+        "packs": {"p": {"label": "P", "description": "P"}},
+        "fonts": [
+            {
+                "id": "demo",
+                "display_name": "Demo",
+                "lang": "en",
+                "category": "sans",
+                "license": "SIL OFL 1.1",
+                "family_names": ["Demo"],
+                "packs": ["p"],
+                "source_mode": "direct",
+                "files": [{"filename": "Demo.ttf", "url": "https://example.com/Demo.ttf", "size_mb": 0.01}],
+            }
+        ],
+    }
+    events: list[dict[str, object]] = []
+    cfg = load_config(tmp_path)
+    out = fm.pull_fonts(["demo"], None, cfg, tmp_path, catalog=catalog, on_progress=events.append)
+    assert out["ok"] is True
+    kinds = [e["event"] for e in events]
+    assert "font_start" in kinds
+    assert "file_start" in kinds
+    assert "file_progress" in kinds
+    assert "file_done" in kinds
+
+
+def test_job_font_progress_updates_job_json_and_human_status(tmp_path, monkeypatch):
+    from subhue.cli.fonts_cmd import _JobFontProgress
+    from subhue.cli.output import format_payload
+    from subhue.core.jobs import job_path
+    from subhue.core.workspace import read_json, write_json_atomic
+
+    job_id = "job_fonttest"
+    monkeypatch.setenv("SUBHUE_JOB_ID", job_id)
+    monkeypatch.setenv("SUBHUE_PROJECT_ROOT", str(tmp_path))
+    jpath = job_path(tmp_path, job_id)
+    write_json_atomic(
+        jpath,
+        {
+            "job_id": job_id,
+            "pid": 123,
+            "status": "running",
+            "description": "fonts pull starter",
+        },
+    )
+
+    rep = _JobFontProgress(min_interval_s=0.0)
+    rep({"event": "font_start", "font_id": "source-han-sans-cn", "index": 1, "total_fonts": 3})
+    rep(
+        {
+            "event": "file_start",
+            "font_id": "source-han-sans-cn",
+            "filename": "SourceHanSansCN-Regular.otf",
+            "total_bytes": 1000,
+        }
+    )
+    rep(
+        {
+            "event": "file_progress",
+            "font_id": "source-han-sans-cn",
+            "filename": "SourceHanSansCN-Regular.otf",
+            "downloaded_bytes": 500,
+            "total_bytes": 1000,
+        }
+    )
+
+    job = read_json(jpath)
+    assert job["progress"]["font_id"] == "source-han-sans-cn"
+    assert job["progress"]["filename"] == "SourceHanSansCN-Regular.otf"
+    assert job["progress"]["percent"] == 50
+    assert job["progress"]["phase"] == "downloading"
+
+    human = format_payload({"ok": True, "job": job}, fmt="human")
+    assert "[1/3] source-han-sans-cn downloading SourceHanSansCN-Regular.otf 50%" in human
+
+
+def test_all_builtin_presets_reference_direct_catalog_fonts():
+    cat = fm.load_catalog()
+    direct_families = {
+        str(name).lower()
+        for entry in cat["fonts"]
+        if entry.get("source_mode") == "direct"
+        for name in (entry.get("family_names") or [])
+    }
+    styles_dir = Path(__file__).resolve().parents[2] / "skill" / "templates" / "styles"
+    presets = sorted(styles_dir.glob("*.json"))
+    assert len(presets) >= 11
+    for preset_path in presets:
+        data = json.loads(preset_path.read_text(encoding="utf-8"))
+        for field in ("font", "translation_font", "accent_font"):
+            val = data.get(field)
+            if val:
+                assert str(val).lower() in direct_families, f"{preset_path.name}.{field}={val!r} not in direct catalog"
+
+    complete_ids = {f["id"] for f in fm.list_catalog_fonts(pack="complete", catalog=cat)}
+    for sub_pack in ("starter", "rounded", "lyric", "variety"):
+        sub_ids = {f["id"] for f in fm.list_catalog_fonts(pack=sub_pack, catalog=cat)}
+        assert sub_ids.issubset(complete_ids), f"pack {sub_pack} not fully included in complete"

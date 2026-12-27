@@ -70,12 +70,12 @@ subhue models pull qwen3-asr-1.7b --async                 # 可选 qwen3-asr-0.6
 
 ```bash
 subhue fonts list -H                                   # 查看全部推荐字体与分包
-subhue fonts pull --pack starter --dry-run -H          # 预览默认包（思源黑体 CN/JP + Poppins，~38 MB）
+subhue fonts pull --pack starter --dry-run -H          # 预览默认包（思源黑体 CN/JP + Poppins + 寒蝉半圆 + 得意黑，~50 MB）
 subhue fonts pull --pack starter --install-system      # 下载并一并安装到系统用户字体目录
 subhue fonts pull --pack starter --force               # 强制更新到上游最新版
 ```
 
-> **提示**：预置字体包包括 `starter`（通用清晰，与内置预设一致）、`rounded`（圆体/Vlog/动漫）、`lyric`（宋体/明朝/楷体）、`variety`（POP/综艺花字）及 `all-direct`。Windows 默认 `msyh.ttc` 缺少 `♪` 音符，Live / 歌词字幕建议优先安装 `starter` 包。
+> **提示**：预置字体包包括 `starter`（通用清晰 + Live 强调，~50 MB）、`rounded`（圆体/Vlog/动漫，~36 MB）、`lyric`（宋体/明朝/楷体，~118 MB）、`variety`（POP/综艺花字，~13 MB）、`complete`（**精选全风格合集**，22 款 ~205 MB，覆盖全部 11 套内置预设）及 `all-direct`（全部 68 款直链，~947 MB）。Windows 默认 `msyh.ttc` 缺少 `♪` 音符，Live / 歌词字幕建议优先安装 `starter` 或 `complete`。
 
 ---
 
@@ -135,19 +135,23 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 
 内置 **7 大正交场景 Profile**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（纯录音室附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`podcast`、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档）、`fast_draft`。
 
-### 内置 7 套样式预设（`skill/templates/styles/`）
+### 内置 11 套样式预设（`skill/templates/styles/`）
 
 | 预设 | 适用场景 | 风格特点 |
 | --- | --- | --- |
-| `landscape.json` | 通用横屏 | `Noto Sans CJK SC`、`66/46`、`mirror` 译文 |
-| `portrait.json` | 通用竖屏 | `82/58`、`fill` 描边、`bottom: 520` 安全区 |
-| `square.json` | 通用方屏 | `70/48`、`bottom: 160` 安全区 |
-| `live_concert_multi.json` | 通用多人 Live | `render_mode: "clip"`、`68/46`、中性多色 |
+| `anime.json` | 动画 / 混排对白 + OP/ED | `Source Han Sans CN`、`tr_top` + `split_orig_top` 分轨、克制对白 |
+| `landscape.json` | 通用横屏 | `Source Han Sans CN`、`tr_top`、`solid` 纯白译文 |
+| `portrait.json` | 通用竖屏 | `Source Han Sans CN`、`82/58`、`fill` 描边、`bottom: 520` 安全区 |
+| `square.json` | 通用方屏 | `Source Han Sans CN`、`70/48`、`bottom: 160` 安全区 |
+| `live_concert_multi.json` | 通用多人 Live | `Source Han Sans CN`、`render_mode: "clip"`、`68/46`、中性多色 |
 | `live_concert_amber.json` | 暖金清爽 Live | `Source Han Sans JP/CN`、`#663618` 描边、`glow_fx: false`、纯白 `\kf` 预扫色、`note8` 音符 |
-| `live_concert_starry.json` | 粉紫星空 Live | `#480634` 主描边、`#901466` 副歌柔光、`#144672` MC 描边、`bezier_star4` 星空粒子 |
-| `live_concert_kfx.json` | 番剧 OP / Live 逐字特效 | `karaoke_style: "swap"` 主边换色、`bezier_star4` 粒子、`hook_split_tone: true` |
+| `live_concert_starry.json` | 粉紫星空 Live | `#480634` 主描边、`#901466` 副歌柔光、`#144672` MC 描边、`bezier_star4` 粒子、`accent_font: ChillRoundM` |
+| `live_concert_kfx.json` | 番剧 OP / Live 逐字特效 | `karaoke_style: "swap"` 主边换色、`bezier_star4` 粒子、`hook_split_tone: true`、`accent_font: Smiley Sans` |
+| `rounded_soft.json` | 圆体 / Vlog / 轻松日常 | `Zen Maru Gothic` + `ChillRoundM`（对应 `rounded` 字体包） |
+| `lyric_cinema.json` | 电影感 / 抒情歌词 | `Source Han Serif JP/CN` 柔和淡入淡出（对应 `lyric` 字体包） |
+| `variety_pop.json` | 综艺 / 吐槽花字 | `Source Han Sans CN` + `accent_font: Smiley Sans` 高对比粗边（对应 `starter` / `variety` 包） |
 
-> `subhue suggest-fx` 会按有效彩色像素面积采样画面主色自动推荐 `amber` / `starry` / `multi`，并按画面亮度自适应描边与柔光。内置预设的 `accent_font` 均默认设为 `null`（回退主字体，避免踩商用字体授权雷）；如需特殊标题/副歌强调字体，可自行安装并填入已获授权的字体名。
+> `subhue suggest-fx` 会按有效彩色像素面积采样画面主色自动推荐 `amber` / `starry` / `multi`，并按画面亮度自适应描边与柔光。所有内置预设仅引用清单中的 `SIL OFL 1.1` 开源字体（无商用字体授权隐患）；执行 `subhue fonts pull --pack starter`（~50 MB）即可覆盖默认与 Live 强调字体。
 
 ---
 
@@ -223,7 +227,7 @@ subhue transcribe assemble --for ./song.mp4
 
 配置优先级：`CLI 参数 > ./config.toml > ~/.config/subhue/config.toml > 内置默认`（模板见 [config.example.toml](./config.example.toml)）。密钥仅走环境变量、项目 `./.env` 或全局用户 `.env`（Windows：`%APPDATA%\subhue\.env`；Linux/macOS：`~/.config/subhue/.env`；模板见 [.env.example](./.env.example)），严禁写入 `config.toml`。
 
-**输出格式**：默认输出紧凑单行 `json`（供 Agent 与脚本稳定解析）；终端人工查看可传 `--output-format json|pretty|human`，或快捷开关 `--json`、`--pretty`、`--human` / `-H`（如 `subhue doctor -H`、`subhue lint --pretty`；优先级：`CLI 参数 > 环境变量 SUBHUE_FORMAT > config.toml [cli] format > json`）。`human` 模式已覆盖 `doctor`、`env status`、`models status`、`status` / `wait`、`resume-brief`、`lint`、`install-skill` / `update-skill`、`--version` 与错误输出，其余命令回退缩进 JSON。仅在 TTY 且未设 `NO_COLOR` 时启用极简 ANSI 颜色。
+**输出格式**：默认 `auto`（TTY 终端自动使用 `human` 精简排版与字体下载进度条；管道、重定向或 `CI=true` 时自动输出紧凑单行 `json`）。可显式传 `--output-format auto|json|pretty|human`，或快捷开关 `--json`、`--pretty`、`--human` / `-H`（优先级：`CLI 参数 > 环境变量 SUBHUE_FORMAT > config.toml [cli] format > auto`）；AI Agent 若运行在 PTY 伪终端宿主中，建议显式加 `--json` 或设 `SUBHUE_FORMAT=json`。`human` 模式已覆盖 `doctor`、`env status`、`models status`、`fonts`、`status` / `wait`、`resume-brief`、`lint`、`install-skill` / `update-skill`、`--version` 与错误输出，其余命令回退缩进 JSON。仅在 TTY 且未设 `NO_COLOR` 时启用极简 ANSI 颜色。
 
 | 类别 | 命令 |
 | --- | --- |

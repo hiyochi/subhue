@@ -16,8 +16,9 @@ subhue fonts status -H
 # 预览将要下载的字体包及预计体积（不落盘）
 subhue fonts pull --pack starter --dry-run -H
 
-# 按包下载（starter | rounded | lyric | variety | all-direct）
+# 按包下载（starter | rounded | lyric | variety | complete | all-direct）
 subhue fonts pull --pack starter
+subhue fonts pull --pack complete --async              # 精选全风格合集（22 款，~205 MB）
 
 # 仅下载到当前项目 ./fonts/ 目录
 subhue fonts pull source-han-sans-cn --dest project
@@ -43,13 +44,14 @@ subhue fonts remove source-han-sans-cn
 
 ### 预置字体包
 
-| Pack | 定位 | 包含直链字体 |
-| --- | --- | --- |
-| `starter` | Default recommended subtitle set matching subhue built-in presets (Source Han Sans CN/JP + Poppins). | `source-han-sans-cn`, `source-han-sans-jp`, `poppins` |
-| `rounded` | Rounded & semi-rounded open-source fonts for ZH/JA/EN. | `open-huninn`, `line-seed-jp`, `m-plus-rounded-1c`, `zen-maru-gothic`, `nunito`, `rubik`, `varela-round` |
-| `lyric` | Serif, Mincho, and handwriting-style fonts for cinema, documentaries, and lyrical music. | `source-han-serif-cn`, `lxgw-wenkai`, `source-han-serif-jp`, `shippori-mincho`, `klee-one`, `lora` |
-| `variety` | Bold POP and display fonts for short callouts, variety captions, and hooks. | `smiley-sans`, `mochiy-pop-one`, `dela-gothic-one`, `anton`, `bangers` |
-| `all-direct` | 全部可直链下载的开源字体（体积较大，请先 `--dry-run`） | 所有 `source_mode = direct` 条目 |
+| Pack | 定位 | 预计体积 | 包含直链字体 |
+| --- | --- | --- | --- |
+| `starter` | Default recommended subtitle set matching built-in presets (Source Han Sans CN/JP + Poppins + ChillRoundM + Smiley Sans). | ~50.03 MB | `source-han-sans-cn`, `chill-round-m`, `smiley-sans`, `source-han-sans-jp`, `poppins` |
+| `rounded` | Rounded & semi-rounded open-source fonts for ZH/JA/EN. | ~36.3 MB | `open-huninn`, `chill-round-m`, `line-seed-jp`, `m-plus-rounded-1c`, `zen-maru-gothic`, `nunito`, `rubik`, `varela-round` |
+| `lyric` | Serif, Mincho, and handwriting-style fonts for cinema, documentaries, and lyrical music. | ~117.68 MB | `source-han-serif-cn`, `lxgw-wenkai`, `source-han-serif-jp`, `shippori-mincho`, `klee-one`, `lora` |
+| `variety` | Bold POP and display fonts for short callouts, variety captions, and hooks. | ~13.07 MB | `smiley-sans`, `mochiy-pop-one`, `dela-gothic-one`, `anton`, `bangers` |
+| `complete` | Balanced all-styles collection (union of starter, rounded, lyric, and variety; 22 fonts, ~205 MB, covering all 11 built-in presets). | ~204.88 MB | 合集（`starter` ∪ `rounded` ∪ `lyric` ∪ `variety`，共 22 款） |
+| `all-direct` | 全部可直链下载的开源字体（体积较大，请先 `--dry-run`） | ~947.04 MB | 所有 68 款 `source_mode = direct` 条目 |
 
 ## 一、中文字体
 
@@ -207,9 +209,15 @@ subhue fonts remove source-han-sans-cn
 ## 实用选型与搭配建议
 
 - **通用清晰风**：`source-han-sans-cn` + `source-han-sans-jp` + `poppins` / `inter` / `roboto`
-- **柔和圆体风**：`resource-han-rounded` / `gensen-rounded` + `m-plus-rounded-1c` / `rounded-mgenplus` + `nunito`
+- **柔和圆体风**：`chill-round-m` / `resource-han-rounded` / `gensen-rounded` + `m-plus-rounded-1c` / `zen-maru-gothic` + `nunito`
 - **克制准圆风**：`chill-round-m` / `alimama-fangyuanti` + `line-seed-jp` / `zen-maru-gothic` + `rubik`
 - **文艺 / 歌词风**：`source-han-serif-cn` / `lxgw-wenkai` + `shippori-mincho` / `klee-one` + `lora`
+- **内置预设对应字体包**：
+  - `starter`（~50 MB）：覆盖 `anime` / `landscape` / `portrait` / `square` / `live_concert_multi` / `live_concert_amber` / `live_concert_starry`（`ChillRoundM`）/ `live_concert_kfx`（`Smiley Sans`）/ `variety_pop`（`Smiley Sans`）
+  - `rounded`（~36 MB）：覆盖 `rounded_soft`（`Zen Maru Gothic` + `ChillRoundM`）
+  - `lyric`（~118 MB）：覆盖 `lyric_cinema`（`Source Han Serif JP/CN`）
+  - `variety`（~13 MB）：覆盖 `variety_pop`（搭配 `starter` 的 `Source Han Sans CN` + `Smiley Sans`）
+  - `complete`（~205 MB）：精选全风格合集，一次覆盖全部 11 套内置预设（不到 `all-direct` ~947 MB 的四分之一）
 - **静态 vs 可变字体**：`libass` 与字体子集化对静态 `.otf` / `.ttf` 兼容性最佳；表中标注「可变」的字体若在旧播放器出现字重异常，请改选静态版本。
 - **特殊符号提示**：部分系统字体（如 `msyh.ttc`）缺少 `♪` 音符符号；`Source Han Sans CN/JP`、`Source Han Serif CN/JP`、`LXGW WenKai` 均完整包含 `♪`。
 - **常见下载汇总**：

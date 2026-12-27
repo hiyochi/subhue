@@ -4,6 +4,22 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.12] - 2026-12-28
+
+### Added
+- `subhue fonts pull` 在 `--human` / `-H` 模式下新增 `stderr` 实时进度条（TTY 单行 `\r` 刷新含百分比与速度、非 TTY 简洁换行日志，保持 `stdout` 整洁）。
+- `subhue fonts pull --async` 新增实时任务进度写入（`jobs.py` 增加 `update_job_progress_from_env()`，`subhue status --job <id>` 可直接查看 `progress` 与百分比）。
+- 新增精选全风格预置字体包 **`complete`**（`starter` ∪ `rounded` ∪ `lyric` ∪ `variety`，共 22 款 `SIL OFL 1.1` 直链字体，约 `205 MB`，覆盖全部 11 套内置预设，不到 `all-direct` ~947 MB 的四分之一）。
+- 新增 3 套与字体包 1:1 对应的内置样式预设（并登记至 `pyproject.toml` `data-files`）：
+  - `rounded_soft.json`（`Zen Maru Gothic` + `ChillRoundM`，对应 `rounded`）
+  - `lyric_cinema.json`（`Source Han Serif JP/CN`，对应 `lyric`）
+  - `variety_pop.json`（`Source Han Sans CN` + `accent_font: "Smiley Sans"`，对应 `starter` / `variety`）
+
+### Changed
+- 默认 CLI 输出格式从 `json` 调整为 **`auto`**（交互式 TTY 终端自动启用 `human` 与字体下载进度条，管道 / 重定向 / `CI=true` 自动输出紧凑单行 `json`；支持 `--output-format auto|json|pretty|human`，Agent 调用建议显式传 `--json` 或设 `SUBHUE_FORMAT=json`）。
+- 扩充 `starter` 字体包（新增 `chill-round-m` 与 `smiley-sans`，共 5 款 ~50 MB），并为 `live_concert_starry.json`（`accent_font: "ChillRoundM"`）与 `live_concert_kfx.json`（`accent_font: "Smiley Sans"`）配齐开源强调字体；`rounded` 包同步纳入 `chill-round-m`。
+- 同步更新 `README.md`、`AGENT_INSTALL.md`、`docs/fonts.md`、`skill/SKILL.md` 与 `skill/references/fx-and-burn.md`（修正 `README.md` 过期预设表格、补充 Agent 字体下载与 `--json` 协议约定）。
+
 ## [0.1.11] - 2026-12-27
 
 ### Added

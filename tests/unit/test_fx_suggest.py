@@ -123,6 +123,9 @@ def test_all_presets_load_and_validate():
         "live_concert_amber",
         "live_concert_starry",
         "live_concert_kfx",
+        "rounded_soft",
+        "lyric_cinema",
+        "variety_pop",
     ):
         data, path = load_style_preset(name)
         assert path.is_file()

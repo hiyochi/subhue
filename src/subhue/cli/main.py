@@ -51,7 +51,7 @@ def _extract_global_format(args: list[str]) -> tuple[str | None, list[str], str 
             continue
         if tok == "--output-format":
             if idx + 1 >= len(args):
-                error = "--output-format requires a value (json | pretty | human)"
+                error = "--output-format requires a value (auto | json | pretty | human)"
                 idx += 1
                 continue
             val = args[idx + 1].strip().lower()
@@ -196,7 +196,7 @@ def main_callback(
     output_format: str | None = typer.Option(
         None,
         "--output-format",
-        help="output format: json (default) | pretty | human",
+        help="output format: auto (default: human on TTY, json on pipe) | json | pretty | human",
     ),
     json_out: bool = typer.Option(False, "--json", help="shortcut for --output-format json"),
     pretty_out: bool = typer.Option(False, "--pretty", help="shortcut for --output-format pretty"),

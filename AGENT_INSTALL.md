@@ -4,7 +4,7 @@
 
 > **安全边界说明**：本文件中的约束为辅助操作约定，不替代宿主环境的权限隔离；`subhue` CLI 本身对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单与凭据脱敏实施代码级硬拦截。
 >
-> **通用协议**：`subhue` 每条命令（含 `--version` 与参数错误）默认在 `stdout` 输出单个紧凑 JSON 对象，日志输出到 `stderr`。执行下一步前务必先检查退出码与返回 JSON。PowerShell 控制台会按窗口宽度硬折行超宽单行 JSON（如把 `true` 截断成两行），请直接重定向到文件或通过管道解析（例如 `subhue doctor | ConvertFrom-Json`），不要从屏幕肉眼复制拼接。终端人工查看可加 `-H` / `--human`（精简排版）或 `--pretty`（缩进 JSON），也可设置环境变量 `SUBHUE_FORMAT=human` 或 `config.toml` 的 `[cli] format`。
+> **通用协议**：`subhue` 默认使用 `auto` 输出格式——在管道 / 非 TTY 环境下于 `stdout` 输出单个紧凑 JSON 对象（日志输出到 `stderr`），在交互式 TTY 终端下自动启用 `human` 精简排版（含字体下载进度条）。**AI Agent 调用建议显式加 `--json` 或设置 `SUBHUE_FORMAT=json`**（防止部分 PTY 伪终端宿主被识别为 TTY），并在执行下一步前先检查退出码与返回 JSON。PowerShell 控制台会按窗口宽度硬折行超宽单行 JSON（如把 `true` 截断成两行），请直接重定向到文件或通过管道解析（例如 `subhue doctor --json | ConvertFrom-Json`），不要从屏幕肉眼复制拼接。
 
 ---
 
@@ -117,8 +117,8 @@ subhue models pull funasr-fsmn-vad --async       # FunASR VAD
 1. **配置文件**：需要自定义策略时，复制 `config.example.toml` 为 `config.toml`（不要往里写密钥）。
 2. **中/日文 + `♪` 与推荐字体**：先运行 `subhue fonts status` 并结合 `doctor` 返回的 `fonts.resolved_defaults` 与 `fonts.music_note_ready` 判断本机状态（**不要仅凭项目 `./fonts/` 为空判断缺少字体**；Windows 默认 `msyh.ttc` 缺少 `♪` 字形）。
    - **主动询问用户是否安装推荐字体**（仓库不托管字体二进制，详见 [docs/fonts.md](./docs/fonts.md)）：
-     - 若 `fonts.music_note_ready` 为 `false`，明确提示用户建议安装 `starter` 包（`Source Han Sans CN` + `Source Han Sans JP` + `Poppins`，约 `38 MB`）；
-     - 即使已就绪，也可以简短提醒用户可按风格按需拉取 `starter` / `rounded` / `lyric` / `variety` 等推荐字体包。
+     - 若 `fonts.music_note_ready` 为 `false`，明确提示用户建议安装 `starter` 包（`Source Han Sans CN` + `Source Han Sans JP` + `Poppins` + `ChillRoundM` + `Smiley Sans`，约 `50 MB`）；
+     - 即使已就绪，也可以简短提醒用户可按风格按需拉取 `starter` / `rounded` / `lyric` / `variety` 或精选全风格合集 `complete`（22 款，约 `205 MB`）。
    - **下载前先 `--dry-run` 并同时询问两件事**：① 拉取哪组字体包（不要默认下载 `all-direct`）；② 是否一并安装到当前用户的系统字体目录（`--install-system`，免管理员权限，方便 Aegisub / VLC / 剪辑软件直接使用）。**严禁静默传 `--install-system`**。
    ```powershell
    subhue fonts pull --pack starter --dry-run

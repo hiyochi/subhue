@@ -145,7 +145,7 @@ DEFAULTS: dict[str, Any] = {
         },
     },
     "cli": {
-        "format": "json",
+        "format": "auto",
     },
     "burn": {
         "default_quality": "high",

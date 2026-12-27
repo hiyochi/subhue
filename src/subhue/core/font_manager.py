@@ -8,11 +8,14 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import httpx
 import py7zr
+
+ProgressCallback = Callable[[dict[str, Any]], None]
 
 from ..export.fonts import _read_font_names, build_font_index, font_search_dirs
 from ..schema.response import EXIT_NETWORK, EXIT_USAGE, SubhueError
@@ -212,18 +215,39 @@ def _entry_estimated_mb(entry: dict[str, Any]) -> float:
     return round(total, 2)
 
 
-def _download_file(url: str, target: Path, *, timeout: float = _DEFAULT_TIMEOUT) -> int:
+def _emit_progress(on_progress: ProgressCallback | None, event: dict[str, Any]) -> None:
+    if on_progress is None:
+        return
+    try:
+        on_progress(event)
+    except Exception:
+        pass
+
+
+def _download_file(
+    url: str,
+    target: Path,
+    *,
+    timeout: float = _DEFAULT_TIMEOUT,
+    on_bytes: Callable[[int, int], None] | None = None,
+) -> int:
     target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_name(f"{target.name}.part")
     total_bytes = 0
     try:
         with httpx.stream("GET", url, follow_redirects=True, timeout=timeout) as resp:
             resp.raise_for_status()
+            raw_len = resp.headers.get("content-length")
+            expected_bytes = int(raw_len) if raw_len and raw_len.isdigit() else 0
+            if on_bytes is not None:
+                on_bytes(0, expected_bytes)
             with part.open("wb") as fh:
                 for chunk in resp.iter_bytes(chunk_size=65536):
                     if chunk:
                         fh.write(chunk)
                         total_bytes += len(chunk)
+                        if on_bytes is not None:
+                            on_bytes(total_bytes, expected_bytes)
         part.replace(target)
         return total_bytes
     except httpx.HTTPError as exc:
@@ -577,7 +601,9 @@ def _download_spec_list(
     files_spec: list[dict[str, Any]],
     dest_dir: Path,
     *,
+    font_id: str = "",
     mirror_prefix: str | None = None,
+    on_progress: ProgressCallback | None = None,
 ) -> tuple[list[Path], list[dict[str, Any]], int]:
     saved_fonts: list[Path] = []
     saved_meta: list[dict[str, Any]] = []
@@ -587,13 +613,58 @@ def _download_spec_list(
         url = _resolve_mirror_url(raw_url, mirror_prefix)
         filename = str(spec.get("filename") or Path(raw_url.split("?", 1)[0]).name)
         expected_sha = spec.get("sha256")
+        fallback_total = int(float(spec.get("size_mb") or 0.0) * 1024 * 1024)
+        started = {"sent": False, "last_total": fallback_total}
+
+        def _on_bytes(
+            cur: int, expected: int, *, _fid: str = font_id, _fn: str = filename, _st: dict[str, Any] = started
+        ) -> None:
+            total = expected or _st["last_total"]
+            _st["last_total"] = total
+            if not _st["sent"]:
+                _st["sent"] = True
+                _emit_progress(
+                    on_progress,
+                    {"event": "file_start", "font_id": _fid, "filename": _fn, "total_bytes": total},
+                )
+            else:
+                _emit_progress(
+                    on_progress,
+                    {
+                        "event": "file_progress",
+                        "font_id": _fid,
+                        "filename": _fn,
+                        "downloaded_bytes": cur,
+                        "total_bytes": total,
+                    },
+                )
+
         lower_name = filename.lower()
         if lower_name.endswith((".zip", ".7z")):
             with tempfile.TemporaryDirectory(prefix="subhue_font_") as tmp:
                 archive_path = Path(tmp) / filename
-                total_bytes += _download_file(url, archive_path)
+                got = (
+                    _download_file(url, archive_path, on_bytes=_on_bytes)
+                    if on_progress is not None
+                    else _download_file(url, archive_path)
+                )
+                total_bytes += got
+                _emit_progress(
+                    on_progress,
+                    {
+                        "event": "file_done",
+                        "font_id": font_id,
+                        "filename": filename,
+                        "downloaded_bytes": got,
+                        "total_bytes": started["last_total"] or got,
+                    },
+                )
                 if expected_sha:
                     verify_sha256_file(archive_path, str(expected_sha))
+                _emit_progress(
+                    on_progress,
+                    {"event": "archive_extract", "font_id": font_id, "filename": filename},
+                )
                 extractor = _extract_7z_safe if lower_name.endswith(".7z") else _extract_zip_safe
                 extracted = extractor(archive_path, dest_dir, spec.get("include_patterns"))
                 for out_path in extracted:
@@ -609,7 +680,22 @@ def _download_spec_list(
                         )
         else:
             out_path = dest_dir / filename
-            total_bytes += _download_file(url, out_path)
+            got = (
+                _download_file(url, out_path, on_bytes=_on_bytes)
+                if on_progress is not None
+                else _download_file(url, out_path)
+            )
+            total_bytes += got
+            _emit_progress(
+                on_progress,
+                {
+                    "event": "file_done",
+                    "font_id": font_id,
+                    "filename": filename,
+                    "downloaded_bytes": got,
+                    "total_bytes": started["last_total"] or got,
+                },
+            )
             if expected_sha:
                 verify_sha256_file(out_path, str(expected_sha))
             saved_fonts.append(out_path)
@@ -629,7 +715,9 @@ def _fetch_entry_into_dir(
     dest_dir: Path,
     *,
     mirror_prefix: str | None = None,
+    on_progress: ProgressCallback | None = None,
 ) -> dict[str, Any]:
+    fid = str(entry.get("id") or "")
     pinned_files = list(entry.get("files") or [])
     gh_spec = entry.get("github_release")
     resolved_version: str | None = entry.get("version")
@@ -639,6 +727,15 @@ def _fetch_entry_into_dir(
         resolved = _resolve_github_latest_release(gh_spec)
         if resolved is not None:
             dynamic_files, resolved_version = resolved
+            _emit_progress(
+                on_progress,
+                {
+                    "event": "font_resolve",
+                    "font_id": fid,
+                    "repo": gh_spec.get("repo"),
+                    "version": resolved_version,
+                },
+            )
 
     if not dynamic_files and not pinned_files:
         raise SubhueError(
@@ -650,17 +747,19 @@ def _fetch_entry_into_dir(
     if dynamic_files:
         try:
             saved_fonts, saved_meta, total_bytes = _download_spec_list(
-                dynamic_files, dest_dir, mirror_prefix=mirror_prefix
+                dynamic_files, dest_dir, font_id=fid, mirror_prefix=mirror_prefix, on_progress=on_progress
             )
         except SubhueError:
             if not pinned_files:
                 raise
             saved_fonts, saved_meta, total_bytes = _download_spec_list(
-                pinned_files, dest_dir, mirror_prefix=mirror_prefix
+                pinned_files, dest_dir, font_id=fid, mirror_prefix=mirror_prefix, on_progress=on_progress
             )
             resolved_version = entry.get("version")
     else:
-        saved_fonts, saved_meta, total_bytes = _download_spec_list(pinned_files, dest_dir, mirror_prefix=mirror_prefix)
+        saved_fonts, saved_meta, total_bytes = _download_spec_list(
+            pinned_files, dest_dir, font_id=fid, mirror_prefix=mirror_prefix, on_progress=on_progress
+        )
 
     # Best-effort license preservation alongside font files (SIL OFL / Apache / IPA compliance).
     license_raw_url = entry.get("license_raw_url")
@@ -691,6 +790,7 @@ def pull_fonts(
     force: bool = False,
     mirror: str | None = None,
     catalog: dict[str, Any] | None = None,
+    on_progress: ProgressCallback | None = None,
 ) -> dict[str, Any]:
     if dest not in {"global", "project"}:
         raise SubhueError(
@@ -751,7 +851,8 @@ def pull_fonts(
     failed: list[dict[str, Any]] = []
     system_conflicts: list[dict[str, str]] = []
 
-    for entry in direct:
+    total_direct = len(direct)
+    for idx, entry in enumerate(direct, start=1):
         fid = str(entry["id"])
         entry_dir = root / fid
         raw_existing = manifest_fonts.get(fid)
@@ -763,14 +864,27 @@ def pull_fonts(
             and all(p.is_file() for p in existing_paths)
         )
         replaced = False
+        _emit_progress(
+            on_progress,
+            {"event": "font_start", "font_id": fid, "index": idx, "total_fonts": total_direct},
+        )
         try:
             if already_complete and not force:
                 font_files = existing_paths
                 status_kind = "skipped"
                 dl_bytes = 0
                 ver = existing.get("version")
+                _emit_progress(
+                    on_progress,
+                    {"event": "font_skip", "font_id": fid, "index": idx, "total_fonts": total_direct},
+                )
             else:
-                res = _fetch_entry_into_dir(entry, entry_dir, mirror_prefix=mirror_prefix or None)
+                res = _fetch_entry_into_dir(
+                    entry,
+                    entry_dir,
+                    mirror_prefix=mirror_prefix or None,
+                    on_progress=on_progress,
+                )
                 font_files = res["files"]
                 dl_bytes = res["bytes"]
                 ver = res.get("version")
@@ -798,6 +912,10 @@ def pull_fonts(
             sys_res = None
             should_sync_system = install_system or (force and replaced and bool(existing.get("system_files")))
             if should_sync_system:
+                _emit_progress(
+                    on_progress,
+                    {"event": "system_install", "font_id": fid, "file_count": len(font_files)},
+                )
                 old_sys_files = list(manifest_fonts.get(fid, {}).get("system_files") or [])
                 old_reg_vals = list(manifest_fonts.get(fid, {}).get("registry_values") or [])
                 sys_res = install_font_files_to_system(
@@ -830,9 +948,12 @@ def pull_fonts(
                 skipped.append(item_summary)
             write_font_manifest(root, manifest)
         except SubhueError as exc:
+            _emit_progress(on_progress, {"event": "font_error", "font_id": fid, "message": exc.message})
             failed.append({"id": fid, "code": exc.error_code, "message": exc.message})
         except Exception as exc:
-            failed.append({"id": fid, "code": "FONT_INSTALL_ERROR", "message": f"{type(exc).__name__}: {exc}"})
+            msg = f"{type(exc).__name__}: {exc}"
+            _emit_progress(on_progress, {"event": "font_error", "font_id": fid, "message": msg})
+            failed.append({"id": fid, "code": "FONT_INSTALL_ERROR", "message": msg})
 
     if direct and len(failed) == len(direct):
         raise SubhueError(

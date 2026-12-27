@@ -5,7 +5,7 @@
   "clip_steps": 20,
   "font": "Source Han Sans JP",
   "translation_font": "Source Han Sans CN",
-  "accent_font": null,
+  "accent_font": "Smiley Sans",
   "accent_color": "#FFE066",
   "accent_outline_color": "#3767E6",
   "bold": true,

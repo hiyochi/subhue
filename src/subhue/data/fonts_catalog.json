@@ -3,7 +3,7 @@
   "packs": {
     "starter": {
       "label": "Starter (core CJK/JP/EN sans)",
-      "description": "Default recommended subtitle set matching subhue built-in presets (Source Han Sans CN/JP + Poppins)."
+      "description": "Default recommended subtitle set matching built-in presets (Source Han Sans CN/JP + Poppins + ChillRoundM + Smiley Sans)."
     },
     "rounded": {
       "label": "Rounded (friendly / anime / vlog / lyrics)",
@@ -16,6 +16,10 @@
     "variety": {
       "label": "Variety & Display (POP / punchy titles)",
       "description": "Bold POP and display fonts for short callouts, variety captions, and hooks."
+    },
+    "complete": {
+      "label": "Complete (curated all-styles bundle)",
+      "description": "Balanced all-styles collection (union of starter, rounded, lyric, and variety; 22 fonts, ~205 MB, covering all 11 built-in presets)."
     }
   },
   "fonts": [
@@ -37,7 +41,8 @@
         "Bold"
       ],
       "packs": [
-        "starter"
+        "starter",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -296,7 +301,8 @@
         "Regular"
       ],
       "packs": [
-        "rounded"
+        "rounded",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -504,7 +510,11 @@
       "weights_hint": [
         "Regular"
       ],
-      "packs": [],
+      "packs": [
+        "starter",
+        "rounded",
+        "complete"
+      ],
       "source_mode": "direct",
       "homepage_url": "https://github.com/Warren2060/ChillRound",
       "files": [
@@ -855,7 +865,9 @@
         "Oblique"
       ],
       "packs": [
-        "variety"
+        "starter",
+        "variety",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -973,7 +985,8 @@
         "Bold"
       ],
       "packs": [
-        "lyric"
+        "lyric",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -1010,7 +1023,8 @@
         "Medium"
       ],
       "packs": [
-        "lyric"
+        "lyric",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -1094,7 +1108,8 @@
         "Bold"
       ],
       "packs": [
-        "starter"
+        "starter",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -1320,7 +1335,8 @@
         "Bold"
       ],
       "packs": [
-        "rounded"
+        "rounded",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -1354,7 +1370,8 @@
         "Bold"
       ],
       "packs": [
-        "rounded"
+        "rounded",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -1392,7 +1409,8 @@
         "Bold"
       ],
       "packs": [
-        "rounded"
+        "rounded",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -1503,7 +1521,8 @@
         "Regular"
       ],
       "packs": [
-        "variety"
+        "variety",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -1555,7 +1574,8 @@
         "Regular"
       ],
       "packs": [
-        "variety"
+        "variety",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -1659,7 +1679,8 @@
         "Bold"
       ],
       "packs": [
-        "lyric"
+        "lyric",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -1750,7 +1771,8 @@
         "Bold"
       ],
       "packs": [
-        "lyric"
+        "lyric",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -1814,7 +1836,8 @@
         "SemiBold"
       ],
       "packs": [
-        "lyric"
+        "lyric",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -1923,7 +1946,8 @@
         "Bold"
       ],
       "packs": [
-        "starter"
+        "starter",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -2097,7 +2121,8 @@
         "Variable"
       ],
       "packs": [
-        "rounded"
+        "rounded",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": true,
@@ -2149,7 +2174,8 @@
         "Variable"
       ],
       "packs": [
-        "rounded"
+        "rounded",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": true,
@@ -2201,7 +2227,8 @@
         "Regular"
       ],
       "packs": [
-        "rounded"
+        "rounded",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -2253,7 +2280,8 @@
         "Regular"
       ],
       "packs": [
-        "variety"
+        "variety",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -2386,7 +2414,8 @@
         "Regular"
       ],
       "packs": [
-        "variety"
+        "variety",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": false,
@@ -2463,7 +2492,8 @@
         "Variable"
       ],
       "packs": [
-        "lyric"
+        "lyric",
+        "complete"
       ],
       "source_mode": "direct",
       "variable": true,

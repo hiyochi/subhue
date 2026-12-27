@@ -6,9 +6,17 @@ import sys
 from pathlib import Path
 from typing import Any
 
-VALID_FORMATS = ("json", "pretty", "human")
+VALID_FORMATS = ("auto", "json", "pretty", "human")
 _current_format: str = "json"
 _current_command: str | None = None
+
+
+def _resolve_auto_format() -> str:
+    ci = os.environ.get("CI", "").strip().lower()
+    if ci in {"1", "true", "yes"}:
+        return "json"
+    isatty = getattr(sys.stdout, "isatty", None)
+    return "human" if bool(callable(isatty) and isatty()) else "json"
 
 
 def set_output_format(fmt: str) -> None:
@@ -16,7 +24,7 @@ def set_output_format(fmt: str) -> None:
     normalized = fmt.strip().lower()
     if normalized not in VALID_FORMATS:
         raise ValueError(f"unsupported output format {fmt!r}; expected one of {', '.join(VALID_FORMATS)}")
-    _current_format = normalized
+    _current_format = _resolve_auto_format() if normalized == "auto" else normalized
 
 
 def get_output_format() -> str:
@@ -33,23 +41,28 @@ def get_output_command() -> str | None:
 
 
 def resolve_output_format(explicit: str | None = None, project_dir: Path | None = None) -> str:
+    chosen: str | None = None
     if explicit:
         norm = explicit.strip().lower()
         if norm in VALID_FORMATS:
-            return norm
-    env_fmt = os.environ.get("SUBHUE_FORMAT", "").strip().lower()
-    if env_fmt in VALID_FORMATS:
-        return env_fmt
-    try:
-        from ..core.config import load_config
+            chosen = norm
+    if chosen is None:
+        env_fmt = os.environ.get("SUBHUE_FORMAT", "").strip().lower()
+        if env_fmt in VALID_FORMATS:
+            chosen = env_fmt
+    if chosen is None:
+        try:
+            from ..core.config import load_config
 
-        cfg = load_config(project_dir or Path.cwd())
-        cfg_fmt = str(cfg.get("cli", {}).get("format") or "").strip().lower()
-        if cfg_fmt in VALID_FORMATS:
-            return cfg_fmt
-    except Exception:
-        pass
-    return "json"
+            cfg = load_config(project_dir or Path.cwd())
+            cfg_fmt = str(cfg.get("cli", {}).get("format") or "").strip().lower()
+            if cfg_fmt in VALID_FORMATS:
+                chosen = cfg_fmt
+        except Exception:
+            pass
+    if chosen is None or chosen == "auto":
+        return _resolve_auto_format()
+    return chosen
 
 
 def _use_color() -> bool:
@@ -215,6 +228,22 @@ def _format_job_block(job: dict[str, Any]) -> list[str]:
     exit_code = job.get("exit_code")
     tail_meta = f" exit={exit_code}" if exit_code is not None else ""
     out = [f"  {job.get('job_id', '?')}  {badge}{tail_meta}  {desc}".rstrip()]
+    progress = job.get("progress")
+    if status == "running" and isinstance(progress, dict):
+        parts: list[str] = []
+        idx, total = progress.get("index"), progress.get("total_fonts")
+        if total:
+            parts.append(f"[{idx}/{total}]")
+        if progress.get("font_id"):
+            parts.append(str(progress["font_id"]))
+        if progress.get("phase"):
+            parts.append(str(progress["phase"]))
+        if progress.get("filename"):
+            parts.append(str(progress["filename"]))
+        if progress.get("percent") is not None:
+            parts.append(f"{progress['percent']}%")
+        if parts:
+            out.append(f"    progress: {' '.join(parts)}")
     if job.get("log_path") and status in {"failed", "crashed"}:
         out.append(f"    log: {job.get('log_path')}")
     if job.get("log_tail"):
