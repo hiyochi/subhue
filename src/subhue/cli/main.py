@@ -7,7 +7,7 @@ import typer.core
 
 from .. import SCHEMA_VERSION, __version__
 from ..schema.response import EXIT_USAGE, emit_json
-from . import edit_cmd, env_cmd, fonts_cmd, io_cmd, pipeline_cmd, plan_cmd, workspace_cmd
+from . import batch_cmd, edit_cmd, env_cmd, fonts_cmd, io_cmd, pipeline_cmd, plan_cmd, workspace_cmd
 from .output import VALID_FORMATS, resolve_output_format, set_output_format
 
 
@@ -213,6 +213,7 @@ pipeline_cmd.register(app)
 edit_cmd.register(app)
 io_cmd.register(app)
 plan_cmd.register(app)
+batch_cmd.register(app)
 
 
 if __name__ == "__main__":
