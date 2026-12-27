@@ -135,6 +135,36 @@ def build_font_index(dirs: list[Path], *, use_cache: bool = True) -> list[dict[s
     return result
 
 
+def _default_style_rank(entry: dict[str, Any]) -> int:
+    styles_l = [s.lower() for s in (entry.get("styles") or [])]
+    is_italic = any("italic" in s or "oblique" in s for s in styles_l)
+    is_heavy = any(
+        k in s for s in styles_l for k in ("bold", "black", "heavy", "semibold", "demibold", "extrabold", "medium")
+    )
+    is_light = any(k in s for s in styles_l for k in ("light", "thin", "hairline", "extralight"))
+    is_regular = any(s in {"regular", "normal", "book"} for s in styles_l) and not is_heavy and not is_light
+    if is_regular and not is_italic:
+        return 0
+    if not is_heavy and not is_light and not is_italic:
+        return 1
+    if not is_italic and any("medium" in s for s in styles_l):
+        return 2
+    if not is_italic:
+        return 3
+    return 4
+
+
+def _dir_priority(path_str: str, dirs: list[Path]) -> int:
+    path = Path(path_str)
+    for idx, d in enumerate(dirs):
+        try:
+            if path.is_relative_to(d):
+                return idx
+        except ValueError:
+            continue
+    return len(dirs)
+
+
 def find_font(
     family: str,
     dirs: list[Path],
@@ -162,7 +192,7 @@ def find_font(
         for entry in matches:
             if any(style.lower() in s.lower() for s in entry["styles"]):
                 return entry
-    return matches[0]
+    return min(matches, key=lambda e: (_dir_priority(e["path"], dirs), _default_style_rank(e)))
 
 
 def load_font(path: str | Path, font_number: int = 0) -> TTFont:

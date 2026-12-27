@@ -249,6 +249,65 @@ def test_bilingual_style_match_math_and_ink_metrics():
     assert abs(bigger["outline_width"] - round(3.0 * (2.0 ** (1.0 / 6.0)), 2)) < 1e-6
 
 
+def test_apply_bilingual_match_respects_tr_top(monkeypatch):
+    from subhue.export import style_match
+
+    def fake_metrics(_path, _num=0, *, sample_text=None, lang_hint=None):
+        return {"ink_w": 0.65, "ink_h": 0.65, "aspect": 1.0, "advance": 0.69, "sidebearing": 0.02}
+
+    monkeypatch.setattr(style_match, "measure_font_ink_metrics", fake_metrics)
+    plan_data = {
+        "bilingual_order": "tr_top",
+        "orig_style": {"font_size": 38, "outline_width": 2.2, "shadow": 0.4, "spacing": 0.4, "margin_v": 6},
+        "translation_style": {"font_size": 54, "outline_width": 2.8, "shadow": 0.5, "spacing": 1.5, "margin_v": 0},
+    }
+    res = style_match.apply_bilingual_match_to_plan(
+        plan_data,
+        ("orig.ttf", 0),
+        ("tr.otf", 0),
+        ref_lang="en",
+        target_lang="zh-CN",
+        area_ratio=1.0,
+    )
+    assert res["match"]["target_style"] == "orig_style"
+    assert res["plan"]["translation_style"]["font_size"] == 54
+    assert res["plan"]["orig_style"]["font_size"] == 54
+
+
+def test_find_font_prefers_regular_over_bold_within_same_dir(tmp_path: Path):
+    from subhue.export.fonts import find_font
+
+    high_dir = tmp_path / "high"
+    low_dir = tmp_path / "low"
+    index = [
+        {"path": str(low_dir / "Poppins-Bold.ttf"), "font_number": 0, "families": ["Poppins"], "styles": ["Bold"]},
+        {
+            "path": str(low_dir / "Poppins-Medium.ttf"),
+            "font_number": 0,
+            "families": ["Poppins", "Poppins Medium"],
+            "styles": ["Medium", "Regular"],
+        },
+        {
+            "path": str(low_dir / "Poppins-Regular.ttf"),
+            "font_number": 0,
+            "families": ["Poppins"],
+            "styles": ["Regular"],
+        },
+    ]
+    picked = find_font("Poppins", [high_dir, low_dir], index=index)
+    assert picked is not None
+    assert Path(picked["path"]).name == "Poppins-Regular.ttf"
+
+    # Higher-priority dir still wins even if it only contains Bold.
+    index_override = [
+        {"path": str(high_dir / "MyFont-Bold.otf"), "font_number": 0, "families": ["MyFont"], "styles": ["Bold"]},
+        {"path": str(low_dir / "MyFont-Regular.otf"), "font_number": 0, "families": ["MyFont"], "styles": ["Regular"]},
+    ]
+    picked_override = find_font("MyFont", [high_dir, low_dir], index=index_override)
+    assert picked_override is not None
+    assert Path(picked_override["path"]).name == "MyFont-Bold.otf"
+
+
 def test_parse_box_spec_and_analyze_region_palette():
     from subhue.export.fx_suggest import analyze_region_palette, parse_box_spec
 

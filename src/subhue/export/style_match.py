@@ -176,31 +176,50 @@ def apply_bilingual_match_to_plan(
     area_ratio: float = 1.0,
     play_res_y: int = 1080,
 ) -> dict[str, Any]:
-    """Return updated plan dict and diagnostics with optically matched translation_style."""
-    ref_m = measure_font_ink_metrics(ref_font_info[0], ref_font_info[1], lang_hint=ref_lang)
-    tgt_m = measure_font_ink_metrics(target_font_info[0], target_font_info[1], lang_hint=target_lang)
+    """Return updated plan dict and diagnostics with optically matched secondary style.
+
+    In ``orig_top`` mode (default), ``orig_style`` is the reference and ``translation_style``
+    is balanced against it. In ``tr_top`` mode, ``translation_style`` is the primary line
+    and ``orig_style`` is balanced against it so the primary translation is never shrunk.
+    """
     orig = dict(plan_data.get("orig_style") or {})
     tr = dict(plan_data.get("translation_style") or {})
+    tr_is_primary = plan_data.get("bilingual_order") == "tr_top"
+
+    if tr_is_primary:
+        primary_m = measure_font_ink_metrics(target_font_info[0], target_font_info[1], lang_hint=target_lang)
+        secondary_m = measure_font_ink_metrics(ref_font_info[0], ref_font_info[1], lang_hint=ref_lang)
+        primary_style = tr
+        secondary_style = orig
+        target_style_key = "orig_style"
+    else:
+        primary_m = measure_font_ink_metrics(ref_font_info[0], ref_font_info[1], lang_hint=ref_lang)
+        secondary_m = measure_font_ink_metrics(target_font_info[0], target_font_info[1], lang_hint=target_lang)
+        primary_style = orig
+        secondary_style = tr
+        target_style_key = "translation_style"
+
     matched = match_bilingual_styles(
-        ref_m,
-        tgt_m,
-        ref_font_size=int(orig.get("font_size", 64)),
-        ref_outline_width=float(orig.get("outline_width", 3.0)),
-        ref_shadow=float(orig.get("shadow", 1.0)),
-        ref_spacing=float(orig.get("spacing", 0.0)),
+        primary_m,
+        secondary_m,
+        ref_font_size=int(primary_style.get("font_size", 64)),
+        ref_outline_width=float(primary_style.get("outline_width", 3.0)),
+        ref_shadow=float(primary_style.get("shadow", 1.0)),
+        ref_spacing=float(primary_style.get("spacing", 0.0)),
         area_ratio=area_ratio,
         play_res_y=play_res_y,
-        ref_margin_v=int(orig.get("margin_v", 40)),
+        ref_margin_v=int(primary_style.get("margin_v", 40)),
     )
-    tr["font_size"] = matched["font_size"]
-    tr["outline_width"] = matched["outline_width"]
-    tr["shadow"] = matched["shadow"]
-    tr["spacing"] = matched["spacing"]
+    secondary_style["font_size"] = matched["font_size"]
+    secondary_style["outline_width"] = matched["outline_width"]
+    secondary_style["shadow"] = matched["shadow"]
+    secondary_style["spacing"] = matched["spacing"]
+    matched["target_style"] = target_style_key
     updated = dict(plan_data)
-    updated["translation_style"] = tr
+    updated[target_style_key] = secondary_style
     return {
         "plan": updated,
         "match": matched,
-        "ref_metrics": ref_m,
-        "target_metrics": tgt_m,
+        "ref_metrics": primary_m,
+        "target_metrics": secondary_m,
     }

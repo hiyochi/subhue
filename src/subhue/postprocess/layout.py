@@ -191,15 +191,23 @@ def _balanced_two_line_break(text: str, max_units: float) -> list[int] | None:
             continue
         if _is_katakana_char(prev_g) and _is_katakana_char(cur_g):
             continue
-        # Strongly prefer sentence-ending punctuation, then comma/space, then closest to midpoint.
-        if prev_g in SENTENCE_BREAK:
+        # Strongly prefer sentence-ending punctuation, then comma/pause, then space, then closest to midpoint.
+        prev_punct = prev_g
+        if _SPACE_RE.match(prev_g):
+            back = idx - 2
+            while back >= 0 and _SPACE_RE.match(graphemes[back]):
+                back -= 1
+            prev_punct = graphemes[back] if back >= 0 else ""
+        if prev_punct in SENTENCE_BREAK:
             tier = 0
-        elif prev_g in "、，," or _SPACE_RE.match(prev_g):
+        elif prev_punct in "、，,：:":
             tier = 1
+        elif _SPACE_RE.match(prev_g):
+            tier = 2
         elif _SPACE_RE.match(cur_g):
             continue
         else:
-            tier = 2
+            tier = 3
         tail_penalty = 0 if not _is_orphan_tail(graphemes[idx:]) else 1
         cand = (tier + tail_penalty * 2, abs(left_w - mid))
         if best_score is None or cand < best_score:

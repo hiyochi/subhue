@@ -6,6 +6,7 @@ from typing import Any
 
 from ..align.helpers import mark_overlapping_tracks
 from ..schema.ir import Segment, TranscriptIR, Word
+from .resegment import _is_cjk_text, _join_words_fallback, _slice_text_by_words
 
 
 def _clamp_words(seg: Segment) -> None:
@@ -58,9 +59,13 @@ def _split_speech_segment(
             groups[-1].append(word)
     if len(groups) == 1:
         return [seg]
+    texts = _slice_text_by_words(seg.text, words, groups)
+    if texts is None:
+        cjk = _is_cjk_text(seg.text, seg.language)
+        texts = [_join_words_fallback(g, cjk=cjk) for g in groups]
     out: list[Segment] = []
-    for group in groups:
-        text = "".join(w.text for w in group).strip()
+    for group, raw_text in zip(groups, texts, strict=True):
+        text = raw_text.strip()
         if not text:
             continue
         start = min(w.start_ms for w in group)

@@ -977,8 +977,9 @@ def _impl_suggest_fx(
             result["fx_plan"] = matched_out["plan"]
             plan = FxPlan.model_validate(result["fx_plan"])
             bilingual_match = matched_out["match"]
+            matched_key = bilingual_match.get("target_style", "translation_style")
             adjustments.append(
-                f"matched translation_style optically (font_size={bilingual_match['font_size']}, "
+                f"matched {matched_key} optically (font_size={bilingual_match['font_size']}, "
                 f"outline_width={bilingual_match['outline_width']}, spacing={bilingual_match['spacing']})"
             )
         else:

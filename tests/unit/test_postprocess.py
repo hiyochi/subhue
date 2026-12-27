@@ -235,3 +235,53 @@ def test_format_layout_balances_two_line_breaks_at_phrase_boundaries():
     line2 = "".join(g[breaks[0] :]).strip()
     assert line1 == "那么，剧场版《BanG Dream!"
     assert line2 == "Ave Mujica Prima aurora》"
+
+
+def test_refine_timing_preserves_spaces_for_english_split():
+    words = [
+        {"text": "Have", "start_ms": 200, "end_ms": 400},
+        {"text": "you", "start_ms": 400, "end_ms": 550},
+        {"text": "ever", "start_ms": 550, "end_ms": 800},
+        {"text": "asked", "start_ms": 800, "end_ms": 1200},
+        {"text": "yourself", "start_ms": 1200, "end_ms": 1500},
+        {"text": "why", "start_ms": 1900, "end_ms": 2100},
+        {"text": "are", "start_ms": 2100, "end_ms": 2300},
+        {"text": "Souls", "start_ms": 2300, "end_ms": 2700},
+        {"text": "games", "start_ms": 2700, "end_ms": 3100},
+        {"text": "so", "start_ms": 3100, "end_ms": 3300},
+        {"text": "addictive?", "start_ms": 3300, "end_ms": 3900},
+    ]
+    ir = make_ir(
+        segments=[
+            make_segment(
+                "seg_0001",
+                200,
+                3900,
+                "Have you ever asked yourself why are Souls games so addictive?",
+                language="en",
+                kind="speech",
+                words=words,
+            )
+        ]
+    )
+    report = refine_timing(ir, lock_singing=True, pause_ms=300)
+    assert report["split_segments"] == 1
+    assert [s.text for s in ir.segments] == [
+        "Have you ever asked yourself",
+        "why are Souls games so addictive?",
+    ]
+
+
+def test_format_layout_prefers_comma_over_space_in_two_line_break():
+    text = "For the longest time, I played all kinds of games"
+    ir = make_ir(
+        segments=[
+            make_segment("seg_0001", 0, 3000, text, language="en", kind="speech"),
+        ]
+    )
+    format_layout(ir, aspect_profile="landscape")
+    breaks = ir.segments[0].layout.orig_breaks
+    assert len(breaks) == 1
+    g = split_graphemes(text)
+    assert "".join(g[: breaks[0]]).strip() == "For the longest time,"
+    assert "".join(g[breaks[0] :]).strip() == "I played all kinds of games"

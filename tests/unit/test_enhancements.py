@@ -151,6 +151,12 @@ def test_suggest_fx_brightness_reviews_and_title_card(tmp_path: Path):
     assert res["fx_plan"]["title_card"]["end_ms"] == 4500
     assert len(res["review_items"]) == 3
 
+    speech_only_ir = _ir([_seg(1, 0, 3000, "Why are Souls games so addictive?", kind="speech")], duration_ms=5000)
+    speech_items = collect_review_items(speech_only_ir)
+    assert speech_items[0]["reason"] == "mc_verify"
+    assert "band/member" not in speech_items[0]["hint"]
+    assert "proper nouns" in speech_items[0]["hint"]
+
 
 def test_transcribe_next_hint_recommends_ctc_when_no_word_timestamps(tmp_path: Path, monkeypatch):
     monkeypatch.chdir(tmp_path)

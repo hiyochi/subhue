@@ -411,6 +411,12 @@ def suggest_segment_roles(ir: TranscriptIR) -> tuple[dict[str, SegmentRole], dic
 def collect_review_items(ir: TranscriptIR, *, long_cue_ms: int = 7000) -> list[dict[str, Any]]:
     """List segments that deserve quick human/agent verification before burning."""
     items: list[dict[str, Any]] = []
+    has_singing = any(s.kind == "singing" for s in ir.segments)
+    speech_hint = (
+        "verify spoken MC wording, band/member names, and English titles"
+        if has_singing
+        else "verify spoken wording, proper nouns, and technical/title terms"
+    )
     for seg in ir.segments:
         norm = _normalize_lyric(seg.text)
         dur_ms = max(0, seg.end_ms - seg.start_ms)
@@ -422,7 +428,7 @@ def collect_review_items(ir: TranscriptIR, *, long_cue_ms: int = 7000) -> list[d
                     "start_ms": seg.start_ms,
                     "end_ms": seg.end_ms,
                     "text": seg.text,
-                    "hint": "verify spoken MC wording, band/member names, and English titles",
+                    "hint": speech_hint,
                 }
             )
         elif seg.kind == "singing" and _is_vocalization(norm):
