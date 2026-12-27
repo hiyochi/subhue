@@ -4,6 +4,18 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.14] - 2026-12-28
+
+### Added
+- 新增无人值守 / 非交互模式配置契约（`SUBHUE_NON_INTERACTIVE=1`、`policies.interaction_mode = "unattended"` 或 `plan --non-interactive`）：扩展 `[policies]`（`allow_keyterms_upload`、`allow_policy_local_fallback`、`allow_noncommercial_models`、`allow_incomplete_delivery`、`allow_overwrite`）、`[defaults]`（`profile_fallback`、`display_mode`、`translation_language`、`style_preset`）、`[fonts]`（`default_pack`、`install_system`）与 `[burn]`（`hdr_mode`、`output_action`），并在 `manifest.json` 的 `decisions` 与返回体 `auto_decisions` 中记录自动决策留痕。
+- `subhue plan` 新增 `--check` 与 `--non-interactive`：统一预检云端上传、时长阈值（`confirm_*_over_minutes`）、`host_agent` 协议、非商用 `MMS_FA`（`CC BY-NC 4.0`）、HDR `burn.hdr_mode` 与 `auto_install_policy`，输出 `ready`、`resolved_defaults`、`gate_checks`、`blockers`（阻塞时 exit `25`、`UNATTENDED_GATE_BLOCKED`）。
+- 新增 `subhue batch` 无人值守批处理队列命令：支持直接传入视频路径或 `--manifest jobs.json`，内置 `plan --check --non-interactive` 预检（`--check-only`）、单条失败隔离（`--continue-on-error` / `--fail-fast`）、原子落盘报告（`--state`，默认 `.subwork/batch_report.json`）、`--resume` 断点续跑与 `--async` 后台执行。
+- 新增 `tests/unit/test_skill_docs.py`、`tests/unit/test_unattended_mode.py`、`tests/unit/test_batch.py` 回归与文档一致性漂移测试。
+
+### Changed
+- `transcribe` 在无人值守下支持 `defaults.profile_fallback`、强制执行时长阈值、`allow_policy_local_fallback = false` 阻止 `--fill-blocked-chunks`、`allow_keyterms_upload = false` 云端剥离热词；`align` 在 `allow_noncommercial_models = false` 时拒绝显式 `--aligner ctc` 并将默认 `ctc` 自动切换为 `qwen3`；`burn` / `mux` / `export` 遵循 `burn.hdr_mode`、`allow_incomplete_delivery`、`allow_overwrite` 与 `display_mode` 优先级（CLI > `fx_plan.json` > `config.toml` > 默认值）。
+- 对齐 `skill/SKILL.md`、`skill/references/providers-and-profiles.md` 与内置预设文档，补充无人值守分支与 `subhue batch` 说明。
+
 ## [0.1.13] - 2026-12-28
 
 ### Changed
@@ -268,7 +280,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/hiyochi/subhue/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/hiyochi/subhue/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/hiyochi/subhue/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/hiyochi/subhue/compare/v0.1.10...v0.1.11
