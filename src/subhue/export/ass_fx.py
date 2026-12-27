@@ -727,16 +727,54 @@ def segment_role(seg: Segment, plan: FxPlan) -> str | None:
     return None
 
 
-def estimate_text_px(text: str, font_size: int, spacing: float) -> float:
+_SINGLE_WEIGHT_ACCENT_FONTS = frozenset(
+    {
+        "smiley sans",
+        "得意黑",
+        "anton",
+        "bangers",
+        "dela gothic one",
+        "mochiy pop one",
+        "rocknroll one",
+        "poetsen one",
+        "lilita one",
+        "luckiest guy",
+        "permanent marker",
+        "jf-openhuninn-2.1",
+        "huninn",
+        "chillroundm",
+        "chillroundf",
+    }
+)
+
+
+def _resolve_accent_bold(plan: FxPlan) -> bool:
+    if plan.accent_bold is not None:
+        return bool(plan.accent_bold)
+    if plan.accent_font and plan.accent_font.strip().lower() in _SINGLE_WEIGHT_ACCENT_FONTS:
+        return False
+    return plan.bold
+
+
+def estimate_text_px(
+    text: str,
+    font_size: int,
+    spacing: float,
+    *,
+    font_info: tuple[str | Path, int] | None = None,
+) -> float:
     graphemes = split_graphemes(text)
-    width = 0.0
-    for g in graphemes:
-        if g.isspace():
-            width += font_size * 0.35
-        elif ord(g[0]) < 128:
-            width += font_size * 0.62
-        else:
-            width += font_size * 1.02
+    if not graphemes:
+        return 0.0
+    if font_info is not None:
+        win_scale, _lh_mult = _font_libass_metrics(str(font_info[0]), int(font_info[1]))
+        pil_font = _load_pil_font(str(font_info[0]), int(font_info[1]), font_size * win_scale)
+        if pil_font is not None:
+            try:
+                return float(pil_font.getlength(text)) + max(0, len(graphemes) - 1) * spacing
+            except Exception:
+                pass
+    width = sum(_heuristic_grapheme_width(g, font_size) for g in graphemes)
     return width + max(0, len(graphemes) - 1) * spacing
 
 
@@ -748,7 +786,7 @@ def build_extra_styles(
     editable: bool,
 ) -> tuple[list[str], int, int]:
     accent_face = plan.accent_font or plan.font
-    accent_bold = False if plan.accent_font else plan.bold
+    accent_bold = _resolve_accent_bold(plan)
     chorus_size = plan.orig_style.font_size + max(1, round(2 * scale_y))
     hook_size = plan.orig_style.font_size + max(4, round(8 * scale_y))
     call_size = max(22, round(50 * scale_y))
@@ -762,7 +800,7 @@ def build_extra_styles(
                 chorus_size,
                 "#FFFFFF",
                 chorus_outline,
-                plan.orig_style.outline_width + 0.2,
+                round(plan.orig_style.outline_width + 0.2 * scale_y, 2),
                 plan.orig_style.shadow,
                 bold=plan.bold,
                 spacing=plan.orig_style.spacing,
@@ -776,10 +814,10 @@ def build_extra_styles(
                 hook_size,
                 "#FFFFFF",
                 plan.accent_outline_color,
-                plan.orig_style.outline_width + 0.6,
-                plan.orig_style.shadow + 0.3,
+                round(plan.orig_style.outline_width + 0.6 * scale_y, 2),
+                round(plan.orig_style.shadow + 0.3 * scale_y, 2),
                 bold=accent_bold,
-                spacing=max(plan.orig_style.spacing, 1.5),
+                spacing=max(plan.orig_style.spacing, round(1.5 * scale_y, 2)),
             )
         )
     if plan.calls or "call" in roles_used:
@@ -790,11 +828,11 @@ def build_extra_styles(
                 call_size,
                 "#FFFFFF",
                 plan.accent_outline_color,
-                4.0,
-                1.5,
+                round(4.0 * scale_y, 2),
+                round(1.5 * scale_y, 2),
                 alignment=8,
                 bold=accent_bold,
-                spacing=1.5,
+                spacing=round(1.5 * scale_y, 2),
             )
         )
     if plan.title_card and not editable:
@@ -806,11 +844,11 @@ def build_extra_styles(
                 max(22, round(52 * scale_y)),
                 "#FFFFFF",
                 tc.outline_color,
-                3.8,
-                1.5,
+                round(3.8 * scale_y, 2),
+                round(1.5 * scale_y, 2),
                 alignment=7,
                 bold=accent_bold,
-                spacing=1.5,
+                spacing=round(1.5 * scale_y, 2),
             )
         )
         if tc.subtitle:
@@ -821,17 +859,27 @@ def build_extra_styles(
                     max(14, round(28 * scale_y)),
                     tc.sub_color,
                     tc.text_outline_color,
-                    2.5,
-                    1.0,
+                    round(2.5 * scale_y, 2),
+                    round(1.0 * scale_y, 2),
                     alignment=7,
                     bold=plan.bold,
-                    spacing=1.0,
+                    spacing=round(1.0 * scale_y, 2),
                 )
             )
     if (plan.title_card or plan.sparkle_fx or ("hook" in roles_used and plan.hook_stars)) and not editable:
         vec_outline = plan.title_card.outline_color if plan.title_card else plan.accent_outline_color
         extra_styles.append(
-            style_line("CardVector", "Arial", 40, "#FFFFFF", vec_outline, 2.0, 0.0, alignment=5, bold=False)
+            style_line(
+                "CardVector",
+                "Arial",
+                max(12, round(40 * scale_y)),
+                "#FFFFFF",
+                vec_outline,
+                round(2.0 * scale_y, 2),
+                0.0,
+                alignment=5,
+                bold=False,
+            )
         )
     return extra_styles, hook_size, call_size
 
@@ -1069,10 +1117,13 @@ def render_hook_stars(
     y_block_bottom: int,
     hook_size: int,
     scale_y: float,
+    font_info: tuple[str | Path, int] | None = None,
 ) -> list[str]:
     dur_ms = max(200, seg.end_ms - seg.start_ms)
     mid_ms = dur_ms // 2
-    est_w = estimate_text_px(seg.text, hook_size, max(plan.orig_style.spacing, 1.5))
+    est_w = estimate_text_px(
+        seg.text, hook_size, max(plan.orig_style.spacing, round(1.5 * scale_y, 2)), font_info=font_info
+    )
     offset = max(round(120 * scale_y), round(est_w / 2 + 44 * scale_y))
     sx_pair = (
         max(round(36 * scale_y), play_x // 2 - offset),

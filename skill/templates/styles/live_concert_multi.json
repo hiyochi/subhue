@@ -1,10 +1,13 @@
 {
   "version": "1.0.0",
   "display_mode": "bilingual",
+  "bilingual_order": "orig_top",
   "render_mode": "clip",
   "clip_steps": 24,
   "font": "Source Han Sans CN",
   "translation_font": null,
+  "bold": true,
+  "translation_bold": false,
   "translation_language": "zh-CN",
   "safe_zones": {
     "top": 36,
@@ -41,5 +44,6 @@
     "harmony": 4
   },
   "collision_avoidance": true,
-  "glow_fx": true
+  "glow_fx": true,
+  "text_blur": 0.0
 }

@@ -1049,3 +1049,115 @@ def test_colored_outline_mode_tint_and_match():
     match_line = next(ln for ln in render_ass(ir, match_plan)["ass_text"].splitlines() if "seg_0001#orig" in ln)
     assert f"\\3c&H{ass_bgr('#FF3377')}&" in match_line
     assert f"\\3c&H{ass_bgr('#3CC4FC')}&" in match_line
+
+
+def test_style_match_english_sample_selection():
+    from subhue.export.style_match import _select_samples
+
+    assert _select_samples("en") == "Hamburgefonstiv"
+    assert _select_samples("en-US") == "Hamburgefonstiv"
+
+
+def test_build_extra_styles_accent_bold_and_scale_y():
+    from subhue.export.ass_fx import build_extra_styles
+
+    # Multi-weight accent font follows plan.bold.
+    plan_multi = FxPlan(font="TestFont", accent_font="WenYuan Rounded SC", bold=True, calls=[])
+    styles_multi, _, _ = build_extra_styles(plan_multi, {"hook", "call"}, scale_y=1.0, editable=False)
+    hook_multi = next(s for s in styles_multi if s.startswith("Style: Hook,"))
+    assert ",100,100," in hook_multi
+    assert ",-1,0,0,0,100,100," in hook_multi
+
+    # Single-weight display accent font defaults to Bold=0.
+    plan_single = FxPlan(font="TestFont", accent_font="Smiley Sans", bold=True)
+    styles_single, _, _ = build_extra_styles(plan_single, {"hook"}, scale_y=1.0, editable=False)
+    hook_single = next(s for s in styles_single if s.startswith("Style: Hook,"))
+    assert ",0,0,0,0,100,100," in hook_single
+
+    # Explicit accent_bold overrides default.
+    plan_override_on = FxPlan(font="TestFont", accent_font="Smiley Sans", bold=True, accent_bold=True)
+    styles_on, _, _ = build_extra_styles(plan_override_on, {"hook"}, scale_y=1.0, editable=False)
+    assert ",-1,0,0,0,100,100," in next(s for s in styles_on if s.startswith("Style: Hook,"))
+
+    plan_override_off = FxPlan(font="TestFont", accent_font="WenYuan Rounded SC", bold=True, accent_bold=False)
+    styles_off, _, _ = build_extra_styles(plan_override_off, {"hook"}, scale_y=1.0, editable=False)
+    assert ",0,0,0,0,100,100," in next(s for s in styles_off if s.startswith("Style: Hook,"))
+
+    # scale_y=2.0 (4K) scales outline_width, shadow, spacing, and CardVector font_size/outline_width.
+    plan_card = FxPlan(
+        font="TestFont",
+        accent_font="WenYuan Rounded SC",
+        bold=True,
+        title_card={"start_ms": 0, "end_ms": 2000, "title": "Title", "subtitle": "Sub"},
+    )
+    styles_4k, _, _ = build_extra_styles(plan_card, {"hook", "call"}, scale_y=2.0, editable=False)
+    by_name = {s.split(",")[0].removeprefix("Style: "): s.split(",") for s in styles_4k}
+    assert float(by_name["Call"][13]) == 3.0  # spacing 1.5 * 2
+    assert float(by_name["Call"][16]) == 8.0  # outline 4.0 * 2
+    assert float(by_name["Call"][17]) == 3.0  # shadow 1.5 * 2
+    assert float(by_name["CardTitle"][13]) == 3.0
+    assert float(by_name["CardTitle"][16]) == 7.6  # 3.8 * 2
+    assert float(by_name["CardTitle"][17]) == 3.0
+    assert float(by_name["CardSub"][13]) == 2.0  # 1.0 * 2
+    assert float(by_name["CardSub"][16]) == 5.0  # 2.5 * 2
+    assert float(by_name["CardSub"][17]) == 2.0
+    assert int(by_name["CardVector"][2]) == 80  # 40 * 2
+    assert float(by_name["CardVector"][16]) == 4.0  # 2.0 * 2
+
+
+def test_layout_metrics_uses_font_metrics_and_fallback(monkeypatch):
+    from subhue.export.ass_renderer import _layout_metrics
+
+    plan = FxPlan(font="TestFont")
+    # Fallback without font_info uses 1.25.
+    m_fb = _layout_metrics(plan, 1920, 1080, orig_lines=1, tr_lines=1)
+    assert m_fb["tr_line_h"] == int(plan.translation_style.font_size * 1.25)
+    assert m_fb["orig_line_h"] == int(plan.orig_style.font_size * 1.25)
+
+    # With font_info, uses _font_libass_metrics multiplier (clamped >= 1.15).
+    monkeypatch.setattr(
+        "subhue.export.ass_renderer._font_libass_metrics",
+        lambda path, _idx: (0.8, 1.38) if "orig" in path else (0.8, 1.0),
+    )
+    m_real = _layout_metrics(
+        plan,
+        1920,
+        1080,
+        orig_lines=1,
+        tr_lines=1,
+        orig_font_info=("orig.otf", 0),
+        tr_font_info=("tr.otf", 0),
+    )
+    assert m_real["orig_line_h"] == int(plan.orig_style.font_size * 1.38)
+    assert m_real["tr_line_h"] == int(plan.translation_style.font_size * 1.15)
+
+
+def test_estimate_text_px_accepts_font_info_and_uses_pil(monkeypatch):
+    import math
+
+    from subhue.export.ass_fx import estimate_text_px
+
+    w_heur = estimate_text_px("AB", 40, 2.0)
+    assert math.isfinite(w_heur) and w_heur > 0
+
+    class _FakeFont:
+        def getlength(self, text: str) -> float:
+            return len(text) * 25.0
+
+    monkeypatch.setattr("subhue.export.ass_fx._font_libass_metrics", lambda _p, _i: (0.75, 1.0))
+    monkeypatch.setattr("subhue.export.ass_fx._load_pil_font", lambda _p, _i, _s: _FakeFont())
+    w_pil = estimate_text_px("AB", 40, 2.0, font_info=("fake.otf", 0))
+    assert w_pil == 52.0  # 2 * 25.0 + 1 * 2.0
+    assert estimate_text_px("", 40, 2.0, font_info=("fake.otf", 0)) == 0.0
+
+
+def test_older_presets_explicitly_define_style_fields():
+    import json
+    from pathlib import Path
+
+    styles_dir = Path(__file__).resolve().parents[2] / "skill" / "templates" / "styles"
+    for name in ("portrait.json", "square.json", "live_concert_multi.json"):
+        data = json.loads((styles_dir / name).read_text(encoding="utf-8"))
+        for key in ("bilingual_order", "bold", "translation_bold", "text_blur"):
+            assert key in data, f"{name} missing {key}"
+        assert "shadow" in data.get("translation_style", {}), f"{name} missing translation_style.shadow"

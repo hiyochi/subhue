@@ -5,6 +5,7 @@ from typing import Any
 from ..schema.fx_plan import FxPlan
 from ..schema.ir import ColorSpan, Segment, Speaker, TranscriptIR, split_graphemes
 from .ass_fx import (
+    _font_libass_metrics,
     _place_top_rect,
     ass_time,
     build_extra_styles,
@@ -204,10 +205,14 @@ def _layout_metrics(
     *,
     orig_lines: int,
     tr_lines: int,
+    orig_font_info: tuple[str, int] | None = None,
+    tr_font_info: tuple[str, int] | None = None,
 ) -> dict[str, int]:
     safe = plan.safe_zones
-    tr_line_h = int(plan.translation_style.font_size * 1.25)
-    orig_line_h = int(plan.orig_style.font_size * 1.25)
+    tr_mult = _font_libass_metrics(str(tr_font_info[0]), int(tr_font_info[1]))[1] if tr_font_info else 1.25
+    orig_mult = _font_libass_metrics(str(orig_font_info[0]), int(orig_font_info[1]))[1] if orig_font_info else 1.25
+    tr_line_h = int(plan.translation_style.font_size * max(1.15, tr_mult))
+    orig_line_h = int(plan.orig_style.font_size * max(1.15, orig_mult))
     tr_margin_v = safe.bottom + plan.translation_style.margin_v
     if plan.collision_avoidance and tr_lines > 0:
         orig_margin_v = max(
@@ -312,12 +317,17 @@ def render_ass(
         tr_text = seg.translations.get(lang, "")
         if tr_text:
             max_tr_lines = max(max_tr_lines, _text_width_lines(tr_text, seg.layout.tr_breaks.get(lang, [])))
+    orig_finfo = font_files.get(plan.font) if font_files else None
+    tr_family_key = plan.translation_font or plan.font
+    tr_finfo = font_files.get(tr_family_key) if font_files else None
     metrics = _layout_metrics(
         plan,
         play_x,
         play_y,
         orig_lines=max_orig_lines,
         tr_lines=max_tr_lines if plan.display_mode == "bilingual" else 0,
+        orig_font_info=orig_finfo,
+        tr_font_info=tr_finfo,
     )
 
     roles_used = {r for seg in segments if (r := segment_role(seg, plan)) is not None}
@@ -732,7 +742,7 @@ def render_ass(
         active_font_info = font_files.get(active_font_family) if font_files else None
         est_line_w = max(
             (
-                estimate_text_px(part, active_font_size, active_spacing)
+                estimate_text_px(part, active_font_size, active_spacing, font_info=active_font_info)
                 for part in _split_lines(render_orig_text, seg.layout.orig_breaks)
             ),
             default=0.0,
@@ -740,7 +750,9 @@ def render_ass(
         est_tr_w = (
             max(
                 (
-                    estimate_text_px(part, plan.translation_style.font_size, plan.translation_style.spacing)
+                    estimate_text_px(
+                        part, plan.translation_style.font_size, plan.translation_style.spacing, font_info=tr_finfo
+                    )
                     for part in _split_lines(seg_tr_text, seg.layout.tr_breaks.get(lang, []))
                 ),
                 default=0.0,
@@ -985,6 +997,7 @@ def render_ass(
                     y_block_bottom=y_block_bottom,
                     hook_size=hook_size,
                     scale_y=scale_y,
+                    font_info=active_font_info,
                 )
                 lines.extend(star_lines)
                 stats["fx_lines"] += len(star_lines)

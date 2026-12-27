@@ -1,10 +1,13 @@
 {
   "version": "1.0.0",
   "display_mode": "bilingual",
+  "bilingual_order": "orig_top",
   "render_mode": "char",
   "clip_steps": 24,
   "font": "Source Han Sans CN",
   "translation_font": null,
+  "bold": true,
+  "translation_bold": false,
   "translation_language": "zh-CN",
   "safe_zones": {
     "top": 260,
@@ -30,6 +33,7 @@
     "font_size": 48,
     "outline_color": "#101010",
     "outline_width": 3.0,
+    "shadow": 1.0,
     "margin_v": 0,
     "gap": 14
   },
@@ -40,5 +44,6 @@
     "harmony": 3
   },
   "collision_avoidance": true,
-  "glow_fx": false
+  "glow_fx": false,
+  "text_blur": 0.0
 }

@@ -11,6 +11,7 @@ _SAMPLE_CHARS: dict[str, str] = {
     "jp": "あいうえお永遠夢空星心",
     "cn": "的一是在不了有和人这",
     "ko": "가나다라마바사아자차",
+    "en": "Hamburgefonstiv",
 }
 
 
@@ -20,6 +21,8 @@ def _select_samples(lang_hint: str | None) -> str:
         return _SAMPLE_CHARS["jp"]
     if tag.startswith("ko"):
         return _SAMPLE_CHARS["ko"]
+    if tag.startswith("en"):
+        return _SAMPLE_CHARS["en"]
     return _SAMPLE_CHARS["cn"]
 
 
