@@ -228,6 +228,46 @@ def _impl_cancel(job: str) -> dict:
     }
 
 
+def _impl_relink(work_dir: str, video: str, force: bool = False) -> dict:
+    from ..core.workspace import file_fingerprint, now_iso
+
+    ws = Workspace.find(project_dir(), work_dir=work_dir)
+    new_path = Path(video).expanduser().resolve()
+    if not new_path.is_file():
+        raise SubhueError("MEDIA_NOT_FOUND", f"media file not found: {new_path}")
+    old_video = ws.manifest.get("video") or {}
+    old_fp = old_video.get("fingerprint")
+    new_fp = file_fingerprint(new_path)
+    if old_fp and new_fp != old_fp and not force:
+        raise SubhueError(
+            "FINGERPRINT_MISMATCH",
+            f"new file fingerprint ({new_fp}) does not match workspace ({old_fp})",
+            hint="verify this is the same source media, or pass --force to relink anyway",
+            details={"expected_fingerprint": old_fp, "actual_fingerprint": new_fp, "path": str(new_path)},
+        )
+    old_path = old_video.get("path")
+    with ws.lock():
+        ws.load_manifest()
+        vinfo = ws.manifest.setdefault("video", {})
+        vinfo["path"] = str(new_path)
+        vinfo["name"] = new_path.name
+        vinfo["fingerprint"] = new_fp
+        if isinstance(ws.manifest.get("media"), dict):
+            ws.manifest["media"]["video_path"] = str(new_path)
+            ws.manifest["media"]["fingerprint"] = new_fp
+        ws.manifest["updated_at"] = now_iso()
+        ws.save_manifest()
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "old_path": old_path,
+        "new_path": str(new_path),
+        "fingerprint": new_fp,
+        "fingerprint_matched": (old_fp == new_fp) if old_fp else None,
+        "forced": bool(force and old_fp and new_fp != old_fp),
+    }
+
+
 def _impl_cleanup(video: str | None, work_dir: str | None, include_remote: bool = False) -> dict:
     ws = Workspace.find(project_dir(), video_path=video, work_dir=work_dir)
     removed: list[str] = []
@@ -323,6 +363,14 @@ def cancel_cmd(job: str = typer.Argument(...)) -> None:
     return guarded(_impl_cancel)(job)
 
 
+def relink_cmd(
+    work_dir: str = typer.Option(..., "-w", "--work-dir", help="workspace directory (.subwork/runs/...)"),
+    video: str = typer.Option(..., "--video", help="new path to the source media file"),
+    force: bool = typer.Option(False, "--force", help="allow relinking even when content fingerprint differs"),
+) -> None:
+    return guarded(_impl_relink)(work_dir, video, force)
+
+
 def cleanup_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
@@ -337,4 +385,5 @@ def register(app: typer.Typer) -> None:
     app.command("status")(status_cmd)
     app.command("wait")(wait_cmd)
     app.command("cancel")(cancel_cmd)
+    app.command("relink")(relink_cmd)
     app.command("cleanup")(cleanup_cmd)

@@ -177,3 +177,29 @@ def test_read_json_accepts_utf8_bom(tmp_path):
     bom_json = tmp_path / "fx.json"
     bom_json.write_bytes(b'\xef\xbb\xbf{"font": "Microsoft YaHei"}')
     assert read_json(bom_json) == {"font": "Microsoft YaHei"}
+
+
+def test_relink_source_media_checks_fingerprint(tmp_path, monkeypatch):
+    from subhue.cli.workspace_cmd import _impl_relink
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    src = _fake_video(proj / "orig.mp4", b"M")
+    moved = _fake_video(proj / "moved.mp4", b"M")
+    other = _fake_video(proj / "other.mp4", b"Z")
+    ws = Workspace.create(proj, src)
+    monkeypatch.chdir(proj)
+
+    res = _impl_relink(str(ws.run_dir), str(moved))
+    assert res["ok"] is True
+    assert res["fingerprint_matched"] is True
+    assert Path(ws.load_manifest()["video"]["path"]) == moved.resolve()
+
+    with pytest.raises(SubhueError) as exc:
+        _impl_relink(str(ws.run_dir), str(other))
+    assert exc.value.error_code == "FINGERPRINT_MISMATCH"
+
+    forced = _impl_relink(str(ws.run_dir), str(other), force=True)
+    assert forced["ok"] is True
+    assert forced["forced"] is True
+    assert Path(ws.load_manifest()["video"]["path"]) == other.resolve()

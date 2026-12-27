@@ -182,11 +182,27 @@ subhue suggest-fx --for ./song.mp4 --out ./fx_plan.json --title "Song Title" --s
 subhue lint --for ./song.mp4 --fx-plan ./fx_plan.json --strict
 subhue preview-frame --for ./song.mp4 --fx-plan ./fx_plan.json --scale 720p --contact-sheet 2x2
 
-# 7. 试烧验收 -> 全片烧录 / 无损 MKV 封装
+# 7. 试烧验收 -> 全片烧录 / 无损 MKV 封装（试烧与正式输出默认路径分离，默认不覆盖已有文件）
 subhue burn --for ./song.mp4 --fx-plan ./fx_plan.json --range 00:40-00:55
 subhue burn --for ./song.mp4 --fx-plan ./fx_plan.json --quality high --async
+subhue wait --check
 subhue mux --for ./song.mp4 --fx-plan ./fx_plan.json
+subhue verify --for ./song.mp4 --file ./song.subhue.mp4 --strict
 ```
+
+### 无云端凭据 / 已有字幕快速开始
+
+无需 API Key 或 ASR 模型，即可从已有字幕直接排版、预览、导出、烧录或封装：
+
+```bash
+subhue probe ./video.mp4
+subhue import-sub --for ./video.mp4 --file ./existing.srt --init --language en
+subhue format-layout --for ./video.mp4
+subhue preview-frame --for ./video.mp4 --scale 720p --contact-sheet 2x2
+subhue verify --for ./video.mp4 --strict
+```
+
+执行前可先用 `subhue plan --for ./video.mp4 --profile auto` 查看最终路由、是否上传媒体、许可提醒（如 `MMS_FA` 的 `CC BY-NC 4.0`）与建议时长阈值；外部精修回传前可用 `subhue import-sub --for ./video.mp4 --file ./edited.ass --dry-run` 预览差异与三方并发冲突。
 
 ### 宿主 Agent 三段式（`host_agent`，免 API Key）
 
@@ -212,10 +228,10 @@ subhue transcribe assemble --for ./song.mp4
 | 类别 | 命令 |
 | --- | --- |
 | 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|pull`、`fonts list\|status\|pull\|install-system\|remove`、`install-skill`、`update-skill` |
-| 工作区与运维 | `probe`、`resume-brief`、`status`、`wait`、`cancel`、`cleanup [--include-remote]` |
+| 工作区与运维 | `probe`、`plan`、`resume-brief`、`status`、`wait [--check]`、`cancel`、`relink`、`cleanup [--include-remote]` |
 | 流水线 | `transcribe [prepare\|ingest\|assemble]`、`diarize`、`reconcile`、`align`、`refine-timing`、`format-layout`、`shift` |
-| 交互与体检 | `view`、`inspect`、`patch`、`rollback`、`diff`、`lint` |
-| 交付 | `style list\|save`、`suggest-fx`、`export`、`import-sub`、`preview-frame`、`burn`、`mux` |
+| 交互与体检 | `view`、`inspect`、`patch`、`rollback`、`diff`、`lint`、`verify` |
+| 交付 | `style list\|save`、`suggest-fx`、`export [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`preview-frame`、`burn [--overwrite]`、`mux [--overwrite]` |
 
 | 退出码 | 含义 | 处理建议 |
 | --- | --- | --- |
