@@ -4,6 +4,20 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.13] - 2026-12-28
+
+### Changed
+- 将 `starter`、`rounded`、`complete` 字体包与 `live_concert_starry.json`、`rounded_soft.json` 预设中的 `ChillRoundM` 替换为 `WenYuan Rounded SC`（文渊圆体）。
+- `suggest-fx` 新增按语言感知自动选字与默认圆体候选链（`screencast` profile 默认 `sans`），支持按分辨率缩放预设字号、`original_only` 适度放大及混排字体平衡。
+- `format-layout` 根据视频画幅宽高比与 `fx_plan` 动态计算每行字幕最大字数。
+- 为字体包补充 `description_zh` 并汉化 `docs/fonts.md` 表格；补齐 `CHANGELOG.md` 中 `v0.1.7`–`v0.1.12` 对比链接。
+
+### Fixed
+- 修复 `refine_timing` 切分英文段落丢失空格标点、`_balanced_two_line_break` 未优先停顿断行、`apply_bilingual_match_to_plan` 未尊重 `tr_top`、`find_font` 同目录未优先纯 `Regular` 字重，以及纯对白 `review_items` 误用演唱会措辞的问题。
+- `style_match` 新增英文 `"Hamburgefonstiv"` 光学采样，避免回退至 CJK 占位度量值。
+- `FxPlan` 新增 `accent_bold: bool | None = None`；`build_extra_styles()` 对单字重展示体默认 `Bold=0`、对多字重字体跟随 `plan.bold`，并按 `scale_y` 缩放辅助样式描边、阴影、间距及 `CardVector` 字号。
+- `_layout_metrics()` 与 `estimate_text_px()` 复用真实字体 WinMetrics / PIL `getlength()` 度量（未解析字体文件时回退启发式）；`portrait.json`、`square.json`、`live_concert_multi.json` 显式补齐 `bilingual_order`、`bold`、`translation_bold`、`text_blur` 与 `translation_style.shadow`。
+
 ## [0.1.12] - 2026-12-28
 
 ### Added
@@ -254,7 +268,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/hiyochi/subhue/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/hiyochi/subhue/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/hiyochi/subhue/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/hiyochi/subhue/compare/v0.1.9...v0.1.10
