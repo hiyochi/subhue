@@ -101,6 +101,8 @@ No API key required; reuses the exact same stitching math as `gemini`.
 - **Models**: `subhue models status` · `subhue models pull <name> --async` (honors `HF_ENDPOINT`).
 - **Async jobs**: append `--async` to long commands to get a `job_id`.
   - `subhue status --job <id>` (probes PID liveness; dead jobs flip to `crashed`).
-  - `subhue wait --job <id> --timeout <sec>`
+  - `subhue wait --job <id> --timeout <sec> [--check]` (without `--check`, query returns `ok: true` with `job_ok` / `job_status` / `job_exit_code`; with `--check`, propagates non-zero exit code on failure/timeout).
   - `subhue cancel <id>` (terminates isolated process tree safely and cleans `.part` files).
-  - `subhue resume-brief` (workspace overview including `host_agent` progress and stale flags).
+  - `subhue plan --for <video> --profile <profile> [--offline]` (inspects resolved provider, `provider_tier`, `data_policy.recipient`, licenses, and advisory duration thresholds before execution).
+  - `subhue relink -w <workdir> --video <new_path> [--force]` (updates moved source media path with fingerprint verification).
+  - `subhue resume-brief` (workspace overview including `host_agent` progress, `stale_stages`, `missing_inputs`, and `can_retry_safely`).

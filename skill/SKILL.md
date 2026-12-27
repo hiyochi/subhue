@@ -26,7 +26,7 @@ If `subhue` is not on `PATH` (for example, the Skill was installed before the CL
 2. **Stop at the confirmation gates (and policy boundary).**
    - **Dependency gate (exit 10)**: Never run `pip`, `uv pip`, `conda`, or `sudo`. Report the package size, present the managed async install command alongside the degrade option, and wait for user choice.
    - **Font install gate**: Before calling `subhue fonts pull`, check `subhue fonts status` (and `doctor`'s `fonts.music_note_ready`), run `--dry-run`, and ask the user: (1) which pack/fonts to fetch (`starter` ~38 MB default, or `rounded` / `lyric` / `variety` — never `all-direct` unprompted) and (2) whether to also install them into the current user's OS font directory (`--install-system`, no admin required, so Aegisub/VLC/editors can see them). Never pass `--install-system` silently; fonts always download to `~/.local/share/subhue/fonts/` first (`.ttf`/`.otf`/`.zip`/`.7z`). Use `--force` to refresh installed fonts to the latest upstream release (supports `GH_TOKEN`/`GITHUB_TOKEN` if GitHub API hits `403`).
-   - **Transcription gate**: Before paid cloud calls, host-agent multimodal chunks, or long local inference, print a 4–5 line plan card (selected scene profile, resolved `provider_chain` backend, chunk count, estimated tokens/runtime, and intended `display_mode`) and wait. Scene profiles: `live_concert`, `studio_mv`, `variety_drama`, `anime`, `podcast`, `screencast`, `short_clip`, `fast_draft` (plus aliases `live_concert_agent`, `live_concert_local`). `--profile auto` resolves to `live_concert` / `live_concert_local` (enabling Demucs vocal separation); **for non-singing speech / video essays, pass `--profile podcast` (or `short_clip` / `variety_drama` / `screencast`, or `--no-vocal-sep`) explicitly**; for mixed dialogue + OP/ED episodes, use `--profile anime`. **If video type is ambiguous** (e.g., unclear filename, no lyrics ref, mixed speech/music, or text-only host), do not silently fall back to `--profile auto`—ask the user in this same gate card to pick a profile (together with `display_mode` if needed). Use `--offline` to force local providers; `--skip-transcribe --ref` is only for pure studio sources (`studio_mv`)—never for live concerts with MC talk.
+   - **Transcription gate**: Before paid cloud calls, host-agent multimodal chunks, or long local inference, run `subhue plan --for <video> --profile <profile> [--offline]` and print a 4–5 line plan card (selected scene profile, resolved `provider_chain` backend + `provider_tier`, `data_policy.recipient`, license notes such as `CC BY-NC 4.0` for `MMS_FA`, chunk count, estimated tokens/runtime, and intended `display_mode`) and wait. Scene profiles: `live_concert`, `studio_mv`, `variety_drama`, `anime`, `podcast`, `screencast`, `short_clip`, `fast_draft` (plus aliases `live_concert_agent`, `live_concert_local`). `--profile auto` resolves to `live_concert` / `live_concert_local` (enabling Demucs vocal separation); **for non-singing speech / video essays, pass `--profile podcast` (or `short_clip` / `variety_drama` / `screencast`, or `--no-vocal-sep`) explicitly**; for mixed dialogue + OP/ED episodes, use `--profile anime`. **If video type is ambiguous** (e.g., unclear filename, no lyrics ref, mixed speech/music, or text-only host), do not silently fall back to `--profile auto`—ask the user in this same gate card to pick a profile (together with `display_mode` if needed). Unknown profile names error with `UNKNOWN_PROFILE`. Use `--offline` to force local providers (fails with `NO_ELIGIBLE_PROVIDER`, exit `25`, if no local backend is eligible); `--skip-transcribe --ref` is only for pure studio sources (`studio_mv`)—never for live concerts with MC talk. **If the user already has a subtitle file**, initialize directly with `subhue import-sub --for <video> --file <sub.srt> --init` (no ASR or cloud credentials required).
    - **Display mode inference (`--display-mode`)**:
      - User names the **same language as the source** (e.g., English video → "add English subtitles") → `original_only` (skip `translate_only` and pass `--display-mode original_only`).
      - User names **only the target language** (e.g., English video → "Chinese-only subtitles") → translate, then pass `--display-mode translated_only`.
@@ -55,16 +55,22 @@ If `subhue` is not on `PATH` (for example, the Skill was installed before the CL
    - **Coarse reference & vocal-stem QA**: `--skip-transcribe --ref` with `align --aligner auto` routes to `qwen3` (with `qwen3-asr` anchor chunking + 3 s padding). Never blindly trust `aligned: N/N`—check the isolated vocal stem (`chunks/align_16k_vocals.wav`) for long held notes/consonant closures near chunk seams and for unlisted backing chants/hooks (add verified chants as `calls` badges in `fx_plan.json`).
    - For ambiguous live MC, English hooks, or crowd calls, never trust raw ASR blindly—clip short audio snippets to verify before finalizing subtitles.
    - Highlight any segments marked `overlapping_tracks: true` (`OVERLAPPING_TRACKS` in `lint` / `inspect`) in your final report and recommend `--editable` Aegisub review when harmony/backing vocals overlap lead vocals.
-   - Run `subhue preview-frame --contact-sheet 2x2` before burning (on letterboxed MVs, check that `safe_zones` keep subtitles cleanly inside the matte bars). Vision agents inspect the image; **text-only agents** require `telemetry_ok: true` (`overflow_lines: false`, `safe_zone_violation: false`) and hand the sheet path to the user for visual sign-off.
-   - Stale downstream snapshots block `export`/`burn`/`mux`/`patch` (exit 2, `STALE_SNAPSHOT`). Re-run the affected stage rather than editing `manifest.json`.
+   - Run `subhue preview-frame --contact-sheet 2x2` before burning (on letterboxed MVs, check that `safe_zones` keep subtitles cleanly inside the matte bars). Check `telemetry_summary` (`expected_frames`, `present_frames`, `missing_frames`, `unknown_frames`): vision agents inspect the image; **text-only agents** require `telemetry_ok: true` (`overflow_lines: false`, `safe_zone_violation: false`, `missing_frames: 0`) and hand the sheet path to the user for visual sign-off.
+   - `translated_only` delivery blocks missing target-language translations by default (`INCOMPLETE_TRANSLATION` on `export`/`burn`/`mux` and error in `lint --strict`; pass `--allow-incomplete` only for explicit drafts). Before declaring final delivery, run `subhue verify --for <video> --file <artifact> --display-mode <mode> --strict` and inspect `delivery_status` (`ready` / `needs_review` / `draft` / `blocked`) and `inspect` (`needs_user_review`, `timecode`, `context`).
+   - Trial burns (`--range`) write to a separate preview filename, and `burn`/`mux` refuse to overwrite existing outputs (`OUTPUT_EXISTS`) without explicit `--overwrite`. For async jobs, use `subhue wait --job <id> --check` so failures/timeouts propagate non-zero exit codes.
+   - Stale downstream snapshots block `export`/`burn`/`mux`/`patch` (exit 2, `STALE_SNAPSHOT`). Re-run the affected stage rather than editing `manifest.json`. If a source video moved, run `subhue relink -w <workdir> --video <new_path>` (fingerprint-checked).
 
 ## Standard Pipeline
 
 ```text
-# 1. Inspect
+# 1. Inspect & plan
 subhue doctor
 subhue fonts status
 subhue probe ./song.mp4
+subhue plan --for song.mp4 --profile auto [--offline]
+
+# (Alternative when user already has subtitles — no ASR needed)
+# subhue import-sub --for song.mp4 --file existing.srt --init --language en
 
 # 2a. Transcribe — cloud or offline (confirm gate first; auto-initializes workspace when --for is given)
 subhue transcribe --for song.mp4 --profile auto [--keyterms "MyGO!!!!!,Ave Mujica"] [--ref lyrics.txt]
@@ -97,12 +103,14 @@ subhue style list
 subhue style save    --name my_theme --from fx_plan.json --scope project|global
 subhue lint          --for song.mp4 --fx-plan fx_plan.json --strict
 
-# 7. Export, preview, trial burn, deliver
-subhue export        --for song.mp4 --format ass --fx-plan fx_plan.json
+# 7. Export, preview, trial burn, deliver & verify
+subhue export        --for song.mp4 --format ass --fx-plan fx_plan.json [--allow-incomplete]
 subhue preview-frame --for song.mp4 --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
 subhue burn          --for song.mp4 --fx-plan fx_plan.json --range 00:40-00:55
 subhue burn          --for song.mp4 --fx-plan fx_plan.json --quality high --async
-subhue mux           --for song.mp4 --fx-plan fx_plan.json
+subhue wait          --check
+subhue mux           --for song.mp4 --fx-plan fx_plan.json [--overwrite]
+subhue verify        --for song.mp4 --file <output> --fx-plan fx_plan.json --strict
 ```
 
 ## Exit Code Recovery

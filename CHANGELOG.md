@@ -4,6 +4,31 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.11] - 2026-12-27
+
+### Added
+- 新增 `subhue plan` 命令：在执行前输出最终路由、`provider_tier`（`stable` / `beta` / `experimental`）、跳过原因、上传接收方（`data_policy`）、许可提醒（如 `MMS_FA` 的 `CC BY-NC 4.0`）、媒体摘要与建议时长阈值（标记 `advisory_only: true`）。
+- 新增 `subhue verify` 命令：区分 `delivery_status`（`ready` / `needs_review` / `draft` / `blocked`），回读校验 MP4/MKV 轨道与时长、SRT/VTT 数据包数量、ASS Dialogue 事件数，支持 `--strict`。
+- 新增 `subhue relink -w <work_dir> --video <new_path>` 命令：校验内容指纹（`FINGERPRINT_MISMATCH`，支持 `--force`）后安全重定位工作区原片路径。
+- `import-sub` 新增 `--init`、`--language`、`--kind`（无 ASR/云端凭据直接从外部字幕初始化 `05_timed`），以及 `--dry-run` 差异预览、`--base-revision` 校验与 `--allow-conflicts`；`export --editable` 写入 `; Subhue-*` 注释元数据与 `.subhue.meta.json` sidecar，并实现三方并发合并保护（保留外部未触碰段落的 Agent 修改）。
+- `wait` 新增 `--check`（失败/超时时透传非零退出码），并在默认查询响应中补充 `job_ok` / `job_status` / `job_exit_code`。
+- `export` / `burn` / `mux` 新增 `--allow-incomplete`；`burn` / `mux` 新增 `--overwrite` 显式覆盖授权；`transcribe` 返回体透出与 `plan` 一致的 `data_policy`。
+- `inspect` 补充 `timecode`、前后句 `context`、`needs_user_review`、`suggested_action`、`user_review_count` 与 `coverage`；`resume-brief` 补充 `stale_stages`、`missing_inputs` 与 `can_retry_safely`。
+- 新增 [docs/production-readiness.md](./docs/production-readiness.md) 评估报告及复测记录；`scripts/smoke_repro.py` 新增 WebVTT 多块分隔与 `translated_only` 覆盖率冒烟检查。
+
+### Fixed
+- **01（纯译文完整性）**：`lint` 在 `translated_only` 模式下将缺译（全缺、部分缺、仅有其他语言）判为 `error`，`export` / `burn` / `mux` 默认阻止并抛 `INCOMPLETE_TRANSLATION`（排除 `sound_event` / `music` / `exclude_from_delivery` 段）；`preview-frame` 新增 `expected_present` 与 `telemetry_summary`，漏显时 `telemetry_ok=false`。
+- **02（输出路径与覆盖保护）**：试烧（`--range`）与正式烧录默认路径分离，临时文件采用唯一后缀避免并发冲突，默认拒绝覆盖已有成品（`OUTPUT_EXISTS`）。
+- **03（路由与离线策略）**：`--offline` 或 `allow_cloud_upload=false` 无可用本地后端时直接抛 `NO_ELIGIBLE_PROVIDER`（exit `25`），不再回退至云端；未知 profile 名抛 `UNKNOWN_PROFILE`；将 `podcast` 默认 `provider_chain` 对齐 README 移除 `deepgram`；在 `config.example.toml` 标注 `confirm_*` 暂为元数据默认值。
+- **04（WebVTT 块间空行）**：修复 `render_vtt` 缺少 `\n\n` 分隔符导致多条字幕被回读为单包的问题；`translated_only` 下 SRT/VTT 不再泄露其他语言译文。
+- **05（异步等待语义）**：通过 `wait --check` 明确区分“等待查询成功”与“后台任务成功”。
+- **06（MKV 封装字幕轨保留）**：`mux` 使用 `-c copy` 原样保留已有字幕轨与语言标签，仅对新增轨道指定 `-c:s:<idx> ass` 与元数据，并分别报告 `existing_subtitle_streams`、`added_subtitle_streams`、`subtitle_streams` 与 `tracks`。
+- **07（恢复提示参数）**：修正 `resume-brief`、`view`、`reconcile`、`refine-timing` 与 `_STAGE_RERUN_HINTS` 中失效的 `patch --mode` 写法，统一为 `patch --file <patch.json>`。
+- 修复 Windows 下 `read_json` 在轮询后台任务状态时撞上子进程 `os.replace` 触发 `PermissionError` 的并发竞态，补齐与 `write_json_atomic` 对称的重试退避。
+
+### Changed
+- 同步更新 `README.md` 与 `skill/`（`SKILL.md`、`references/fx-and-burn.md`、`references/providers-and-profiles.md`），覆盖新命令与交付安全门禁。
+
 ## [0.1.10] - 2026-12-27
 
 ### Added

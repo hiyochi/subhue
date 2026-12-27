@@ -144,22 +144,35 @@ Flags: `--fx-plan`, `--quality archival|high|balanced|web`, `--hwaccel auto|cpu|
 ## Lossless Mux (`subhue mux`)
 
 ```text
-subhue mux --for <video> --fx-plan fx_plan.json [--editable] [--out out.mkv]
+subhue mux --for <video> --fx-plan fx_plan.json [--editable] [--out out.mkv] [--allow-incomplete] [--overwrite]
 ```
 
-Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` collections while preserving `name` tables for `libass`), then remuxes original video/audio + ASS + font attachments into `.mkv` with zero re-encoding.
+Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` collections while preserving `name` tables for `libass`), copies all existing video/audio/subtitle tracks verbatim (`-c copy`), and encodes & tags only the newly appended ASS subtitle track (`-c:s:<idx> ass`, reporting `existing_subtitle_streams`, `added_subtitle_streams`, `subtitle_streams`, and `tracks`). Existing outputs are protected (`OUTPUT_EXISTS` unless `--overwrite`).
 
-## Aegisub Round-Trip (`export --editable` ↔ `import-sub`)
+## Delivery Safety & Verification
 
-Compound ASS `Effect` protocol: `seg_XXXX#orig` (source line), `seg_XXXX#tr:<lang>` (translation line), `seg_XXXX#fx` (derived glow/clip lines, ignored on import).
+- **Trial vs formal burn paths**: `burn --range START-END` without `--out` writes to a distinct preview filename so it never replaces a full-length output. Formal default names include language, display mode, revision, and a short source fingerprint hash. Existing outputs fail with `OUTPUT_EXISTS` unless `--overwrite` is passed.
+- **`translated_only` completeness**: `export`, `burn`, and `mux` block missing target-language translations (`INCOMPLETE_TRANSLATION`; pass `--allow-incomplete` only for explicit drafts), `lint --strict` treats them as errors, and `preview-frame` marks `telemetry_ok: false` when expected subtitles are missing (`telemetry_summary.missing_frames > 0`).
+- **Final read-back**: `subhue verify --for <video> --file <artifact> --display-mode <mode> --strict` checks container duration/tracks, SRT/VTT packet counts, ASS Dialogue count, lint/stale state, and returns `delivery_status` (`ready` / `needs_review` / `draft` / `blocked`).
+
+## Aegisub Round-Trip & Standalone Subtitle Init (`export --editable` ↔ `import-sub`)
+
+Compound ASS `Effect` protocol: `seg_XXXX#orig` (source line), `seg_XXXX#tr:<lang>` (translation line), `seg_XXXX#fx` (derived glow/clip lines, ignored on import). Editable ASS exports embed `; Subhue-Base-Revision`, `; Subhue-Source-Fingerprint`, display mode, and segment count in `[Script Info]`, and also write a `<file>.subhue.meta.json` sidecar.
 
 ```text
+# Standalone project init from an external subtitle (no ASR / cloud keys needed):
+subhue probe <video>
+subhue import-sub --for <video> --file existing.srt --init --language en
+
+# Round-trip editing in Aegisub:
 subhue export     --for <video> --format ass --fx-plan fx_plan.json --editable
-# edit in Aegisub, then:
-subhue import-sub --for <video> --file edited.ass
+# edit in Aegisub, then preview diff & conflicts before applying:
+subhue import-sub --for <video> --file edited.ass --dry-run
+subhue import-sub --for <video> --file edited.ass [--base-revision N] [--allow-conflicts]
 ```
 
 Import reconciliation contract:
+- **3-way concurrency protection**: When `base_revision` differs from current IR and a base snapshot exists, segments untouched by the external file preserve concurrent Agent edits (`preserved_concurrent`); true overlapping edits trigger `IMPORT_CONFLICT` and mismatched video fingerprints trigger `IMPORT_SOURCE_MISMATCH` unless `--allow-conflicts` is passed.
 - **Time-only edits**: shift/scale internal `words` timestamps; `color_spans` stay valid.
 - **Text edits**: migrate `color_spans` via char diff; if an edit crosses a color boundary, flags `ext.color_spans_dirty = true` and `ext.alignment_status = "stale"`.
 - **Splits / new lines**: assign new `seg_id`s (preserving IDs like `seg_0002b` and inheriting `kind`, `speaker_ids`, `language`, and `track` from the parent/nearest segment), write back to `06_translated` when imported from `07_formatted` (so a follow-up `format-layout` preserves your edits), and report them for alignment review.
