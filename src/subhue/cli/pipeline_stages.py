@@ -290,6 +290,7 @@ def impl_format_layout(
     max_units: float | None = None,
     orig_max_units: float | None = None,
     tr_max_units: float | None = None,
+    run_lint: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -315,7 +316,7 @@ def impl_format_layout(
     with ws.lock():
         ws.load_manifest()
         ws.write_stage("07_formatted", ir)
-    return {
+    result: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "base_stage": base_stage,
@@ -323,6 +324,13 @@ def impl_format_layout(
         **report,
         "next": "run `subhue lint`, then `subhue preview-frame` and `subhue burn` / `subhue mux`",
     }
+    if run_lint:
+        from ..postprocess.linter import lint_ir
+
+        ws.refresh_stale()
+        result["lint"] = lint_ir(ir, manifest_stages=ws.manifest.get("stages"))
+        result["next"] = "review `lint` issues, then run `subhue preview-frame` and `subhue burn` / `subhue mux`"
+    return result
 
 
 def _find_or_extract_diarize_audio(ws: Workspace, media: dict[str, Any], cfg: dict[str, Any]) -> Path:

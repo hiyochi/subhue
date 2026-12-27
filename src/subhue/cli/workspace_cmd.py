@@ -53,6 +53,13 @@ def _ws_brief(ws: Workspace) -> dict:
     jobs = [j for j in list_jobs(ws.project_dir) if j.get("workspace") == str(ws.run_dir)]
     from ..providers.host_agent import host_agent_progress
 
+    latest_info = stages.get(latest, {}) if latest else {}
+    translated_count = latest_info.get("translated_count")
+    if translated_count is None and ir is not None:
+        translated_count = sum(1 for s in ir.segments if any(v.strip() for v in s.translations.values()))
+    total_count = latest_info.get("total_count")
+    if total_count is None and ir is not None:
+        total_count = len(ir.segments)
     return {
         "workspace": str(ws.run_dir),
         "video": manifest.get("video"),
@@ -61,6 +68,8 @@ def _ws_brief(ws: Workspace) -> dict:
         "frozen": manifest.get("frozen", False),
         "latest_stage": latest,
         "segments": len(ir.segments) if ir else 0,
+        "translated_count": translated_count if translated_count is not None else 0,
+        "total_count": total_count if total_count is not None else 0,
         "proposals": len(ir.reconcile_proposals) if ir else 0,
         "host_agent": host_agent_progress(ws.run_dir),
         "stages": {
@@ -68,6 +77,8 @@ def _ws_brief(ws: Workspace) -> dict:
                 "exists": stage in stages and ws.has_stage(stage),
                 "stale": stages.get(stage, {}).get("stale", False),
                 "revision": stages.get(stage, {}).get("revision"),
+                "translated_count": stages.get(stage, {}).get("translated_count"),
+                "total_count": stages.get(stage, {}).get("total_count"),
             }
             for stage in STAGE_ORDER
         },

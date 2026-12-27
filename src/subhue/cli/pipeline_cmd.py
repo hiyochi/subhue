@@ -448,6 +448,7 @@ def _impl_align(
     async_: bool = False,
     vocal_sep_engine: str | None = None,
     vocal_sep_model: str | None = None,
+    refine_timing: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -470,6 +471,7 @@ def _impl_align(
                 ),
                 *(["--vocal-sep-engine", vocal_sep_engine] if vocal_sep_engine else []),
                 *(["--vocal-sep-model", vocal_sep_model] if vocal_sep_model else []),
+                *(["--refine-timing"] if refine_timing else []),
             ],
             workspace=ws,
             description=f"align {ws.manifest.get('video', {}).get('name')}",
@@ -584,6 +586,10 @@ def _impl_align(
         )
     if warnings:
         align_result["warnings"] = warnings
+    if refine_timing:
+        refine_res = _impl_refine_timing(video, str(ws.run_dir))
+        align_result["refine_timing"] = refine_res
+        align_result["next"] = refine_res["next"]
     return align_result
 
 
@@ -612,6 +618,7 @@ def align_cmd(
     async_: bool = typer.Option(False, "--async"),
     vocal_sep_engine: str | None = typer.Option(None, "--vocal-sep-engine", help="demucs | audio-separator"),
     vocal_sep_model: str | None = typer.Option(None, "--vocal-sep-model", help="model filename for audio-separator"),
+    refine_timing: bool = typer.Option(False, "--refine-timing", help="chain `refine-timing` immediately after align"),
 ) -> None:
     return guarded(_impl_align)(
         video,
@@ -625,6 +632,7 @@ def align_cmd(
         async_,
         vocal_sep_engine,
         vocal_sep_model,
+        refine_timing,
     )
 
 
@@ -678,8 +686,9 @@ def format_layout_cmd(
     tr_max_units: float | None = typer.Option(
         None, "--tr-max-units", help="override max line width units for translation text"
     ),
+    lint: bool = typer.Option(False, "--lint", help="chain `lint` immediately after format-layout"),
 ) -> None:
-    return guarded(_impl_format_layout)(video, work_dir, aspect, max_units, orig_max_units, tr_max_units)
+    return guarded(_impl_format_layout)(video, work_dir, aspect, max_units, orig_max_units, tr_max_units, lint)
 
 
 def diarize_cmd(

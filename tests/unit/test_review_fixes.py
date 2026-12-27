@@ -786,3 +786,52 @@ def test_clean_render_text_is_index_preserving_and_mirror_uses_orig_spans() -> N
 
     lint = lint_ir(ir)
     assert any(i["code"] == "RELAY_COLOR_NO_TR_SPANS" and i["severity"] == "info" for i in lint["issues"])
+
+
+def test_ws_brief_counts_and_chained_flags(tmp_path: Path, monkeypatch) -> None:
+    from subhue.cli.pipeline_cmd import _impl_align
+    from subhue.cli.pipeline_stages import impl_format_layout
+    from subhue.cli.workspace_cmd import _ws_brief
+    from subhue.core.workspace import Workspace
+
+    video = tmp_path / "chain.mp4"
+    video.write_bytes(b"CHN0" + b"0" * 32)
+    ws = Workspace.create(tmp_path, video)
+    ir = _make_ir(
+        [
+            Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Hello world", translations={"zh-CN": "你好世界"}),
+            Segment(id="seg_0002", start_ms=2200, end_ms=4000, text="Second line"),
+        ]
+    )
+    ws.write_stage("03_resolved", ir)
+
+    brief = _ws_brief(ws)
+    assert brief["translated_count"] == 1
+    assert brief["total_count"] == 2
+    assert brief["stages"]["03_resolved"]["translated_count"] == 1
+    assert brief["stages"]["03_resolved"]["total_count"] == 2
+
+    monkeypatch.setattr("subhue.cli.pipeline_cmd.workspace_required", lambda *a, **k: ws)
+    monkeypatch.setattr("subhue.cli.pipeline_stages.workspace_required", lambda *a, **k: ws)
+    monkeypatch.setattr(
+        "subhue.cli.pipeline_cmd._ensure_media",
+        lambda *a, **k: {"has_video": False, "audio_stream_index": None, "duration_ms": 10_000},
+    )
+    monkeypatch.setattr(
+        "subhue.cli.pipeline_stages.ensure_media",
+        lambda *a, **k: {"has_video": False, "audio_stream_index": None, "duration_ms": 10_000},
+    )
+    monkeypatch.setattr(
+        "subhue.cli.pipeline_cmd.run_alignment",
+        lambda *a, **k: {"aligner": "mock", "aligned": 2, "interpolated": 0, "tracks": 1, "windows": 1},
+    )
+
+    aligned = _impl_align(None, str(ws.run_dir), refine_timing=True)
+    assert aligned["stage"] == "04_aligned"
+    assert aligned["refine_timing"]["stage"] == "05_timed"
+    assert ws.has_stage("05_timed")
+
+    formatted = impl_format_layout(None, str(ws.run_dir), run_lint=True)
+    assert formatted["stage"] == "07_formatted"
+    assert "lint" in formatted
+    assert formatted["lint"]["ok"] is True

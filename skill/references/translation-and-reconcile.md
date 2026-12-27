@@ -115,4 +115,4 @@ Run `subhue lint --for <video> --fx-plan fx_plan.json --strict` (or `--font <nam
 | `COLOR_SPANS_DIRTY` / `ALIGNMENT_STALE` | warning | Needs re-coloring or re-alignment (common after `import-sub`) |
 | `STALE_STAGE` | warning | Downstream snapshot older than upstream |
 | `MISSING_FONT` / `FONT_FALLBACK` | warning | Configured font or glyphs missing |
-| `SHORT_SEGMENT` / `NO_ALIGNMENT` / `OVERLAPPING_TRACKS` | info | Advisory cues for timing or multi-track review |
+| `SHORT_SEGMENT` / `NO_ALIGNMENT` / `OVERLAPPING_TRACKS` / `RELAY_COLOR_NO_TR_SPANS` | info | Advisory cues for timing, multi-track review, or relay-colored lines lacking `translation_color_spans` |
