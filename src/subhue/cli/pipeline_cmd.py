@@ -25,6 +25,8 @@ from ..providers.funasr import FunAsrProvider
 from ..providers.funasr_nano import FunAsrNanoProvider
 from ..providers.gemini import GeminiProvider
 from ..providers.gemini import fill_blocked_chunks as _fill_blocked_chunks
+from ..providers.haas_ja import HaasJaProvider
+from ..providers.kanaria import KanariaProvider
 from ..providers.moss_local import MossLocalProvider
 from ..providers.qwen_asr import QwenAsrProvider, resolve_qwen_asr_model, select_qwen_asr_model
 from ..providers.whisper import WhisperProvider
@@ -95,6 +97,10 @@ def _provider_for(name: str, cfg: dict[str, Any]):
         return FunAsrProvider()
     if name in {"funasr-nano", "fun-asr-nano"}:
         return FunAsrNanoProvider()
+    if name == "kanaria":
+        return KanariaProvider()
+    if name in {"haas-ja", "haas-ja-v1.5"}:
+        return HaasJaProvider()
     if name in {"moss-local", "moss-transcribe-diarize"}:
         return MossLocalProvider()
     if name in {"cohere-asr", "cohere", "cohere-transcribe"}:
@@ -111,6 +117,8 @@ def _provider_for(name: str, cfg: dict[str, Any]):
                 "faster-whisper",
                 "funasr",
                 "funasr-nano",
+                "kanaria",
+                "haas-ja",
                 "moss-local",
                 "cohere-asr",
                 "deepgram",

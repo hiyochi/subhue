@@ -12,6 +12,7 @@ from .common import (
     _resolve_funasr_model,
     _resolve_funasr_nano_repo,
     _resolve_hf_model_path,
+    _resolve_kanaria_repo,
     _resolve_moss_local_repo,
     _resolve_qwen_asr_repo,
 )
@@ -636,6 +637,133 @@ def _task_transcribe_funasr_nano(payload: dict[str, Any]) -> dict[str, Any]:
         "text": text,
         "duration_ms": duration_ms,
         "language": lang_raw,
+        "model": repo_or_path,
+        "chunk_strategy": "energy_valley" if len(spans) > 1 else "single",
+        "chunks": len(spans),
+    }
+
+
+def _task_transcribe_kanaria(payload: dict[str, Any]) -> dict[str, Any]:
+    """Japanese lightweight CPU RNN-T ONNX ASR via Parakeet-Inc/kanaria (Apache-2.0, ~275 MB INT8)."""
+    try:
+        from pathlib import Path
+
+        import numpy as np  # ty: ignore[import-not-found]
+        import onnxruntime as ort  # ty: ignore[import-not-found]
+        import torch  # ty: ignore[import-not-found]
+        import torchaudio  # ty: ignore[import-not-found]
+    except Exception as exc:
+        _fail("DEPENDENCY_MISSING", f"onnxruntime / torch / torchaudio / numpy unavailable for kanaria: {exc}")
+
+    repo_or_path = _resolve_kanaria_repo(payload.get("model_path"))
+    snap = Path(_resolve_hf_model_path(repo_or_path, required=True))
+    model_dir = snap / "onnx" / "v1_0" if (snap / "onnx" / "v1_0").is_dir() else snap
+    enc_path = model_dir / "encoder.q8.onnx"
+    if not enc_path.is_file():
+        enc_path = model_dir / "encoder.onnx"
+    dec_path = model_dir / "decoder.onnx"
+    join_path = model_dir / "joiner.onnx"
+    tok_path = model_dir / "tokens.txt"
+    for p in (enc_path, dec_path, join_path, tok_path):
+        if not p.is_file():
+            _fail("MODEL_NOT_CACHED", f"missing Kanaria ONNX file {p.name}; run `subhue models pull kanaria`")
+
+    tokens = {
+        int(i): tok
+        for tok, i in (
+            line.rsplit(" ", 1) for line in tok_path.read_text(encoding="utf-8").splitlines() if line.strip()
+        )
+    }
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = max(1, int(payload.get("threads") or 4))
+    enc_sess = ort.InferenceSession(str(enc_path), opts, providers=["CPUExecutionProvider"])
+    dec_opts = ort.SessionOptions()
+    dec_opts.intra_op_num_threads = 1
+    dec_sess = ort.InferenceSession(str(dec_path), dec_opts, providers=["CPUExecutionProvider"])
+    join_sess = ort.InferenceSession(str(join_path), dec_opts, providers=["CPUExecutionProvider"])
+
+    samples = np.asarray(_load_wav_mono16(str(payload["audio_path"])), dtype=np.float32)
+    dur_ms = int(len(samples) / 16000 * 1000)
+    if dur_ms <= 0 or not samples.any():
+        return {"segments": [], "text": "", "duration_ms": dur_ms, "language": "ja", "model": repo_or_path}
+
+    dec_cache: dict[tuple[int, int], Any] = {}
+
+    def _predict(ctx: tuple[int, int]) -> Any:
+        if ctx not in dec_cache:
+            y = np.asarray([ctx], dtype=np.int64)
+            dec_cache[ctx] = dec_sess.run(["decoder_out"], {"y": y})[0]
+        return dec_cache[ctx]
+
+    chunk_ms = max(10_000, min(55_000, int(payload.get("chunk_ms") or 25_000)))
+    spans = _plan_energy_valley_spans(samples, 16000, chunk_ms) if dur_ms > chunk_ms else [(0, dur_ms)]
+    frame_shift_ms = 40
+    segments: list[dict[str, Any]] = []
+    texts: list[str] = []
+
+    for s_ms, e_ms in spans:
+        s_idx = max(0, min(len(samples), int(s_ms / 1000.0 * 16000)))
+        e_idx = max(s_idx + 1, min(len(samples), int(e_ms / 1000.0 * 16000)))
+        seg_wav = samples[s_idx:e_idx]
+        if not seg_wav.any():
+            continue
+        peak = float(np.max(np.abs(seg_wav)))
+        if peak > 0:
+            seg_wav = seg_wav * (0.9 / peak) if peak < 0.05 or peak > 1.0 else seg_wav
+        feats = (
+            torchaudio.compliance.kaldi.fbank(
+                torch.from_numpy(seg_wav).unsqueeze(0),
+                num_mel_bins=80,
+                frame_length=25.0,
+                frame_shift=10.0,
+                dither=0.0,
+                snip_edges=False,
+                window_type="povey",
+                preemphasis_coefficient=0.97,
+                low_freq=20.0,
+                high_freq=7600.0,
+                sample_frequency=16000.0,
+                use_energy=False,
+            )
+            .numpy()
+            .astype(np.float32)
+        )
+        if feats.shape[0] < 10:
+            continue
+        enc_out, enc_lens = enc_sess.run(
+            ["encoder_out", "encoder_out_lens"],
+            {"x": feats[None], "x_lens": np.array([feats.shape[0]], dtype=np.int64)},
+        )
+        frames = enc_out[0, : int(enc_lens[0])]
+        context = (-1, 0)
+        dec_out = _predict(context)
+        emitted: list[tuple[int, int]] = []
+        for f_idx, frame in enumerate(frames):
+            logit = join_sess.run(["logit"], {"encoder_out": frame[None], "decoder_out": dec_out})[0]
+            tok = int(np.argmax(logit[0]))
+            if tok != 0:
+                emitted.append((tok, s_ms + f_idx * frame_shift_ms))
+                context = (context[1], tok)
+                dec_out = _predict(context)
+        if not emitted:
+            continue
+        words: list[dict[str, Any]] = []
+        for idx, (tok, t_ms) in enumerate(emitted):
+            piece = tokens.get(tok, "").replace("\u2581", "")
+            if not piece:
+                continue
+            next_ms = emitted[idx + 1][1] if idx + 1 < len(emitted) else min(e_ms, t_ms + frame_shift_ms * 4)
+            words.append({"text": piece, "start_ms": t_ms, "end_ms": max(t_ms + 40, min(e_ms, next_ms))})
+        seg_text = "".join(tokens.get(tok, "") for tok, _ in emitted).replace("\u2581", " ").strip()
+        if seg_text:
+            segments.append({"start_ms": s_ms, "end_ms": e_ms, "text": seg_text, "words": words})
+            texts.append(seg_text)
+
+    return {
+        "segments": segments,
+        "text": " ".join(texts).strip(),
+        "duration_ms": dur_ms,
+        "language": "ja",
         "model": repo_or_path,
         "chunk_strategy": "energy_valley" if len(spans) > 1 else "single",
         "chunks": len(spans),

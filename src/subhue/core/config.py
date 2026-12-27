@@ -20,6 +20,8 @@ LOCAL_PROVIDER_ENVS = {
     "whisper": "local-asr",
     "funasr": "local-asr",
     "funasr-nano": "local-asr",
+    "kanaria": "local-asr",
+    "haas-ja": "local-asr",
     "moss-local": "local-asr",
     "cohere-asr": "local-asr",
     "cohere": "local-asr",

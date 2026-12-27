@@ -73,6 +73,19 @@ _FUNASR_NANO_REPOS = {
     "funaudiollm/fun-asr-nano-2512-hf": "FunAudioLLM/Fun-ASR-Nano-2512-hf",
 }
 
+_KANARIA_REPOS = {
+    "kanaria": "Parakeet-Inc/kanaria",
+    "kanaria-v1.0": "Parakeet-Inc/kanaria",
+    "parakeet-inc/kanaria": "Parakeet-Inc/kanaria",
+}
+
+_HAAS_JA_REPOS = {
+    "haas-ja": "third-intelligence/Haas-ja-v1.5-ONNX",
+    "haas-ja-v1.5": "third-intelligence/Haas-ja-v1.5-ONNX",
+    "haas-ja-v1.5-int8": "third-intelligence/Haas-ja-v1.5-ONNX",
+    "third-intelligence/haas-ja-v1.5-onnx": "third-intelligence/Haas-ja-v1.5-ONNX",
+}
+
 _MODEL_PULL_NAMES = {
     "Qwen/Qwen3-ForcedAligner-0.6B": "qwen3-aligner",
     "Qwen/Qwen3-ASR-0.6B": "qwen3-asr-0.6b",
@@ -87,6 +100,8 @@ _MODEL_PULL_NAMES = {
     "nvidia/Nemotron-3-Diarization": "nemotron-3-diarization",
     "OpenMOSS-Team/MOSS-Transcribe-Diarize": "moss-transcribe-diarize",
     "FunAudioLLM/Fun-ASR-Nano-2512-hf": "fun-asr-nano-2512",
+    "Parakeet-Inc/kanaria": "kanaria",
+    "third-intelligence/Haas-ja-v1.5-ONNX": "haas-ja-v1.5-int8",
     "CohereLabs/cohere-transcribe-2.0": "cohere-transcribe-2.0",
     "CohereLabs/cohere-transcribe-2.0-nano": "cohere-transcribe-2.0-nano",
     "onnx-community/silero-vad": "silero-vad",
@@ -204,6 +219,24 @@ def _resolve_funasr_nano_repo(value: Any) -> str:
     if Path(raw).exists():
         return raw
     return _FUNASR_NANO_REPOS.get(raw.lower(), raw)
+
+
+def _resolve_kanaria_repo(value: Any) -> str:
+    raw = "" if value is None else str(value).strip()
+    if not raw:
+        return "Parakeet-Inc/kanaria"
+    if Path(raw).exists():
+        return raw
+    return _KANARIA_REPOS.get(raw.lower(), raw)
+
+
+def _resolve_haas_ja_repo(value: Any) -> str:
+    raw = "" if value is None else str(value).strip()
+    if not raw:
+        return "third-intelligence/Haas-ja-v1.5-ONNX"
+    if Path(raw).exists():
+        return raw
+    return _HAAS_JA_REPOS.get(raw.lower(), raw)
 
 
 def _qwen_language_name(code: str | None) -> str | None:

@@ -19,7 +19,16 @@ from .helpers import (
 )
 
 QWEN3_LANGUAGES = {"zh", "en", "ja", "ko", "yue", "fr", "de", "es", "ru", "ar", "pt"}
-COARSE_BOUND_PROVIDERS = {"reference", "host_agent", "gemini", "moss", "moss-local", "funasr-nano"}
+COARSE_BOUND_PROVIDERS = {
+    "reference",
+    "host_agent",
+    "gemini",
+    "moss",
+    "moss-local",
+    "funasr-nano",
+    "kanaria",
+    "haas-ja",
+}
 
 __all__ = [
     "QWEN3_LANGUAGES",

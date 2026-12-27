@@ -25,6 +25,8 @@
 | **本地离线 ASR** | `cohere-asr`（`2.0` / `2.0-nano`） | ✅ 真片实测 | `Apache-2.0` 免门禁，复用 `local-asr`（`transformers>=5.27.0`），14 语种（不含 `ru`）含自动检测与 10 ms 词时间戳；2B 版 160 s 访谈 `6.04 s`（`26.5×`）、峰值 `~5.0 GB` VRAM，`nano` 版 `3.85 s`（`41.6×`）、`~1.6 GB`；Live 混音会循环，演唱仍需干声或 `qwen3-asr` |
 | **本地离线 ASR** | `moss-local`（`MOSS-Transcribe-Diarize` 0.9B） | ✅ 真片实测 | `Apache-2.0`，免 `trust_remote_code` 自动兼容原权重键名；17 s 英文 `8.64 s`（9 段）、70 s 日语 `40.84 s`（16 段带标点与说话人） |
 | **本地离线 ASR** | `funasr-nano`（`Fun-ASR-Nano-2512-hf` 0.8B） | ✅ 真片实测 | `Apache-2.0`，25 s `energy_valley` 分块 + `repetition_penalty=1.05`；70 s 日语 `17.4 s`、160 s 多人日语 `31.05 s` 零复读 |
+| **本地离线 ASR** | `kanaria`（`Parakeet-Inc/kanaria` INT8 ONNX） | ✅ 真片实测 | `Apache-2.0`，纯日语 CPU 极速（~275 MB，零新依赖）；70 s `10.49 s`（`6.7×`）、160 s `15.49 s`（`10.3×`），含 40 ms 逐字时间戳 |
+| **本地离线 ASR** | `haas-ja`（`Haas-ja-v1.5-ONNX` INT8） | ✅ 真片实测 | `Apache-2.0`，纯日语极速高精度（733 MB，零 NeMo）；70 s `3.29 s`（`21.3×`）、160 s `4.85 s`（`33×`），支持 `verbatim`/`intended` 与 `--word` 热词 |
 | **本地离线 ASR** | `funasr`（`paraformer-zh` + `fsmn-vad`） | ✅ 真实录音对照 | 中文样本的干净 / 加噪字符错误率为 0% / 4.5%。韩、俄、阿拉伯、法语对照表现差，不应把当前中文模型用于这些语种。 |
 | **声学对齐** | `ctc`（`torchaudio` `MMS_FA`，20 ms） | ✅ 真片和多语种录音 | 日语访谈 71/72（8.11 s）。另有 8 种语言的 FLEURS 短样本对齐记录。**权重协议为 `CC-BY-NC 4.0`（非商用）** |
 | **声学对齐** | `qwen3`（`Qwen3-ForcedAligner-0.6B`，80 ms） | ✅ 真片实测 | `Apache-2.0`；有时序段落默认窗口已收紧至 `15 s`（160 s 日语访谈由 `10/72` 提至 `64/72`），`reference` 占位歌词保留 `120 s` |

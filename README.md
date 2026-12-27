@@ -58,7 +58,7 @@ subhue models pull qwen3-aligner --async
 subhue models pull qwen3-asr-1.7b --async                 # 可选 qwen3-asr-0.6b（默认轻量）
 ```
 
-> **可用模型**：`qwen3-aligner`、`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`faster-whisper-large-v3-turbo`、`funasr-paraformer-zh`、`funasr-fsmn-vad`、`funasr-campplus`（中文轻量说话人分离）、`fun-asr-nano-2512`（中/英/日多语种轻量 ASR，Apache-2.0）、`wespeaker-resnet293`（多语种说话人分离，ONNX 免门禁）、`nemotron-3-diarization`（端到端支持重叠语音，最多 8 人）、`moss-transcribe-diarize`（本地 0.9B 一体化转写 + 分人，Apache-2.0）、`cohere-transcribe-2.0`（2B 多语种 ASR + 独立 10 ms 强制对齐，Apache-2.0）、`cohere-transcribe-2.0-nano`（450M 轻量多语种 ASR）、`silero-vad`。国内网络下载慢时可在 `config.toml` 或环境变量中设置 `HF_ENDPOINT=https://hf-mirror.com`。
+> **可用模型**：`qwen3-aligner`、`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`faster-whisper-large-v3-turbo`、`funasr-paraformer-zh`、`funasr-fsmn-vad`、`funasr-campplus`（中文轻量说话人分离）、`fun-asr-nano-2512`（中/英/日多语种轻量 ASR，Apache-2.0）、`kanaria`（纯日语 CPU 极速 INT8 ONNX，~275 MB，Apache-2.0）、`haas-ja-v1.5-int8`（纯日语高精度 ONNX，733 MB，零 NeMo，Apache-2.0）、`wespeaker-resnet293`（多语种说话人分离，ONNX 免门禁）、`nemotron-3-diarization`（端到端支持重叠语音，最多 8 人）、`moss-transcribe-diarize`（本地 0.9B 一体化转写 + 分人，Apache-2.0）、`cohere-transcribe-2.0`（2B 多语种 ASR + 独立 10 ms 强制对齐，Apache-2.0）、`cohere-transcribe-2.0-nano`（450M 轻量多语种 ASR）、`silero-vad`。国内网络下载慢时可在 `config.toml` 或环境变量中设置 `HF_ENDPOINT=https://hf-mirror.com`。
 >
 > **授权提示**：`align --aligner ctc` 使用的 `torchaudio.pipelines.MMS_FA` 默认权重遵循 **`CC-BY-NC 4.0`（仅限非商用）**。如需商用友好对齐方案，请优先选择 `--aligner qwen3`（Apache-2.0）、`--aligner cohere`（Apache-2.0）或可选的歌声专用 `--aligner sofa`（MIT，需自行配置 `SUBHUE_SOFA_DIR` 与 `SUBHUE_SOFA_MODEL`）。
 

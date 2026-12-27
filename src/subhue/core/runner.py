@@ -114,6 +114,24 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
         "env": "local-asr",
         "kind": "asr",
     },
+    "kanaria": {
+        "repo_id": "Parakeet-Inc/kanaria",
+        "env": "local-asr",
+        "kind": "asr",
+        "allow_patterns": [
+            "onnx/v1_0/encoder.q8.onnx",
+            "onnx/v1_0/decoder.onnx",
+            "onnx/v1_0/joiner.onnx",
+            "onnx/v1_0/model.json",
+            "onnx/v1_0/tokens.txt",
+        ],
+    },
+    "haas-ja-v1.5-int8": {
+        "repo_id": "third-intelligence/Haas-ja-v1.5-ONNX",
+        "env": "local-asr",
+        "kind": "asr",
+        "allow_patterns": ["Haas-ja-v1.5-int8/*"],
+    },
     "cohere-transcribe-2.0": {
         "repo_id": "CohereLabs/cohere-transcribe-2.0",
         "env": "local-asr",
