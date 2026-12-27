@@ -47,7 +47,12 @@ Changelog = "https://github.com/hiyochi/subhue/blob/master/CHANGELOG.md"
 subhue = "subhue.cli.main:app"
 
 [dependency-groups]
-dev = ["pytest>=8.2", "pytest-timeout>=2.3"]
+dev = [
+    "pytest>=8.2",
+    "pytest-timeout>=2.3",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
 
 [build-system]
 requires = ["setuptools>=77"]

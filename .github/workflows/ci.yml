@@ -4,42 +4,74 @@ on:
   push:
     branches: [master, main]
   pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 
 env:
   FFMPEG_WIN_VERSION: "9.1"
+  FFMPEG_WIN_SHA256: 1a86f2c8b51b4990ae9a0b0f8bd4f345f5c79389d293ac3fda128a58ec507b16
 
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          enable-cache: true
+          persist-credentials: false
+
+      - name: Check workflows with actionlint
+        env:
+          VERSION: "1.7.12"
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
 
       - name: Sync dependencies
-        run: uv sync --dev
+        run: uv sync --locked --dev
 
-      - name: Lint with ruff
-        run: uvx ruff check .
+      - name: Lint with Ruff
+        run: uv run --locked ruff check .
 
-      - name: Check formatting with ruff
-        run: uvx ruff format --check .
+      - name: Check formatting with Ruff
+        run: uv run --locked ruff format --check .
 
       - name: Type check with ty
-        run: uvx ty check
+        run: uv run --locked ty check
 
   test:
-    name: test (${{ matrix.os }})
+    name: test (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            python: "3.11"
+          - os: ubuntu-latest
+            python: "3.14"
+          - os: windows-latest
+            python: "3.14"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install FFmpeg and fonts (Linux)
         if: runner.os == 'Linux'
@@ -47,56 +79,58 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
 
-      - name: Cache FFmpeg full build (Windows)
-        id: ffmpeg-win-cache
+      - name: Cache FFmpeg archive (Windows)
         if: runner.os == 'Windows'
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: C:\tools\ffmpeg-${{ env.FFMPEG_WIN_VERSION }}-full_build
-          key: ffmpeg-win-${{ env.FFMPEG_WIN_VERSION }}-full-build-v1
+          path: ${{ runner.temp }}\ffmpeg-${{ env.FFMPEG_WIN_VERSION }}-full_build.7z
+          key: ffmpeg-win-${{ env.FFMPEG_WIN_VERSION }}-${{ env.FFMPEG_WIN_SHA256 }}
 
-      - name: Install pinned FFmpeg full build (Windows)
-        if: runner.os == 'Windows' && steps.ffmpeg-win-cache.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $ver = $env:FFMPEG_WIN_VERSION
-          $url = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-$ver-full_build.7z"
-          $archive = Join-Path $env:RUNNER_TEMP "ffmpeg-$ver-full_build.7z"
-          New-Item -ItemType Directory -Force -Path "C:\tools" | Out-Null
-          Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing
-          7z x $archive -o"C:\tools" -y | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "7z extraction failed with code $LASTEXITCODE" }
-          Remove-Item -Force $archive
-
-      - name: Expose FFmpeg bin on PATH (Windows)
+      - name: Verify and install FFmpeg (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $bin = "C:\tools\ffmpeg-$env:FFMPEG_WIN_VERSION-full_build\bin"
-          if (-not (Test-Path (Join-Path $bin "ffmpeg.exe"))) {
-            throw "Expected ffmpeg.exe at $bin"
+          $name = "ffmpeg-$env:FFMPEG_WIN_VERSION-full_build"
+          $archive = Join-Path $env:RUNNER_TEMP "$name.7z"
+          if (-not (Test-Path -LiteralPath $archive)) {
+            $url = "https://github.com/GyanD/codexffmpeg/releases/download/$env:FFMPEG_WIN_VERSION/$name.7z"
+            curl.exe -fsSL --retry 2 --connect-timeout 15 --max-time 180 -o $archive $url
+            if ($LASTEXITCODE -ne 0) { throw "FFmpeg download failed with code $LASTEXITCODE" }
           }
-          Add-Content -Path $env:GITHUB_PATH -Value $bin
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $env:FFMPEG_WIN_SHA256) {
+            throw "SHA256 mismatch for $name.7z"
+          }
+          7z x $archive "-o$env:RUNNER_TEMP" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z extraction failed with code $LASTEXITCODE" }
+          $bin = Join-Path $env:RUNNER_TEMP "$name\bin"
+          foreach ($exe in 'ffmpeg.exe', 'ffprobe.exe') {
+            if (-not (Test-Path -LiteralPath (Join-Path $bin $exe))) { throw "Missing $exe in $bin" }
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin
 
-      - name: Verify required FFmpeg filters
+      - name: Verify FFmpeg, ffprobe, filters and encoders
         shell: bash
         run: |
-          ffmpeg -version | head -n 1
-          filters="$(ffmpeg -hide_banner -filters 2>&1)"
-          for f in ass zscale; do
-            echo "$filters" | grep -qE "[[:space:]]${f}[[:space:]]" || { echo "Missing FFmpeg filter: $f"; exit 1; }
+          ffmpeg -version | sed -n '1p'
+          ffprobe -version | sed -n '1p'
+          filters="$(ffmpeg -hide_banner -filters | awk '{print $2}')"
+          encoders="$(ffmpeg -hide_banner -encoders | awk '{print $2}')"
+          for filter in ass zscale; do
+            grep -Fxq "$filter" <<< "$filters" || { echo "::error::Missing FFmpeg filter $filter"; exit 1; }
+          done
+          for encoder in libx264 libx265; do
+            grep -Fxq "$encoder" <<< "$encoders" || { echo "::error::Missing FFmpeg encoder $encoder"; exit 1; }
           done
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          enable-cache: true
+          python-version: ${{ matrix.python }}
 
       - name: Sync dependencies
-        run: uv sync --dev
+        run: uv sync --locked --dev
 
       - name: Run pytest
-        run: uv run pytest -q
+        run: uv run --locked pytest -q -ra
 
       - name: Run synthetic smoke check
-        run: uv run python scripts/smoke_repro.py --with-ffmpeg
+        run: uv run --locked python scripts/smoke_repro.py --with-ffmpeg

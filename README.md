@@ -284,13 +284,22 @@ subhue update-skill      # 自动发现并同步已安装的 Skill（含自定�
 - [CHANGELOG.md](./CHANGELOG.md) — 版本变更记录
 - [subhue.md](./subhue.md) — 初始架构设计方案
 
+### 本地检查与发版
+
+先安装 FFmpeg 和 ffprobe，确保 FFmpeg 提供 `ass`、`zscale` 滤镜及 `libx264`、`libx265` 编码器。以下命令使用 `uv.lock` 中的开发工具版本。
+
 ```bash
-ruff check .
-ty check
-uv run pytest -q
+uv sync --locked --dev
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked ty check
+uv run --locked pytest -q -ra
+uv run --locked python scripts/smoke_repro.py --with-ffmpeg
 ```
 
-测试覆盖单元测试、黄金集指标（WER / CER / 边界 MAE，见 [tests/golden/](./tests/golden/)）及真实 FFmpeg / `libass` / `zscale` 回归（旋转/SAR 探测、5.1 中置提取、切镜检测、HDR10 203 nits PQ 叠加、异步试烧与封装）。可复现的合成冒烟检查见 [scripts/smoke_repro.py](./scripts/smoke_repro.py)（已纳入 CI，不等同于性能基准）。CI（Ubuntu + Windows，均已实跑通过）见 [.github/workflows/ci.yml](./.github/workflows/ci.yml)，自动发版见 [.github/workflows/release.yml](./.github/workflows/release.yml)。
+[CI](./.github/workflows/ci.yml) 在 Ubuntu 上测试 Python 3.11 和 3.14，在 Windows 上测试 Python 3.14。测试覆盖单元测试、[黄金集指标](./tests/golden/)（WER / CER / 边界 MAE）、真实 FFmpeg 回归（旋转与 SAR 探测、5.1 中置提取、切镜检测、HDR10 203 nits PQ 叠加、异步试烧与封装）及 [合成冒烟检查](./scripts/smoke_repro.py)。
+
+在分支上手动运行 [Release](./.github/workflows/release.yml) 可演练完整 CI、构建和 [wheel 安装检查](./scripts/smoke_wheel.py)。正式发版前同步提交 `pyproject.toml` 和 `uv.lock`，再推送与项目版本一致的 `v` 标签。工作流先发布到 PyPI，成功后再用同一批文件创建 GitHub Release。手动选择 `v` 标签运行也会触发发布。
 
 > 项目目前处于 `0.x` Alpha 阶段；高频功能打磨期间将尽量按批次发版或使用预发布标签（`rc`），详见 [ROADMAP.md](./ROADMAP.md)。
 
