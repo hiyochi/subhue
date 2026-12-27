@@ -291,6 +291,7 @@ def impl_format_layout(
     orig_max_units: float | None = None,
     tr_max_units: float | None = None,
     run_lint: bool = False,
+    fx_plan: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -305,6 +306,11 @@ def impl_format_layout(
     require_fresh(ws, base_stage)
     ir = ws.load_stage(base_stage)
     overrides = cfg.get("layout", {})
+    loaded_plan = None
+    if fx_plan:
+        from .common import load_fx_plan
+
+        loaded_plan = load_fx_plan(fx_plan)
     report = format_layout(
         ir,
         aspect_profile=aspect,
@@ -312,6 +318,7 @@ def impl_format_layout(
         orig_max_units=orig_max_units,
         tr_max_units=tr_max_units,
         max_units_override=overrides if overrides else None,
+        fx_plan=loaded_plan,
     )
     with ws.lock():
         ws.load_manifest()

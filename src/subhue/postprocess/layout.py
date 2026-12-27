@@ -20,6 +20,66 @@ SPEECH_MAX_UNITS = {
     "square": 20.0,
 }
 
+_BASE_ASPECT_RATIOS = {
+    "landscape": 16.0 / 9.0,
+    "portrait": 9.0 / 16.0,
+    "square": 1.0,
+}
+
+_LIMIT_CLAMPS = {
+    "landscape": (14.0, 36.0),
+    "portrait": (8.0, 18.0),
+    "square": (10.0, 24.0),
+}
+
+
+def _round_half(value: float) -> float:
+    return round(value * 2.0) / 2.0
+
+
+def compute_dynamic_line_limits(
+    ir: TranscriptIR,
+    *,
+    aspect_profile: str,
+    fx_plan: Any | None = None,
+) -> tuple[float, float, str] | None:
+    """Compute (orig_limit, tr_limit, source) from pixel budget or true aspect ratio.
+
+    Returns None when standard defaults (LINE_LIMITS[aspect_profile]) should be used.
+    """
+    w = float(ir.media.display_width or 0)
+    h = float(ir.media.display_height or 0)
+    if w <= 0 or h <= 0:
+        return None
+    lo, hi = _LIMIT_CLAMPS.get(aspect_profile, (10.0, 32.0))
+
+    if fx_plan is not None:
+        sz = getattr(fx_plan, "safe_zones", None)
+        orig_s = getattr(fx_plan, "orig_style", None)
+        tr_s = getattr(fx_plan, "translation_style", None)
+        left = float(getattr(sz, "left", 0) or 0)
+        right = float(getattr(sz, "right", 0) or 0)
+        margin_h = float(getattr(orig_s, "margin_h", 0) or 0)
+        avail_w = max(120.0, w - max(left + right, 2.0 * margin_h))
+        orig_size = max(12.0, float(getattr(orig_s, "font_size", 48) or 48))
+        orig_spacing = max(0.0, float(getattr(orig_s, "spacing", 0.0) or 0.0))
+        tr_size = max(12.0, float(getattr(tr_s, "font_size", orig_size) or orig_size))
+        tr_spacing = max(0.0, float(getattr(tr_s, "spacing", 0.0) or 0.0))
+        orig_units = max(lo, min(hi, _round_half(avail_w / (orig_size * 1.02 + orig_spacing))))
+        tr_units = max(lo, min(hi, _round_half(avail_w / (tr_size * 1.02 + tr_spacing))))
+        return orig_units, tr_units, "fx_plan"
+
+    base_ar = _BASE_ASPECT_RATIOS.get(aspect_profile)
+    if not base_ar:
+        return None
+    ratio = (w / h) / base_ar
+    if abs(ratio - 1.0) < 0.12:
+        return None
+    base_limit = LINE_LIMITS.get(aspect_profile, 24.0)
+    scaled = max(lo, min(hi, _round_half(base_limit * ratio)))
+    return scaled, scaled, "aspect_ratio"
+
+
 SENTENCE_BREAK = set("。！？!?；;")
 NO_LINE_START = set("、。，．！？：；」』）】〉》…‥・.!?:;)]},%％")
 NO_LINE_END = set("（「『【〈《([{“‘")
@@ -226,15 +286,21 @@ def _layout_for_segment(
     *,
     kind: str,
     explicit_limit: float | None,
+    dynamic_limit: float | None = None,
+    dynamic_speech_cap: float | None = None,
 ) -> tuple[list[int], bool]:
-    base_limit = explicit_limit if explicit_limit is not None else LINE_LIMITS.get(profile, 18.0)
+    base_limit = (
+        explicit_limit
+        if explicit_limit is not None
+        else (dynamic_limit if dynamic_limit is not None else LINE_LIMITS.get(profile, 18.0))
+    )
     breaks = compute_breaks(text, base_limit)
     if len(breaks) == 1:
         two_line = _balanced_two_line_break(text, base_limit)
         if two_line is not None:
             return two_line, False
     if explicit_limit is None and kind == "speech" and len(breaks) >= 2:
-        speech_cap = SPEECH_MAX_UNITS.get(profile, base_limit)
+        speech_cap = dynamic_speech_cap if dynamic_speech_cap is not None else SPEECH_MAX_UNITS.get(profile, base_limit)
         if speech_cap > base_limit:
             two_line = _balanced_two_line_break(text, speech_cap)
             if two_line is not None:
@@ -255,6 +321,7 @@ def format_layout(
     min_duration_ms: int = 600,
     flicker_gap_ms: int = 200,
     max_units_override: dict[str, float] | None = None,
+    fx_plan: Any | None = None,
 ) -> dict[str, Any]:
     profile = aspect_profile or ir.media.aspect_profile
     if profile not in LINE_LIMITS:
@@ -275,18 +342,57 @@ def format_layout(
         raise SubhueError("BAD_MAX_UNITS", "layout orig max_units must be positive", exit_code=EXIT_USAGE)
     if tr_limit is not None and tr_limit <= 0:
         raise SubhueError("BAD_MAX_UNITS", "layout translation max_units must be positive", exit_code=EXIT_USAGE)
+    dyn = (
+        compute_dynamic_line_limits(ir, aspect_profile=profile, fx_plan=fx_plan)
+        if (orig_limit is None or tr_limit is None)
+        else None
+    )
+    dyn_orig, dyn_tr, dyn_source = dyn if dyn is not None else (None, None, "default")
+    if orig_limit is not None and tr_limit is not None:
+        limit_source = (
+            "cli" if (orig_max_units is not None or tr_max_units is not None or max_units is not None) else "config"
+        )
+    elif dyn is not None:
+        limit_source = dyn_source
+    else:
+        limit_source = "default"
+    # For fx_plan pixel budgets, never relax speech lines past the computed safe-zone limit.
+    # For aspect-ratio scaling, scale SPEECH_MAX_UNITS proportionally.
+    speech_cap_orig: float | None = None
+    speech_cap_tr: float | None = None
+    if dyn_source == "fx_plan":
+        speech_cap_orig = dyn_orig
+        speech_cap_tr = dyn_tr
+    elif dyn_source == "aspect_ratio" and dyn_orig is not None:
+        ratio = dyn_orig / LINE_LIMITS[profile]
+        speech_cap_orig = _round_half(SPEECH_MAX_UNITS[profile] * ratio)
+        speech_cap_tr = speech_cap_orig
     total_breaks = 0
     relaxed_speech_lines = 0
     for seg in ir.segments:
         before_text = seg.text
         before_translations = dict(seg.translations)
-        orig_breaks, relaxed_orig = _layout_for_segment(seg.text, profile, kind=seg.kind, explicit_limit=orig_limit)
+        orig_breaks, relaxed_orig = _layout_for_segment(
+            seg.text,
+            profile,
+            kind=seg.kind,
+            explicit_limit=orig_limit,
+            dynamic_limit=dyn_orig,
+            dynamic_speech_cap=speech_cap_orig,
+        )
         if relaxed_orig:
             relaxed_speech_lines += 1
         seg.layout.orig_breaks = orig_breaks
         tr_breaks: dict[str, list[int]] = {}
         for lang, text in seg.translations.items():
-            tb, relaxed_tr = _layout_for_segment(text, profile, kind=seg.kind, explicit_limit=tr_limit)
+            tb, relaxed_tr = _layout_for_segment(
+                text,
+                profile,
+                kind=seg.kind,
+                explicit_limit=tr_limit,
+                dynamic_limit=dyn_tr,
+                dynamic_speech_cap=speech_cap_tr,
+            )
             if relaxed_tr:
                 relaxed_speech_lines += 1
             tr_breaks[lang] = tb
@@ -314,13 +420,19 @@ def format_layout(
                 if target_end > seg.end_ms:
                     seg.end_ms = target_end
                     padded += 1
+    eff_orig = orig_limit if orig_limit is not None else (dyn_orig if dyn_orig is not None else LINE_LIMITS[profile])
+    eff_tr = tr_limit if tr_limit is not None else (dyn_tr if dyn_tr is not None else LINE_LIMITS[profile])
+    eff_speech: float | None = None
+    if orig_limit is None and tr_limit is None:
+        eff_speech = speech_cap_orig if speech_cap_orig is not None else SPEECH_MAX_UNITS[profile]
     return {
         "aspect_profile": profile,
+        "limit_source": limit_source,
         "line_limits": {
-            "orig": orig_limit if orig_limit is not None else LINE_LIMITS[profile],
-            "translation": tr_limit if tr_limit is not None else LINE_LIMITS[profile],
+            "orig": eff_orig,
+            "translation": eff_tr,
         },
-        "speech_max_units": SPEECH_MAX_UNITS[profile] if orig_limit is None and tr_limit is None else None,
+        "speech_max_units": eff_speech,
         "relaxed_speech_lines": relaxed_speech_lines,
         "breaks": total_breaks,
         "absorbed_gaps": absorbed,

@@ -285,3 +285,49 @@ def test_format_layout_prefers_comma_over_space_in_two_line_break():
     g = split_graphemes(text)
     assert "".join(g[: breaks[0]]).strip() == "For the longest time,"
     assert "".join(g[breaks[0] :]).strip() == "I played all kinds of games"
+
+
+def test_format_layout_dynamic_aspect_ratio_and_fx_plan_budget():
+    from subhue.schema.fx_plan import FxPlan
+
+    # 1. Standard 16:9 stays on default 24.0.
+    ir_16_9 = make_ir(segments=[make_segment("s0", 0, 2000, "你好世界")])
+    ir_16_9.media.display_width = 1920
+    ir_16_9.media.display_height = 1080
+    rep_std = format_layout(ir_16_9, aspect_profile="landscape")
+    assert rep_std["limit_source"] == "default"
+    assert rep_std["line_limits"]["orig"] == 24.0
+
+    # 2. 4:3 narrows proportionally (~18.0); 21:9 widens (~31.5).
+    ir_4_3 = make_ir(segments=[make_segment("s0", 0, 2000, "你好世界")])
+    ir_4_3.media.display_width = 1440
+    ir_4_3.media.display_height = 1080
+    rep_4_3 = format_layout(ir_4_3, aspect_profile="landscape")
+    assert rep_4_3["limit_source"] == "aspect_ratio"
+    assert rep_4_3["line_limits"]["orig"] == 18.0
+
+    ir_21_9 = make_ir(segments=[make_segment("s0", 0, 2000, "你好世界")])
+    ir_21_9.media.display_width = 2520
+    ir_21_9.media.display_height = 1080
+    rep_21_9 = format_layout(ir_21_9, aspect_profile="landscape")
+    assert rep_21_9["limit_source"] == "aspect_ratio"
+    assert rep_21_9["line_limits"]["orig"] == 31.5
+
+    # 3. fx_plan calculates real pixel budget (width - margins) / (font_size * 1.02 + spacing).
+    plan = FxPlan.model_validate(
+        {
+            "safe_zones": {"top": 40, "bottom": 40, "left": 80, "right": 80},
+            "orig_style": {"font_size": 40, "margin_h": 80, "spacing": 0.0},
+            "translation_style": {"font_size": 54, "spacing": 1.5},
+        }
+    )
+    rep_fx = format_layout(ir_16_9, aspect_profile="landscape", fx_plan=plan)
+    assert rep_fx["limit_source"] == "fx_plan"
+    # avail_w = 1920 - 160 = 1760; orig = 1760 / 40.8 = 43.1 -> clamped 36.0; tr = 1760 / 56.58 = 31.1 -> 31.0.
+    assert rep_fx["line_limits"]["orig"] == 36.0
+    assert rep_fx["line_limits"]["translation"] == 31.0
+
+    # 4. Explicit CLI limit overrides everything.
+    rep_cli = format_layout(ir_4_3, aspect_profile="landscape", max_units=20.0, fx_plan=plan)
+    assert rep_cli["limit_source"] == "cli"
+    assert rep_cli["line_limits"] == {"orig": 20.0, "translation": 20.0}

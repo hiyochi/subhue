@@ -721,9 +721,12 @@ def format_layout_cmd(
     tr_max_units: float | None = typer.Option(
         None, "--tr-max-units", help="override max line width units for translation text"
     ),
+    fx_plan: str | None = typer.Option(
+        None, "--fx-plan", help="derive max line width units from real pixel budget and font sizes in fx_plan.json"
+    ),
     lint: bool = typer.Option(False, "--lint", help="chain `lint` immediately after format-layout"),
 ) -> None:
-    return guarded(_impl_format_layout)(video, work_dir, aspect, max_units, orig_max_units, tr_max_units, lint)
+    return guarded(_impl_format_layout)(video, work_dir, aspect, max_units, orig_max_units, tr_max_units, lint, fx_plan)
 
 
 def diarize_cmd(
