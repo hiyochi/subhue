@@ -939,6 +939,7 @@ def _impl_suggest_fx(
         subtitle=subtitle,
         preset=preset,
         project_dir=ws.project_dir,
+        display_mode=display_mode,
     )
     if display_mode is not None:
         from .common import VALID_DISPLAY_MODES

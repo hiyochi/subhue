@@ -135,6 +135,64 @@ def test_all_presets_load_and_validate():
             assert parsed.translation_style.color_mode == "solid"
 
 
+def test_language_aware_font_selection_in_build_fx_suggestion():
+    from subhue.export.fx_suggest import _detect_script_lang, recommend_font_for_lang
+
+    assert _detect_script_lang(["ありがとうMUSiC♪ 永遠に"]) == "ja"
+    assert _detect_script_lang(["你好世界，今天天气真好"]) == "zh"
+    assert _detect_script_lang(["Hello world, welcome back!"]) == "en"
+
+    assert recommend_font_for_lang("en", "sans", installed_families={"inter"}) == "Inter"
+    assert recommend_font_for_lang("en", "sans", installed_families={"poppins", "inter"}) == "Poppins"
+    assert recommend_font_for_lang("ja", "rounded", installed_families={"m plus rounded 1c"}) == "M PLUS Rounded 1c"
+    assert recommend_font_for_lang("zh", "serif", installed_families=set()) == "Source Han Serif CN"
+
+    # English speech switches to Poppins when installed locally, keeping zh translation on Source Han Sans CN.
+    en_ir = _make_ir([_seg(1, 0, 2000, "Hello everyone welcome to this video", kind="speech")])
+    en_ir.segments[0].translations["zh-CN"] = "大家好，欢迎来到本视频"
+    res_en = build_fx_suggestion(
+        en_ir,
+        {},
+        sample_frames=False,
+        installed_families={"source han sans cn", "poppins"},
+    )
+    assert res_en["font_selection"]["orig_lang"] == "en"
+    assert res_en["fx_plan"]["font"] == "Poppins"
+    assert res_en["fx_plan"]["translation_font"] == "Source Han Sans CN"
+    assert any("orig_lang=en" in a for a in res_en["adjustments"])
+
+    # If only Source Han Sans CN is installed, avoid switching to missing Poppins.
+    res_fallback = build_fx_suggestion(
+        en_ir,
+        {},
+        sample_frames=False,
+        installed_families={"source han sans cn"},
+    )
+    assert res_fallback["fx_plan"]["font"] == "Source Han Sans CN"
+
+    # Japanese singing upgrades live_concert_multi CN -> JP when Source Han Sans JP is installed.
+    ja_ir = _make_ir([_seg(1, 0, 3000, "ありがとうMUSiC♪ 永遠に", kind="singing")])
+    res_ja = build_fx_suggestion(
+        ja_ir,
+        {},
+        sample_frames=False,
+        installed_families={"source han sans cn", "source han sans jp"},
+    )
+    assert res_ja["recommended_preset"] == "live_concert_multi"
+    assert res_ja["fx_plan"]["font"] == "Source Han Sans JP"
+    assert res_ja["fx_plan"]["translation_font"] == "Source Han Sans CN"
+
+    # Explicit --preset preserves preset fonts verbatim.
+    res_explicit = build_fx_suggestion(
+        en_ir,
+        {},
+        sample_frames=False,
+        preset="landscape",
+        installed_families={"source han sans cn", "poppins"},
+    )
+    assert res_explicit["fx_plan"]["font"] == "Source Han Sans CN"
+
+
 def test_suggest_segment_roles_chorus_mc_hook_and_vocalize():
     segs = [
         _seg(1, 0, 3000, "それでは聴いてください！", kind="speech"),
