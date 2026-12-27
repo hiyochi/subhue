@@ -2,7 +2,7 @@
 
 Config merges in strict precedence: `CLI flags > ./config.toml > ~/.config/subhue/config.toml > built-in defaults`. API keys live only in environment variables or project `.env`—never in `config.toml`.
 
-## Built-in Profiles (7 Orthogonal Scenes + `extends` Aliases)
+## Built-in Profiles (8 Orthogonal Scenes + `extends` Aliases)
 
 Profiles support `extends` inheritance and an ordered `provider_chain` fallback list. Explicit `--provider` always wins; `--offline` skips cloud APIs and `host_agent`.
 

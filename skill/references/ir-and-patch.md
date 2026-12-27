@@ -74,3 +74,5 @@ burn_stage/       # ASCII-only staging dir holding sub.ass and fonts/
 - **1:N adoption** splits the source segment into proposed lines with non-overlapping placeholder times proportional to grapheme length and sets `alignment_status = "coarse"`.
 - **N:1 adoption** merges fragments across the combined time span. Always follow with `align` to refine word boundaries.
 - **Undo**: `subhue rollback --for <video> --to-rev N` restores `rev_(N+1).before.json` losslessly. Inspect changes between revisions or stages with `subhue diff --for <video> [--rev-a A --rev-b B | --stage S]`.
+- **Unfreeze structure**: `subhue unfreeze --for <video>` clears `manifest.frozen` when structural `merge_segments` / `split_segment` edits are intentionally needed after `refine-timing` (downstream stages must be re-run afterward).
+- **Bulk timestamp shift**: `subhue shift --for <video> --offset-ms <N> [--section MM:SS-MM:SS]` shifts all cues (or cues inside a section) by a constant non-zero millisecond offset without manually patching each segment.

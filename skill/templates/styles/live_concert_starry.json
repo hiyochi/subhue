@@ -1,6 +1,7 @@
 {
   "version": "1.0.0",
   "display_mode": "bilingual",
+  "bilingual_order": "orig_top",
   "render_mode": "char",
   "clip_steps": 20,
   "font": "Source Han Sans JP",
