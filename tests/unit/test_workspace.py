@@ -179,6 +179,26 @@ def test_read_json_accepts_utf8_bom(tmp_path):
     assert read_json(bom_json) == {"font": "Microsoft YaHei"}
 
 
+def test_read_json_retries_windows_permission_error(tmp_path, monkeypatch):
+    from subhue.core.workspace import read_json
+
+    target = tmp_path / "job.json"
+    target.write_text('{"status": "succeeded"}', encoding="utf-8")
+    calls = {"n": 0}
+    orig_read_text = Path.read_text
+
+    def flaky_read_text(self, *args, **kwargs):
+        if self == target and calls["n"] < 2:
+            calls["n"] += 1
+            raise PermissionError("sharing violation")
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    monkeypatch.setattr("subhue.core.workspace.time.sleep", lambda _s: None)
+    assert read_json(target) == {"status": "succeeded"}
+    assert calls["n"] == 2
+
+
 def test_relink_source_media_checks_fingerprint(tmp_path, monkeypatch):
     from subhue.cli.workspace_cmd import _impl_relink
 

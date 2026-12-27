@@ -368,6 +368,19 @@ def _impl_transcribe(
         ws.save_manifest()
         if fill_blocked_chunks:
             (ws.run_dir / "chunks" / "gemini_state.json").unlink(missing_ok=True)
+    recipient_map = {
+        "gemini": "Google Gemini API (cloud upload)",
+        "deepgram": "Deepgram API (cloud upload)",
+        "assemblyai": "AssemblyAI API (cloud upload)",
+        "moss": "MOSS API (cloud upload)",
+        "host_agent": "Host Agent (local session / model provider)",
+    }
+    data_policy = {
+        "allow_cloud_upload": bool(cfg.get("policies", {}).get("allow_cloud_upload", True)),
+        "offline": bool(offline),
+        "will_upload_media": output.provider in CLOUD_PROVIDERS or output.provider == "host_agent",
+        "recipient": recipient_map.get(output.provider, "local (no media upload)"),
+    }
     result_payload: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -379,6 +392,7 @@ def _impl_transcribe(
         "vocal_sep_stage": sep_stage,
         "vocal_sep_engine": sep_engine,
         "skipped_providers": skipped_providers,
+        "data_policy": data_policy,
         "segments": len(ir.segments),
         "speakers": list(ir.speakers),
         "report": output.report,

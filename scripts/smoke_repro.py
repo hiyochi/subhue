@@ -26,6 +26,8 @@ from typing import Any
 from subhue import __version__
 from subhue.align.reconcile import propose_matches
 from subhue.export.ass_renderer import render_ass
+from subhue.export.srt_vtt import render_vtt
+from subhue.postprocess.linter import compute_translation_coverage
 from subhue.schema.fx_plan import FxPlan
 from subhue.schema.ir import ColorSpan, MediaInfo, Segment, SourceInfo, TranscriptIR, grapheme_len
 
@@ -136,6 +138,49 @@ def _smoke_ass_export() -> dict[str, Any]:
     }
 
 
+def _smoke_vtt_export() -> dict[str, Any]:
+    ir, _ = _synthetic_case()
+    plan = FxPlan(display_mode="original_only", render_mode="char")
+    vtt_text = render_vtt(ir, plan)
+    cue_count = sum(1 for block in vtt_text.strip().split("\n\n") if "-->" in block)
+    ok = vtt_text.startswith("WEBVTT\n\n") and cue_count == len(ir.segments)
+    out: dict[str, Any] = {"ok": ok, "cue_blocks": cue_count, "expected_cues": len(ir.segments)}
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe and ok:
+        with tempfile.TemporaryDirectory(prefix="subhue_smoke_vtt_") as tmp:
+            vtt_path = Path(tmp) / "smoke.vtt"
+            vtt_path.write_text(vtt_text, encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    ffprobe,
+                    "-v",
+                    "error",
+                    "-count_packets",
+                    "-show_entries",
+                    "stream=nb_read_packets",
+                    "-of",
+                    "json",
+                    str(vtt_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if proc.returncode == 0:
+                streams = json.loads(proc.stdout or "{}").get("streams", [])
+                packets = int(streams[0].get("nb_read_packets") or 0) if streams else 0
+                out["ffprobe_packets"] = packets
+                out["ok"] = packets == len(ir.segments)
+    return out
+
+
+def _smoke_coverage() -> dict[str, Any]:
+    ir, _ = _synthetic_case()
+    cov = compute_translation_coverage(ir, display_mode="translated_only", target_language="zh-CN")
+    ok = cov["missing_segments"] == len(ir.segments) and cov["coverage_ratio"] == 0.0
+    return {"ok": ok, **cov}
+
+
 def _smoke_ffmpeg() -> dict[str, Any]:
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -193,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
 
     reconcile = _smoke_reconcile()
     ass_export = _smoke_ass_export()
+    vtt_export = _smoke_vtt_export()
+    coverage = _smoke_coverage()
     checks: dict[str, Any] = {
         "kind": "smoke_check",
         "subhue_version": __version__,
@@ -200,8 +247,10 @@ def main(argv: list[str] | None = None) -> int:
         "platform": platform.platform(),
         "reconcile": reconcile,
         "ass_export": ass_export,
+        "vtt_export": vtt_export,
+        "coverage": coverage,
     }
-    ok = bool(reconcile["ok"]) and bool(ass_export["ok"])
+    ok = bool(reconcile["ok"]) and bool(ass_export["ok"]) and bool(vtt_export["ok"]) and bool(coverage["ok"])
     if args.with_ffmpeg:
         ff = _smoke_ffmpeg()
         checks["ffmpeg"] = ff
