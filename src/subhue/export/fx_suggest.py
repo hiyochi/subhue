@@ -26,18 +26,25 @@ _KANA_RE = re.compile(r"[\u3040-\u30ff]")
 _HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
 
+_VALID_FONT_STYLES = ("rounded", "sans", "serif", "display")
 _FONT_CANDIDATES: dict[tuple[str, str], list[str]] = {
     ("zh", "sans"): ["Source Han Sans CN", "Noto Sans SC", "LXGW Neo XiHei"],
     ("ja", "sans"): ["Source Han Sans JP", "Noto Sans JP", "BIZ UDPGothic"],
     ("en", "sans"): ["Poppins", "Inter", "Roboto", "Open Sans"],
-    ("zh", "rounded"): ["WenYuan Rounded SC", "ChillRoundM", "Resource Han Rounded CN"],
-    ("ja", "rounded"): ["Zen Maru Gothic", "M PLUS Rounded 1c", "LINE Seed JP"],
-    ("en", "rounded"): ["Nunito", "Rubik", "Varela Round"],
-    ("zh", "serif"): ["Source Han Serif CN", "LXGW WenKai"],
-    ("ja", "serif"): ["Source Han Serif JP", "Shippori Mincho", "Klee One"],
-    ("en", "serif"): ["Lora", "Merriweather", "Libre Baskerville"],
-    ("zh", "display"): ["Smiley Sans", "WenYuan Rounded SC"],
-    ("ja", "display"): ["Dela Gothic One", "Mochiy Pop One", "Smiley Sans"],
+    ("zh", "rounded"): [
+        "WenYuan Rounded SC",
+        "Swei Half Moon CJK SC",
+        "Resource Han Rounded CN",
+        "ChillRoundM",
+        "Source Han Sans CN",
+    ],
+    ("ja", "rounded"): ["Zen Maru Gothic", "M PLUS Rounded 1c", "LINE Seed JP", "Source Han Sans JP"],
+    ("en", "rounded"): ["Nunito", "Rubik", "Varela Round", "Poppins"],
+    ("zh", "serif"): ["Source Han Serif CN", "LXGW WenKai", "Source Han Sans CN"],
+    ("ja", "serif"): ["Source Han Serif JP", "Shippori Mincho", "Klee One", "Source Han Sans JP"],
+    ("en", "serif"): ["Lora", "Merriweather", "Libre Baskerville", "Poppins"],
+    ("zh", "display"): ["Smiley Sans", "WenYuan Rounded SC", "Source Han Sans CN"],
+    ("ja", "display"): ["Dela Gothic One", "Mochiy Pop One", "Smiley Sans", "Source Han Sans JP"],
     ("en", "display"): ["Anton", "Bangers", "Poppins"],
 }
 
@@ -571,14 +578,33 @@ def _family_installed(family: str | None, installed: set[str]) -> bool:
     return any(low == item or low in item or item in low for item in installed)
 
 
+def _resolve_profile_safe(cfg: dict[str, Any], profile: str | None) -> dict[str, Any]:
+    if not profile or str(profile).strip().lower() in {"auto", "external_subtitle"}:
+        return {}
+    try:
+        from ..core.config import resolve_profile_dict
+
+        profiles = cfg.get("profiles") or {}
+        if not isinstance(profiles, dict):
+            return {}
+        return resolve_profile_dict(profiles, str(profile).strip())
+    except Exception:
+        return {}
+
+
 def recommend_font_for_lang(
     lang: str,
-    category: str = "sans",
+    category: str = "rounded",
     *,
     installed_families: set[str] | None = None,
+    custom_chains: dict[str, Any] | None = None,
 ) -> str | None:
     norm_lang = _normalize_lang_code(lang) or "zh"
-    candidates = _FONT_CANDIDATES.get((norm_lang, category)) or _FONT_CANDIDATES.get((norm_lang, "sans")) or []
+    custom = (custom_chains or {}).get(norm_lang) if isinstance(custom_chains, dict) else None
+    if isinstance(custom, list) and custom:
+        candidates = [str(x).strip() for x in custom if str(x).strip()]
+    else:
+        candidates = _FONT_CANDIDATES.get((norm_lang, category)) or _FONT_CANDIDATES.get((norm_lang, "sans")) or []
     if not candidates:
         return None
     if installed_families:
@@ -601,9 +627,18 @@ def build_fx_suggestion(
     project_dir: Path | None = None,
     display_mode: str | None = None,
     installed_families: set[str] | None = None,
+    profile: str | None = None,
+    font_style: str | None = None,
 ) -> dict[str, Any]:
+    if font_style is not None and font_style.strip().lower() not in _VALID_FONT_STYLES:
+        raise SubhueError(
+            "BAD_FONT_STYLE",
+            f"unsupported font style: {font_style!r}",
+            details={"options": list(_VALID_FONT_STYLES)},
+        )
     warnings: list[str] = []
     adjustments: list[str] = []
+    profile_dict = _resolve_profile_safe(cfg, profile)
     has_singing = any(s.kind == "singing" for s in ir.segments)
     has_multi_color = any(bool(s.color_spans) for s in ir.segments)
     palette_rgb: list[tuple[int, int, int]] = []
@@ -624,6 +659,9 @@ def build_fx_suggestion(
     if preset:
         preset_name = preset
         reason = f"explicit style preset {preset!r} selected"
+    elif profile_dict.get("default_preset"):
+        preset_name = str(profile_dict["default_preset"])
+        reason = f"profile {profile!r} default preset {preset_name!r} selected"
     else:
         preset_name = theme["preset"]
         reason = theme["reason"]
@@ -655,7 +693,26 @@ def build_fx_suggestion(
     tr_key = str(plan_data.get("translation_language") or "zh-CN")
     tr_texts = [s.translations.get(tr_key, "") for s in ir.segments if s.translations.get(tr_key)]
     tr_lang = _detect_script_lang(tr_texts, language_hint=tr_key)
-    style_category = _preset_style_category(preset_name)
+    fonts_cfg = cfg.get("fonts") or {}
+    if font_style:
+        style_category = font_style.strip().lower()
+        style_source = "cli"
+    elif profile_dict.get("font_style") and str(profile_dict["font_style"]).strip().lower() in _VALID_FONT_STYLES:
+        style_category = str(profile_dict["font_style"]).strip().lower()
+        style_source = f"profile:{profile}"
+    elif fonts_cfg.get("preferred_style") and str(fonts_cfg["preferred_style"]).strip().lower() in _VALID_FONT_STYLES:
+        style_category = str(fonts_cfg["preferred_style"]).strip().lower()
+        style_source = "config:fonts.preferred_style"
+    else:
+        style_category = _preset_style_category(preset_name)
+        style_source = f"preset:{preset_name}"
+
+    merged_chains: dict[str, Any] = {}
+    if isinstance(fonts_cfg.get("chains"), dict):
+        merged_chains.update(fonts_cfg["chains"])
+    if isinstance(profile_dict.get("font_candidates"), dict):
+        merged_chains.update(profile_dict["font_candidates"])
+
     effective_display_mode = display_mode or str(plan_data.get("display_mode") or "bilingual")
 
     if not preset:
@@ -663,7 +720,12 @@ def build_fx_suggestion(
             installed_families if installed_families is not None else _installed_font_families(cfg, project_dir)
         )
         cur_font = str(plan_data.get("font") or "Source Han Sans CN")
-        rec_orig = recommend_font_for_lang(orig_lang, style_category, installed_families=known_families)
+        rec_orig = recommend_font_for_lang(
+            orig_lang,
+            style_category,
+            installed_families=known_families,
+            custom_chains=merged_chains or None,
+        )
         if rec_orig and rec_orig.lower() != cur_font.lower():
             rec_available = _family_installed(rec_orig, known_families)
             cur_available = _family_installed(cur_font, known_families)
@@ -676,7 +738,12 @@ def build_fx_suggestion(
                 )
         if effective_display_mode != "original_only":
             cur_tr = plan_data.get("translation_font") or plan_data.get("font")
-            rec_tr = recommend_font_for_lang(tr_lang, style_category, installed_families=known_families)
+            rec_tr = recommend_font_for_lang(
+                tr_lang,
+                style_category,
+                installed_families=known_families,
+                custom_chains=merged_chains or None,
+            )
             if rec_tr and str(rec_tr).lower() != str(cur_tr or "").lower():
                 rec_tr_available = _family_installed(rec_tr, known_families)
                 cur_tr_available = _family_installed(str(cur_tr) if cur_tr else None, known_families)
@@ -690,6 +757,7 @@ def build_fx_suggestion(
         "orig_lang": orig_lang,
         "tr_lang": tr_lang if effective_display_mode != "original_only" else None,
         "category": style_category,
+        "style_source": style_source,
         "font": plan_data.get("font"),
         "translation_font": plan_data.get("translation_font"),
         "accent_font": plan_data.get("accent_font"),

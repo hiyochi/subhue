@@ -193,6 +193,98 @@ def test_language_aware_font_selection_in_build_fx_suggestion():
     assert res_explicit["fx_plan"]["font"] == "Source Han Sans CN"
 
 
+def test_rounded_default_profile_chains_and_screencast_sans():
+    from subhue.core.config import DEFAULTS, deep_merge
+
+    cfg = deep_merge(DEFAULTS, {})
+
+    # Global default prefers rounded (WenYuan Rounded SC) with sans fallback.
+    zh_ir = _make_ir([_seg(1, 0, 2000, "你好世界，欢迎来到节目", kind="speech")])
+    res_rounded = build_fx_suggestion(
+        zh_ir,
+        cfg,
+        sample_frames=False,
+        installed_families={"wenyuan rounded sc", "source han sans cn"},
+    )
+    assert res_rounded["font_selection"]["category"] == "rounded"
+    assert res_rounded["font_selection"]["style_source"] == "config:fonts.preferred_style"
+    assert res_rounded["fx_plan"]["font"] == "WenYuan Rounded SC"
+
+    # Without rounded font installed, falls back cleanly to Source Han Sans CN.
+    res_sans_fb = build_fx_suggestion(
+        zh_ir,
+        cfg,
+        sample_frames=False,
+        installed_families={"source han sans cn"},
+    )
+    assert res_sans_fb["fx_plan"]["font"] == "Source Han Sans CN"
+
+    # screencast profile overrides preferred_style -> sans.
+    res_sc = build_fx_suggestion(
+        zh_ir,
+        cfg,
+        sample_frames=False,
+        profile="screencast",
+        installed_families={"wenyuan rounded sc", "source han sans cn"},
+    )
+    assert res_sc["font_selection"]["category"] == "sans"
+    assert res_sc["font_selection"]["style_source"] == "profile:screencast"
+    assert res_sc["fx_plan"]["font"] == "Source Han Sans CN"
+
+    # anime profile automatically selects anime preset.
+    res_anime = build_fx_suggestion(
+        zh_ir,
+        cfg,
+        sample_frames=False,
+        profile="anime",
+        installed_families={"wenyuan rounded sc", "source han sans cn"},
+    )
+    assert res_anime["recommended_preset"] == "anime"
+
+    # profile.font_candidates overrides global [fonts.chains] and default chains.
+    custom_cfg = deep_merge(
+        cfg,
+        {
+            "fonts": {"chains": {"zh": ["Swei Half Moon CJK SC", "Source Han Sans CN"]}},
+            "profiles": {
+                "my_vlog": {
+                    "extends": "podcast",
+                    "font_candidates": {"zh": ["Resource Han Rounded CN", "Source Han Sans CN"]},
+                }
+            },
+        },
+    )
+    res_global_chain = build_fx_suggestion(
+        zh_ir,
+        custom_cfg,
+        sample_frames=False,
+        installed_families={"swei half moon cjk sc", "resource han rounded cn", "source han sans cn"},
+    )
+    assert res_global_chain["fx_plan"]["font"] == "Swei Half Moon CJK SC"
+
+    res_profile_chain = build_fx_suggestion(
+        zh_ir,
+        custom_cfg,
+        sample_frames=False,
+        profile="my_vlog",
+        installed_families={"swei half moon cjk sc", "resource han rounded cn", "source han sans cn"},
+    )
+    assert res_profile_chain["fx_plan"]["font"] == "Resource Han Rounded CN"
+
+    # Explicit --font-style beats profile.font_style.
+    res_cli_style = build_fx_suggestion(
+        zh_ir,
+        cfg,
+        sample_frames=False,
+        profile="screencast",
+        font_style="rounded",
+        installed_families={"wenyuan rounded sc", "source han sans cn"},
+    )
+    assert res_cli_style["font_selection"]["category"] == "rounded"
+    assert res_cli_style["font_selection"]["style_source"] == "cli"
+    assert res_cli_style["fx_plan"]["font"] == "WenYuan Rounded SC"
+
+
 def test_suggest_segment_roles_chorus_mc_hook_and_vocalize():
     segs = [
         _seg(1, 0, 3000, "それでは聴いてください！", kind="speech"),

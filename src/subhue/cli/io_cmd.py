@@ -921,12 +921,15 @@ def _impl_suggest_fx(
     preset: str | None = None,
     match_bilingual: bool = False,
     match_area_ratio: float = 1.0,
+    profile: str | None = None,
+    font_style: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     proj = project_dir()
     cfg = load_config(proj)
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
+    effective_profile = profile or ws.manifest.get("profile")
     raw_vpath = (ws.manifest.get("video") or {}).get("path")
     video_path = Path(raw_vpath) if raw_vpath else None
     result = build_fx_suggestion(
@@ -940,6 +943,8 @@ def _impl_suggest_fx(
         preset=preset,
         project_dir=ws.project_dir,
         display_mode=display_mode,
+        profile=effective_profile,
+        font_style=font_style,
     )
     if display_mode is not None:
         from .common import VALID_DISPLAY_MODES
@@ -1001,6 +1006,7 @@ def _impl_suggest_fx(
         "preset_path": result["preset_path"],
         "reason": result["reason"],
         "palette": result["palette"],
+        "font_selection": result["font_selection"],
         "segment_roles": result["segment_roles"],
         "role_stats": result["role_stats"],
         "review_items": result["review_items"],
@@ -1029,6 +1035,10 @@ def suggest_fx_cmd(
     match_area_ratio: float = typer.Option(
         1.0, "--match-area-ratio", min=0.25, max=4.0, help="target/reference glyph ink area ratio"
     ),
+    profile: str | None = typer.Option(None, "--profile", help="override active workspace profile for font/preset"),
+    font_style: str | None = typer.Option(
+        None, "--font-style", help="override preferred font style: rounded | sans | serif | display"
+    ),
 ) -> None:
     return guarded(_impl_suggest_fx)(
         video,
@@ -1042,6 +1052,8 @@ def suggest_fx_cmd(
         preset,
         match_bilingual,
         match_area_ratio,
+        profile,
+        font_style,
     )
 
 

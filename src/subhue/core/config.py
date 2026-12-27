@@ -48,6 +48,8 @@ DEFAULTS: dict[str, Any] = {
     "fonts": {
         "dir": "",
         "mirror_prefix": "",
+        "preferred_style": "rounded",
+        "chains": {},
     },
     "binaries": {"ffmpeg_path": "", "ffprobe_path": "", "ffmpeg_sha256": ""},
     "models": {
@@ -98,6 +100,7 @@ DEFAULTS: dict[str, Any] = {
             "safe_zone_detect": True,
             "align_mode": "auto",
             "aligner": "auto",
+            "default_preset": "anime",
         },
         "podcast": {
             "provider_chain": ["qwen3-asr", "faster-whisper", "cohere-asr"],
@@ -113,6 +116,7 @@ DEFAULTS: dict[str, Any] = {
             "vocal_sep": False,
             "align_mode": "auto",
             "aligner": "qwen3",
+            "font_style": "sans",
         },
         "short_clip": {
             "provider_chain": ["gemini", "host_agent", "qwen3-asr"],

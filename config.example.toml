@@ -20,6 +20,11 @@ audio_only_canvas = "1920x1080"
 [fonts]
 dir = "~/.local/share/subhue/fonts"  # 全局受管字体目录（不写入项目仓库）
 mirror_prefix = ""                   # 可选：自定义下载镜像前缀（默认直连官方源）
+preferred_style = "rounded"          # 全局默认字体风格：rounded | sans | serif | display
+# [fonts.chains]                     # 可选：按语种覆盖有序候选字体链（优先使用本机已装的第一个）
+# zh = ["WenYuan Rounded SC", "Swei Half Moon CJK SC", "Source Han Sans CN"]
+# ja = ["Zen Maru Gothic", "M PLUS Rounded 1c", "Source Han Sans JP"]
+# en = ["Nunito", "Rubik", "Poppins"]
 
 [binaries]
 ffmpeg_path = ""
@@ -80,6 +85,7 @@ fps = 0.3
 vocal_sep = false
 align_mode = "auto"
 aligner = "qwen3"
+font_style = "sans"                  # 录屏/代码教程默认用利落黑体，覆写全局 rounded
 
 [profiles.short_clip]
 provider_chain = ["gemini", "host_agent", "qwen3-asr"]
