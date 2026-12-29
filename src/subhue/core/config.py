@@ -170,7 +170,6 @@ DEFAULTS: dict[str, Any] = {
         "hdr_mode": "",
         "output_action": "mux",
         "hdr_reference_white_nits": 203,
-        "prefer_soft_mux_hint": True,
     },
 }
 

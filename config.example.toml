@@ -140,4 +140,3 @@ default_container = "mp4"
 hdr_mode = ""                      # 留空需显式传参；可选 tonemap | preserve | fail
 output_action = "mux"              # 无人值守默认交付方式：mux | burn | export_only
 hdr_reference_white_nits = 203
-prefer_soft_mux_hint = true
