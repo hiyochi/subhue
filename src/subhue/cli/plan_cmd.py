@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,63 @@ PROVIDER_RECIPIENTS: dict[str, str] = {
     "moss": "MOSS API (cloud upload)",
     "host_agent": "Host Agent (local session / model provider)",
 }
+
+
+def _build_host_agent_estimate(
+    *,
+    profile_name: str,
+    profile: dict[str, Any],
+    media_summary: dict[str, Any] | None,
+) -> dict[str, Any]:
+    modality = str(profile.get("modality") or "video")
+    chunk_minutes = max(1, int(profile.get("chunk_minutes") or 4))
+    fps = float(profile.get("fps") or 1.0)
+    duration_ms = int(media_summary.get("duration_ms") or 0) if media_summary else 0
+    has_video = bool(media_summary.get("has_video")) if media_summary else True
+    estimated_chunks = max(1, math.ceil((duration_ms / 1000.0) / (chunk_minutes * 60.0))) if duration_ms > 0 else None
+    estimated_video_frames = round((duration_ms / 1000.0) * fps) if duration_ms > 0 and has_video else None
+    lower_fps = min(fps, 0.5)
+    return {
+        "modality": modality,
+        "chunk_minutes": chunk_minutes,
+        "fps": fps,
+        "estimated_chunks": estimated_chunks,
+        "estimated_video_frames": estimated_video_frames,
+        "estimated_keyframe_sheets": estimated_chunks if has_video else 0,
+        "modality_options": [
+            {
+                "modality": "audio",
+                "token_cost": "low",
+                "command": (
+                    f"subhue transcribe prepare --for <video> --profile {profile_name} "
+                    "--provider host_agent --modality audio"
+                ),
+                "note": "lowest Token cost; best for pure speech/dialogue or separated vocals",
+            },
+            {
+                "modality": "audio+keyframes",
+                "token_cost": "medium",
+                "command": (
+                    f"subhue transcribe prepare --for <video> --profile {profile_name} "
+                    "--provider host_agent --modality audio+keyframes"
+                ),
+                "note": "1 timestamped contact sheet per chunk + capped .m4a; preserves speaker/screen cues cheaply",
+            },
+            {
+                "modality": "video",
+                "token_cost": "high",
+                "command": (
+                    f"subhue transcribe prepare --for <video> --profile {profile_name} "
+                    f"--provider host_agent --modality video --fps {lower_fps:g}"
+                ),
+                "note": "highest Token cost (continuous frames); use only when continuous visual motion matters",
+            },
+        ],
+        "recommended_hybrid_workflow": (
+            "run local ASR first (zero Tokens), then export short flagged clips with "
+            "`subhue review-clips --for <video>` for targeted host_agent verification"
+        ),
+    }
 
 
 def _impl_plan(
@@ -313,6 +371,17 @@ def _impl_plan(
             chosen_provider=chosen,
             skipped_providers=skipped,
             offline=offline,
+        ),
+        **(
+            {
+                "host_agent_estimate": _build_host_agent_estimate(
+                    profile_name=profile_name,
+                    profile=profile,
+                    media_summary=media_summary,
+                )
+            }
+            if chosen == "host_agent"
+            else {}
         ),
         "cost_estimate": {"status": "unknown", "basis": "depends on provider billing and media length"},
         "media_summary": media_summary,

@@ -130,7 +130,7 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 | 路径 | 典型 Profile | 凭证 / 依赖 | 适用场景 |
 | --- | --- | --- | --- |
 | 云端多模态 / 音频 API | `live_concert` / `commentary` / `variety_drama` / `anime` / `screencast` / `short_clip` | `GEMINI_API_KEY` / `MOSS_API_KEY` / `DEEPGRAM_API_KEY` / `ASSEMBLYAI_API_KEY` | 需要视觉线索或免本地显存，`provider_chain` 自动回退 |
-| 宿主 Agent 原生多模态 | `live_concert_agent`（`extends`） | 无（免 API Key） | 宿主支持直接读视频或「音频 + 关键帧拼图」 |
+| 宿主 Agent 原生多模态 | `live_concert_agent`（`extends`） | 无（免 API Key） | 宿主支持直接读视频或「音频 + 关键帧拼图」（`prepare` 自动复用已有干声，也可先走本地 ASR 再用 `review-clips` 导出疑难短切片复核） |
 | 纯本地离线 | `studio_mv` / `speech`（别名 `podcast`） / `fast_draft` / `live_concert_local` | 托管 venv + 本地模型 | 无 Key、禁用上传或传入 `--offline` |
 
 内置 **9 大正交场景 Profile**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（纯录音室附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`anime`（对白 + OP/ED 混排）、`commentary`（0.5 FPS 视频口播/解说/Vlog）、`speech`（纯音频口播/访谈，旧名 `podcast` 保留为兼容别名）、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档）、`fast_draft`。

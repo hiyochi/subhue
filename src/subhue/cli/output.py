@@ -226,6 +226,22 @@ def _format_plan(data: dict[str, Any]) -> str:
         lines.append(f"  Blockers ({len(blockers)}):")
         for blk in blockers:
             lines.append(f"    - [{blk.get('gate')}] {blk.get('message', '')}")
+    ha_est = data.get("host_agent_estimate")
+    if isinstance(ha_est, dict):
+        chunks = ha_est.get("estimated_chunks")
+        frames = ha_est.get("estimated_video_frames")
+        sheets = ha_est.get("estimated_keyframe_sheets")
+        parts = [f"modality={ha_est.get('modality')}", f"chunk={ha_est.get('chunk_minutes')}m"]
+        if chunks is not None:
+            parts.append(f"est_chunks={chunks}")
+        if frames is not None and ha_est.get("modality") == "video":
+            parts.append(f"est_video_frames≈{frames} (@{ha_est.get('fps'):g}fps)")
+        if sheets is not None and sheets > 0:
+            parts.append(f"keyframe_sheets={sheets} (if audio+keyframes)")
+        lines.append(f"  Host     {'  '.join(parts)}")
+        lines.append(
+            "    - save tokens: prefer `--modality audio+keyframes` / `audio`, or local ASR + `subhue review-clips`"
+        )
     recs = data.get("recommendations") or []
     if recs:
         lines.append("  Tips:")

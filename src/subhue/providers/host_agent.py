@@ -66,6 +66,9 @@ def prepare_host_agent(
     chunk_minutes: int | None = None,
     max_chunk_mb: float | None = None,
     fps: float | None = None,
+    vocal_sep: bool | None = None,
+    vocal_sep_engine: str | None = None,
+    vocal_sep_model: str | None = None,
 ) -> dict[str, Any]:
     media = ctx.media
     chosen_modality = str(modality or ctx.profile.get("modality") or ("video" if media.get("has_video") else "audio"))
@@ -83,20 +86,59 @@ def prepare_host_agent(
     chosen_fps = float(fps if fps is not None else (ctx.profile.get("fps") or 1.0))
     use_center = bool(ctx.extra.get("center_channel"))
     media_input = ctx.media_input()
-    analysis_id = cache_id("host-agent-analysis-v1", media_input)
+    existing_stem = ctx.workspace_dir / "stems" / "vocals_stereo.wav"
+    vocal_stem_path: Path | None = None
+    stems_info: dict[str, Any] | None = None
+    vocal_sep_hint: str | None = None
+    if vocal_sep is True:
+        from ..media.vocal_sep import separate_vocals
+
+        stems_info = separate_vocals(
+            ctx.workspace_dir,
+            ctx.media_path,
+            ctx.cfg,
+            offset_ms=int(media.get("audio_start_offset_ms") or 0),
+            audio_stream_index=media.get("audio_stream_index"),
+            engine=vocal_sep_engine or "demucs",
+            model_filename=vocal_sep_model,
+        )
+        vocal_stem_path = Path(stems_info["path"])
+    elif vocal_sep is None and bool(ctx.profile.get("vocal_sep")):
+        if existing_stem.is_file() and existing_stem.stat().st_size > 0:
+            vocal_stem_path = existing_stem
+            stems_info = {"path": str(existing_stem), "reused": True}
+        else:
+            vocal_sep_hint = (
+                "no cached vocal stem yet; pass `--vocal-sep` to send cleaner separated vocals to host_agent "
+                "without adding extra Tokens"
+            )
+    if vocal_stem_path is not None:
+        audio_source = vocal_stem_path
+        audio_offset_ms = 0
+        audio_stream_index = None
+        audio_center = False
+        st = vocal_stem_path.stat()
+        stem_sig: tuple[str, int, int] | None = (str(vocal_stem_path.resolve()), st.st_size, st.st_mtime_ns)
+    else:
+        audio_source = ctx.media_path
+        audio_offset_ms = media_input[3]
+        audio_stream_index = media_input[2]
+        audio_center = use_center
+        stem_sig = None
+    analysis_id = cache_id("host-agent-analysis-v1", media_input, stem_sig)
     fallback_wav = ctx.workspace_dir / "chunks" / f"host_agent_analysis_{analysis_id}.wav"
     if not fallback_wav.is_file():
         with atomic_media_output(fallback_wav) as staged:
             extract_audio(
-                ctx.media_path,
+                audio_source,
                 staged,
                 ctx.cfg,
                 sample_rate=16000,
                 mono=True,
-                audio_stream_index=media.get("audio_stream_index") or 0,
-                offset_ms=media.get("audio_start_offset_ms") or 0,
-                center=use_center,
-                dynaudnorm=True,
+                audio_stream_index=audio_stream_index or 0 if vocal_stem_path is None else None,
+                offset_ms=audio_offset_ms,
+                center=audio_center,
+                dynaudnorm=vocal_stem_path is None,
             )
     speech = detect_speech_intervals_auto(fallback_wav, ctx.cfg)
     duration_ms = int(media.get("duration_ms") or 0)
@@ -138,6 +180,7 @@ def prepare_host_agent(
             chosen_modality,
             max_mb,
             chosen_fps if chosen_modality == "video" else None,
+            stem_sig,
         )
         entry: dict[str, Any] = {
             "index": idx,
@@ -154,24 +197,28 @@ def prepare_host_agent(
             proxy = out_dir / f"{stem}.mp4"
             encoder = encode_proxy_chunk_capped
             options = {"fps": chosen_fps}
+            if vocal_stem_path is not None:
+                options["audio_src"] = vocal_stem_path
+            encode_src = ctx.media_path
             entry["media_path"] = str(proxy)
         else:
             proxy = out_dir / f"{stem}.m4a"
             encoder = encode_audio_chunk_capped
             options = {}
+            encode_src = audio_source
             entry["audio_path"] = str(proxy)
         if not already_ingested and (not proxy.is_file() or proxy.stat().st_size == 0):
             with atomic_media_output(proxy) as staged:
                 encoder(
-                    ctx.media_path,
+                    encode_src,
                     staged,
                     ctx.cfg,
                     start_ms=start_ms,
                     end_ms=end_ms,
                     max_chunk_mb=max_mb,
-                    center=use_center,
-                    offset_ms=media_input[3],
-                    audio_stream_index=media_input[2],
+                    center=audio_center,
+                    offset_ms=audio_offset_ms,
+                    audio_stream_index=audio_stream_index,
                     **options,
                 )
         entry["size_bytes"] = proxy.stat().st_size if proxy.is_file() else 0
@@ -193,23 +240,29 @@ def prepare_host_agent(
         "max_chunk_mb": max_mb,
         "fps": chosen_fps,
         "center_channel": use_center,
+        "vocal_sep": vocal_stem_path is not None,
+        **({"vocal_stem": str(vocal_stem_path)} if vocal_stem_path is not None else {}),
         "duration_ms": duration_ms,
         "language": ctx.extra.get("language"),
         "chunks": chunks_meta,
     }
     write_json_atomic(plan_path(ctx.workspace_dir), plan)
     palette = _compact_palette(load_palette(ctx.project_dir))
-    return {
+    res: dict[str, Any] = {
         "provider": "host_agent",
         "modality": chosen_modality,
         "plan_path": str(plan_path(ctx.workspace_dir)),
         "total_chunks": len(chunks_meta),
         "skipped_ingested": skipped,
+        "vocal_sep": vocal_stem_path is not None,
+        **({"stems": stems_info} if stems_info is not None else {}),
+        **({"vocal_sep_hint": vocal_sep_hint} if vocal_sep_hint else {}),
         "chunks": chunks_meta,
         "palette": palette,
         "draft_schema": FLAT_DRAFT_SCHEMA,
         "next": "inspect each chunk with the host agent and run `subhue transcribe ingest --chunk N --input draft.json`",
     }
+    return res
 
 
 def ingest_host_agent_chunk(

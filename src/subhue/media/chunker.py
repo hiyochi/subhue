@@ -343,6 +343,7 @@ def encode_proxy_chunk_capped(
     center: bool = False,
     offset_ms: int = 0,
     audio_stream_index: int | None = None,
+    audio_src: str | Path | None = None,
 ) -> Path:
     from .ffmpeg import _audio_filters
 
@@ -364,15 +365,28 @@ def encode_proxy_chunk_capped(
         f"{duration_ms / 1000:.3f}",
         "-i",
         str(src),
-        "-map",
-        "0:v:0",
     ]
-    if audio_stream_index is not None:
-        args += ["-map", f"0:a:{audio_stream_index}?"]
+    if audio_src is not None:
+        args += [
+            "-ss",
+            f"{start_ms / 1000:.3f}",
+            "-t",
+            f"{duration_ms / 1000:.3f}",
+            "-i",
+            str(audio_src),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+        ]
     else:
-        args += ["-map", "0:a:0?"]
+        args += ["-map", "0:v:0"]
+        if audio_stream_index is not None:
+            args += ["-map", f"0:a:{audio_stream_index}?"]
+        else:
+            args += ["-map", "0:a:0?"]
     args += ["-vf", vf]
-    if center or offset_ms != 0:
+    if audio_src is None and (center or offset_ms != 0):
         args += ["-af", _audio_filters(offset_ms=offset_ms, center=center, sample_rate=16000)]
     else:
         args += ["-ac", "1"]

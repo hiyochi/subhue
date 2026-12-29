@@ -120,7 +120,18 @@ def test_host_agent_prepare_ingest_assemble_and_resume(tmp_path, monkeypatch):
     )
     monkeypatch.setattr("subhue.providers.host_agent.encode_proxy_chunk_capped", fake_encode)
 
-    ctx = _make_ctx(project, ws, cfg, video, media)
+    from subhue.core.config import resolve_profile
+
+    _, resolved_profile = resolve_profile(cfg, "live_concert_agent")
+    ctx = ProviderContext(
+        cfg=cfg,
+        profile=resolved_profile,
+        workspace_dir=ws.run_dir,
+        media_path=video,
+        media=media,
+        profile_name="live_concert_agent",
+        project_dir=project,
+    )
     prep = prepare_host_agent(ctx, modality="video", max_chunk_mb=10)
     assert prep["total_chunks"] == 2
     assert prep["palette"][0]["id"] == "spk_a"
@@ -295,7 +306,18 @@ def test_host_agent_local_fallback_ingest(tmp_path, monkeypatch):
         }
 
     monkeypatch.setattr("subhue.core.runner.run_worker", fake_worker)
-    ctx = _make_ctx(project, ws, cfg, video, media)
+    from subhue.core.config import resolve_profile
+
+    _, resolved_profile = resolve_profile(cfg, "live_concert_agent")
+    ctx = ProviderContext(
+        cfg=cfg,
+        profile=resolved_profile,
+        workspace_dir=ws.run_dir,
+        media_path=video,
+        media=media,
+        profile_name="live_concert_agent",
+        project_dir=project,
+    )
     res = ingest_local_fallback_chunk(ctx, chunk_index=0)
     assert extracted_sources == [str(chunk_audio)]
     assert worker_paths[0].endswith("chunk_000_fallback_16k.wav")
@@ -533,3 +555,100 @@ def test_chunker_proxy_scale_uses_force_divisible_by_2(tmp_path, monkeypatch):
     for cmd in cmds:
         vf = cmd[cmd.index("-vf") + 1]
         assert "force_divisible_by=2" in vf
+
+    # Separate audio_src maps video from input 0 and audio from input 1
+    cmds.clear()
+    encode_proxy_chunk_capped(
+        tmp_path / "in.mp4",
+        tmp_path / "p3.mp4",
+        cfg,
+        start_ms=1000,
+        end_ms=5000,
+        audio_src=tmp_path / "vocals.wav",
+    )
+    assert cmds[0].count("-i") == 2
+    assert "1:a:0" in cmds[0]
+
+
+def test_host_agent_prepare_reuses_cached_vocal_stem_and_hints(tmp_path, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    video = project / "live.mp4"
+    video.write_bytes(b"v" * 64)
+    ws = Workspace.create(project, video)
+    cfg = _cfg(tmp_path)
+    media = {
+        "duration_ms": 6000,
+        "has_video": True,
+        "audio_stream_index": 0,
+        "audio_start_offset_ms": 500,
+        "fingerprint": ws.manifest["video"]["fingerprint"],
+    }
+    ws.set_media(media)
+
+    seen_extract_sources: list[str] = []
+    seen_audio_srcs: list[str | None] = []
+
+    def fake_extract(src, dst, *_a, **_kw):
+        seen_extract_sources.append(str(src))
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"RIFF")
+        return Path(dst)
+
+    def fake_encode_audio(src, dst, *_a, **kw):
+        seen_audio_srcs.append(str(src))
+        assert kw.get("offset_ms") in {0, 500}
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"M4A")
+        return Path(dst)
+
+    def fake_encode_video(src, dst, *_a, **kw):
+        seen_audio_srcs.append(str(kw["audio_src"]) if kw.get("audio_src") is not None else None)
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"MP4")
+        return Path(dst)
+
+    monkeypatch.setattr("subhue.providers.host_agent.extract_audio", fake_extract)
+    monkeypatch.setattr("subhue.providers.host_agent.detect_speech_intervals_auto", lambda *_a, **_kw: [(0, 6000)])
+    monkeypatch.setattr("subhue.providers.host_agent.encode_audio_chunk_capped", fake_encode_audio)
+    monkeypatch.setattr("subhue.providers.host_agent.encode_proxy_chunk_capped", fake_encode_video)
+
+    from subhue.core.config import resolve_profile
+
+    _, resolved_profile = resolve_profile(cfg, "live_concert_agent")
+    ctx = ProviderContext(
+        cfg=cfg,
+        profile=resolved_profile,
+        workspace_dir=ws.run_dir,
+        media_path=video,
+        media=media,
+        profile_name="live_concert_agent",
+        project_dir=project,
+    )
+
+    # Without cached stem -> uses raw mix and emits vocal_sep_hint
+    prep_raw = prepare_host_agent(ctx, modality="audio")
+    assert prep_raw["vocal_sep"] is False
+    assert "vocal_sep_hint" in prep_raw
+    assert seen_extract_sources[-1] == str(video)
+    assert seen_audio_srcs[-1] == str(video)
+
+    # With cached stem -> automatically reuses vocals_stereo.wav for both audio and video modalities
+    stem_file = ws.run_dir / "stems" / "vocals_stereo.wav"
+    stem_file.parent.mkdir(parents=True, exist_ok=True)
+    stem_file.write_bytes(b"WAVSTEM")
+
+    prep_audio = prepare_host_agent(ctx, modality="audio")
+    assert prep_audio["vocal_sep"] is True
+    assert prep_audio["stems"]["reused"] is True
+    assert seen_audio_srcs[-1] == str(stem_file)
+    assert prep_audio["chunks"][0]["audio_path"] != prep_raw["chunks"][0]["audio_path"]
+
+    prep_video = prepare_host_agent(ctx, modality="video")
+    assert prep_video["vocal_sep"] is True
+    assert seen_audio_srcs[-1] == str(stem_file)
+
+    # Explicit vocal_sep=False forces raw media even when stem exists
+    prep_no_sep = prepare_host_agent(ctx, modality="video", vocal_sep=False)
+    assert prep_no_sep["vocal_sep"] is False
+    assert seen_audio_srcs[-1] is None

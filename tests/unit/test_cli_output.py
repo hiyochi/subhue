@@ -165,6 +165,14 @@ def test_human_formatters_for_core_commands():
             "licenses": [{"component": "MMS_FA", "license": "CC BY-NC 4.0"}],
             "gate_checks": [],
             "blockers": [],
+            "host_agent_estimate": {
+                "modality": "video",
+                "chunk_minutes": 4,
+                "fps": 1.0,
+                "estimated_chunks": 3,
+                "estimated_video_frames": 600,
+                "estimated_keyframe_sheets": 3,
+            },
             "recommendations": [{"env_var": "GEMINI_API_KEY", "message": "Set GEMINI_API_KEY to enable Gemini."}],
         },
         "human",
@@ -173,6 +181,8 @@ def test_human_formatters_for_core_commands():
     assert "profile=live_concert" in plan_text
     assert "gemini (missing_GEMINI_API_KEY)" in plan_text
     assert "MMS_FA: CC BY-NC 4.0" in plan_text
+    assert "est_video_frames≈600" in plan_text
+    assert "review-clips" in plan_text
     assert "Set GEMINI_API_KEY to enable Gemini." in plan_text
 
     env_text = output.format_payload(

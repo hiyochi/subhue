@@ -57,6 +57,9 @@ def make_transcribe_subcommands(
         fps: float | None = None,
         language: str | None = None,
         center_channel: bool | None = None,
+        vocal_sep: bool | None = None,
+        vocal_sep_engine: str | None = None,
+        vocal_sep_model: str | None = None,
     ) -> dict[str, Any]:
         if provider != "host_agent":
             raise SubhueError(
@@ -68,6 +71,8 @@ def make_transcribe_subcommands(
         media = ensure_media(ws, cfg)
         profile_name, profile, _skipped = resolve_profile_cfg(cfg, profile_arg, provider, None)
         use_center = resolve_center_channel(media, profile, center_channel)
+        sep_engine = resolve_vocal_sep_engine(cfg, profile, vocal_sep_engine)
+        sep_model = vocal_sep_model or profile.get("vocal_sep_model") or cfg.get("defaults", {}).get("vocal_sep_model")
         ctx = ProviderContext(
             cfg=cfg,
             profile=profile,
@@ -84,6 +89,9 @@ def make_transcribe_subcommands(
             chunk_minutes=chunk_minutes,
             max_chunk_mb=max_chunk_mb,
             fps=fps,
+            vocal_sep=vocal_sep,
+            vocal_sep_engine=sep_engine,
+            vocal_sep_model=str(sep_model) if sep_model else None,
         )
         return {"ok": True, "workspace": str(ws.run_dir), "profile": profile_name, **res}
 
@@ -182,9 +190,30 @@ def make_transcribe_subcommands(
         fps: float | None = typer.Option(None, "--fps"),
         language: str | None = typer.Option(None, "--language"),
         center_channel: bool | None = typer.Option(None, "--center-channel/--no-center-channel"),
+        vocal_sep: bool | None = typer.Option(
+            None,
+            "--vocal-sep/--no-vocal-sep",
+            help="reuse cached vocals stem (default) or run vocal separation before encoding chunks",
+        ),
+        vocal_sep_engine: str | None = typer.Option(None, "--vocal-sep-engine", help="demucs | audio-separator"),
+        vocal_sep_model: str | None = typer.Option(
+            None, "--vocal-sep-model", help="model filename for audio-separator"
+        ),
     ) -> None:
         return guarded(_impl_prepare)(
-            video, work_dir, provider, profile, modality, chunk_minutes, max_chunk_mb, fps, language, center_channel
+            video,
+            work_dir,
+            provider,
+            profile,
+            modality,
+            chunk_minutes,
+            max_chunk_mb,
+            fps,
+            language,
+            center_channel,
+            vocal_sep,
+            vocal_sep_engine,
+            vocal_sep_model,
         )
 
     @sub.command("ingest")

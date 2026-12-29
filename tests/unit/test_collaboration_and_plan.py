@@ -146,6 +146,12 @@ def test_plan_command_exposes_routing_policy_and_licenses(tmp_path, monkeypatch,
     assert any(
         r["provider"] == "moss" and r["reason"] == "optional_accuracy_upgrade" for r in res_online["recommendations"]
     )
+    ha_est = res_online["host_agent_estimate"]
+    assert ha_est["modality"] == "video"
+    assert ha_est["estimated_chunks"] >= 1
+    assert ha_est["estimated_video_frames"] >= 1
+    assert {opt["modality"] for opt in ha_est["modality_options"]} == {"audio", "audio+keyframes", "video"}
+    assert "host_agent_estimate" not in res
 
     # studio_mv suggests optional MOSS_API_KEY without nagging about GEMINI_API_KEY
     res_mv = plan_cmd._impl_plan(video=str(sample_video), profile_arg="studio_mv")
