@@ -336,11 +336,21 @@ def render_ass(
         and plan.accent_font
         and (plan.title_card is not None or bool(plan.calls) or "hook" in roles_used or "call" in roles_used)
     )
+    uses_lyric_font = bool(
+        not editable
+        and (plan.lyric_font or plan.lyric_translation_font)
+        and any(seg.kind == "singing" and segment_role(seg, plan) not in {"call", "mc", "hook"} for seg in segments)
+    )
     families = [plan.font]
-    if plan.translation_font:
+    if plan.translation_font and plan.translation_font not in families:
         families.append(plan.translation_font)
-    if uses_accent and plan.accent_font:
+    if uses_accent and plan.accent_font and plan.accent_font not in families:
         families.append(plan.accent_font)
+    if uses_lyric_font:
+        if plan.lyric_font and plan.lyric_font not in families:
+            families.append(plan.lyric_font)
+        if plan.lyric_translation_font and plan.lyric_translation_font not in families:
+            families.append(plan.lyric_translation_font)
     if font_families_out is not None:
         font_families_out.extend(f for f in families if f not in font_families_out)
 
@@ -721,25 +731,74 @@ def render_ass(
             if (is_lyric_line and plan.lyric_font_size is not None and not editable)
             else plan.orig_style.font_size
         )
+        is_top_secondary = seg.track >= 1 and not editable and plan.top_track_scale != 1.0
+        scaled_orig_size = (
+            max(12, round(base_lyric_size * plan.top_track_scale))
+            if (is_top_secondary and role != "hook")
+            else base_lyric_size
+        )
         active_font_size = (
             hook_size
             if role == "hook"
-            else (base_lyric_size + max(1, round(2 * scale_y)) if role == "chorus" else base_lyric_size)
+            else (scaled_orig_size + max(1, round(2 * scale_y)) if role == "chorus" else scaled_orig_size)
         )
         lyric_style_tags = ""
-        if is_lyric_line and not editable:
-            parts_lt: list[str] = []
-            if plan.lyric_font_size is not None and role != "hook":
+        lyric_glow_tags = ""
+        parts_lt: list[str] = []
+        parts_lg: list[str] = []
+        if is_lyric_line and not editable and role != "hook":
+            if plan.lyric_font:
+                parts_lt.append(f"\\fn{plan.lyric_font}")
+                parts_lg.append(f"\\fn{plan.lyric_font}")
+            if plan.lyric_spacing is not None:
+                parts_lt.append(f"\\fsp{plan.lyric_spacing:g}")
+                parts_lg.append(f"\\fsp{plan.lyric_spacing:g}")
+            if plan.lyric_font_size is not None or is_top_secondary:
                 parts_lt.append(f"\\fs{active_font_size}")
-            if plan.lyric_outline_width is not None and role != "hook":
+                parts_lg.append(f"\\fs{active_font_size}")
+            if plan.lyric_outline_width is not None:
                 parts_lt.append(f"\\bord{plan.lyric_outline_width:g}")
             if plan.lyric_shadow is not None:
                 parts_lt.append(f"\\shad{plan.lyric_shadow:g}")
-            if parts_lt:
-                lyric_style_tags = "{" + "".join(parts_lt) + "}"
-        active_spacing = max(plan.orig_style.spacing, 1.5) if role == "hook" else plan.orig_style.spacing
-        active_font_family = plan.accent_font if (role == "hook" and plan.accent_font) else plan.font
+        elif is_lyric_line and not editable and plan.lyric_shadow is not None:
+            parts_lt.append(f"\\shad{plan.lyric_shadow:g}")
+        elif is_top_secondary and role != "hook":
+            parts_lt.append(f"\\fs{active_font_size}")
+            parts_lg.append(f"\\fs{active_font_size}")
+        if parts_lt:
+            lyric_style_tags = "{" + "".join(parts_lt) + "}"
+        if parts_lg:
+            lyric_glow_tags = "{" + "".join(parts_lg) + "}"
+        active_spacing = (
+            max(plan.orig_style.spacing, 1.5)
+            if role == "hook"
+            else (
+                plan.lyric_spacing
+                if (is_lyric_line and not editable and role != "hook" and plan.lyric_spacing is not None)
+                else plan.orig_style.spacing
+            )
+        )
+        active_font_family = (
+            plan.accent_font
+            if (role == "hook" and plan.accent_font)
+            else (
+                plan.lyric_font
+                if (is_lyric_line and not editable and role != "hook" and plan.lyric_font)
+                else plan.font
+            )
+        )
         active_font_info = font_files.get(active_font_family) if font_files else None
+        tr_active_font = (
+            plan.lyric_translation_font
+            if (is_lyric_line and not editable and plan.lyric_translation_font)
+            else (plan.translation_font or plan.font)
+        )
+        tr_active_finfo = font_files.get(tr_active_font) if font_files else tr_finfo
+        tr_active_spacing = (
+            plan.lyric_translation_spacing
+            if (is_lyric_line and not editable and plan.lyric_translation_spacing is not None)
+            else plan.translation_style.spacing
+        )
         est_line_w = max(
             (
                 estimate_text_px(part, active_font_size, active_spacing, font_info=active_font_info)
@@ -751,7 +810,7 @@ def render_ass(
             max(
                 (
                     estimate_text_px(
-                        part, plan.translation_style.font_size, plan.translation_style.spacing, font_info=tr_finfo
+                        part, plan.translation_style.font_size, tr_active_spacing, font_info=tr_active_finfo
                     )
                     for part in _split_lines(seg_tr_text, seg.layout.tr_breaks.get(lang, []))
                 ),
@@ -970,6 +1029,7 @@ def render_ass(
                     + fad_tag
                     + pop_tag
                     + wipe_tag
+                    + lyric_glow_tags
                     + f"{{\\1a&HFF&\\3a&H50&\\bord{glow_bord:g}\\blur{glow_blur:g}}}{glow_body}"
                 )
                 glow_style = "Hook" if role == "hook" else ("Chorus" if role == "chorus" else "Glow")
@@ -1072,14 +1132,21 @@ def render_ass(
                 )
                 tr_outline = [tr_outline_hex] * len(tr_primary)
             tr_lyric_tags = ""
+            tr_parts: list[str] = []
             if is_lyric_line and not editable:
-                tr_parts: list[str] = []
+                if plan.lyric_translation_font:
+                    tr_parts.append(f"\\fn{plan.lyric_translation_font}")
+                if plan.lyric_translation_spacing is not None:
+                    tr_parts.append(f"\\fsp{plan.lyric_translation_spacing:g}")
                 if plan.lyric_outline_width is not None:
                     tr_parts.append(f"\\bord{plan.lyric_outline_width:g}")
                 if plan.lyric_shadow is not None:
                     tr_parts.append(f"\\shad{plan.lyric_shadow:g}")
-                if tr_parts:
-                    tr_lyric_tags = "{" + "".join(tr_parts) + "}"
+            if is_top_secondary:
+                tr_scaled = max(12, round(plan.translation_style.font_size * plan.top_track_scale))
+                tr_parts.append(f"\\fs{tr_scaled}")
+            if tr_parts:
+                tr_lyric_tags = "{" + "".join(tr_parts) + "}"
             tr_margin = margin_v_tr
             tr_style = style_tr
             tr_tag = tr_pos_tag

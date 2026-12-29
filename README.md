@@ -75,7 +75,7 @@ subhue fonts pull --pack starter --install-system      # 下载并一并安装�
 subhue fonts pull --pack starter --force               # 强制更新到上游最新版
 ```
 
-> **提示**：预置字体包包括 `starter`（通用清晰 + Live 强调，~97 MB）、`rounded`（圆体/Vlog/动漫，~89 MB）、`lyric`（宋体/明朝/楷体，~118 MB）、`variety`（POP/综艺花字，~13 MB）、`complete`（**精选全风格合集**，23 款 ~258 MB，覆盖全部 11 套内置预设）及 `all-direct`（全部 68 款直链，~947 MB）。Windows 默认 `msyh.ttc` 缺少 `♪` 音符，Live / 歌词字幕建议优先安装 `starter` 或 `complete`。
+> **提示**：预置字体包包括 `starter`（通用清晰 + Live 强调，~97 MB）、`rounded`（圆体/Vlog/动漫，~89 MB）、`lyric`（宋体/明朝/楷体，~118 MB）、`variety`（POP/综艺花字，~13 MB）、`complete`（**精选全风格合集**，23 款 ~258 MB，覆盖全部 12 套内置预设）及 `all-direct`（全部 68 款直链，~947 MB）。Windows 默认 `msyh.ttc` 缺少 `♪` 音符，Live / 歌词字幕建议优先安装 `starter` 或 `complete`。
 
 ---
 
@@ -135,7 +135,7 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 
 内置 **9 大正交场景 Profile**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（纯录音室附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`anime`（对白 + OP/ED 混排）、`commentary`（0.5 FPS 视频口播/解说/Vlog）、`speech`（纯音频口播/访谈，旧名 `podcast` 保留为兼容别名）、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档）、`fast_draft`。
 
-### 内置 11 套样式预设（`skill/templates/styles/`）
+### 内置 12 套样式预设（`skill/templates/styles/`）
 
 | 预设 | 适用场景 | 风格特点 |
 | --- | --- | --- |
@@ -148,6 +148,7 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 | `live_concert_starry.json` | 粉紫星空 Live | `#480634` 主描边、`#901466` 副歌柔光、`#144672` MC 描边、`bezier_star4` 粒子、`accent_font: WenYuan Rounded SC` |
 | `live_concert_kfx.json` | 番剧 OP / Live 逐字特效 | `karaoke_style: "swap"` 主边换色、`bezier_star4` 粒子、`hook_split_tone: true`、`accent_font: Smiley Sans` |
 | `rounded_soft.json` | 圆体 / Vlog / 轻松日常 | `Zen Maru Gothic` + `WenYuan Rounded SC`（对应 `rounded` 字体包） |
+| `rounded_rose.json` | 番剧字幕组风圆体 | 纯白 + `#C77A77` 豆沙玫瑰描边、无阴影、无柔化淡入淡出、贴底 `24px`（对应 `rounded` 字体包） |
 | `lyric_cinema.json` | 电影感 / 抒情歌词 | `Source Han Serif JP/CN` 柔和淡入淡出（对应 `lyric` 字体包） |
 | `variety_pop.json` | 综艺 / 吐槽花字 | `Source Han Sans CN` + `accent_font: Smiley Sans` 高对比粗边（对应 `starter` / `variety` 包） |
 
@@ -251,7 +252,7 @@ subhue transcribe assemble --for ./song.mp4
 
 ## Agent Skill
 
-内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 11 套预设），发布包已自带无需克隆仓库：
+内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 12 套预设），发布包已自带无需克隆仓库：
 
 ```bash
 subhue install-skill --detect               # 只读探测本机已有宿主 Skill 目录（加 --all 查看完整清单）

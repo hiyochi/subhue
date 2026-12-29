@@ -265,20 +265,22 @@ def all_ir_text(ir) -> str:
 
 def plan_font_families(plan) -> list[str]:
     families = [plan.font]
-    if plan.translation_font and plan.translation_font not in families:
-        families.append(plan.translation_font)
-    if plan.accent_font and plan.accent_font not in families:
-        families.append(plan.accent_font)
+    for fam in (plan.translation_font, plan.accent_font, plan.lyric_font, plan.lyric_translation_font):
+        if fam and fam not in families:
+            families.append(fam)
     return families
 
 
 def check_plan_fonts(ir, plan, families: list[str], dirs: list[Path]) -> dict[str, Any]:
     from ..export.fonts import check_fonts
 
-    if not plan.translation_font and not plan.accent_font:
+    if not any((plan.translation_font, plan.accent_font, plan.lyric_font, plan.lyric_translation_font)):
         return check_fonts(families, all_ir_text(ir), dirs)
     lang = plan.translation_language
     orig_parts: list[str] = []
+    tr_parts: list[str] = []
+    lyric_orig_parts: list[str] = []
+    lyric_tr_parts: list[str] = []
     accent_parts: list[str] = []
     if plan.title_card:
         if plan.accent_font:
@@ -294,19 +296,36 @@ def check_plan_fonts(ir, plan, families: list[str], dirs: list[Path]) -> dict[st
             orig_parts.append(badge.text)
     for seg in ir.segments:
         role = plan.segment_roles.get(seg.id) or (seg.fx.get("role") if isinstance(seg.fx, dict) else None)
+        is_lyric = seg.kind == "singing" and role not in {"call", "mc", "hook"}
         if plan.accent_font and role in {"hook", "call"}:
             accent_parts.append(seg.text)
+        elif plan.lyric_font and is_lyric:
+            lyric_orig_parts.append(seg.text)
         else:
             orig_parts.append(seg.text)
+        seg_tr = seg.translations.get(lang, "")
+        if seg_tr:
+            if plan.lyric_translation_font and is_lyric:
+                lyric_tr_parts.append(seg_tr)
+            else:
+                tr_parts.append(seg_tr)
     orig_text = "".join(orig_parts)
-    tr_text = "".join(seg.translations.get(lang, "") for seg in ir.segments)
+    tr_text = "".join(tr_parts)
+    lyric_orig_text = "".join(lyric_orig_parts)
+    lyric_tr_text = "".join(lyric_tr_parts)
     accent_text = "".join(accent_parts)
     checks: list[dict[str, Any]] = []
-    if plan.display_mode in {"bilingual", "original_only"} and orig_text:
-        checks.append(check_fonts([plan.font], orig_text, dirs))
+    if plan.display_mode in {"bilingual", "original_only"}:
+        if orig_text:
+            checks.append(check_fonts([plan.font], orig_text, dirs))
+        if plan.lyric_font and lyric_orig_text:
+            checks.append(check_fonts([plan.lyric_font], lyric_orig_text, dirs))
     tr_font = plan.translation_font or plan.font
-    if plan.display_mode in {"bilingual", "translated_only"} and tr_text:
-        checks.append(check_fonts([tr_font], tr_text, dirs))
+    if plan.display_mode in {"bilingual", "translated_only"}:
+        if tr_text:
+            checks.append(check_fonts([tr_font], tr_text, dirs))
+        if plan.lyric_translation_font and lyric_tr_text:
+            checks.append(check_fonts([plan.lyric_translation_font], lyric_tr_text, dirs))
     if plan.accent_font and accent_text:
         checks.append(check_fonts([plan.accent_font], accent_text, dirs))
     if not checks:

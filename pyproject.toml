@@ -82,6 +82,7 @@ subhue = ["data/*.json"]
     "skill/templates/styles/live_concert_starry.json",
     "skill/templates/styles/live_concert_kfx.json",
     "skill/templates/styles/rounded_soft.json",
+    "skill/templates/styles/rounded_rose.json",
     "skill/templates/styles/lyric_cinema.json",
     "skill/templates/styles/variety_pop.json",
 ]

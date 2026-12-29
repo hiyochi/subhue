@@ -65,5 +65,6 @@
   "karaoke": false,
   "mc_outline_color": "#101218",
   "lyric_font_size": 58,
-  "lyric_shadow": 0.0
+  "lyric_shadow": 0.0,
+  "top_track_scale": 0.89
 }

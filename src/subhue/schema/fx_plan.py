@@ -140,9 +140,14 @@ class FxPlan(BaseModel):
     mc_outline_color: str | None = None
     lyric_color: str | None = None
     lyric_outline_color: str | None = None
+    lyric_font: str | None = None
+    lyric_translation_font: str | None = None
     lyric_font_size: int | None = Field(default=None, ge=12, le=200)
+    lyric_spacing: float | None = Field(default=None, ge=0.0)
+    lyric_translation_spacing: float | None = Field(default=None, ge=0.0)
     lyric_outline_width: float | None = Field(default=None, ge=0.0)
     lyric_shadow: float | None = Field(default=None, ge=0.0)
+    top_track_scale: float = Field(default=1.0, ge=0.5, le=1.2)
     colored_outline_mode: ColoredOutlineMode = "fixed"
     title_card: TitleCard | None = None
     segment_roles: dict[str, SegmentRole] = Field(default_factory=dict)

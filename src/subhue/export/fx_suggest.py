@@ -627,6 +627,8 @@ def _scale_plan_for_resolution(
     for key in (
         "lyric_outline_width",
         "lyric_shadow",
+        "lyric_spacing",
+        "lyric_translation_spacing",
         "text_blur",
         "glow_blur",
         "glow_outline_add",

@@ -124,15 +124,22 @@ def test_all_presets_load_and_validate():
         "live_concert_starry",
         "live_concert_kfx",
         "rounded_soft",
+        "rounded_rose",
         "lyric_cinema",
         "variety_pop",
     ):
         data, path = load_style_preset(name)
         assert path.is_file()
         parsed = FxPlan.model_validate(data)
-        if name in {"anime", "landscape"}:
+        if name in {"anime", "landscape", "rounded_rose"}:
             assert parsed.glow_fx is False
             assert parsed.translation_style.color_mode == "solid"
+        if name == "rounded_rose":
+            assert parsed.orig_style.outline_color == "#C77A77"
+            assert parsed.translation_style.outline_color == "#C77A77"
+            assert parsed.orig_style.shadow == 0.0
+            assert parsed.translation_style.shadow == 0.0
+            assert parsed.text_blur == 0.0
 
 
 def test_language_aware_font_selection_in_build_fx_suggestion():

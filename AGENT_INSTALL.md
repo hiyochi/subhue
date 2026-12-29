@@ -29,7 +29,7 @@
 
 ## 2. 安装主 CLI（Core，轻量）
 
-推荐直接从 PyPI 安装（`subhue` 已内置 `skill/` 与全部 11 套样式预设，无需克隆仓库）：
+推荐直接从 PyPI 安装（`subhue` 已内置 `skill/` 与全部 12 套样式预设，无需克隆仓库）：
 
 ```powershell
 uv tool install subhue
@@ -125,7 +125,7 @@ subhue models pull funasr-fsmn-vad --async       # FunASR VAD
    subhue fonts pull --pack starter                      # 仅下载到 ~/.local/share/subhue/fonts/
    subhue fonts pull --pack starter --install-system     # 下载并一并安装到用户级系统字体目录
    ```
-   - 后续需要刷新为上游最新版时可加 `--force`（支持动态解析的 GitHub Release 会自动查询最新 tag；若遇 API 403 限流可配置 `GH_TOKEN` / `GITHUB_TOKEN`）。所有内置预设仅引用清单中的 `SIL OFL 1.1` 开源字体（无商用字体依赖）；其中 `live_concert_kfx` / `variety_pop` 默认 `accent_font: "Smiley Sans"`，`live_concert_starry` / `rounded_soft` 默认 `accent_font: "WenYuan Rounded SC"`（均包含在 `starter` 包中），其余预设为 `null`（回退主字体）。
+   - 后续需要刷新为上游最新版时可加 `--force`（支持动态解析的 GitHub Release 会自动查询最新 tag；若遇 API 403 限流可配置 `GH_TOKEN` / `GITHUB_TOKEN`）。所有内置预设仅引用清单中的 `SIL OFL 1.1` 开源字体（无商用字体依赖）；其中 `live_concert_kfx` / `variety_pop` 默认 `accent_font: "Smiley Sans"`，`live_concert_starry` / `rounded_soft` / `rounded_rose` 默认 `accent_font: "WenYuan Rounded SC"`（均包含在 `starter` 包中），其余预设为 `null`（回退主字体）。
 3. **云端密钥与隐私**：如用户要走云端后端，仅提示其自行配置环境变量或 `.env`（如 `MOSS_API_KEY=...`、`GEMINI_API_KEY=...`），不要索要明文密钥。若用户要求禁止任何媒体上传，在 `config.toml` 中设置 `[policies]` `allow_cloud_upload = false` 或运行命令时加 `--offline`。数据上传矩阵与第三方条款说明见 `README.md`“隐私与数据流向”一节。
 
 ---

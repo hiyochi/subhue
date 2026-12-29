@@ -1161,3 +1161,78 @@ def test_older_presets_explicitly_define_style_fields():
         for key in ("bilingual_order", "bold", "translation_bold", "text_blur"):
             assert key in data, f"{name} missing {key}"
         assert "shadow" in data.get("translation_style", {}), f"{name} missing translation_style.shadow"
+
+
+def test_lyric_fonts_spacing_and_top_track_scale():
+    import json
+    from pathlib import Path
+
+    from subhue.cli.common import plan_font_families
+
+    talk = make_segment("seg_0001", 0, 2000, "おはよう", kind="speech", track=0, translations={"zh-CN": "早上好"})
+    talk_top = make_segment("seg_0002", 200, 1800, "こっち！", kind="speech", track=1, translations={"zh-CN": "这边！"})
+    song = make_segment("seg_0003", 2500, 5000, "夜の歌", kind="singing", track=0, translations={"zh-CN": "夜晚之歌"})
+    ir = make_ir(segments=[talk, talk_top, song])
+
+    plan = FxPlan(
+        font="WenYuan Rounded SC",
+        translation_font="WenYuan Rounded SC",
+        display_mode="bilingual",
+        bilingual_order="tr_top",
+        singing_layout="split_orig_top",
+        glow_fx=True,
+        lyric_font="Source Han Serif JP",
+        lyric_translation_font="Source Han Serif CN",
+        lyric_spacing=1.5,
+        lyric_translation_spacing=3.2,
+        top_track_scale=0.89,
+        orig_style={"font_size": 40, "spacing": 0.8},
+        translation_style={"font_size": 60, "spacing": 1.5},
+    )
+    assert "Source Han Serif JP" in plan_font_families(plan)
+    assert "Source Han Serif CN" in plan_font_families(plan)
+
+    rendered = render_ass(ir, plan)
+    assert "Source Han Serif JP" in rendered["font_families"]
+    assert "Source Han Serif CN" in rendered["font_families"]
+    lines = rendered["ass_text"].splitlines()
+
+    # Primary bottom speech stays untouched.
+    t1_orig = next(ln for ln in lines if "seg_0001#orig" in ln)
+    t1_tr = next(ln for ln in lines if "seg_0001#tr:zh-CN" in ln)
+    assert "\\fnSource Han Serif" not in t1_orig
+    assert "\\fs36" not in t1_orig
+    assert "\\fs53" not in t1_tr
+
+    # Secondary top speech (track=1) scales down by 0.89 (40->36, 60->53).
+    t2_orig = next(ln for ln in lines if "seg_0002#orig" in ln)
+    t2_tr = next(ln for ln in lines if "seg_0002#tr:zh-CN" in ln)
+    assert "\\fs36" in t2_orig
+    assert "\\fs53" in t2_tr
+
+    # Singing line (track=0 split_orig_top) switches to serif + spacing, does NOT shrink.
+    s3_orig = next(ln for ln in lines if "seg_0003#orig" in ln)
+    s3_fx = next(ln for ln in lines if "seg_0003#fx" in ln)
+    s3_tr = next(ln for ln in lines if "seg_0003#tr:zh-CN" in ln)
+    assert "\\fnSource Han Serif JP" in s3_orig and "\\fsp1.5" in s3_orig and "\\fs36" not in s3_orig
+    assert "\\fnSource Han Serif JP" in s3_fx and "\\fsp1.5" in s3_fx
+    assert "\\fnSource Han Serif CN" in s3_tr and "\\fsp3.2" in s3_tr and "\\fs53" not in s3_tr
+
+    # Editable export strips lyric font overrides and top-track scaling tags.
+    editable_out = render_ass(ir, plan, editable=True)
+    assert "Source Han Serif JP" not in editable_out["font_families"]
+    ed_lines = editable_out["ass_text"].splitlines()
+    assert "\\fnSource Han Serif" not in next(ln for ln in ed_lines if "seg_0003#orig" in ln)
+    assert "\\fs36" not in next(ln for ln in ed_lines if "seg_0002#orig" in ln)
+
+    # Preset updates match group 3 lessons.
+    styles_dir = Path(__file__).resolve().parents[2] / "skill" / "templates" / "styles"
+    lyric = json.loads((styles_dir / "lyric_cinema.json").read_text(encoding="utf-8"))
+    assert lyric["translation_bold"] is True
+    assert lyric["translation_style"]["spacing"] == 3.2
+    assert lyric["orig_style"]["shadow"] == 0.0
+    assert lyric["translation_style"]["shadow"] == 0.0
+    for name in ("anime.json", "rounded_rose.json"):
+        d = json.loads((styles_dir / name).read_text(encoding="utf-8"))
+        assert d["top_track_scale"] == 0.89
+        assert d["singing_layout"] == "split_orig_top"
