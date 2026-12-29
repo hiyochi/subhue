@@ -370,11 +370,11 @@ def test_amber_concert_preset_spacing_blur_solid_tr_and_pre_color():
     )
     out = render_ass(make_ir(segments=[seg]), plan)
     text = out["ass_text"]
-    assert "Style: Orig,Source Han Sans JP,46," in text
+    assert "Style: Orig,M PLUS Rounded 1c,46," in text
     assert ",1.2,0,1,3.2,1.2,2," in text
-    assert "Style: Trans,Source Han Sans CN,52," in text
+    assert "Style: Trans,WenYuan Rounded SC,52," in text
     assert ",1.5,0,1,3.4,1.2,2," in text
-    assert "Style: Glow,Source Han Sans JP,46," in text
+    assert "Style: Glow,M PLUS Rounded 1c,46," in text
     assert ",7.5,0.0,2," in text
     orig_line = next(ln for ln in text.splitlines() if "seg_0001#orig" in ln)
     tr_line = next(ln for ln in text.splitlines() if "seg_0001#tr:zh-CN" in ln)

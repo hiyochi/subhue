@@ -197,7 +197,7 @@ def test_language_aware_font_selection_in_build_fx_suggestion():
         preset="landscape",
         installed_families={"source han sans cn", "poppins"},
     )
-    assert res_explicit["fx_plan"]["font"] == "Source Han Sans CN"
+    assert res_explicit["fx_plan"]["font"] == "WenYuan Rounded SC"
 
 
 def test_rounded_default_profile_chains_and_screencast_sans():

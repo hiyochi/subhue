@@ -2,9 +2,9 @@
   "schema_version": 1,
   "packs": {
     "starter": {
-      "label": "Starter (core CJK/JP/EN sans)",
-      "description": "Default recommended subtitle set matching built-in presets (Source Han Sans CN/JP + Poppins + WenYuan Rounded SC + Smiley Sans).",
-      "description_zh": "默认推荐字幕包，匹配内置预设（思源黑体 CN/JP + Poppins + 文渊圆体 + 得意黑）"
+      "label": "Starter (core CJK/JP/EN sans + rounded)",
+      "description": "Default recommended subtitle set matching built-in presets (Source Han Sans CN/JP + Poppins + WenYuan Rounded SC + M PLUS Rounded 1c + Nunito + Smiley Sans).",
+      "description_zh": "默认推荐字幕包，匹配内置预设（思源黑体 CN/JP + Poppins + 文渊圆体 + M PLUS Rounded 1c + 静态 Nunito + 得意黑）"
     },
     "rounded": {
       "label": "Rounded (friendly / anime / vlog / lyrics)",
@@ -23,8 +23,8 @@
     },
     "complete": {
       "label": "Complete (curated all-styles bundle)",
-      "description": "Balanced all-styles collection (union of starter, rounded, lyric, and variety; 23 fonts, ~258 MB, covering all 11 built-in presets).",
-      "description_zh": "精选全风格合集（starter ∪ rounded ∪ lyric ∪ variety，23 款约 258 MB，覆盖全部 11 套内置预设）"
+      "description": "Balanced all-styles collection (union of starter, rounded, lyric, and variety; 23 fonts, ~258 MB, covering all 12 built-in presets).",
+      "description_zh": "精选全风格合集（starter ∪ rounded ∪ lyric ∪ variety，23 款约 258 MB，覆盖全部 12 套内置预设）"
     }
   },
   "fonts": [
@@ -1379,6 +1379,7 @@
         "Bold"
       ],
       "packs": [
+        "starter",
         "rounded",
         "complete"
       ],
@@ -2127,23 +2128,36 @@
         "Nunito"
       ],
       "weights_hint": [
-        "Variable"
+        "Regular",
+        "Medium",
+        "Bold"
       ],
       "packs": [
+        "starter",
         "rounded",
         "complete"
       ],
       "source_mode": "direct",
-      "variable": true,
+      "variable": false,
       "homepage_url": "https://fonts.google.com/specimen/Nunito",
       "files": [
         {
-          "filename": "Nunito[wght].ttf",
-          "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/nunito/Nunito%5Bwght%5D.ttf",
-          "size_mb": 0.26
+          "filename": "Nunito-Regular.ttf",
+          "url": "https://fonts.gstatic.com/s/nunito/v32/XRXI3I6Li01BKofiOc5wtlZ2di8HDLshRTM.ttf",
+          "size_mb": 0.12
+        },
+        {
+          "filename": "Nunito-Medium.ttf",
+          "url": "https://fonts.gstatic.com/s/nunito/v32/XRXI3I6Li01BKofiOc5wtlZ2di8HDIkhRTM.ttf",
+          "size_mb": 0.12
+        },
+        {
+          "filename": "Nunito-Bold.ttf",
+          "url": "https://fonts.gstatic.com/s/nunito/v32/XRXI3I6Li01BKofiOc5wtlZ2di8HDFwmRTM.ttf",
+          "size_mb": 0.12
         }
       ],
-      "notes": "比例均衡柔和，与中日圆体混排非常协调。"
+      "notes": "比例均衡柔和，已切换为 Google Fonts v32 静态 Regular/Medium/Bold TTF，libass 兼容性稳。"
     },
     {
       "id": "nunito-sans",

@@ -38,7 +38,7 @@ _FONT_CANDIDATES: dict[tuple[str, str], list[str]] = {
         "ChillRoundM",
         "Source Han Sans CN",
     ],
-    ("ja", "rounded"): ["Zen Maru Gothic", "M PLUS Rounded 1c", "LINE Seed JP", "Source Han Sans JP"],
+    ("ja", "rounded"): ["M PLUS Rounded 1c", "Zen Maru Gothic", "LINE Seed JP", "Source Han Sans JP"],
     ("en", "rounded"): ["Nunito", "Rubik", "Varela Round", "Poppins"],
     ("zh", "serif"): ["Source Han Serif CN", "LXGW WenKai", "Source Han Sans CN"],
     ("ja", "serif"): ["Source Han Serif JP", "Shippori Mincho", "Klee One", "Source Han Sans JP"],
@@ -809,39 +809,49 @@ def build_fx_suggestion(
         known_families = (
             installed_families if installed_families is not None else _installed_font_families(cfg, project_dir)
         )
-        cur_font = str(plan_data.get("font") or "Source Han Sans CN")
-        rec_orig = recommend_font_for_lang(
-            orig_lang,
-            style_category,
-            installed_families=known_families,
-            custom_chains=merged_chains or None,
+        cjk_fallbacks = (
+            ("Source Han Sans JP", "Source Han Sans CN", "Noto Sans JP", "Noto Sans SC")
+            if orig_lang == "ja"
+            else ("Source Han Sans CN", "Source Han Sans JP", "Noto Sans SC", "Noto Sans JP")
         )
-        if rec_orig and rec_orig.lower() != cur_font.lower():
-            rec_available = _family_installed(rec_orig, known_families)
-            cur_available = _family_installed(cur_font, known_families)
-            # Only switch when the recommended font is locally installed (or current font isn't either),
-            # avoiding spurious MISSING_FONT regressions when a user only has CJK fonts installed.
-            if rec_available or (not cur_available and not known_families):
-                plan_data["font"] = rec_orig
-                adjustments.append(
-                    f"detected orig_lang={orig_lang} ({style_category}): switched font {cur_font} -> {rec_orig}"
-                )
-        if effective_display_mode != "original_only":
-            cur_tr = plan_data.get("translation_font") or plan_data.get("font")
-            rec_tr = recommend_font_for_lang(
-                tr_lang,
+
+        def _resolve_target_font(cur_fam: str, lang_code: str) -> tuple[str | None, bool]:
+            rec = recommend_font_for_lang(
+                lang_code,
                 style_category,
                 installed_families=known_families,
                 custom_chains=merged_chains or None,
             )
-            if rec_tr and str(rec_tr).lower() != str(cur_tr or "").lower():
-                rec_tr_available = _family_installed(rec_tr, known_families)
-                cur_tr_available = _family_installed(str(cur_tr) if cur_tr else None, known_families)
-                if rec_tr_available or (not cur_tr_available and not known_families):
-                    plan_data["translation_font"] = rec_tr
-                    adjustments.append(
-                        f"detected tr_lang={tr_lang} ({style_category}): switched translation_font {cur_tr} -> {rec_tr}"
-                    )
+            if rec and rec.lower() != cur_fam.lower():
+                rec_ok = _family_installed(rec, known_families)
+                cur_ok = _family_installed(cur_fam, known_families)
+                if rec_ok or (not cur_ok and not known_families):
+                    return rec, True
+                if not cur_ok and known_families:
+                    fb = next((f for f in cjk_fallbacks if _family_installed(f, known_families)), None)
+                    if fb:
+                        return fb, fb.lower() != cur_fam.lower()
+            elif not _family_installed(cur_fam, known_families) and known_families:
+                fb = next((f for f in cjk_fallbacks if _family_installed(f, known_families)), None)
+                if fb:
+                    return fb, fb.lower() != cur_fam.lower()
+            return cur_fam, False
+
+        cur_font = str(plan_data.get("font") or "Source Han Sans CN")
+        new_orig, orig_changed = _resolve_target_font(cur_font, orig_lang)
+        if orig_changed and new_orig:
+            plan_data["font"] = new_orig
+            adjustments.append(
+                f"detected orig_lang={orig_lang} ({style_category}): switched font {cur_font} -> {new_orig}"
+            )
+        if effective_display_mode != "original_only":
+            cur_tr = str(plan_data.get("translation_font") or plan_data.get("font") or "Source Han Sans CN")
+            new_tr, tr_changed = _resolve_target_font(cur_tr, tr_lang)
+            if tr_changed and new_tr:
+                plan_data["translation_font"] = new_tr
+                adjustments.append(
+                    f"detected tr_lang={tr_lang} ({style_category}): switched translation_font {cur_tr} -> {new_tr}"
+                )
 
     font_selection = {
         "orig_lang": orig_lang,

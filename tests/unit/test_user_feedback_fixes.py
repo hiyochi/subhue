@@ -399,9 +399,16 @@ def test_resegment_splits_sentences_preserving_text():
 
 def test_default_style_templates_use_source_han_sans_cn():
     templates_dir = Path(env_cmd.__file__).resolve().parents[3] / "skill" / "templates" / "styles"
-    for name in ("landscape.json", "portrait.json", "square.json", "live_concert_multi.json"):
+    for name in ("portrait.json", "square.json", "live_concert_multi.json"):
         data = json.loads((templates_dir / name).read_text(encoding="utf-8"))
         assert data["font"] == "Source Han Sans CN"
+    for name in ("anime.json", "live_concert_amber.json"):
+        data = json.loads((templates_dir / name).read_text(encoding="utf-8"))
+        assert data["font"] == "M PLUS Rounded 1c"
+        assert data["translation_font"] == "WenYuan Rounded SC"
+    landscape = json.loads((templates_dir / "landscape.json").read_text(encoding="utf-8"))
+    assert landscape["font"] == "WenYuan Rounded SC"
+    assert landscape["translation_font"] == "WenYuan Rounded SC"
 
 
 def test_doctor_reports_system_font_when_project_fonts_empty(tmp_path: Path, monkeypatch):

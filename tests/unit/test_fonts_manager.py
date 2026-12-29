@@ -69,7 +69,21 @@ def test_cli_fonts_list_status_and_dry_run(tmp_path, monkeypatch):
     assert data["ok"] is True
     assert data["count"] >= 3
     ids = {item["id"] for item in data["fonts"]}
-    assert {"source-han-sans-cn", "source-han-sans-jp", "poppins", "wenyuan-rounded", "smiley-sans"}.issubset(ids)
+    assert {
+        "source-han-sans-cn",
+        "source-han-sans-jp",
+        "poppins",
+        "wenyuan-rounded",
+        "m-plus-rounded-1c",
+        "nunito",
+        "smiley-sans",
+    }.issubset(ids)
+    nunito = next(item for item in data["fonts"] if item["id"] == "nunito")
+    assert nunito["variable"] is False
+    from subhue.core.font_manager import load_catalog
+
+    nunito_raw = next(f for f in load_catalog()["fonts"] if f["id"] == "nunito")
+    assert len(nunito_raw["files"]) == 3
 
     res_human = runner.invoke(app, ["fonts", "list", "--pack", "starter", "-H"])
     assert res_human.exit_code == 0

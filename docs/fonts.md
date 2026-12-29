@@ -46,8 +46,8 @@ subhue fonts remove source-han-sans-cn
 
 | Pack | 定位 | 预计体积 | 包含直链字体 |
 | --- | --- | --- | --- |
-| `starter` | 默认推荐字幕包，匹配内置预设（思源黑体 CN/JP + Poppins + 文渊圆体 + 得意黑） | ~96.5 MB | `source-han-sans-cn`, `wenyuan-rounded`, `smiley-sans`, `source-han-sans-jp`, `poppins` |
-| `rounded` | 中/日/英开源圆体与准圆体，适合 Vlog、日常、动漫与歌词 | ~89.46 MB | `open-huninn`, `wenyuan-rounded`, `chill-round-m`, `line-seed-jp`, `m-plus-rounded-1c`, `zen-maru-gothic`, `nunito`, `rubik`, `varela-round` |
+| `starter` | 默认推荐字幕包，匹配内置预设（思源黑体 CN/JP + Poppins + 文渊圆体 + M PLUS Rounded 1c + 静态 Nunito + 得意黑） | ~106.74 MB | `source-han-sans-cn`, `wenyuan-rounded`, `smiley-sans`, `source-han-sans-jp`, `m-plus-rounded-1c`, `poppins`, `nunito` |
+| `rounded` | 中/日/英开源圆体与准圆体，适合 Vlog、日常、动漫与歌词 | ~89.56 MB | `open-huninn`, `wenyuan-rounded`, `chill-round-m`, `line-seed-jp`, `m-plus-rounded-1c`, `zen-maru-gothic`, `nunito`, `rubik`, `varela-round` |
 | `lyric` | 宋体、明朝体与硬笔楷书，适合电影、纪录片与抒情歌词 | ~117.68 MB | `source-han-serif-cn`, `lxgw-wenkai`, `source-han-serif-jp`, `shippori-mincho`, `klee-one`, `lora` |
 | `variety` | 粗圆 POP 与冲击展示体，适合短句吐槽、综艺花字与标题 | ~13.07 MB | `smiley-sans`, `mochiy-pop-one`, `dela-gothic-one`, `anton`, `bangers` |
 | `complete` | 精选全风格合集（starter ∪ rounded ∪ lyric ∪ variety，23 款约 258 MB，覆盖全部 12 套内置预设） | ~258.04 MB | 合集（`starter` ∪ `rounded` ∪ `lyric` ∪ `variety`，共 23 款） |
@@ -178,7 +178,7 @@ subhue fonts remove source-han-sans-cn
 
 | ID | 字体名称 | `fx_plan` 族名 | 授权 | 获取方式 | 特点与适用场景 |
 | --- | --- | --- | --- | --- | --- |
-| `nunito` | Nunito | `Nunito` | SIL OFL 1.1 | `direct`（可变，~0.26 MB） | 比例均衡柔和，与中日圆体混排非常协调。 |
+| `nunito` | Nunito | `Nunito` | SIL OFL 1.1 | `direct`（静态，~0.36 MB） | 比例均衡柔和，已切换为 Google Fonts v32 静态 Regular/Medium/Bold TTF，libass 兼容性稳。 |
 | `nunito-sans` | Nunito Sans | `Nunito Sans` | SIL OFL 1.1 | `direct`（可变，~0.54 MB） | 准圆无衬线，平衡感好。 |
 | `rubik` | Rubik | `Rubik` | SIL OFL 1.1 | `direct`（可变，~0.34 MB） | 偏方正的微圆角无衬线，适合游戏、科技评测与现代字幕。 |
 | `quicksand` | Quicksand | `Quicksand` | SIL OFL 1.1 | `direct`（可变，~0.12 MB） | 轻盈圆润，适合生活 Vlog 与清新教程。 |
@@ -213,7 +213,7 @@ subhue fonts remove source-han-sans-cn
 - **克制准圆风**：`wenyuan-rounded` / `swei-half-moon` / `alimama-fangyuanti` + `line-seed-jp` / `zen-maru-gothic` + `rubik`
 - **文艺 / 歌词风**：`source-han-serif-cn` / `lxgw-wenkai` + `shippori-mincho` / `klee-one` + `lora`
 - **内置预设对应字体包**：
-  - `starter`（~97 MB）：覆盖 `anime` / `landscape` / `portrait` / `square` / `live_concert_multi` / `live_concert_amber` / `live_concert_starry`（`WenYuan Rounded SC`）/ `live_concert_kfx`（`Smiley Sans`）/ `variety_pop`（`Smiley Sans`）
+  - `starter`（~107 MB）：覆盖 `anime` / `landscape` / `portrait` / `square` / `live_concert_multi` / `live_concert_amber` / `live_concert_starry`（`WenYuan Rounded SC`）/ `live_concert_kfx`（`Smiley Sans`）/ `variety_pop`（`Smiley Sans`）
   - `rounded`（~89 MB）：覆盖 `rounded_soft` / `rounded_rose`（`Zen Maru Gothic` + `WenYuan Rounded SC`）
   - `lyric`（~118 MB）：覆盖 `lyric_cinema`（`Source Han Serif JP/CN`）
   - `variety`（~13 MB）：覆盖 `variety_pop`（搭配 `starter` 的 `Source Han Sans CN` + `Smiley Sans`）
