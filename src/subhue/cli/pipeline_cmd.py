@@ -19,7 +19,12 @@ from ..core.workspace import Workspace
 from ..media.chunker import detect_speech_intervals_auto
 from ..media.ffmpeg import extract_audio
 from ..media.vocal_sep import separate_vocals
-from ..providers.base import ProviderContext, _audio_cache_matches, _write_audio_cache_sig
+from ..providers.base import (
+    ProviderContext,
+    _audio_cache_matches,
+    _write_audio_cache_sig,
+    evaluate_keyterms,
+)
 from ..providers.cloud_asr import CloudAsrProvider
 from ..providers.cohere_asr import CohereAsrProvider, resolve_cohere_asr_model
 from ..providers.funasr import FunAsrProvider
@@ -473,6 +478,15 @@ def _impl_transcribe(
     }
     if isinstance(output.report, dict) and output.report.get("keyterms_ignored_reason"):
         result_payload["keyterms_ignored_reason"] = output.report["keyterms_ignored_reason"]
+    if resolved_keyterms and not (isinstance(output.report, dict) and output.report.get("keyterms_ignored_reason")):
+        kt_eval = evaluate_keyterms(resolved_keyterms, [(s.id, s.text) for s in ir.segments])
+        result_payload.update(kt_eval)
+        with ws.lock():
+            ws.load_manifest()
+            rep = dict(ws.manifest.get("transcribe_report") or {})
+            rep.update(kt_eval)
+            ws.manifest["transcribe_report"] = rep
+            ws.save_manifest()
     if isinstance(output.report, dict) and output.report.get("diarization"):
         result_payload["diarization"] = output.report["diarization"]
     for dec in auto_decisions:
@@ -562,6 +576,7 @@ def _impl_align(
     vocal_sep_model: str | None = None,
     refine_timing: bool = False,
     aligner_model: str | None = None,
+    resegment: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -584,6 +599,7 @@ def _impl_align(
                 ),
                 *(["--vocal-sep-engine", vocal_sep_engine] if vocal_sep_engine else []),
                 *(["--vocal-sep-model", vocal_sep_model] if vocal_sep_model else []),
+                *(["--resegment"] if resegment else []),
                 *(["--refine-timing"] if refine_timing else []),
                 *(["--aligner-model", aligner_model] if aligner_model else []),
             ],
@@ -705,6 +721,17 @@ def _impl_align(
     with ws.lock():
         ws.load_manifest()
         ws.write_stage("04_aligned", ir)
+    durations = [max(0, s.end_ms - s.start_ms) for s in ir.segments if s.text.strip()]
+    speech_durations = [
+        max(0, s.end_ms - s.start_ms) for s in ir.segments if s.text.strip() and s.kind == "speech"
+    ]
+    avg_segment_ms = round(sum(durations) / len(durations)) if durations else 0
+    max_segment_ms = max(durations) if durations else 0
+    avg_speech_ms = round(sum(speech_durations) / len(speech_durations)) if speech_durations else 0
+    max_speech_ms = max(speech_durations) if speech_durations else 0
+    long_speech_count = sum(1 for d in speech_durations if d > 7000)
+    needs_resegment = long_speech_count > 0 and (avg_speech_ms > 7000 or max_speech_ms > 10000)
+
     align_result: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -723,12 +750,30 @@ def _impl_align(
         "center_channel": bool(prep.get("center_channel")) if prep else False,
         "stems": prep.get("stems") if prep else None,
         "degraded": report.get("degraded", False),
-        "next": "if you need sentence splitting / reconcile / merge / split, do it before `subhue refine-timing` (which freezes structure unless `--no-freeze` is passed)",
+        "segment_stats": {
+            "count": len(durations),
+            "avg_segment_ms": avg_segment_ms,
+            "max_segment_ms": max_segment_ms,
+            "avg_speech_ms": avg_speech_ms,
+            "long_speech_count": long_speech_count,
+            "needs_resegment": needs_resegment,
+        },
+        "next": (
+            f"segments look chunk-level (avg {avg_speech_ms / 1000:.1f}s, {long_speech_count} speech cues > 7s); "
+            "run `subhue resegment` before `subhue refine-timing`"
+            if needs_resegment and not resegment
+            else "if you need sentence splitting / reconcile / merge / split, do it before `subhue refine-timing` (which freezes structure unless `--no-freeze` is passed)"
+        ),
     }
     if report.get("unaligned_words"):
         align_result["unaligned_word_count"] = len(report["unaligned_words"])
         align_result["unaligned_words"] = report["unaligned_words"]
     warnings = list(report.get("warnings") or [])
+    if needs_resegment and not resegment:
+        warnings.append(
+            f"chunk-level speech segments detected (avg {avg_speech_ms / 1000:.1f}s, max {max_speech_ms / 1000:.1f}s, "
+            f"{long_speech_count} > 7s); run `subhue resegment` (or pass `align --resegment`) before translating"
+        )
     if ws.load_manifest().get("frozen"):
         warnings.append(
             "workspace structure is frozen; downstream 05_timed may be stale. Run `subhue unfreeze` to unlock structural edits."
@@ -739,6 +784,12 @@ def _impl_align(
         record_decision(ws, "align", dec["kind"], dec["value"], source=dec["source"], reason=dec["reason"])
     if align_decisions:
         align_result["auto_decisions"] = align_decisions
+    if resegment:
+        from .pipeline_stages import impl_resegment
+
+        reseg_res = impl_resegment(video, str(ws.run_dir))
+        align_result["resegment"] = reseg_res
+        align_result["next"] = reseg_res["next"]
     if refine_timing:
         refine_res = _impl_refine_timing(video, str(ws.run_dir))
         align_result["refine_timing"] = refine_res
@@ -772,6 +823,9 @@ def align_cmd(
     vocal_sep_engine: str | None = typer.Option(None, "--vocal-sep-engine", help="demucs | audio-separator"),
     vocal_sep_model: str | None = typer.Option(None, "--vocal-sep-model", help="model filename for audio-separator"),
     refine_timing: bool = typer.Option(False, "--refine-timing", help="chain `refine-timing` immediately after align"),
+    resegment: bool = typer.Option(
+        False, "--resegment", help="chain `resegment` immediately after align (before `refine-timing`)"
+    ),
     aligner_model: str | None = typer.Option(
         None, "--aligner-model", help="optional model override for cohere/anchor/dtw aligners"
     ),
@@ -790,6 +844,7 @@ def align_cmd(
         vocal_sep_model,
         refine_timing,
         aligner_model,
+        resegment,
     )
 
 

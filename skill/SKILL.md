@@ -44,7 +44,7 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
   - User only says "make subtitles" (no format specified): **ask explicitly** in the gate card — `mux` (lossless soft-sub MKV, recommended default), `export` (standalone `.ass`/`.srt`/`.vtt`), or `burn` (hard-subbed video). Never run both `burn` and `mux` unprompted. In unattended mode, follow `burn.output_action` (default `"mux"`).
 - **Hotwords (`--keyterms`)**: Curate up to 20 high-value proper nouns from the prompt, filename/title, or reference text (web lookup only when public and permitted). Disclose them in the gate card since cloud backends upload them.
 - **Qwen3-ASR & offline routing** (when user leaves backend open; details in `references/providers-and-profiles.md`):
-  - Choose `qwen3-asr-0.6b` (default) vs `qwen3-asr-1.7b` (noisy/long/multilingual singing) and state it in the plan card.
+  - Choose `qwen3-asr-0.6b` (speed-first default, best for drafts) vs `qwen3-asr-1.7b` (recommended for noisy/long/multilingual singing and >=5 min or proper-noun-dense English speech/commentary) and state it in the plan card (inspect `plan`'s `model_guidance` including `qwen_1_7b_cached` and `needs_resegment`).
   - Pure Japanese dialogue/anime: `haas-ja` (or `kanaria` on CPU-only) + `align --aligner cohere` / `qwen3`.
   - Multilingual speech / commercial alignment: `cohere-asr` / `align --aligner cohere` (Apache-2.0) or `moss-local`.
   - Overlapping speakers: `--diarize-model nemotron-3-diarization`.
@@ -62,7 +62,7 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
 
 ### 4. Lyrics, Speaker Separation & Freeze Sequence
 - Reference lyrics **never** skip transcription (MC talk and ad-libs live only in audio).
-- Fixed order: `transcribe` → merge `cN_spk_M` via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` → optional `resegment` / `proofread` patch (on `04_aligned`) → `refine-timing` (freezes `seg_id` and count; use `subhue unfreeze` only if restructuring is truly needed) → windowed `view --compact` + `patch` (`translate_only`) → `suggest-fx` → `format-layout --fx-plan fx_plan.json` → `lint --fx-plan --strict` → `preview-frame` → chosen delivery (`export` | `mux` | `burn`) → `verify`.
+- **Fixed order**: `transcribe` → merge `cN_spk_M` via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` (pass `--resegment` for chunk-level speech ASR, or run `resegment` afterward) → optional `resegment` / `proofread` patch (on `04_aligned`) → `refine-timing` (freezes `seg_id` and count; use `subhue unfreeze` only if restructuring is truly needed) → windowed `view --compact` + `patch` (`translate_only`) → `suggest-fx` (pass `--avoid-bottom <px>` when avoiding intermittent native/hardcoded bottom subtitles) → `format-layout --fx-plan fx_plan.json` → `lint --fx-plan --strict` → `preview-frame` → chosen delivery (`export` | `mux` | `burn`) → `verify`.
 - Never reorder, merge, or spoil translations across segments. **Never put two different speakers on one line**: split into separate segments first; for simultaneous speech, use `track: 0` (bottom) and `track: 1` (top `\an8`); `/` is last resort only.
 - Use `subhue shift --offset-ms <N> [--section MM:SS-MM:SS]` for constant global/section delays instead of per-line `set_timing`. Always run `align --aligner ctc` after `moss` (no word timestamps).
 
@@ -106,16 +106,16 @@ subhue patch     --for song.mp4 --file resolve_patch.json --dry-run
 subhue patch     --for song.mp4 --file resolve_patch.json
 
 # 4. Align & freeze structure (--center-channel for 5.1/7.1; --vocal-sep-engine demucs|audio-separator)
-subhue align         --for song.mp4 --aligner auto
+subhue align         --for song.mp4 --aligner auto [--resegment]
 # optional before freeze: subhue resegment --for song.mp4 | subhue unfreeze --for song.mp4
 subhue refine-timing --for song.mp4
 
-# 5. Translate 1:1 in 30–50 segment windows
-subhue view  --for song.mp4 --compact --window 0:40
+# 5. Translate 1:1 in 30–50 segment windows (add --with-words for aligned word timestamps)
+subhue view  --for song.mp4 --compact --window 0:40 [--with-words]
 subhue patch --for song.mp4 --file tr_patch.json
 
 # 6. FX suggestion, pixel-aware layout & strict lint
-subhue suggest-fx    --for song.mp4 --out fx_plan.json [--title "Song Title" --subtitle "Artist"] [--preset my_theme]
+subhue suggest-fx    --for song.mp4 --out fx_plan.json [--title "Song Title" --subtitle "Artist"] [--preset my_theme] [--avoid-bottom 100]
 subhue format-layout --for song.mp4 --fx-plan fx_plan.json
 subhue style list
 subhue style save    --name my_theme --from fx_plan.json --scope project|global
@@ -123,8 +123,9 @@ subhue lint          --for song.mp4 --fx-plan fx_plan.json --strict
 
 # 7. Preview & deliver (run only the chosen target, not all three)
 subhue preview-frame --for song.mp4 --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
-# 7a. Standalone subtitles only (defaults to .subwork/.../exports/ unless --out is passed)
+# 7a. Standalone subtitles or external renderer data contract (json/jsonl include words by default)
 subhue export        --for song.mp4 --format ass --fx-plan fx_plan.json [--out path] [--allow-incomplete]
+# subhue export      --for song.mp4 --format json|jsonl [--with-words/--no-with-words] [--compact-words] [--out path]
 # 7b. Lossless soft-sub MKV (recommended default)
 subhue mux           --for song.mp4 --fx-plan fx_plan.json [--overwrite]
 # 7c. Hard-subbed video (burn gate + trial range first)

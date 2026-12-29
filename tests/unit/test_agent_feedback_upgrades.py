@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from subhue.cli import edit_cmd, io_cmd, pipeline_cmd, plan_cmd
+from subhue.core.workspace import Workspace
+from subhue.postprocess.linter import lint_ir
+from subhue.providers.base import evaluate_keyterms
+from subhue.schema.ir import MediaInfo, Segment, SourceInfo, TranscriptIR, Word
+
+
+def _make_ir(segments: list[Segment], *, duration_ms: int = 30_000) -> TranscriptIR:
+    return TranscriptIR(
+        media=MediaInfo(
+            file_name="demo.mp4",
+            duration_ms=duration_ms,
+            coded_width=1920,
+            coded_height=1080,
+            display_width=1920,
+            display_height=1080,
+            fps=30.0,
+            aspect_profile="landscape",
+        ),
+        source=SourceInfo(provider="qwen3-asr", model="Qwen/Qwen3-ASR-0.6B", primary_language="en"),
+        segments=segments,
+    )
+
+
+def _create_ws(tmp_path: Path) -> Workspace:
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"fake-video")
+    return Workspace.create(tmp_path, video)
+
+
+def test_view_compact_with_words_and_non_compact(tmp_path: Path, monkeypatch):
+    ws = _create_ws(tmp_path)
+    seg = Segment(
+        id="seg_0001",
+        start_ms=240,
+        end_ms=1860,
+        text="Have you ever",
+        words=[
+            Word(text="Have", start_ms=240, end_ms=500),
+            Word(text="you", start_ms=510, end_ms=900),
+            Word(text="ever", start_ms=910, end_ms=1860),
+        ],
+    )
+    ws.write_stage("04_aligned", _make_ir([seg]))
+    monkeypatch.setattr(edit_cmd, "workspace_required", lambda _v, _w: ws)
+
+    compact_no_words = edit_cmd._impl_view(None, str(ws.run_dir), compact=True)
+    assert "words" not in compact_no_words["segments"][0]
+
+    compact_words = edit_cmd._impl_view(None, str(ws.run_dir), compact=True, with_words=True)
+    assert compact_words["segments"][0]["words"] == [
+        ["Have", 240, 500],
+        ["you", 510, 900],
+        ["ever", 910, 1860],
+    ]
+
+    full_words = edit_cmd._impl_view(None, str(ws.run_dir), compact=False, with_words=True)
+    assert full_words["segments"][0]["words"][0]["text"] == "Have"
+    assert full_words["segments"][0]["words"][0]["start_ms"] == 240
+
+
+def test_export_json_and_jsonl_contract(tmp_path: Path, monkeypatch):
+    ws = _create_ws(tmp_path)
+    seg = Segment(
+        id="seg_0001",
+        start_ms=240,
+        end_ms=1860,
+        text="Have you ever",
+        translations={"zh-CN": "你有没有"},
+        words=[Word(text="Have", start_ms=240, end_ms=500)],
+    )
+    ws.write_stage("04_aligned", _make_ir([seg]))
+    monkeypatch.setattr(io_cmd, "workspace_required", lambda _v, _w: ws)
+    monkeypatch.setattr(io_cmd, "project_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        io_cmd,
+        "_render_with_font_check",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not render ASS for JSON/JSONL")),
+    )
+
+    out_json = tmp_path / "out.json"
+    res_json = io_cmd._impl_export(None, str(ws.run_dir), format="json", out=str(out_json))
+    assert res_json["ok"] is True
+    assert res_json["with_words"] is True
+    raw_bytes = out_json.read_bytes()
+    assert not raw_bytes.startswith(b"\xef\xbb\xbf")
+    doc = json.loads(raw_bytes.decode("utf-8"))
+    assert doc["schema_version"] == "1.0.0"
+    assert doc["segments"][0]["translation"] == "你有没有"
+    assert doc["segments"][0]["words"] == [{"text": "Have", "start_ms": 240, "end_ms": 500}]
+
+    out_jsonl = tmp_path / "out.jsonl"
+    res_jsonl = io_cmd._impl_export(
+        None, str(ws.run_dir), format="jsonl", out=str(out_jsonl), with_words=True, compact_words=True
+    )
+    assert res_jsonl["compact_words"] is True
+    lines = out_jsonl.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    row = json.loads(lines[0])
+    assert row["words"] == [["Have", 240, 500]]
+
+    out_no_words = tmp_path / "no_words.jsonl"
+    io_cmd._impl_export(None, str(ws.run_dir), format="jsonl", out=str(out_no_words), with_words=False)
+    row_no_words = json.loads(out_no_words.read_text(encoding="utf-8").strip())
+    assert "words" not in row_no_words
+
+
+def test_linter_flags_long_speech_cue():
+    ir = _make_ir(
+        [
+            Segment(id="seg_0001", start_ms=0, end_ms=13_500, text="Long chunk of speech.", kind="speech"),
+            Segment(id="seg_0002", start_ms=14_000, end_ms=18_500, text="Normal cue.", kind="speech"),
+        ]
+    )
+    res = lint_ir(ir)
+    long_issues = [i for i in res["issues"] if i["code"] == "SPEECH_LONG_CUE"]
+    assert [i["seg_id"] for i in long_issues] == ["seg_0001"]
+    assert long_issues[0]["severity"] == "warning"
+
+
+def test_evaluate_keyterms_hits_misses_and_suspects():
+    res = evaluate_keyterms(
+        ["FromSoftware", "Yharnam", "Lordran", "Sekiro"],
+        [
+            ("seg_0001", "FromSoftware made Yarnham and Lorden."),
+            ("seg_0002", "Nothing else matches here."),
+        ],
+    )
+    assert res["keyterms_hit"] == ["FromSoftware"]
+    assert res["keyterms_missed"] == ["Yharnam", "Lordran", "Sekiro"]
+    suspect_terms = {s["term"]: s for s in res["keyterms_suspects"]}
+    assert suspect_terms["Yharnam"]["seg_id"] == "seg_0001"
+    assert "arnham" in suspect_terms["Yharnam"]["candidate"].lower()
+    assert suspect_terms["Lordran"]["seg_id"] == "seg_0001"
+
+
+def test_plan_model_guidance_for_long_qwen_06b(monkeypatch):
+    monkeypatch.setattr(
+        plan_cmd,
+        "models_status",
+        lambda _cfg: {"models": {"qwen3-asr-1.7b": {"cached": True}}},
+    )
+    mg = plan_cmd._build_model_guidance(
+        cfg={"defaults": {}},
+        provider="qwen3-asr",
+        profile={},
+        media_summary={"duration_ms": 436_000},
+    )
+    assert mg is not None
+    assert mg["selected_model"] == "Qwen/Qwen3-ASR-0.6B"
+    assert mg["recommended_model"] == "Qwen/Qwen3-ASR-1.7B"
+    assert mg["qwen_1_7b_cached"] is True
+    assert mg["needs_resegment"] is True
+    assert mg["estimated_raw_chunks"] == 30
+    assert any("resegment" in n for n in mg["notes"])
+    assert any("1.7b" in n.lower() for n in mg["notes"])
+
+
+def test_align_warns_on_chunk_level_speech_and_chains_resegment(tmp_path: Path, monkeypatch):
+    ws = _create_ws(tmp_path)
+    long_seg = Segment(
+        id="seg_0001",
+        start_ms=0,
+        end_ms=13_000,
+        text="First sentence ends here. Second sentence follows right after.",
+        kind="speech",
+        words=[
+            Word(text="First", start_ms=0, end_ms=500),
+            Word(text="sentence", start_ms=520, end_ms=1200),
+            Word(text="ends", start_ms=1220, end_ms=1600),
+            Word(text="here.", start_ms=1620, end_ms=2000),
+            Word(text="Second", start_ms=3000, end_ms=3600),
+            Word(text="sentence", start_ms=3620, end_ms=4400),
+            Word(text="follows", start_ms=4420, end_ms=5200),
+            Word(text="right", start_ms=5220, end_ms=6000),
+            Word(text="after.", start_ms=6020, end_ms=13000),
+        ],
+    )
+    ws.write_stage("01_raw", _make_ir([long_seg]))
+    monkeypatch.setattr(pipeline_cmd, "workspace_required", lambda _v, _w: ws)
+    monkeypatch.setattr(pipeline_cmd, "project_dir", lambda: tmp_path)
+    monkeypatch.setattr(pipeline_cmd, "_ensure_media", lambda _ws, _cfg: {"has_video": False})
+    monkeypatch.setattr(pipeline_cmd, "run_alignment", lambda *_a, **_kw: {"aligner": "qwen3", "aligned": 1})
+
+    res = pipeline_cmd._impl_align(None, str(ws.run_dir), vocal_sep=False)
+    assert res["segment_stats"]["needs_resegment"] is True
+    assert "resegment" in res["next"]
+    assert any("resegment" in w for w in res["warnings"])
+
+    monkeypatch.setattr(
+        "subhue.cli.pipeline_stages.workspace_required",
+        lambda _v, _w: ws,
+    )
+    res_chained = pipeline_cmd._impl_align(None, str(ws.run_dir), vocal_sep=False, resegment=True)
+    assert res_chained["resegment"]["after_segments"] >= 2
+    assert "warnings" not in res_chained or not any("chunk-level speech" in w for w in res_chained["warnings"])
+
+
+def test_suggest_fx_avoid_bottom_raises_safe_zone(tmp_path: Path, monkeypatch):
+    ws = _create_ws(tmp_path)
+    ws.write_stage("04_aligned", _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Hello")]))
+    monkeypatch.setattr(io_cmd, "workspace_required", lambda _v, _w: ws)
+    monkeypatch.setattr(io_cmd, "project_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        io_cmd,
+        "build_fx_suggestion",
+        lambda *_a, **_kw: {
+            "recommended_preset": "landscape",
+            "preset_path": "landscape.json",
+            "reason": "test",
+            "palette": {},
+            "font_selection": {},
+            "segment_roles": {},
+            "role_stats": {},
+            "review_items": [],
+            "adjustments": [],
+            "warnings": [],
+            "fx_plan": {"version": "1.0.0", "safe_zones": {"top": 36, "bottom": 48, "left": 48, "right": 48}},
+        },
+    )
+    monkeypatch.setattr(
+        io_cmd,
+        "_check_plan_fonts",
+        lambda *_a, **_kw: {"resolved": {}, "missing_fonts": [], "missing_glyphs": []},
+    )
+    monkeypatch.setattr(
+        io_cmd,
+        "font_search_dirs",
+        lambda *_a, **_kw: [],
+    )
+    out_plan = tmp_path / "fx_plan.json"
+    res = io_cmd._impl_suggest_fx(
+        None, str(ws.run_dir), sample_frames=False, out=str(out_plan), avoid_bottom=110
+    )
+    assert res["fx_plan"]["safe_zones"]["bottom"] == 110
+    assert json.loads(out_plan.read_text(encoding="utf-8"))["safe_zones"]["bottom"] == 110
+    assert any("--avoid-bottom" in a for a in res["adjustments"])
+
+    # Does not shrink an existing larger safe_zones.bottom
+    res_lower = io_cmd._impl_suggest_fx(None, str(ws.run_dir), sample_frames=False, avoid_bottom=20)
+    assert res_lower["fx_plan"]["safe_zones"]["bottom"] == 48
+    assert not any("--avoid-bottom" in a for a in res_lower["adjustments"])

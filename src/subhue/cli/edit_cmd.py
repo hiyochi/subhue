@@ -170,6 +170,11 @@ def _impl_view(
                     "translation_color_spans": {
                         k: [c.model_dump() for c in v] for k, v in s.translation_color_spans.items()
                     },
+                    **(
+                        {"words": [[w.text, w.start_ms, w.end_ms] for w in s.words]}
+                        if with_words
+                        else {}
+                    ),
                 }
                 for s in window_segs
             ],
@@ -544,7 +549,11 @@ def view_cmd(
     ),
     context: int = typer.Option(5, "--context"),
     lang: str = typer.Option("zh-CN", "--lang"),
-    with_words: bool = typer.Option(False, "--with-words"),
+    with_words: bool = typer.Option(
+        False,
+        "--with-words",
+        help="include aligned word timestamps (dict objects by default, or compact [text, start_ms, end_ms] with --compact)",
+    ),
 ) -> None:
     return guarded(_impl_view)(video, work_dir, with_ref, compact, window, context, lang, with_words)
 

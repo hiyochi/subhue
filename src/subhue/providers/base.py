@@ -183,6 +183,73 @@ def resolve_keyterms(ctx: ProviderContext) -> list[str]:
     return out
 
 
+def evaluate_keyterms(
+    keyterms: list[str],
+    segments: list[tuple[str, str]],
+    *,
+    suspect_threshold: float = 70.0,
+) -> dict[str, Any]:
+    """Compare requested keyterms against transcribed (seg_id, text) pairs."""
+    import re
+
+    from rapidfuzz import fuzz
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for raw in keyterms:
+        term = str(raw).strip()
+        if not term:
+            continue
+        low = term.lower()
+        if low not in seen:
+            seen.add(low)
+            deduped.append(term)
+
+    hit: list[str] = []
+    missed: list[str] = []
+    suspects: list[dict[str, Any]] = []
+    for term in deduped:
+        is_simple_ascii_word = bool(re.fullmatch(r"[A-Za-z0-9]+", term))
+        pattern = (
+            re.compile(rf"\b{re.escape(term)}\b", re.IGNORECASE)
+            if is_simple_ascii_word
+            else re.compile(re.escape(term), re.IGNORECASE)
+        )
+        if any(pattern.search(text) for _seg_id, text in segments if text):
+            hit.append(term)
+            continue
+        missed.append(term)
+        if len(term) < 4:
+            continue
+        term_low = term.lower()
+        best_score = 0.0
+        best_entry: dict[str, Any] | None = None
+        for seg_id, text in segments:
+            if not text:
+                continue
+            aligned = fuzz.partial_ratio_alignment(term_low, text.lower())
+            if aligned is None:
+                continue
+            score = float(aligned.score)
+            if score >= suspect_threshold and score > best_score:
+                candidate = text[aligned.dest_start : aligned.dest_end].strip()
+                if candidate and candidate.lower() != term_low:
+                    best_score = score
+                    best_entry = {
+                        "term": term,
+                        "candidate": candidate,
+                        "score": round(score, 1),
+                        "seg_id": seg_id,
+                    }
+        if best_entry is not None:
+            suspects.append(best_entry)
+    return {
+        "keyterms_hit": hit,
+        "keyterms_missed": missed,
+        "keyterms_suspects": suspects,
+    }
+
+
 class Provider:
     name = "base"
     capabilities: ClassVar[dict[str, bool]] = {

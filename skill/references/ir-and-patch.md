@@ -76,3 +76,37 @@ burn_stage/       # ASCII-only staging dir holding sub.ass and fonts/
 - **Undo**: `subhue rollback --for <video> --to-rev N` restores `rev_(N+1).before.json` losslessly. Inspect changes between revisions or stages with `subhue diff --for <video> [--rev-a A --rev-b B | --stage S]`.
 - **Unfreeze structure**: `subhue unfreeze --for <video>` clears `manifest.frozen` when structural `merge_segments` / `split_segment` edits are intentionally needed after `refine-timing` (downstream stages must be re-run afterward).
 - **Bulk timestamp shift**: `subhue shift --for <video> --offset-ms <N> [--section MM:SS-MM:SS]` shifts all cues (or cues inside a section) by a constant non-zero millisecond offset without manually patching each segment.
+
+## Reading Word Timestamps & External Renderer Contract
+
+Never read `.subwork/runs/<run>/04_aligned.json` directly. Use the public CLI interfaces:
+
+- **Windowed inspection**: `subhue view --for <video> --with-words [--window START:END]` returns full word dicts; adding `--compact` returns compact `[text, start_ms, end_ms]` tuples per segment.
+- **Stable export contract**: `subhue export --for <video> --format json|jsonl [--with-words/--no-with-words] [--compact-words] [--out path]` exports aligned/translated cues for custom ASS or external renderers without running font checks or ASS compilation:
+
+```json
+{
+  "schema_version": "1.0.0",
+  "stage": "04_aligned",
+  "revision": 3,
+  "translation_language": "zh-CN",
+  "segments": [
+    {
+      "id": "seg_0001",
+      "start_ms": 240,
+      "end_ms": 1860,
+      "text": "Have you ever asked yourself",
+      "translation": "你有没有问过自己",
+      "translations": {"zh-CN": "你有没有问过自己"},
+      "kind": "speech",
+      "track": 0,
+      "speaker_ids": [],
+      "color_spans": [],
+      "translation_color_spans": {},
+      "words": [{"text": "Have", "start_ms": 240, "end_ms": 400}]
+    }
+  ]
+}
+```
+
+Use `--format jsonl` for one segment JSON object per line, or `--compact-words` for `[text, start_ms, end_ms]` tuples.

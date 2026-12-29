@@ -210,6 +210,37 @@ def _probe_streams_summary(path: str | Path, cfg: dict[str, Any]) -> list[dict[s
     return out
 
 
+def _serialize_export_segment(
+    seg,
+    *,
+    target_lang: str,
+    with_words: bool,
+    compact_words: bool = False,
+) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "id": seg.id,
+        "start_ms": seg.start_ms,
+        "end_ms": seg.end_ms,
+        "text": seg.text,
+        "translation": seg.translations.get(target_lang),
+        "translations": dict(seg.translations),
+        "kind": seg.kind,
+        "track": seg.track,
+        "speaker_ids": list(seg.speaker_ids),
+        "color_spans": [c.model_dump(mode="json") for c in seg.color_spans],
+        "translation_color_spans": {
+            k: [c.model_dump(mode="json") for c in v] for k, v in seg.translation_color_spans.items()
+        },
+    }
+    if with_words:
+        item["words"] = (
+            [[w.text, w.start_ms, w.end_ms] for w in seg.words]
+            if compact_words
+            else [{"text": w.text, "start_ms": w.start_ms, "end_ms": w.end_ms} for w in seg.words]
+        )
+    return item
+
+
 def _impl_export(
     video: str | None,
     work_dir: str | None,
@@ -219,6 +250,8 @@ def _impl_export(
     out: str | None = None,
     display_mode: str | None = None,
     allow_incomplete: bool = False,
+    with_words: bool = True,
+    compact_words: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -231,12 +264,8 @@ def _impl_export(
     coverage, cov_warnings = _check_delivery_coverage(
         ir, plan, allow_incomplete=effective_allow_incomplete, context="export"
     )
-    source_fp = str((ws.manifest.get("video") or {}).get("fingerprint") or "")
-    rendered_info = _render_with_font_check(
-        ir, plan, cfg, ws.project_dir, editable=editable, source_fingerprint=source_fp or None
-    )
     fmt = format.lower()
-    if fmt not in {"ass", "srt", "vtt", "all"}:
+    if fmt not in {"ass", "srt", "vtt", "json", "jsonl", "all"}:
         raise SubhueError("BAD_FORMAT", f"unsupported format: {format}")
     formats = ["ass", "srt", "vtt"] if fmt == "all" else [fmt]
     video_stem = Path(ws.manifest["video"]["name"]).stem
@@ -254,6 +283,52 @@ def _impl_export(
         out_dir = ws.run_dir / "exports"
         out_dir.mkdir(parents=True, exist_ok=True)
         targets = {f: out_dir / f"{video_stem}.{f}" for f in formats}
+
+    if fmt in {"json", "jsonl"}:
+        target = targets[fmt]
+        target_lang = plan.translation_language
+        seg_items = [
+            _serialize_export_segment(
+                s,
+                target_lang=target_lang,
+                with_words=with_words,
+                compact_words=compact_words,
+            )
+            for s in ir.segments
+        ]
+        if fmt == "json":
+            doc = {
+                "schema_version": "1.0.0",
+                "stage": stage,
+                "revision": ir.revision,
+                "translation_language": target_lang,
+                "media": ir.media.model_dump(mode="json"),
+                "source": ir.source.model_dump(mode="json"),
+                "speakers": {k: v.model_dump(mode="json") for k, v in ir.speakers.items()},
+                "segments": seg_items,
+            }
+            target.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        else:
+            lines = [json.dumps(item, ensure_ascii=False) for item in seg_items]
+            target.write_text(("\n".join(lines) + "\n") if lines else "", encoding="utf-8")
+        return {
+            "ok": True,
+            "workspace": str(ws.run_dir),
+            "stage": stage,
+            "revision": ir.revision,
+            "format": fmt,
+            "files": {fmt: str(target)},
+            "segments": len(seg_items),
+            "with_words": with_words,
+            "compact_words": compact_words if with_words else False,
+            "coverage": coverage,
+            "warnings": cov_warnings,
+        }
+
+    source_fp = str((ws.manifest.get("video") or {}).get("fingerprint") or "")
+    rendered_info = _render_with_font_check(
+        ir, plan, cfg, ws.project_dir, editable=editable, source_fingerprint=source_fp or None
+    )
     files: dict[str, str] = {}
     editable_meta: dict[str, Any] | None = None
     for f in formats:
@@ -837,7 +912,7 @@ def _impl_mux(
 def export_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
-    format: str = typer.Option("ass", "--format"),
+    format: str = typer.Option("ass", "--format", help="ass | srt | vtt | json | jsonl | all"),
     fx_plan: str | None = typer.Option(None, "--fx-plan"),
     editable: bool = typer.Option(False, "--editable"),
     out: str | None = typer.Option(None, "--out"),
@@ -845,8 +920,29 @@ def export_cmd(
     allow_incomplete: bool = typer.Option(
         False, "--allow-incomplete", help="allow exporting translated_only drafts with missing translations"
     ),
+    with_words: bool = typer.Option(
+        True,
+        "--with-words/--no-with-words",
+        help="include aligned word timestamps in json/jsonl exports",
+    ),
+    compact_words: bool = typer.Option(
+        False,
+        "--compact-words",
+        help="encode words as [text, start_ms, end_ms] tuples in json/jsonl exports",
+    ),
 ) -> None:
-    return guarded(_impl_export)(video, work_dir, format, fx_plan, editable, out, display_mode, allow_incomplete)
+    return guarded(_impl_export)(
+        video,
+        work_dir,
+        format,
+        fx_plan,
+        editable,
+        out,
+        display_mode,
+        allow_incomplete,
+        with_words,
+        compact_words,
+    )
 
 
 def import_sub_cmd(
@@ -963,6 +1059,7 @@ def _impl_suggest_fx(
     match_area_ratio: float = 1.0,
     profile: str | None = None,
     font_style: str | None = None,
+    avoid_bottom: int | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     proj = project_dir()
@@ -996,6 +1093,16 @@ def _impl_suggest_fx(
                 details={"options": sorted(VALID_DISPLAY_MODES)},
             )
         result["fx_plan"]["display_mode"] = display_mode
+    if avoid_bottom is not None:
+        safe_zones = dict(result["fx_plan"].get("safe_zones") or {})
+        old_bottom = int(safe_zones.get("bottom") or 0)
+        new_bottom = max(old_bottom, int(avoid_bottom))
+        safe_zones["bottom"] = new_bottom
+        result["fx_plan"]["safe_zones"] = safe_zones
+        if new_bottom != old_bottom:
+            result["adjustments"].append(
+                f"raised safe_zones.bottom from {old_bottom}px to {new_bottom}px (--avoid-bottom)"
+            )
     plan = FxPlan.model_validate(result["fx_plan"])
     dirs = font_search_dirs(cfg, ws.project_dir)
     font_check = _check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
@@ -1128,6 +1235,12 @@ def suggest_fx_cmd(
     font_style: str | None = typer.Option(
         None, "--font-style", help="override preferred font style: rounded | sans | serif | display"
     ),
+    avoid_bottom: int | None = typer.Option(
+        None,
+        "--avoid-bottom",
+        min=0,
+        help="minimum safe_zones.bottom in pixels to avoid native/hardcoded bottom subtitles",
+    ),
 ) -> None:
     return guarded(_impl_suggest_fx)(
         video,
@@ -1143,6 +1256,7 @@ def suggest_fx_cmd(
         match_area_ratio,
         profile,
         font_style,
+        avoid_bottom,
     )
 
 

@@ -19,6 +19,7 @@ HALLUCINATION_PATTERNS = [
 
 MIN_DURATION_MS = 600
 FLICKER_MS = 400
+SPEECH_LONG_CUE_MS = 7000
 
 
 def _issue(severity: str, code: str, message: str, seg_id: str | None = None, **extra: Any) -> dict[str, Any]:
@@ -166,6 +167,16 @@ def lint_ir(
                     "warning",
                     "ALIGN_LONG_CUE",
                     f"singing segment unusually long ({duration}ms); check trailing drift",
+                    seg.id,
+                    duration_ms=duration,
+                )
+            )
+        elif seg.kind == "speech" and duration > SPEECH_LONG_CUE_MS:
+            issues.append(
+                _issue(
+                    "warning",
+                    "SPEECH_LONG_CUE",
+                    f"speech segment exceeds {SPEECH_LONG_CUE_MS}ms ({duration}ms); consider running `subhue resegment`",
                     seg.id,
                     duration_ms=duration,
                 )

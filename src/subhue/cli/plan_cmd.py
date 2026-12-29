@@ -18,9 +18,11 @@ from ..core.config import (
     resolve_align_mode,
     resolve_vocal_sep_stage,
 )
+from ..core.env_manager import models_status
 from ..core.workspace import Workspace
 from ..media.ffmpeg import probe_media, run_binary
 from ..postprocess.linter import compute_translation_coverage, lint_ir
+from ..providers.qwen_asr import select_qwen_asr_model
 from ..schema.response import EXIT_POLICY, SubhueError
 from .common import (
     guarded,
@@ -116,6 +118,69 @@ def _build_host_agent_estimate(
             "`subhue review-clips --for <video>` for targeted host_agent verification"
         ),
     }
+
+
+def _build_model_guidance(
+    *,
+    cfg: dict[str, Any],
+    provider: str,
+    profile: dict[str, Any],
+    media_summary: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    duration_ms = int(media_summary.get("duration_ms") or 0) if media_summary else 0
+    duration_min = duration_ms / 60_000.0 if duration_ms > 0 else 0.0
+    if provider == "qwen3-asr":
+        selected = select_qwen_asr_model(profile)
+        is_06b = "0.6b" in selected.lower()
+        chunked = duration_ms > 60_000
+        try:
+            ms = models_status(cfg)
+            qwen_17b_cached = bool(((ms.get("models") or {}).get("qwen3-asr-1.7b") or {}).get("cached"))
+        except Exception:
+            qwen_17b_cached = False
+        notes: list[str] = []
+        if chunked:
+            est_chunks = max(1, math.ceil(duration_ms / 15_000.0))
+            notes.append(
+                f"qwen3-asr outputs chunk-level segments (~15s, ~{est_chunks} raw chunks); "
+                "run `subhue align --resegment` or `subhue resegment` after alignment to get subtitle-length cues"
+            )
+        recommended_model = selected
+        if is_06b and duration_min >= 5.0:
+            recommended_model = "Qwen/Qwen3-ASR-1.7B"
+            notes.append(
+                "qwen3-asr-0.6b prioritizes speed and is best for drafts; for >=5 min or proper-noun-dense "
+                "English speech/commentary, prefer `qwen3-asr-1.7b` (or `cohere-asr` / `faster-whisper --model large-v3`)"
+            )
+        elif is_06b:
+            notes.append(
+                "qwen3-asr-0.6b prioritizes speed (good for drafts); pass `--model qwen3-asr-1.7b` for higher term accuracy"
+            )
+        return {
+            "provider": provider,
+            "selected_model": selected,
+            "recommended_model": recommended_model,
+            "qwen_1_7b_cached": qwen_17b_cached,
+            "segmentation_level": "chunk" if chunked else "segment",
+            "needs_resegment": chunked,
+            "estimated_raw_chunks": max(1, math.ceil(duration_ms / 15_000.0)) if chunked else None,
+            "notes": notes,
+        }
+    if provider == "funasr-nano":
+        chunked = duration_ms > 25_000
+        return {
+            "provider": provider,
+            "selected_model": str(profile.get("model") or "Fun-ASR-Nano-2512-hf"),
+            "segmentation_level": "chunk" if chunked else "segment",
+            "needs_resegment": chunked,
+            "estimated_raw_chunks": max(1, math.ceil(duration_ms / 25_000.0)) if chunked else None,
+            "notes": (
+                ["funasr-nano outputs chunk-level segments (~25s); run `subhue align --resegment` for subtitle cues"]
+                if chunked
+                else []
+            ),
+        }
+    return None
 
 
 def _impl_plan(
@@ -371,6 +436,19 @@ def _impl_plan(
             chosen_provider=chosen,
             skipped_providers=skipped,
             offline=offline,
+        ),
+        **(
+            {"model_guidance": mg}
+            if (
+                mg := _build_model_guidance(
+                    cfg=cfg,
+                    provider=chosen,
+                    profile=profile,
+                    media_summary=media_summary,
+                )
+            )
+            is not None
+            else {}
         ),
         **(
             {
