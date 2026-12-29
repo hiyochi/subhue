@@ -88,51 +88,39 @@ from .pipeline_stages import (
 
 
 def _provider_for(name: str, cfg: dict[str, Any]):
-    if name == "host_agent":
+    from ..providers.registry import all_provider_names, canonical_provider_name
+
+    canonical = canonical_provider_name(name)
+    if canonical == "host_agent":
         raise SubhueError(
             "HOST_AGENT_REQUIRES_SUBCOMMANDS",
             "host_agent uses the three-step protocol: prepare, ingest, assemble",
             hint="run `subhue transcribe prepare --for <video> --provider host_agent`",
         )
-    if name == "gemini":
+    if canonical == "gemini":
         return GeminiProvider()
-    if name == "qwen3-asr":
+    if canonical == "qwen3-asr":
         return QwenAsrProvider()
-    if name in {"faster-whisper", "whisper"}:
+    if canonical == "faster-whisper":
         return WhisperProvider()
-    if name == "funasr":
+    if canonical == "funasr":
         return FunAsrProvider()
-    if name in {"funasr-nano", "fun-asr-nano"}:
+    if canonical == "funasr-nano":
         return FunAsrNanoProvider()
-    if name == "kanaria":
+    if canonical == "kanaria":
         return KanariaProvider()
-    if name in {"haas-ja", "haas-ja-v1.5"}:
+    if canonical == "haas-ja":
         return HaasJaProvider()
-    if name in {"moss-local", "moss-transcribe-diarize"}:
+    if canonical == "moss-local":
         return MossLocalProvider()
-    if name in {"cohere-asr", "cohere", "cohere-transcribe"}:
+    if canonical == "cohere-asr":
         return CohereAsrProvider()
-    if name in {"deepgram", "assemblyai", "moss"}:
-        return CloudAsrProvider(name)
+    if canonical in {"deepgram", "assemblyai", "moss"}:
+        return CloudAsrProvider(canonical)
     raise SubhueError(
         "UNKNOWN_PROVIDER",
         f"unknown provider: {name}",
-        details={
-            "options": [
-                "gemini",
-                "qwen3-asr",
-                "faster-whisper",
-                "funasr",
-                "funasr-nano",
-                "kanaria",
-                "haas-ja",
-                "moss-local",
-                "cohere-asr",
-                "deepgram",
-                "assemblyai",
-                "moss",
-            ]
-        },
+        details={"options": list(all_provider_names(include_host=False))},
     )
 
 

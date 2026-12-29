@@ -6,28 +6,16 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from ..providers.registry import (
+    cloud_provider_env_map,
+    local_provider_env_map,
+    multimodal_provider_names,
+)
 from ..schema.response import EXIT_POLICY, EXIT_USAGE, SubhueError
 
-CLOUD_PROVIDERS = {
-    "gemini": "GEMINI_API_KEY",
-    "deepgram": "DEEPGRAM_API_KEY",
-    "assemblyai": "ASSEMBLYAI_API_KEY",
-    "moss": "MOSS_API_KEY",
-}
-LOCAL_PROVIDER_ENVS = {
-    "qwen3-asr": "align-qwen",
-    "faster-whisper": "local-asr",
-    "whisper": "local-asr",
-    "funasr": "local-asr",
-    "funasr-nano": "local-asr",
-    "kanaria": "local-asr",
-    "haas-ja": "local-asr",
-    "moss-local": "local-asr",
-    "cohere-asr": "local-asr",
-    "cohere": "local-asr",
-    "cohere-transcribe": "local-asr",
-}
-MULTIMODAL_PROVIDERS = {"gemini", "host_agent"}
+CLOUD_PROVIDERS = cloud_provider_env_map()
+LOCAL_PROVIDER_ENVS = local_provider_env_map()
+MULTIMODAL_PROVIDERS = multimodal_provider_names()
 SINGING_PROFILES = {"live_concert", "live_concert_local", "live_concert_agent", "studio_mv"}
 
 DEFAULTS: dict[str, Any] = {

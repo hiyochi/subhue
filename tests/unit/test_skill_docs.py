@@ -88,6 +88,63 @@ def test_config_example_profiles_match_defaults():
     assert set(example["profiles"].keys()) == set(DEFAULTS["profiles"].keys())
 
 
+def test_provider_registry_matches_config_dispatch_and_docs():
+    from subhue.cli.pipeline_cmd import _provider_for
+    from subhue.core.config import CLOUD_PROVIDERS, LOCAL_PROVIDER_ENVS, MULTIMODAL_PROVIDERS
+    from subhue.core.worker import TASKS
+    from subhue.providers.registry import (
+        PROVIDER_SPECS,
+        all_provider_names,
+        canonical_provider_name,
+    )
+    from subhue.schema.response import SubhueError
+
+    # Registry uniquely derives config maps.
+    canonical_names = all_provider_names(include_host=True)
+    assert len(canonical_names) == len(set(canonical_names))
+    assert set(CLOUD_PROVIDERS.keys()) == {s.name for s in PROVIDER_SPECS if s.tier == "cloud"}
+    assert MULTIMODAL_PROVIDERS == {s.name for s in PROVIDER_SPECS if s.multimodal}
+    for spec in PROVIDER_SPECS:
+        if spec.tier == "local":
+            for key in (spec.name, *spec.aliases):
+                assert LOCAL_PROVIDER_ENVS[key] == spec.local_env
+                assert canonical_provider_name(key) == spec.name
+
+    # Dispatch covers every non-host provider and surfaces all canonical options on unknown input.
+    for spec in PROVIDER_SPECS:
+        if spec.tier == "host":
+            try:
+                _provider_for(spec.name, {})
+            except SubhueError as exc:
+                assert exc.error_code == "HOST_AGENT_REQUIRES_SUBCOMMANDS"
+            else:
+                raise AssertionError("expected HOST_AGENT_REQUIRES_SUBCOMMANDS for host_agent")
+        else:
+            prov = _provider_for(spec.name, {})
+            assert prov is not None
+            for alias in spec.aliases:
+                assert type(_provider_for(alias, {})) is type(prov)
+
+    try:
+        _provider_for("nonexistent-provider", {})
+    except SubhueError as exc:
+        assert exc.error_code == "UNKNOWN_PROVIDER"
+        assert set(exc.details["options"]) == set(all_provider_names(include_host=False))
+    else:
+        raise AssertionError("expected UNKNOWN_PROVIDER")
+
+    # Docs list every canonical provider so implementation and docs never drift.
+    providers_doc = (SKILL_DIR / "references" / "providers-and-profiles.md").read_text(encoding="utf-8")
+    roadmap_doc = (REPO_ROOT / "ROADMAP.md").read_text(encoding="utf-8")
+    for name in canonical_names:
+        assert name in providers_doc, f"provider {name!r} missing from providers-and-profiles.md"
+        assert name in roadmap_doc, f"provider {name!r} missing from ROADMAP.md"
+
+    # Newly added worker tasks stay registered.
+    assert "extract_speaker_embeddings" in TASKS
+    assert "align_whisper_dtw" in TASKS
+
+
 def test_readme_and_docs_stay_in_sync_with_cli_and_presets():
     valid_cmds = _cli_top_level_commands()
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")

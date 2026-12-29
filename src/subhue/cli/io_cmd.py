@@ -404,6 +404,79 @@ def _load_base_ir_snapshot(ws, base_rev: int | None):
     return None
 
 
+def _impl_import_transcript(
+    video: str | None,
+    work_dir: str | None,
+    file: str,
+    language: str | None = None,
+    provider: str | None = None,
+    kind: str = "speech",
+    dry_run: bool = False,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    from ..export.transcript_import import load_transcript_json_file
+    from .ir_builders import build_ir_from_output, ensure_media
+
+    ws = workspace_required(video, work_dir)
+    if ws.latest_stage() is not None and not overwrite:
+        raise SubhueError(
+            "WORKSPACE_ALREADY_INITIALIZED",
+            "workspace already contains transcript stages; pass --overwrite to replace 01_raw",
+        )
+    path = Path(file).expanduser()
+    if not path.is_file():
+        raise SubhueError("TRANSCRIPT_NOT_FOUND", f"transcript JSON not found: {path}")
+    try:
+        output = load_transcript_json_file(
+            path,
+            provider_override=provider,
+            default_language=language,
+            default_kind=kind,
+        )
+    except Exception as exc:
+        raise SubhueError("TRANSCRIPT_PARSE_ERROR", f"failed to parse transcript JSON: {exc}") from exc
+
+    cfg = load_config(project_dir())
+    media = ensure_media(ws, cfg)
+    ir = build_ir_from_output(ws, media, output)
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "workspace": str(ws.run_dir),
+            "stage": "01_raw",
+            "revision": ir.revision,
+            "initialized": True,
+            "provider": output.provider,
+            "capabilities": output.capabilities,
+            "report": output.report,
+        }
+    with ws.lock():
+        ws.load_manifest()
+        ws.record_next_seg_num(len(ir.segments) + 1)
+        ws.manifest["provider"] = output.provider
+        ws.manifest["profile"] = "external_transcript"
+        ws.manifest["frozen"] = False
+        ws.manifest["transcribe_report"] = output.report
+        ws.write_stage("01_raw", ir)
+    hint = (
+        "run `subhue reconcile --ref <lyrics.txt> --propose`, `subhue align`, or `subhue refine-timing`"
+        if not output.capabilities.get("has_word_timestamps")
+        else "run `subhue resegment`, `subhue refine-timing`, or `subhue format-layout`"
+    )
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "stage": "01_raw",
+        "revision": ir.revision,
+        "initialized": True,
+        "provider": output.provider,
+        "capabilities": output.capabilities,
+        "report": output.report,
+        "hint": hint,
+    }
+
+
 def _impl_import_sub(
     video: str | None,
     work_dir: str | None,
@@ -945,6 +1018,19 @@ def export_cmd(
     )
 
 
+def import_transcript_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    file: str = typer.Option(..., "--file", help="path to structured JSON transcript (segments/words/speakers)"),
+    language: str | None = typer.Option(None, "--language", help="default primary language code"),
+    provider: str | None = typer.Option(None, "--provider", help="override source provider label in IR"),
+    kind: str = typer.Option("speech", "--kind", help="default segment kind (speech | singing | sound_event | music)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="validate and preview without writing 01_raw"),
+    overwrite: bool = typer.Option(False, "--overwrite", help="replace existing 01_raw if workspace is initialized"),
+) -> None:
+    return guarded(_impl_import_transcript)(video, work_dir, file, language, provider, kind, dry_run, overwrite)
+
+
 def import_sub_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
@@ -1365,6 +1451,7 @@ def sample_region_cmd(
 def register(app: typer.Typer) -> None:
     app.command("export")(export_cmd)
     app.command("import-sub")(import_sub_cmd)
+    app.command("import-transcript")(import_transcript_cmd)
     app.command("preview-frame")(preview_frame_cmd)
     app.command("burn")(burn_cmd)
     app.command("mux")(mux_cmd)
