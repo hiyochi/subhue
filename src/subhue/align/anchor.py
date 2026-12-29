@@ -10,12 +10,12 @@ from .normalize import normalize_for_ctc
 from .qwen3 import interpolate_words
 
 
-def anchor_words_for_segment(
+def _anchor_words_for_segment_with_status(
     seg: Segment,
     anchor_words: list[dict[str, Any]],
     *,
     margin_ms: int = 800,
-) -> list[Word]:
+) -> tuple[list[Word], bool]:
     text, _mapping = normalize_for_ctc(seg.text)
     anchor_chars: list[str] = []
     anchor_times: list[tuple[int, int]] = []
@@ -32,14 +32,14 @@ def anchor_words_for_segment(
             anchor_chars.append(ch)
             anchor_times.append((c_start, c_end))
     if not text or not anchor_chars:
-        return interpolate_words(seg)
+        return interpolate_words(seg), False
     locals_ = [
         (i, (s, e))
         for i, (s, e) in enumerate(anchor_times)
         if e >= seg.start_ms - margin_ms and s <= seg.end_ms + margin_ms
     ]
     if not locals_:
-        return interpolate_words(seg)
+        return interpolate_words(seg), False
     local_chars = "".join(anchor_chars[i] for i, _ in locals_)
     matcher = difflib.SequenceMatcher(None, text, local_chars, autojunk=False)
     char_times: list[tuple[int, int] | None] = [None] * len(text)
@@ -49,11 +49,11 @@ def anchor_words_for_segment(
                 char_times[i1 + k] = locals_[j1 + k][1]
     assigned = [t for t in char_times if t is not None]
     if not assigned:
-        return interpolate_words(seg)
+        return interpolate_words(seg), False
     first_start = assigned[0][0]
     last_end = assigned[-1][1]
     if last_end <= first_start:
-        return interpolate_words(seg)
+        return interpolate_words(seg), False
     fallback_start = max(seg.start_ms, first_start)
     fallback_end = min(seg.end_ms, last_end)
     if fallback_end <= fallback_start:
@@ -71,7 +71,17 @@ def anchor_words_for_segment(
             end = min(seg.end_ms, max(start, times[1]))
         cursor = end
         out.append(Word(text=grapheme, start_ms=start, end_ms=end, is_punctuation=False))
-    return out
+    return out, True
+
+
+def anchor_words_for_segment(
+    seg: Segment,
+    anchor_words: list[dict[str, Any]],
+    *,
+    margin_ms: int = 800,
+) -> list[Word]:
+    words, _matched = _anchor_words_for_segment_with_status(seg, anchor_words, margin_ms=margin_ms)
+    return words
 
 
 def _run_local_asr(
@@ -116,24 +126,39 @@ def align_with_anchor(
     section: str | None = None,
     model: str | None = None,
 ) -> dict[str, Any]:
+    from .qwen3 import mark_overlapping_tracks
+
     anchor_words = _run_local_asr(ir, cfg, audio_path, model=model or "small")
     aligned = 0
+    interpolated = 0
     for seg in ir.segments:
         if not seg.text.strip() or (section and seg.chapter_id != section):
             continue
-        seg.words = anchor_words_for_segment(seg, anchor_words)
-        seg.ext["alignment_status"] = "aligned"
+        words, matched = _anchor_words_for_segment_with_status(seg, anchor_words)
+        seg.words = words
+        if matched:
+            seg.ext["alignment_status"] = "aligned"
+            aligned += 1
+        else:
+            seg.ext["alignment_status"] = "interpolated"
+            interpolated += 1
         seg.ext["aligner"] = "anchor"
-        aligned += 1
-    return {"aligned": aligned, "interpolated": 0, "aligner": "anchor", "anchor_words": len(anchor_words)}
+    overlapping = mark_overlapping_tracks(ir)
+    return {
+        "aligned": aligned,
+        "interpolated": interpolated,
+        "aligner": "anchor",
+        "anchor_words": len(anchor_words),
+        "overlapping_tracks": overlapping,
+    }
 
 
-def dtw_align_chars(
+def _dtw_align_chars_with_status(
     seg: Segment,
     anchor_words: list[dict[str, Any]],
     *,
     margin_ms: int = 800,
-) -> list[Word]:
+) -> tuple[list[Word], bool]:
     """Align segment characters to local anchor timestamps via weighted DTW."""
     text, _mapping = normalize_for_ctc(seg.text)
     anchor_chars: list[str] = []
@@ -153,7 +178,7 @@ def dtw_align_chars(
             anchor_chars.append(ch)
             anchor_times.append((c_start, c_end))
     if not text or not anchor_chars:
-        return interpolate_words(seg)
+        return interpolate_words(seg), False
     n, m = len(text), len(anchor_chars)
     inf = float("inf")
     dp = [[inf] * (m + 1) for _ in range(n + 1)]
@@ -189,6 +214,7 @@ def dtw_align_chars(
     out: list[Word] = []
     cursor = seg.start_ms
     default_step = max(1, round((seg.end_ms - seg.start_ms) / max(n, 1)))
+    has_match = any(spans_by_char)
     for idx, ch in enumerate(text):
         matched = spans_by_char[idx]
         if matched:
@@ -201,7 +227,17 @@ def dtw_align_chars(
             end = min(seg.end_ms, start + default_step)
         cursor = end
         out.append(Word(text=ch, start_ms=start, end_ms=end, is_punctuation=False))
-    return out
+    return out, has_match
+
+
+def dtw_align_chars(
+    seg: Segment,
+    anchor_words: list[dict[str, Any]],
+    *,
+    margin_ms: int = 800,
+) -> list[Word]:
+    words, _matched = _dtw_align_chars_with_status(seg, anchor_words, margin_ms=margin_ms)
+    return words
 
 
 def align_with_dtw(
@@ -218,16 +254,22 @@ def align_with_dtw(
     targets = [seg for seg in ir.segments if seg.text.strip() and (not section or seg.chapter_id == section)]
     tracks = group_by_track(targets)
     aligned = 0
+    interpolated = 0
     for track_segs in tracks.values():
         for seg in track_segs:
-            seg.words = dtw_align_chars(seg, anchor_words)
-            seg.ext["alignment_status"] = "aligned"
+            words, matched = _dtw_align_chars_with_status(seg, anchor_words)
+            seg.words = words
+            if matched:
+                seg.ext["alignment_status"] = "aligned"
+                aligned += 1
+            else:
+                seg.ext["alignment_status"] = "interpolated"
+                interpolated += 1
             seg.ext["aligner"] = "dtw"
-            aligned += 1
     overlapping = mark_overlapping_tracks(ir)
     return {
         "aligned": aligned,
-        "interpolated": 0,
+        "interpolated": interpolated,
         "aligner": "dtw",
         "anchor_words": len(anchor_words),
         "tracks": len(tracks),

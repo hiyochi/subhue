@@ -310,3 +310,160 @@ def test_moss_local_and_funasr_nano_providers(tmp_path: Path, monkeypatch):
     nano_out = nano_prov.transcribe(ctx)
     assert nano_out.provider == "funasr-nano"
     assert nano_out.segments[0].text == "こんにちは"
+
+
+def test_align_pipeline_fixes_policy_diagnostics_and_stem_reuse(tmp_path: Path, monkeypatch):
+    import copy
+
+    from subhue.align import anchor as anchor_mod
+    from subhue.align.helpers import window_segments
+    from subhue.cli import pipeline_cmd
+    from subhue.core.config import DEFAULTS as CFG_DEFAULTS
+    from subhue.core.workspace import Workspace
+    from subhue.providers.base import prepare_analysis_audio
+    from subhue.providers.qwen_asr import QwenAsrProvider
+
+    # 1. window_segments splits on base language change when requested
+    s_ja = make_segment("seg_0001", 0, 1000, "こんにちは", language="ja")
+    s_en = make_segment("seg_0002", 1100, 2100, "hello world", language="en")
+    wins = window_segments([s_ja, s_en], max_window_ms=60_000, split_by_language=True)
+    assert [[s.id for s in w] for w in wins] == [["seg_0001"], ["seg_0002"]]
+
+    # 2. qwen3 align sets ext["aligner"] = "qwen3"
+    ir_q = make_ir(segments=[make_segment("seg_0001", 0, 1000, "hello", language="en")])
+    monkeypatch.setattr(
+        qwen3,
+        "run_worker",
+        lambda *_a, **_kw: {
+            "results": [{"segment_id": "seg_0001", "words": [{"text": "hello", "start_ms": 0, "end_ms": 800}]}]
+        },
+    )
+    qwen3.align_with_qwen(ir_q, {}, audio_path="fake.wav")
+    assert ir_q.segments[0].ext["aligner"] == "qwen3"
+
+    # 3. cohere emits warning for unsupported language (ru)
+    ir_ru = make_ir(segments=[make_segment("seg_0001", 0, 1000, "привет", language="ru")])
+    monkeypatch.setattr(
+        cohere_align,
+        "run_worker",
+        lambda *_a, **_kw: {
+            "results": [{"segment_id": "seg_0001", "words": [{"text": "привет", "start_ms": 0, "end_ms": 800}]}]
+        },
+    )
+    rep_ru = cohere_align.align_with_cohere(ir_ru, {}, audio_path="fake.wav")
+    assert any("ru" in w for w in rep_ru.get("warnings") or [])
+
+    # 4. anchor & dtw accurately report interpolated when no anchor words match
+    ir_a = make_ir(segments=[make_segment("seg_0001", 0, 1000, "unmatched", language="en")])
+    monkeypatch.setattr(anchor_mod, "_run_local_asr", lambda *_a, **_kw: [])
+    rep_a = anchor_mod.align_with_anchor(ir_a, {}, audio_path="fake.wav")
+    assert rep_a["aligned"] == 0 and rep_a["interpolated"] == 1
+    assert ir_a.segments[0].ext["alignment_status"] == "interpolated"
+    rep_d = anchor_mod.align_with_dtw(ir_a, {}, audio_path="fake.wav")
+    assert rep_d["aligned"] == 0 and rep_d["interpolated"] == 1
+    assert ir_a.segments[0].ext["alignment_status"] == "interpolated"
+
+    # 5. short-audio qwen3-asr warns when --language is omitted
+    short_wav = tmp_path / "short.wav"
+    short_wav.write_bytes(b"RIFF")
+    monkeypatch.setattr("subhue.providers.qwen_asr.prepare_analysis_audio", lambda ctx: (short_wav, False))
+    monkeypatch.setattr(
+        "subhue.providers.qwen_asr.run_worker",
+        lambda *_a, **_kw: {"raw": {"segments": [{"start_ms": 0, "end_ms": 1000, "text": "hi"}]}},
+    )
+    q_ctx = ProviderContext(
+        cfg=copy.deepcopy(CFG_DEFAULTS),
+        profile={},
+        workspace_dir=tmp_path,
+        media_path=short_wav,
+        media={"duration_ms": 5000},
+        profile_name="speech",
+        project_dir=tmp_path,
+        extra={},
+    )
+    q_out = QwenAsrProvider().transcribe(q_ctx)
+    assert any("without explicit --language" in w for w in q_out.report.get("warnings") or [])
+
+    # 6. prepare_analysis_audio invalidates cache when audio_stream_index changes
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    vid = proj / "multi.mp4"
+    vid.write_bytes(b"VIDEO")
+    extract_calls: list[int | None] = []
+
+    def fake_extract(_src, dst, _cfg, **kw):
+        extract_calls.append(kw.get("audio_stream_index"))
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"WAVDATA")
+        return Path(dst)
+
+    monkeypatch.setattr("subhue.providers.base.extract_audio", fake_extract)
+    p_ctx = ProviderContext(
+        cfg=copy.deepcopy(CFG_DEFAULTS),
+        profile={},
+        workspace_dir=proj,
+        media_path=vid,
+        media={"audio_stream_index": 0, "audio_start_offset_ms": 0},
+        profile_name="speech",
+        project_dir=proj,
+    )
+    prepare_analysis_audio(p_ctx)
+    prepare_analysis_audio(p_ctx)
+    p_ctx.media["audio_stream_index"] = 1
+    prepare_analysis_audio(p_ctx)
+    assert extract_calls == [0, 1]
+
+    # 7. _impl_align: blocks auto->ctc under allow_noncommercial_models=false, reuses stem on audio-only,
+    #    forwards unaligned_words, and does not pass Whisper 'small' to cohere
+    monkeypatch.chdir(proj)
+    (proj / "config.toml").write_text("[policies]\nallow_noncommercial_models = false\n", encoding="utf-8")
+    ws = Workspace.create(proj, vid)
+    ws.set_media(
+        {
+            "file_name": vid.name,
+            "duration_ms": 5000,
+            "has_video": False,
+            "audio_stream_index": 0,
+            "fingerprint": ws.manifest["video"]["fingerprint"],
+        }
+    )
+    ir_sing = make_ir(segments=[make_segment("seg_0001", 0, 1000, "la", language="ja", kind="singing")])
+    ws.write_stage("01_raw", ir_sing)
+    ws.manifest["profile"] = "anime"  # aligner = "auto"
+    ws.save_manifest()
+    stem = ws.run_dir / "stems" / "vocals_stereo.wav"
+    stem.parent.mkdir(parents=True, exist_ok=True)
+    stem.write_bytes(b"STEM")
+
+    seen: dict[str, Any] = {}
+
+    def fake_prep_align(ws_arg, media_arg, cfg_arg, **kw):
+        seen["want_vocal_sep"] = kw.get("want_vocal_sep")
+        return {"wav": None, "intervals": [], "stems": {"reused": True}, "center_channel": False}
+
+    def fake_run_align(ir_arg, cfg_arg, **kw):
+        seen["aligner"] = kw.get("aligner")
+        seen["model"] = kw.get("model")
+        return {
+            "aligner": kw.get("aligner"),
+            "aligned": 1,
+            "interpolated": 0,
+            "unaligned_words": [{"text": "x"}],
+            "bridged_singing_gaps": 2,
+            "trimmed_tail_ms": 300,
+        }
+
+    monkeypatch.setattr(pipeline_cmd, "_prepare_align_audio", fake_prep_align)
+    monkeypatch.setattr(pipeline_cmd, "run_alignment", fake_run_align)
+    res_auto = pipeline_cmd._impl_align(str(vid), None, aligner="auto")
+    assert seen["want_vocal_sep"] is True  # reused stem even though has_video is False
+    assert seen["aligner"] == "qwen3"  # auto->ctc intercepted and switched to qwen3
+    assert res_auto["unaligned_word_count"] == 1
+    assert res_auto["bridged_singing_gaps"] == 2
+    assert res_auto["trimmed_tail_ms"] == 300
+
+    # fast_draft has profile.model="small", which must not leak into cohere aligner
+    ws.manifest["profile"] = "fast_draft"
+    ws.save_manifest()
+    pipeline_cmd._impl_align(str(vid), None, aligner="cohere")
+    assert seen["model"] is None

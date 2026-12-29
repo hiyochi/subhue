@@ -119,6 +119,11 @@ class QwenAsrProvider(Provider):
                     speaker_ids=list(seg.get("speaker_ids") or []),
                 )
             )
+        report: dict[str, Any] = {"raw_segments": len(raw_segments), "keyterms_applied": len(keyterms)}
+        if not ctx.extra.get("language"):
+            report["warnings"] = [
+                "qwen3-asr ran without explicit --language; pass --language <code> to avoid cross-language drift"
+            ]
         output = ProviderOutput(
             provider="qwen3-asr",
             model=model,
@@ -126,7 +131,7 @@ class QwenAsrProvider(Provider):
             primary_language=ctx.extra.get("language") or (raw.get("language") if isinstance(raw, dict) else None),
             segments=[s for s in segments if s.text],
             capabilities=self.capabilities,
-            report={"raw_segments": len(raw_segments), "keyterms_applied": len(keyterms)},
+            report=report,
         )
         return diarize_provider_output(ctx, audio, output)
 

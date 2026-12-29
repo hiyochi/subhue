@@ -87,6 +87,32 @@ def ensure_wav_16k(source: str | Path, out_wav: Path, cfg: dict[str, Any]) -> Pa
     return out_wav
 
 
+def _audio_cache_sig_path(wav: Path) -> Path:
+    return wav.with_name(wav.name + ".meta.json")
+
+
+def _audio_cache_matches(wav: Path, sig: dict[str, Any], *, require_newer_than_source: bool = False) -> bool:
+    if not wav.is_file() or wav.stat().st_size == 0:
+        return False
+    meta_path = _audio_cache_sig_path(wav)
+    if not meta_path.is_file():
+        return not (require_newer_than_source and int(sig.get("mtime_ns") or 0) > wav.stat().st_mtime_ns)
+    try:
+        import json
+
+        saved = json.loads(meta_path.read_text(encoding="utf-8"))
+        return saved == sig
+    except Exception:
+        return False
+
+
+def _write_audio_cache_sig(wav: Path, sig: dict[str, Any]) -> None:
+    import json
+
+    meta_path = _audio_cache_sig_path(wav)
+    meta_path.write_text(json.dumps(sig, sort_keys=True), encoding="utf-8")
+
+
 def prepare_analysis_audio(
     ctx: ProviderContext,
     *,
@@ -98,10 +124,12 @@ def prepare_analysis_audio(
     using_stems = bool(ctx.profile.get("vocal_sep") and stems.is_file())
     source_path = ctx.media_path
     offset_ms = int(ctx.media.get("audio_start_offset_ms") or 0)
+    stream_index = ctx.media.get("audio_stream_index") or 0
     if using_stems:
         source_path = stems
         use_center = False
         offset_ms = 0
+        stream_index = None
     if using_stems:
         wav_name = f"{prefix}_16k_vocals.wav"
     elif use_center:
@@ -109,18 +137,29 @@ def prepare_analysis_audio(
     else:
         wav_name = f"{prefix}_16k.wav"
     audio = ctx.workspace_dir / "chunks" / wav_name
-    if not audio.is_file() or (using_stems and audio.stat().st_mtime < source_path.stat().st_mtime):
+    st = source_path.stat() if source_path.is_file() else None
+    sig = {
+        "source": str(source_path.resolve()),
+        "size": st.st_size if st else 0,
+        "mtime_ns": st.st_mtime_ns if st else 0,
+        "audio_stream_index": stream_index,
+        "offset_ms": offset_ms,
+        "center": use_center,
+        "dynaudnorm": dynaudnorm,
+    }
+    if not _audio_cache_matches(audio, sig, require_newer_than_source=using_stems):
         extract_audio(
             source_path,
             audio,
             ctx.cfg,
             sample_rate=16000,
             mono=True,
-            audio_stream_index=None if using_stems else (ctx.media.get("audio_stream_index") or 0),
+            audio_stream_index=stream_index,
             offset_ms=offset_ms,
             center=use_center,
             dynaudnorm=dynaudnorm,
         )
+        _write_audio_cache_sig(audio, sig)
     return audio, using_stems
 
 

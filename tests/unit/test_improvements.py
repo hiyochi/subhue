@@ -240,8 +240,8 @@ def test_gemini_cache_separates_proxy_settings_and_response_prompt(tmp_path, mon
         Path(args[-1]).write_bytes(b"proxy")
 
     monkeypatch.setattr(gemini_mod, "extract_audio", lambda src, dst, cfg, **kw: dst.write_bytes(b"wav"))
-    monkeypatch.setattr(gemini_mod, "detect_speech_intervals", lambda _: [(0, 10_000)])
-    monkeypatch.setattr("subhue.media.ffmpeg.run_binary", write_proxy)
+    monkeypatch.setattr(gemini_mod, "detect_speech_intervals_auto", lambda *_: [(0, 10_000)])
+    monkeypatch.setattr("subhue.media.chunker.run_binary", write_proxy)
     provider = GeminiProvider()
     (first,) = provider._prepare_chunks(ctx)
     assert provider._prepare_chunks(ctx) == [first]
@@ -265,7 +265,7 @@ def test_gemini_discards_partial_proxy_after_failed_encoding(tmp_path, monkeypat
     ctx = _make_ctx(tmp_path)
     ctx.media["duration_ms"] = 10_000
     monkeypatch.setattr(gemini_mod, "extract_audio", lambda src, dst, cfg, **kw: dst.write_bytes(b"wav"))
-    monkeypatch.setattr(gemini_mod, "detect_speech_intervals", lambda _: [(0, 10_000)])
+    monkeypatch.setattr(gemini_mod, "detect_speech_intervals_auto", lambda *_: [(0, 10_000)])
     attempts = []
 
     def write_proxy(cfg, tool, args, **kwargs):
@@ -276,7 +276,7 @@ def test_gemini_discards_partial_proxy_after_failed_encoding(tmp_path, monkeypat
             raise RuntimeError("encoding failed")
         staged.write_bytes(b"complete")
 
-    monkeypatch.setattr("subhue.media.ffmpeg.run_binary", write_proxy)
+    monkeypatch.setattr("subhue.media.chunker.run_binary", write_proxy)
     provider = GeminiProvider()
     with pytest.raises(RuntimeError, match="encoding failed"):
         provider._prepare_chunks(ctx)

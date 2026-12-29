@@ -5,7 +5,7 @@ from typing import Any
 
 import typer
 
-from ..align import run_alignment
+from ..align import resolve_aligner, run_alignment
 from ..core.config import (
     CLOUD_PROVIDERS,
     is_unattended,
@@ -19,7 +19,7 @@ from ..core.workspace import Workspace
 from ..media.chunker import detect_speech_intervals_auto
 from ..media.ffmpeg import extract_audio
 from ..media.vocal_sep import separate_vocals
-from ..providers.base import ProviderContext
+from ..providers.base import ProviderContext, _audio_cache_matches, _write_audio_cache_sig
 from ..providers.cloud_asr import CloudAsrProvider
 from ..providers.cohere_asr import CohereAsrProvider, resolve_cohere_asr_model
 from ..providers.funasr import FunAsrProvider
@@ -520,21 +520,30 @@ def _prepare_align_audio(
         wav_name = "align_16k.wav"
     align_wav = ws.run_dir / "chunks" / wav_name
     use_dynaudnorm = (not want_vocal_sep) if dynaudnorm is None else (dynaudnorm and not want_vocal_sep)
-    needs_extract = not align_wav.is_file() or (
-        want_vocal_sep and source.is_file() and align_wav.stat().st_mtime < source.stat().st_mtime
-    )
-    if needs_extract:
+    stream_index = media.get("audio_stream_index") if source == video_path else None
+    st = source.stat() if source.is_file() else None
+    sig = {
+        "source": str(source.resolve()),
+        "size": st.st_size if st else 0,
+        "mtime_ns": st.st_mtime_ns if st else 0,
+        "audio_stream_index": stream_index,
+        "offset_ms": offset_ms,
+        "center": center,
+        "dynaudnorm": use_dynaudnorm,
+    }
+    if not _audio_cache_matches(align_wav, sig, require_newer_than_source=want_vocal_sep):
         extract_audio(
             source,
             align_wav,
             cfg,
             sample_rate=16000,
             mono=True,
-            audio_stream_index=media.get("audio_stream_index") if source == video_path else None,
+            audio_stream_index=stream_index,
             offset_ms=offset_ms,
             center=center,
             dynaudnorm=use_dynaudnorm,
         )
+        _write_audio_cache_sig(align_wav, sig)
     intervals = detect_speech_intervals_auto(align_wav, cfg)
     return {"wav": align_wav, "intervals": intervals, "stems": stems_info, "center_channel": center}
 
@@ -552,6 +561,7 @@ def _impl_align(
     vocal_sep_engine: str | None = None,
     vocal_sep_model: str | None = None,
     refine_timing: bool = False,
+    aligner_model: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -575,6 +585,7 @@ def _impl_align(
                 *(["--vocal-sep-engine", vocal_sep_engine] if vocal_sep_engine else []),
                 *(["--vocal-sep-model", vocal_sep_model] if vocal_sep_model else []),
                 *(["--refine-timing"] if refine_timing else []),
+                *(["--aligner-model", aligner_model] if aligner_model else []),
             ],
             workspace=ws,
             description=f"align {ws.manifest.get('video', {}).get('name')}",
@@ -622,7 +633,8 @@ def _impl_align(
             aligner = "qwen3"
         else:
             aligner = "auto"
-    if not allow_noncommercial and aligner == "ctc":
+    resolved_aligner = resolve_aligner(ir, aligner)
+    if not allow_noncommercial and resolved_aligner == "ctc":
         if explicit_aligner == "ctc":
             raise SubhueError(
                 "NONCOMMERCIAL_MODEL_BLOCKED",
@@ -631,6 +643,7 @@ def _impl_align(
                 hint="pass --aligner qwen3 or --aligner cohere, or enable policies.allow_noncommercial_models",
             )
         aligner = "qwen3"
+        resolved_aligner = "qwen3"
         align_decisions.append(
             {
                 "kind": "aligner_license_switch",
@@ -640,7 +653,12 @@ def _impl_align(
             }
         )
     if vocal_sep is None:
-        vocal_sep = bool(profile.get("vocal_sep")) and bool(media.get("has_video"))
+        cached_stem = ws.run_dir / "stems" / "vocals_stereo.wav"
+        has_audio = bool(media.get("has_video") or media.get("audio_stream_index") is not None)
+        if cached_stem.is_file() and cached_stem.stat().st_size > 0:
+            vocal_sep = True
+        else:
+            vocal_sep = bool(profile.get("vocal_sep")) and has_audio
     sep_engine = _resolve_vocal_sep_engine(cfg, profile, vocal_sep_engine or manifest.get("vocal_sep_engine"))
     sep_model = (
         vocal_sep_model
@@ -669,6 +687,9 @@ def _impl_align(
         except SubhueError as exc:
             if exc.error_code not in {"BINARY_MISSING"}:
                 raise
+    effective_align_model = aligner_model or (
+        str(profile["model"]) if profile.get("model") and resolved_aligner in {"anchor", "dtw"} else None
+    )
     report = run_alignment(
         ir,
         cfg,
@@ -678,7 +699,7 @@ def _impl_align(
         scoped=scoped,
         section=section,
         degrade=degrade,
-        model=str(profile["model"]) if profile.get("model") else None,
+        model=effective_align_model,
         qwen_asr_model=select_qwen_asr_model(profile),
     )
     with ws.lock():
@@ -696,12 +717,17 @@ def _impl_align(
         "tracks": report.get("tracks"),
         "windows": report.get("windows"),
         "anchored_chunks": report.get("anchored_chunks"),
+        "bridged_singing_gaps": report.get("bridged_singing_gaps"),
+        "trimmed_tail_ms": report.get("trimmed_tail_ms"),
         "overlapping_tracks": report.get("overlapping_tracks"),
         "center_channel": bool(prep.get("center_channel")) if prep else False,
         "stems": prep.get("stems") if prep else None,
         "degraded": report.get("degraded", False),
         "next": "if you need sentence splitting / reconcile / merge / split, do it before `subhue refine-timing` (which freezes structure unless `--no-freeze` is passed)",
     }
+    if report.get("unaligned_words"):
+        align_result["unaligned_word_count"] = len(report["unaligned_words"])
+        align_result["unaligned_words"] = report["unaligned_words"]
     warnings = list(report.get("warnings") or [])
     if ws.load_manifest().get("frozen"):
         warnings.append(
@@ -746,6 +772,9 @@ def align_cmd(
     vocal_sep_engine: str | None = typer.Option(None, "--vocal-sep-engine", help="demucs | audio-separator"),
     vocal_sep_model: str | None = typer.Option(None, "--vocal-sep-model", help="model filename for audio-separator"),
     refine_timing: bool = typer.Option(False, "--refine-timing", help="chain `refine-timing` immediately after align"),
+    aligner_model: str | None = typer.Option(
+        None, "--aligner-model", help="optional model override for cohere/anchor/dtw aligners"
+    ),
 ) -> None:
     return guarded(_impl_align)(
         video,
@@ -760,6 +789,7 @@ def align_cmd(
         vocal_sep_engine,
         vocal_sep_model,
         refine_timing,
+        aligner_model,
     )
 
 

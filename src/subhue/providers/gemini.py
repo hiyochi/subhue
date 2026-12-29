@@ -13,7 +13,12 @@ from ..core.cache import atomic_media_output, cache_id, get_cached, put_cached
 from ..core.config import get_secret
 from ..core.sanitize import redact_text
 from ..core.workspace import read_json, write_json_atomic
-from ..media.chunker import chunk_ranges, detect_speech_intervals
+from ..media.chunker import (
+    chunk_ranges,
+    detect_speech_intervals_auto,
+    encode_audio_chunk_capped,
+    encode_proxy_chunk_capped,
+)
 from ..media.ffmpeg import extract_audio
 from ..schema.response import (
     EXIT_BUDGET,
@@ -211,22 +216,41 @@ class GeminiProvider(Provider):
         media = ctx.media
         media_input = ctx.media_input()
         _, _, audio_stream_index, audio_offset_ms, use_center = media_input
-        analysis_id = cache_id("gemini-analysis-v1", media_input)
+        existing_stem = ctx.workspace_dir / "stems" / "vocals_stereo.wav"
+        vocal_stem_path: Path | None = (
+            existing_stem
+            if ctx.profile.get("vocal_sep") and existing_stem.is_file() and existing_stem.stat().st_size > 0
+            else None
+        )
+        if vocal_stem_path is not None:
+            audio_source = vocal_stem_path
+            eff_offset_ms = 0
+            eff_stream_index = None
+            eff_center = False
+            st = vocal_stem_path.stat()
+            stem_sig: tuple[str, int, int] | None = (str(vocal_stem_path.resolve()), st.st_size, st.st_mtime_ns)
+        else:
+            audio_source = ctx.media_path
+            eff_offset_ms = audio_offset_ms
+            eff_stream_index = audio_stream_index
+            eff_center = use_center
+            stem_sig = None
+        analysis_id = cache_id("gemini-analysis-v1", media_input, stem_sig)
         fallback_wav = ctx.workspace_dir / "chunks" / f"gemini_analysis_{analysis_id}.wav"
         if not fallback_wav.is_file():
             with atomic_media_output(fallback_wav) as staged:
                 extract_audio(
-                    ctx.media_path,
+                    audio_source,
                     staged,
                     ctx.cfg,
                     sample_rate=16000,
                     mono=True,
-                    audio_stream_index=audio_stream_index or 0,
-                    offset_ms=audio_offset_ms,
-                    center=use_center,
-                    dynaudnorm=True,
+                    audio_stream_index=(eff_stream_index or 0) if vocal_stem_path is None else None,
+                    offset_ms=eff_offset_ms,
+                    center=eff_center,
+                    dynaudnorm=vocal_stem_path is None,
                 )
-        speech = detect_speech_intervals(fallback_wav)
+        speech = detect_speech_intervals_auto(fallback_wav, ctx.cfg)
         use_video = ctx.profile.get("modality", "audio") == "video" and media.get("has_video")
         shot_cuts: list[int] | None = None
         if use_video and not media.get("is_vfr") and int(media.get("duration_ms") or 0) > 480_000:
@@ -241,106 +265,71 @@ class GeminiProvider(Provider):
         else:
             ranges = chunk_ranges(int(media.get("duration_ms") or 0), speech)
         chunks: list[dict[str, Any]] = []
-        fps = ctx.profile.get("fps", 1)
+        fps = float(ctx.profile.get("fps", 1))
+        max_mb = float(ctx.profile.get("max_chunk_mb") or (18.0 if use_video else 12.0))
         for rng in ranges:
             idx = rng["index"]
             start, end = rng["start_ms"], rng["end_ms"]
-            input_id = cache_id("gemini-chunk-v1", media_input, start, end, bool(use_video), fps if use_video else None)
+            input_id = cache_id(
+                "gemini-chunk-v1",
+                media_input,
+                start,
+                end,
+                bool(use_video),
+                fps if use_video else None,
+                stem_sig,
+            )
+            overlap_ms = (
+                end - ranges[idx + 1]["start_ms"] if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end else 0
+            )
             if use_video:
                 clip_src = ctx.workspace_dir / "chunks" / f"clip_{idx:03d}_{input_id}.mp4"
                 if not clip_src.is_file() or clip_src.stat().st_size == 0:
-                    from ..media.ffmpeg import _audio_filters, run_binary
-
-                    v_args = [
-                        "-y",
-                        "-v",
-                        "error",
-                        "-ss",
-                        f"{start / 1000:.3f}",
-                        "-t",
-                        f"{(end - start) / 1000:.3f}",
-                        "-i",
-                        str(ctx.media_path),
-                        "-map",
-                        "0:v:0",
-                        "-map",
-                        f"0:a:{audio_stream_index}?" if audio_stream_index is not None else "0:a:0?",
-                        "-vf",
-                        f"scale=-2:480:force_original_aspect_ratio=decrease:force_divisible_by=2,fps={fps}",
-                    ]
-                    if use_center or audio_offset_ms != 0:
-                        v_args += [
-                            "-af",
-                            _audio_filters(offset_ms=audio_offset_ms, center=use_center, sample_rate=16000),
-                        ]
-                    else:
-                        v_args += ["-ac", "1"]
-                    v_args += [
-                        "-c:v",
-                        "libx264",
-                        "-preset",
-                        "veryfast",
-                        "-crf",
-                        "30",
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-c:a",
-                        "aac",
-                        "-b:a",
-                        "64k",
-                        str(clip_src),
-                    ]
                     with atomic_media_output(clip_src) as staged:
-                        v_args[-1] = str(staged)
-                        run_binary(ctx.cfg, "ffmpeg", v_args, timeout=3600)
+                        encode_proxy_chunk_capped(
+                            ctx.media_path,
+                            staged,
+                            ctx.cfg,
+                            start_ms=start,
+                            end_ms=end,
+                            max_chunk_mb=max_mb,
+                            fps=fps,
+                            center=eff_center,
+                            offset_ms=eff_offset_ms,
+                            audio_stream_index=eff_stream_index,
+                            audio_src=vocal_stem_path,
+                        )
                 chunks.append(
                     {
                         **rng,
                         "input_id": input_id,
                         "path": str(clip_src),
                         "mime_type": "video/mp4",
-                        "overlap_ms": end - ranges[idx + 1]["start_ms"]
-                        if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end
-                        else 0,
+                        "overlap_ms": overlap_ms,
                     }
                 )
             else:
                 audio = ctx.workspace_dir / "chunks" / f"audio_chunk_{idx:03d}_{input_id}.m4a"
                 if not audio.is_file() or audio.stat().st_size == 0:
-                    from ..media.ffmpeg import _audio_filters, run_binary
-
-                    eff_start = max(0, start + audio_offset_ms)
-                    a_args = [
-                        "-y",
-                        "-v",
-                        "error",
-                        "-ss",
-                        f"{eff_start / 1000:.3f}",
-                        "-t",
-                        f"{(end - start) / 1000:.3f}",
-                        "-i",
-                        str(ctx.media_path),
-                        "-vn",
-                    ]
-                    if audio_stream_index is not None:
-                        a_args += ["-map", f"0:a:{audio_stream_index}"]
-                    if use_center:
-                        a_args += ["-af", _audio_filters(center=True, sample_rate=16000)]
-                    else:
-                        a_args += ["-ac", "1", "-ar", "16000"]
-                    a_args += ["-c:a", "aac", "-b:a", "64k", str(audio)]
                     with atomic_media_output(audio) as staged:
-                        a_args[-1] = str(staged)
-                        run_binary(ctx.cfg, "ffmpeg", a_args)
+                        encode_audio_chunk_capped(
+                            audio_source,
+                            staged,
+                            ctx.cfg,
+                            start_ms=start,
+                            end_ms=end,
+                            max_chunk_mb=max_mb,
+                            center=eff_center,
+                            offset_ms=eff_offset_ms,
+                            audio_stream_index=eff_stream_index,
+                        )
                 chunks.append(
                     {
                         **rng,
                         "input_id": input_id,
                         "path": str(audio),
                         "mime_type": "audio/mp4",
-                        "overlap_ms": end - ranges[idx + 1]["start_ms"]
-                        if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end
-                        else 0,
+                        "overlap_ms": overlap_ms,
                     }
                 )
         return chunks

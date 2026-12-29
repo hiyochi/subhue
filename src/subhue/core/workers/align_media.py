@@ -170,23 +170,70 @@ def _load_qwen_aligner(model_path_override: str | None) -> Callable[[dict[str, A
         def _count_key(s: str) -> int:
             return sum(1 for ch in s if ch.isalnum()) or len(s.strip())
 
+        def _split_words_to_segments(words: list[dict[str, Any]], texts: list[str]) -> list[list[dict[str, Any]]]:
+            """Map joint-window aligned words back to segments via SequenceMatcher to avoid count drift."""
+            import difflib
+
+            if len(texts) == 1 or not words:
+                return [words] + [[] for _ in range(len(texts) - 1)]
+            norm_ch = lambda s: "".join(ch.lower() for ch in s if ch.isalnum())
+            seg_norms = [norm_ch(t) for t in texts]
+            word_norms = [norm_ch(str(w.get("text", ""))) for w in words]
+            full_seg = "".join(seg_norms)
+            full_word = "".join(word_norms)
+            # Build mapping from normalized word-char index -> word index.
+            char_to_word: list[int] = []
+            for wi, wn in enumerate(word_norms):
+                char_to_word.extend([wi] * len(wn))
+            if full_seg and full_word:
+                seg_bounds: list[tuple[int, int]] = []
+                pos = 0
+                for sn in seg_norms:
+                    seg_bounds.append((pos, pos + len(sn)))
+                    pos += len(sn)
+                matcher = difflib.SequenceMatcher(None, full_seg, full_word, autojunk=False)
+                seg_to_word_idx: list[int | None] = [None] * len(full_seg)
+                for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+                    if tag == "equal":
+                        for k in range(i2 - i1):
+                            if j1 + k < len(char_to_word):
+                                seg_to_word_idx[i1 + k] = char_to_word[j1 + k]
+                matched_any = any(x is not None for x in seg_to_word_idx)
+                if matched_any:
+                    buckets: list[list[dict[str, Any]]] = [[] for _ in texts]
+                    prev_end_wi = 0
+                    for si, (sb, se) in enumerate(seg_bounds):
+                        hits = [wi for wi in seg_to_word_idx[sb:se] if wi is not None]
+                        if hits:
+                            w_lo = max(prev_end_wi, hits[0])
+                            w_hi = max(hits[-1] + 1, w_lo)
+                            buckets[si] = words[w_lo:w_hi]
+                            prev_end_wi = w_hi
+                        else:
+                            buckets[si] = []
+                    return buckets
+            # Fallback to cumulative count splitting when no exact character anchors matched.
+            out_buckets: list[list[dict[str, Any]]] = []
+            cursor = 0
+            total_words = len(words)
+            for si, t in enumerate(texts):
+                target = _count_key(t)
+                if si == len(texts) - 1:
+                    out_buckets.append(words[cursor:])
+                    cursor = total_words
+                else:
+                    got = 0
+                    start_cur = cursor
+                    while cursor < total_words and got < target:
+                        got += _count_key(words[cursor]["text"])
+                        cursor += 1
+                    out_buckets.append(words[start_cur:cursor])
+            return out_buckets
+
         out: list[dict[str, Any]] = []
-        cursor = 0
-        total_words = len(all_words)
-        seg_counts = [_count_key(t) for t in seg_texts]
+        split_buckets = _split_words_to_segments(all_words, seg_texts)
         for seg_idx, item in enumerate(win_items):
-            target = seg_counts[seg_idx]
-            if seg_idx == len(win_items) - 1:
-                seg_words = all_words[cursor:]
-                cursor = total_words
-            else:
-                got = 0
-                start_cur = cursor
-                while cursor < total_words and got < target:
-                    got += _count_key(all_words[cursor]["text"])
-                    cursor += 1
-                seg_words = all_words[start_cur:cursor]
-            seg_words = _realign_tokens_to_text(seg_words, seg_texts[seg_idx])
+            seg_words = _realign_tokens_to_text(split_buckets[seg_idx], seg_texts[seg_idx])
             out.append({"segment_id": item["segment_id"], "words": seg_words})
         return out
 
