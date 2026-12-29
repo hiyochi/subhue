@@ -877,11 +877,23 @@ def resegment_cmd(
     ),
     max_chars: int = typer.Option(0, "--max-chars", min=0, help="max chars per cue (0 = auto: 24 CJK / 68 Latin)"),
     include_singing: bool = typer.Option(False, "--include-singing/--speech-only", help="also split singing segments"),
+    use_sbd: bool = typer.Option(
+        False, "--sbd/--no-sbd", help="optionally split overlong punctuation-sparse cues with an ONNX SBD model"
+    ),
+    sbd_model: str | None = typer.Option(None, "--sbd-model", help="path to optional ONNX sentence-boundary model"),
 ) -> None:
     from .pipeline_stages import impl_resegment
 
     return guarded(impl_resegment)(
-        video, work_dir, max_duration_ms, pause_ms, min_duration_ms, max_chars, include_singing
+        video,
+        work_dir,
+        max_duration_ms,
+        pause_ms,
+        min_duration_ms,
+        max_chars,
+        include_singing,
+        use_sbd,
+        sbd_model,
     )
 
 

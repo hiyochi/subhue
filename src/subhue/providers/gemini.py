@@ -782,6 +782,27 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
             lang = proc.get("language")
     segments.sort(key=lambda s: (s.start_ms, s.end_ms))
     segments = provider._dedupe_overlap(segments)
+    report: dict[str, Any] = {"local_filled_chunks": local_filled, "blocks_filled": len(local_filled)}
+    if local_filled and speakers and bool(ctx.profile.get("relink_speakers", True)):
+        from .diarize import relink_chunk_speakers, resolve_diarize_audio
+
+        try:
+            diarize_audio = resolve_diarize_audio(
+                ctx.workspace_dir / "chunks",
+                ctx.media_path,
+                ctx.media,
+                ctx.cfg,
+            )
+            report["speaker_relink"] = relink_chunk_speakers(
+                segments,
+                speakers,
+                diarize_audio,
+                ctx.cfg,
+                model=str(ctx.profile.get("relink_model") or "wespeaker-resnet293"),
+                apply=True,
+            )
+        except SubhueError as exc:
+            report["speaker_relink"] = {"status": "skipped", "reason": f"{exc.error_code}: {exc.message}"}
     return ProviderOutput(
         provider="gemini",
         model=model,
@@ -790,5 +811,5 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
         segments=segments,
         speakers=speakers,
         capabilities=provider.capabilities,
-        report={"local_filled_chunks": local_filled, "blocks_filled": len(local_filled)},
+        report=report,
     )

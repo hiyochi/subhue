@@ -186,6 +186,7 @@ def repair_collapsed_segments(
     collapsed_indices: list[int],
     *,
     media_duration_ms: int = 0,
+    speech_intervals: list[tuple[int, int]] | None = None,
 ) -> None:
     """Smoothly distribute contiguous collapsed/zero-duration spans across neighbor gaps."""
     if not collapsed_indices:
@@ -236,9 +237,10 @@ def repair_collapsed_segments(
         if right_ms - left_ms < len(run) * 200:
             for idx in run:
                 seg = targets[idx]
-                seg.words = interpolate_words(seg)
+                active = _clip_and_merge_intervals(seg.start_ms, seg.end_ms, speech_intervals)
+                seg.words = interpolate_words(seg, speech_intervals=active or None)
                 seg.ext["alignment_status"] = "interpolated"
-                seg.ext["align_note"] = "collapsed_span"
+                seg.ext["align_note"] = "collapsed_span_vad" if active else "collapsed_span"
             continue
         weights = [max(grapheme_len(targets[idx].text), 1) for idx in run]
         total_w = sum(weights) or 1
@@ -256,21 +258,81 @@ def repair_collapsed_segments(
             end = max(cursor + 1, end) if end < cursor + 1 and pos < len(run) - 1 else max(cursor, end)
             seg.start_ms = min(cursor, right_ms)
             seg.end_ms = min(right_ms, max(seg.start_ms, end))
-            seg.words = interpolate_words(seg)
+            active = _clip_and_merge_intervals(seg.start_ms, seg.end_ms, speech_intervals)
+            seg.words = interpolate_words(seg, speech_intervals=active or None)
             seg.ext["alignment_status"] = "interpolated"
-            seg.ext["align_note"] = "collapsed_span"
+            seg.ext["align_note"] = "collapsed_span_vad" if active else "collapsed_span"
             cursor = seg.end_ms
 
 
-def interpolate_words(seg: Segment) -> list[Word]:
+def _clip_and_merge_intervals(
+    seg_start_ms: int,
+    seg_end_ms: int,
+    speech_intervals: list[tuple[int, int]] | None,
+) -> list[tuple[int, int]]:
+    if not speech_intervals or seg_end_ms <= seg_start_ms:
+        return []
+    clipped = [
+        (max(int(s), seg_start_ms), min(int(e), seg_end_ms))
+        for s, e in speech_intervals
+        if min(int(e), seg_end_ms) > max(int(s), seg_start_ms)
+    ]
+    if not clipped:
+        return []
+    clipped.sort()
+    merged: list[list[int]] = [[clipped[0][0], clipped[0][1]]]
+    for s, e in clipped[1:]:
+        if s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    return [(s, e) for s, e in merged if e > s]
+
+
+def _map_active_time(active: list[tuple[int, int]], active_pos: float, *, is_start: bool = False) -> int:
+    remaining = max(0.0, active_pos)
+    last_idx = len(active) - 1
+    for idx, (s, e) in enumerate(active):
+        span = float(e - s)
+        if remaining < span or (remaining == span and (not is_start or idx == last_idx)):
+            return round(s + remaining)
+        remaining -= span
+    return active[-1][1]
+
+
+def interpolate_words(
+    seg: Segment,
+    *,
+    speech_intervals: list[tuple[int, int]] | None = None,
+) -> list[Word]:
     from ..schema.ir import split_graphemes
 
     units = split_graphemes(seg.text)
     if not units:
         return []
+    active = _clip_and_merge_intervals(seg.start_ms, seg.end_ms, speech_intervals)
+    if active:
+        weights = [1.0 if (u.strip() and any(ch.isalnum() for ch in u)) else 0.15 for u in units]
+        total_weight = sum(weights)
+        if total_weight <= 0:
+            weights = [1.0] * len(units)
+            total_weight = float(len(units))
+        total_active = float(sum(e - s for s, e in active))
+        words: list[Word] = []
+        cum = 0.0
+        prev_end = active[0][0]
+        for ch, w in zip(units, weights, strict=True):
+            start_pos = total_active * cum / total_weight
+            cum += w
+            end_pos = total_active * cum / total_weight
+            start = max(prev_end, _map_active_time(active, start_pos, is_start=True))
+            end = max(start, _map_active_time(active, end_pos, is_start=False))
+            prev_end = end
+            words.append(Word(text=ch, start_ms=start, end_ms=end, is_punctuation=not ch.strip()))
+        return words
     total = seg.end_ms - seg.start_ms
     n = len(units)
-    words: list[Word] = []
+    words = []
     for idx, ch in enumerate(units):
         start = seg.start_ms + round(total * idx / n)
         end = seg.start_ms + round(total * (idx + 1) / n)
@@ -500,7 +562,12 @@ def finalize_aligned_segments(
                     aligned = max(0, aligned - 1)
                     interpolated += 1
         if track_collapsed:
-            repair_collapsed_segments(track_segs, sorted(track_collapsed), media_duration_ms=media_duration_ms)
+            repair_collapsed_segments(
+                track_segs,
+                sorted(track_collapsed),
+                media_duration_ms=media_duration_ms,
+                speech_intervals=speech_intervals,
+            )
         if is_coarse_bounds and audio_path:
             bridged_gaps += bridge_singing_gaps(track_segs, audio_path)
             trimmed_tail_ms += trim_singing_tail(track_segs, audio_path)

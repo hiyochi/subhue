@@ -529,7 +529,7 @@ def assemble_host_agent(
     known = known_speakers_from_palette(palette)
     stitcher = GeminiProvider()
     segments, speakers, report_extra, lang, _ = stitcher._stitch(ctx, results, known)
-    report = {
+    report: dict[str, Any] = {
         "chunks": len(plan.get("chunks", [])),
         "assembled_chunks": len(results),
         "missing_chunks": missing,
@@ -537,6 +537,33 @@ def assemble_host_agent(
         "deduped_segments": len(segments),
         **report_extra,
     }
+    has_relink_candidates = bool(local_filled) or any(
+        len(s.speaker_ids or []) == 1 and str(s.speaker_ids[0]).startswith("c") and "_spk_" in str(s.speaker_ids[0])
+        for s in segments
+    )
+    if has_relink_candidates and speakers and bool(ctx.profile.get("relink_speakers", True)):
+        chunks_dir = ctx.workspace_dir / "chunks"
+        existing_audio = next(
+            (
+                chunks_dir / name
+                for name in ("analysis_16k_center.wav", "align_16k_center.wav", "analysis_16k.wav", "align_16k.wav")
+                if (chunks_dir / name).is_file()
+            ),
+            None,
+        )
+        if existing_audio is None:
+            existing_audio = next(chunks_dir.glob("host_agent_analysis_*.wav"), None)
+        if existing_audio is not None:
+            from .diarize import relink_chunk_speakers
+
+            report["speaker_relink"] = relink_chunk_speakers(
+                segments,
+                speakers,
+                existing_audio,
+                ctx.cfg,
+                model=str(ctx.profile.get("relink_model") or "wespeaker-resnet293"),
+                apply=bool(ctx.profile.get("relink_speakers_apply", False)),
+            )
     return ProviderOutput(
         provider="host_agent",
         model="host_agent",

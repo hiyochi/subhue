@@ -788,3 +788,49 @@ def _task_diarize_nemotron(payload: dict[str, Any]) -> dict[str, Any]:
         "engine": "nemotron",
         "model": "nemotron-3-diarization",
     }
+
+
+def _task_extract_speaker_embeddings(payload: dict[str, Any]) -> dict[str, Any]:
+    """Extract L2-normalized speaker embeddings for requested audio segments."""
+    audio_path = str(payload.get("audio_path") or "")
+    raw_segments = payload.get("segments") or []
+    model_name = normalize_diarize_model(payload.get("model") or "wespeaker-resnet293")
+    engine = "wespeaker" if _is_wespeaker_model(model_name) else "campplus"
+    if not audio_path or not raw_segments:
+        return {"embeddings": [], "engine": engine, "model": model_name}
+
+    min_embed_ms = int(payload.get("min_embed_ms") or 300)
+    samples = _load_wav_mono16(audio_path)
+    sr = 16000
+    total_samples = len(samples)
+
+    pending_windows: list[tuple[int, int, int, bool]] = []
+    for seg_idx, seg in enumerate(raw_segments):
+        s = max(0, int(seg.get("start_ms", 0)))
+        e = max(s, int(seg.get("end_ms", s)))
+        if e - s < min_embed_ms:
+            continue
+        s_idx = max(0, min(total_samples, int(s / 1000.0 * sr)))
+        e_idx = max(s_idx, min(total_samples, int(e / 1000.0 * sr)))
+        if e_idx - s_idx < int(min_embed_ms / 1000.0 * sr):
+            continue
+        pending_windows.append((seg_idx, s, e, True))
+
+    if not pending_windows:
+        return {"embeddings": [], "engine": engine, "model": model_name}
+
+    if _is_wespeaker_model(model_name):
+        window_embs = _extract_wespeaker_embeddings(samples, sr, pending_windows, model_name)
+    else:
+        window_embs = _extract_campplus_embeddings(samples, sr, pending_windows, model_name)
+
+    results = [
+        {
+            "index": seg_idx,
+            "start_ms": ws,
+            "end_ms": we,
+            "embedding": _l2_normalize(vec),
+        }
+        for seg_idx, ws, we, vec, _is_core in window_embs
+    ]
+    return {"embeddings": results, "engine": engine, "model": model_name}

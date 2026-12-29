@@ -203,11 +203,23 @@ def align_with_qwen(
     return report
 
 
-def degrade_align(ir: TranscriptIR, *, reason: str = "dependency_missing") -> dict[str, Any]:
+def degrade_align(
+    ir: TranscriptIR,
+    *,
+    reason: str = "dependency_missing",
+    speech_intervals: list[tuple[int, int]] | None = None,
+) -> dict[str, Any]:
     count = 0
+    vad_count = 0
     for seg in ir.segments:
         if seg.text.strip():
-            seg.words = interpolate_words(seg)
+            seg.words = interpolate_words(seg, speech_intervals=speech_intervals)
             seg.ext["alignment_status"] = "interpolated"
+            if speech_intervals:
+                seg.ext["align_note"] = "degraded_vad"
+                vad_count += 1
             count += 1
-    return {"aligned": 0, "interpolated": count, "degraded": True, "reason": reason}
+    out: dict[str, Any] = {"aligned": 0, "interpolated": count, "degraded": True, "reason": reason}
+    if vad_count:
+        out["vad_interpolated"] = vad_count
+    return out

@@ -80,7 +80,9 @@ try:
     from subhue.core.workers.diarize import (
         _task_diarize_campplus,
         _task_diarize_nemotron,
+        _task_extract_speaker_embeddings,
     )
+    from subhue.core.workers.whisper_dtw import _task_align_whisper_dtw
 except BaseException as _exc:
     _emit_fatal_json("WORKER_IMPORT_ERROR", f"{type(_exc).__name__}: {_exc}")
 
@@ -92,6 +94,7 @@ TASKS = {
     "transcribe_kanaria": _task_transcribe_kanaria,
     "align_qwen": _task_align_qwen,
     "align_cohere": _task_align_cohere,
+    "align_whisper_dtw": _task_align_whisper_dtw,
     "vocal_sep": _task_vocal_sep,
     "asr_funasr": _task_asr_funasr,
     "align_ctc": _task_ctc_align,
@@ -101,6 +104,7 @@ TASKS = {
     "diarize_campplus": _task_diarize_campplus,
     "diarize_nemotron": _task_diarize_nemotron,
     "diarize_speakers": _task_diarize_campplus,
+    "extract_speaker_embeddings": _task_extract_speaker_embeddings,
 }
 
 

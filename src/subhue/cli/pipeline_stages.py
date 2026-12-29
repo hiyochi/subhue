@@ -232,7 +232,10 @@ def impl_resegment(
     min_duration_ms: int = 600,
     max_chars: int = 0,
     include_singing: bool = False,
+    use_sbd: bool = False,
+    sbd_model: str | None = None,
 ) -> dict[str, Any]:
+    from ..core.config import load_config
     from ..postprocess.resegment import resegment_ir
 
     ws = workspace_required(video, work_dir)
@@ -255,6 +258,7 @@ def impl_resegment(
         raise SubhueError("STAGE_MISSING", "no stage found for resegment; run transcribe first")
     require_fresh(ws, base_stage)
     ir = ws.load_stage(base_stage)
+    cfg = load_config() if use_sbd else None
     report = resegment_ir(
         ir,
         max_duration_ms=max_duration_ms,
@@ -262,6 +266,9 @@ def impl_resegment(
         min_duration_ms=min_duration_ms,
         max_chars=max_chars,
         include_singing=include_singing,
+        use_sbd=use_sbd,
+        sbd_model=sbd_model,
+        cfg=cfg,
     )
     target_stage = "04_aligned" if base_stage == "04_aligned" else "03_resolved"
     with ws.lock():

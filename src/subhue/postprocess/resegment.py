@@ -1,9 +1,17 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 from ..schema.ir import Segment, TranscriptIR, Word
+from .sbd import (
+    SbdRunner,
+    detect_sentence_boundaries,
+    needs_sbd_split,
+    resolve_sbd_model_path,
+    split_text_by_indices,
+)
 
 _HARD_PUNCT_RE = re.compile(r"[。！？!?；;]+[\"”’」』）】\)]*$|\.(?![0-9])[\"”’\)]*$")
 _SOFT_PUNCT_RE = re.compile(r"[,，、：:]+[\"”’」』）】\)]*$")
@@ -265,18 +273,24 @@ def _split_segment_by_words(
     return out if out else [seg]
 
 
-def _split_segment_by_text(seg: Segment, *, existing_ids: set[str]) -> list[Segment]:
-    pieces = _split_text_sentences(seg.text)
-    if len(pieces) <= 1:
+def _split_segment_by_text(
+    seg: Segment,
+    *,
+    existing_ids: set[str],
+    pieces: list[str] | None = None,
+    note_key: str | None = None,
+) -> list[Segment]:
+    resolved_pieces = pieces if pieces is not None else _split_text_sentences(seg.text)
+    if len(resolved_pieces) <= 1:
         return [seg]
-    total_chars = sum(max(len(p), 1) for p in pieces)
+    total_chars = sum(max(len(p), 1) for p in resolved_pieces)
     span = max(0, seg.end_ms - seg.start_ms)
     cursor_ms = seg.start_ms
     acc_chars = 0
     out: list[Segment] = []
-    for idx, piece in enumerate(pieces):
+    for idx, piece in enumerate(resolved_pieces):
         acc_chars += max(len(piece), 1)
-        end_ms = seg.end_ms if idx == len(pieces) - 1 else seg.start_ms + round(span * acc_chars / total_chars)
+        end_ms = seg.end_ms if idx == len(resolved_pieces) - 1 else seg.start_ms + round(span * acc_chars / total_chars)
         end_ms = max(cursor_ms, min(seg.end_ms, end_ms))
         if not out:
             clone = seg.model_copy(deep=True)
@@ -289,11 +303,21 @@ def _split_segment_by_text(seg: Segment, *, existing_ids: set[str]) -> list[Segm
             clone.layout.orig_breaks = []
             clone.ext["resegmented"] = True
             clone.ext["alignment_status"] = "interpolated"
+            if note_key:
+                clone.ext["resegment_source"] = note_key
             if clone.translations:
                 clone.ext["translations_dirty"] = True
             out.append(clone)
         else:
             new_id = _new_segment_id(existing_ids, len(existing_ids) + 1)
+            extra = {
+                **dict(seg.ext),
+                "resegmented": True,
+                "alignment_status": "interpolated",
+                "translations_dirty": bool(seg.translations),
+            }
+            if note_key:
+                extra["resegment_source"] = note_key
             out.append(
                 Segment(
                     id=new_id,
@@ -308,16 +332,97 @@ def _split_segment_by_text(seg: Segment, *, existing_ids: set[str]) -> list[Segm
                     speaker_ids=list(seg.speaker_ids),
                     track=seg.track,
                     words=[],
-                    ext={
-                        **dict(seg.ext),
-                        "resegmented": True,
-                        "alignment_status": "interpolated",
-                        "translations_dirty": bool(seg.translations),
-                    },
+                    ext=extra,
                 )
             )
         cursor_ms = end_ms
     return out
+
+
+def _split_segment_with_sbd(
+    seg: Segment,
+    *,
+    boundaries: list[int],
+    cjk: bool,
+    existing_ids: set[str],
+) -> list[Segment]:
+    pieces = split_text_by_indices(seg.text, boundaries)
+    if len(pieces) <= 1:
+        return [seg]
+    if seg.words:
+        words = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms))
+        src_norm, src_pos = _norm_alnum_spans(seg.text)
+        word_norms = ["".join(ch.lower() for ch in w.text if ch.isalnum()) for w in words]
+        if src_norm and "".join(word_norms) == src_norm:
+            # Map each word to the piece containing its starting character position.
+            piece_ranges: list[tuple[int, int]] = []
+            cursor = 0
+            for piece in pieces:
+                idx = seg.text.find(piece, cursor)
+                if idx < 0:
+                    piece_ranges = []
+                    break
+                piece_ranges.append((idx, idx + len(piece)))
+                cursor = idx + len(piece)
+            if len(piece_ranges) == len(pieces):
+                groups: list[list[Word]] = [[] for _ in pieces]
+                alnum_cursor = 0
+                for w, wn in zip(words, word_norms, strict=True):
+                    if not wn:
+                        continue
+                    char_pos = src_pos[alnum_cursor]
+                    alnum_cursor += len(wn)
+                    assigned_idx = len(pieces) - 1
+                    for pi, (_ps, pe) in enumerate(piece_ranges):
+                        if char_pos < pe:
+                            assigned_idx = pi
+                            break
+                    groups[assigned_idx].append(w)
+                if all(groups):
+                    out: list[Segment] = []
+                    for grp, txt in zip(groups, pieces, strict=True):
+                        start = min(w.start_ms for w in grp)
+                        end = max(w.end_ms for w in grp)
+                        if not out:
+                            clone = seg.model_copy(deep=True)
+                            clone.text = txt
+                            clone.raw_text = txt
+                            clone.words = grp
+                            clone.start_ms = start
+                            clone.end_ms = end
+                            clone.color_spans = []
+                            clone.layout.orig_breaks = []
+                            clone.ext["resegmented"] = True
+                            clone.ext["resegment_source"] = "sbd"
+                            if clone.translations:
+                                clone.ext["translations_dirty"] = True
+                            out.append(clone)
+                        else:
+                            new_id = _new_segment_id(existing_ids, len(existing_ids) + 1)
+                            out.append(
+                                Segment(
+                                    id=new_id,
+                                    chapter_id=seg.chapter_id,
+                                    start_ms=start,
+                                    end_ms=end,
+                                    text=txt,
+                                    raw_text=txt,
+                                    language=seg.language,
+                                    kind=seg.kind,
+                                    text_source=seg.text_source,
+                                    speaker_ids=list(seg.speaker_ids),
+                                    track=seg.track,
+                                    words=grp,
+                                    ext={
+                                        **dict(seg.ext),
+                                        "resegmented": True,
+                                        "resegment_source": "sbd",
+                                        "translations_dirty": bool(seg.translations),
+                                    },
+                                )
+                            )
+                    return out
+    return _split_segment_by_text(seg, existing_ids=existing_ids, pieces=pieces, note_key="sbd")
 
 
 def resegment_ir(
@@ -328,37 +433,68 @@ def resegment_ir(
     min_duration_ms: int = 600,
     max_chars: int = 0,
     include_singing: bool = False,
+    use_sbd: bool = False,
+    sbd_model: str | Path | None = None,
+    sbd_threshold: float = 0.5,
+    sbd_runner: SbdRunner | None = None,
+    cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     existing_ids = {s.id for s in ir.segments}
     new_segments: list[Segment] = []
     before_count = len(ir.segments)
     split_count = 0
+    sbd_splits = 0
+    sbd_model_path = resolve_sbd_model_path(sbd_model, cfg) if (use_sbd and sbd_runner is None) else None
+    sbd_active = bool(use_sbd and (sbd_runner is not None or sbd_model_path is not None))
+    sbd_status = "disabled"
+    if use_sbd:
+        sbd_status = "active" if sbd_active else "skipped_no_model"
     for seg in ir.segments:
         if not include_singing and seg.kind == "singing":
             new_segments.append(seg)
             continue
         cjk = _is_cjk_text(seg.text, seg.language or ir.source.primary_language)
         effective_max_chars = max_chars if max_chars > 0 else (24 if cjk else 68)
-        if seg.words:
-            parts = _split_segment_by_words(
-                seg,
-                max_duration_ms=max_duration_ms,
-                pause_ms=pause_ms,
-                min_duration_ms=min_duration_ms,
-                max_chars=effective_max_chars,
-                cjk=cjk,
-                existing_ids=existing_ids,
+        initial_parts = [seg]
+        if sbd_active and needs_sbd_split(seg, max_duration_ms=max_duration_ms, max_chars=effective_max_chars):
+            boundaries = detect_sentence_boundaries(
+                seg.text,
+                model_path=sbd_model_path,
+                threshold=sbd_threshold,
+                runner=sbd_runner,
             )
-        else:
-            parts = _split_segment_by_text(seg, existing_ids=existing_ids)
+            if boundaries:
+                sbd_parts = _split_segment_with_sbd(seg, boundaries=boundaries, cjk=cjk, existing_ids=existing_ids)
+                if len(sbd_parts) > 1:
+                    sbd_splits += len(sbd_parts) - 1
+                    initial_parts = sbd_parts
+        parts: list[Segment] = []
+        for cand in initial_parts:
+            if cand.words:
+                sub = _split_segment_by_words(
+                    cand,
+                    max_duration_ms=max_duration_ms,
+                    pause_ms=pause_ms,
+                    min_duration_ms=min_duration_ms,
+                    max_chars=effective_max_chars,
+                    cjk=cjk,
+                    existing_ids=existing_ids,
+                )
+            else:
+                sub = _split_segment_by_text(cand, existing_ids=existing_ids)
+            parts.extend(sub)
         if len(parts) > 1:
             split_count += len(parts) - 1
         new_segments.extend(parts)
     ir.segments = sorted(new_segments, key=lambda s: (s.start_ms, s.track, s.id))
-    return {
+    report: dict[str, Any] = {
         "before_segments": before_count,
         "after_segments": len(ir.segments),
         "split_segments": split_count,
         "max_duration_ms": max_duration_ms,
         "pause_ms": pause_ms,
     }
+    if use_sbd:
+        report["sbd_status"] = sbd_status
+        report["sbd_splits"] = sbd_splits
+    return report

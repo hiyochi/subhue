@@ -6,8 +6,10 @@ from typing import Any
 
 from ..core.runner import run_worker
 from ..schema.ir import Segment, TranscriptIR, Word
+from ..schema.response import SubhueError
+from .dtw import is_degenerate_alignment
+from .helpers import interpolate_words, normalize_backend_words
 from .normalize import normalize_for_ctc
-from .qwen3 import interpolate_words
 
 
 def _anchor_words_for_segment_with_status(
@@ -15,6 +17,7 @@ def _anchor_words_for_segment_with_status(
     anchor_words: list[dict[str, Any]],
     *,
     margin_ms: int = 800,
+    speech_intervals: list[tuple[int, int]] | None = None,
 ) -> tuple[list[Word], bool]:
     text, _mapping = normalize_for_ctc(seg.text)
     anchor_chars: list[str] = []
@@ -32,14 +35,14 @@ def _anchor_words_for_segment_with_status(
             anchor_chars.append(ch)
             anchor_times.append((c_start, c_end))
     if not text or not anchor_chars:
-        return interpolate_words(seg), False
+        return interpolate_words(seg, speech_intervals=speech_intervals), False
     locals_ = [
         (i, (s, e))
         for i, (s, e) in enumerate(anchor_times)
         if e >= seg.start_ms - margin_ms and s <= seg.end_ms + margin_ms
     ]
     if not locals_:
-        return interpolate_words(seg), False
+        return interpolate_words(seg, speech_intervals=speech_intervals), False
     local_chars = "".join(anchor_chars[i] for i, _ in locals_)
     matcher = difflib.SequenceMatcher(None, text, local_chars, autojunk=False)
     char_times: list[tuple[int, int] | None] = [None] * len(text)
@@ -49,11 +52,11 @@ def _anchor_words_for_segment_with_status(
                 char_times[i1 + k] = locals_[j1 + k][1]
     assigned = [t for t in char_times if t is not None]
     if not assigned:
-        return interpolate_words(seg), False
+        return interpolate_words(seg, speech_intervals=speech_intervals), False
     first_start = assigned[0][0]
     last_end = assigned[-1][1]
     if last_end <= first_start:
-        return interpolate_words(seg), False
+        return interpolate_words(seg, speech_intervals=speech_intervals), False
     fallback_start = max(seg.start_ms, first_start)
     fallback_end = min(seg.end_ms, last_end)
     if fallback_end <= fallback_start:
@@ -123,6 +126,7 @@ def align_with_anchor(
     cfg: dict[str, Any],
     *,
     audio_path: str | Path | None,
+    speech_intervals: list[tuple[int, int]] | None = None,
     section: str | None = None,
     model: str | None = None,
 ) -> dict[str, Any]:
@@ -134,13 +138,15 @@ def align_with_anchor(
     for seg in ir.segments:
         if not seg.text.strip() or (section and seg.chapter_id != section):
             continue
-        words, matched = _anchor_words_for_segment_with_status(seg, anchor_words)
+        words, matched = _anchor_words_for_segment_with_status(seg, anchor_words, speech_intervals=speech_intervals)
         seg.words = words
         if matched:
             seg.ext["alignment_status"] = "aligned"
             aligned += 1
         else:
             seg.ext["alignment_status"] = "interpolated"
+            if speech_intervals:
+                seg.ext["align_note"] = "anchor_miss_vad"
             interpolated += 1
         seg.ext["aligner"] = "anchor"
     overlapping = mark_overlapping_tracks(ir)
@@ -158,6 +164,7 @@ def _dtw_align_chars_with_status(
     anchor_words: list[dict[str, Any]],
     *,
     margin_ms: int = 800,
+    speech_intervals: list[tuple[int, int]] | None = None,
 ) -> tuple[list[Word], bool]:
     """Align segment characters to local anchor timestamps via weighted DTW."""
     text, _mapping = normalize_for_ctc(seg.text)
@@ -178,7 +185,7 @@ def _dtw_align_chars_with_status(
             anchor_chars.append(ch)
             anchor_times.append((c_start, c_end))
     if not text or not anchor_chars:
-        return interpolate_words(seg), False
+        return interpolate_words(seg, speech_intervals=speech_intervals), False
     n, m = len(text), len(anchor_chars)
     inf = float("inf")
     dp = [[inf] * (m + 1) for _ in range(n + 1)]
@@ -211,10 +218,12 @@ def _dtw_align_chars_with_status(
         if pi == ci - 1 and pj == cj - 1 and text[ci - 1] == anchor_chars[cj - 1]:
             spans_by_char[ci - 1].append(anchor_times[cj - 1])
         ci, cj = pi, pj
+    has_match = any(spans_by_char)
+    if not has_match:
+        return interpolate_words(seg, speech_intervals=speech_intervals), False
     out: list[Word] = []
     cursor = seg.start_ms
     default_step = max(1, round((seg.end_ms - seg.start_ms) / max(n, 1)))
-    has_match = any(spans_by_char)
     for idx, ch in enumerate(text):
         matched = spans_by_char[idx]
         if matched:
@@ -245,33 +254,132 @@ def align_with_dtw(
     cfg: dict[str, Any],
     *,
     audio_path: str | Path | None,
+    speech_intervals: list[tuple[int, int]] | None = None,
     section: str | None = None,
     model: str | None = None,
+    mode: str = "auto",
 ) -> dict[str, Any]:
     from .qwen3 import group_by_track, mark_overlapping_tracks
 
-    anchor_words = _run_local_asr(ir, cfg, audio_path, model=model or "small")
+    chosen_model = model or "small"
     targets = [seg for seg in ir.segments if seg.text.strip() and (not section or seg.chapter_id == section)]
     tracks = group_by_track(targets)
     aligned = 0
     interpolated = 0
-    for track_segs in tracks.values():
-        for seg in track_segs:
-            words, matched = _dtw_align_chars_with_status(seg, anchor_words)
+    whisper_aligned = 0
+    anchor_fallback = 0
+    vad_interpolated = 0
+    warnings: list[str] = []
+    fallback_segs: list[Segment] = []
+
+    can_try_whisper = mode == "whisper" or (mode == "auto" and bool((cfg.get("models") or {}).get("env_root")))
+    if can_try_whisper and audio_path and targets:
+        whisper_by_id: dict[Any, dict[str, Any]] = {}
+        whisper_ok = False
+        try:
+            payload_items = [
+                {
+                    "segment_id": seg.id,
+                    "text": seg.text,
+                    "offset_ms": seg.start_ms,
+                    "end_ms": seg.end_ms,
+                    "language": seg.language or ir.source.primary_language,
+                }
+                for seg in targets
+            ]
+            res = run_worker(
+                "local-asr",
+                "align_whisper_dtw",
+                {
+                    "audio_path": str(audio_path),
+                    "model": chosen_model,
+                    "language": ir.source.primary_language,
+                    "items": payload_items,
+                },
+                cfg,
+                timeout=3600,
+            )
+            if res.get("available", True):
+                whisper_ok = True
+                for entry in res.get("results") or []:
+                    whisper_by_id[entry.get("segment_id")] = entry
+            elif res.get("reason"):
+                warnings.append(str(res["reason"]))
+        except SubhueError as exc:
+            if mode == "whisper" and exc.error_code == "DEPENDENCY_MISSING":
+                raise
+            warnings.append(f"whisper_dtw fallback ({exc.error_code}): {exc.message}")
+
+        for seg in targets:
+            if not whisper_ok:
+                fallback_segs.append(seg)
+                continue
+            entry = whisper_by_id.get(seg.id) or {}
+            raw_words = normalize_backend_words(entry.get("words"))
+            words = [
+                Word(
+                    text=w["text"],
+                    start_ms=max(seg.start_ms, min(seg.end_ms, w["start_ms"]))
+                    if seg.end_ms > seg.start_ms
+                    else w["start_ms"],
+                    end_ms=max(seg.start_ms, min(seg.end_ms, w["end_ms"]))
+                    if seg.end_ms > seg.start_ms
+                    else w["end_ms"],
+                    confidence=w.get("confidence"),
+                    is_punctuation=not str(w["text"]).strip(),
+                )
+                for w in raw_words
+            ]
+            if not is_degenerate_alignment(words, seg.start_ms, seg.end_ms):
+                seg.words = words
+                seg.ext["alignment_status"] = "aligned"
+                seg.ext["aligner"] = "dtw"
+                seg.ext["dtw_method"] = "whisper_cross_attention"
+                if entry.get("retried"):
+                    seg.ext["dtw_retried"] = True
+                aligned += 1
+                whisper_aligned += 1
+            else:
+                fallback_segs.append(seg)
+    else:
+        fallback_segs = list(targets)
+
+    anchor_words: list[dict[str, Any]] = []
+    if fallback_segs:
+        anchor_words = _run_local_asr(ir, cfg, audio_path, model=chosen_model)
+        for seg in fallback_segs:
+            words, matched = _dtw_align_chars_with_status(
+                seg,
+                anchor_words,
+                speech_intervals=speech_intervals,
+            )
             seg.words = words
+            seg.ext["aligner"] = "dtw"
             if matched:
                 seg.ext["alignment_status"] = "aligned"
+                seg.ext["dtw_method"] = "anchor_dtw"
                 aligned += 1
+                anchor_fallback += 1
             else:
                 seg.ext["alignment_status"] = "interpolated"
+                seg.ext["dtw_method"] = "vad_interpolated" if speech_intervals else "interpolated"
+                if speech_intervals:
+                    vad_interpolated += 1
                 interpolated += 1
-            seg.ext["aligner"] = "dtw"
+
     overlapping = mark_overlapping_tracks(ir)
-    return {
+    report: dict[str, Any] = {
         "aligned": aligned,
         "interpolated": interpolated,
         "aligner": "dtw",
+        "dtw_mode": mode,
+        "whisper_aligned": whisper_aligned,
+        "anchor_fallback": anchor_fallback,
+        "vad_interpolated": vad_interpolated,
         "anchor_words": len(anchor_words),
         "tracks": len(tracks),
         "overlapping_tracks": overlapping,
     }
+    if warnings:
+        report["warnings"] = warnings
+    return report
