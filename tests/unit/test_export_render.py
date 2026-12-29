@@ -1236,3 +1236,106 @@ def test_lyric_fonts_spacing_and_top_track_scale():
         d = json.loads((styles_dir / name).read_text(encoding="utf-8"))
         assert d["top_track_scale"] == 0.89
         assert d["singing_layout"] == "split_orig_top"
+
+
+def test_lyric_style_tags_propagate_to_char_karaoke_fade_clip_and_comment_role():
+    from subhue.schema.ir import ColorSpan, Word
+
+    # 1. Char karaoke (swap) receives lyric_font / lyric_spacing / bord / shad.
+    w1 = Word(text="あ", start_ms=0, end_ms=400)
+    w2 = Word(text="い", start_ms=400, end_ms=800)
+    song_kfx = make_segment("seg_0001", 0, 1000, "あい", kind="singing", words=[w1, w2])
+    plan_swap = FxPlan(
+        font="WenYuan Rounded SC",
+        glow_fx=False,
+        lyric_font="Source Han Serif JP",
+        lyric_spacing=1.5,
+        lyric_outline_width=1.8,
+        lyric_shadow=0.0,
+        karaoke=True,
+        karaoke_style="swap",
+    )
+    swap_lines = [
+        ln for ln in render_ass(make_ir(segments=[song_kfx]), plan_swap)["ass_text"].splitlines() if "#fx" in ln
+    ]
+    assert swap_lines
+    assert all("\\fnSource Han Serif JP" in ln and "\\fsp1.5" in ln and "\\bord1.8" in ln for ln in swap_lines)
+
+    # 2. Char fade receives lyric_font / lyric_spacing.
+    plan_fade = FxPlan(
+        font="WenYuan Rounded SC",
+        glow_fx=False,
+        lyric_font="Source Han Serif JP",
+        lyric_spacing=2.0,
+        char_transition="fade",
+    )
+    fade_lines = [
+        ln for ln in render_ass(make_ir(segments=[song_kfx]), plan_fade)["ass_text"].splitlines() if "#fx" in ln
+    ]
+    assert fade_lines
+    assert all("\\fnSource Han Serif JP" in ln and "\\fsp2" in ln for ln in fade_lines)
+
+    # 3. Clip gradient mode receives lyric_font / lyric_spacing.
+    song_clip = make_segment(
+        "seg_0002",
+        0,
+        1500,
+        "輝く",
+        kind="singing",
+        color_spans=[ColorSpan(start_grapheme=0, end_grapheme=2, colors=["#FF4488", "#44DDFF"])],
+    )
+    plan_clip = FxPlan(
+        font="WenYuan Rounded SC",
+        render_mode="clip",
+        clip_steps=4,
+        glow_fx=False,
+        lyric_font="Source Han Serif JP",
+        lyric_spacing=2.5,
+    )
+    clip_lines = [
+        ln for ln in render_ass(make_ir(segments=[song_clip]), plan_clip)["ass_text"].splitlines() if "#orig" in ln
+    ]
+    assert len(clip_lines) == 4
+    assert all("\\fnSource Han Serif JP" in ln and "\\fsp2.5" in ln for ln in clip_lines)
+
+    # 4. Comment role renders top-left corner note with neutral thin black outline and smaller size.
+    note = make_segment("seg_0003", 0, 2000, "注釈", kind="speech", translations={"zh-CN": "术语注释"})
+    plan_cm = FxPlan(
+        font="WenYuan Rounded SC",
+        translation_font="WenYuan Rounded SC",
+        display_mode="bilingual",
+        orig_style={"font_size": 40},
+        segment_roles={"seg_0003": "comment"},
+    )
+    cm_lines = [
+        ln for ln in render_ass(make_ir(segments=[note]), plan_cm)["ass_text"].splitlines() if "seg_0003#fx" in ln
+    ]
+    assert len(cm_lines) == 1
+    assert "\\an7" in cm_lines[0]
+    assert "\\fs31" in cm_lines[0]  # round(40 * 0.78)
+    assert "\\3c&H000000&" in cm_lines[0]
+    assert "术语注释\\N注釈" in cm_lines[0]
+
+    # 5. Top secondary track scales vertical spacing proportionally with top_track_scale.
+    top_seg = make_segment("seg_0004", 0, 2000, "はい", kind="speech", track=1, translations={"zh-CN": "是的"})
+    p_full = FxPlan(
+        display_mode="bilingual",
+        bilingual_order="tr_top",
+        top_track_scale=1.0,
+        orig_style={"font_size": 40},
+        translation_style={"font_size": 60},
+    )
+    p_scaled = FxPlan(
+        display_mode="bilingual",
+        bilingual_order="tr_top",
+        top_track_scale=0.89,
+        orig_style={"font_size": 40},
+        translation_style={"font_size": 60},
+    )
+    l_full = next(
+        ln for ln in render_ass(make_ir(segments=[top_seg]), p_full)["ass_text"].splitlines() if "seg_0004#orig" in ln
+    )
+    l_scaled = next(
+        ln for ln in render_ass(make_ir(segments=[top_seg]), p_scaled)["ass_text"].splitlines() if "seg_0004#orig" in ln
+    )
+    assert int(l_scaled.split(",", 9)[7]) < int(l_full.split(",", 9)[7])

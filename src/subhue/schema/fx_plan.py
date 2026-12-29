@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .ir import validate_hex_color
 
-SegmentRole = Literal["lyric", "chorus", "hook", "call", "mc"]
+SegmentRole = Literal["lyric", "chorus", "hook", "call", "mc", "comment"]
 KaraokeStyle = Literal["kf", "swap", "pop"]
 CharTransition = Literal["none", "fade", "wipe", "focus"]
 VectorShape = Literal["star5", "sparkle4", "bezier_star4", "diamond", "note8", "snowflake"]

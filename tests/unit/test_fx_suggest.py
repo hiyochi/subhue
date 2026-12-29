@@ -525,3 +525,47 @@ def test_parse_box_spec_and_analyze_region_palette():
     assert res["fill_candidates"][0]["hex"] == "#DCFCFC"
     assert res["outline_candidates"][0]["hex"] == "#5CBCE4"
     assert res["suggested"] == {"lyric_color": "#DCFCFC", "lyric_outline_color": "#5CBCE4"}
+
+
+def test_parse_ass_style_to_fx_plan_and_cli_import_ass(tmp_path: Path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from subhue.cli.main import app
+    from subhue.export.fx_suggest import parse_ass_style_to_fx_plan
+
+    sample_ass = """[Script Info]
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,DFYuanW7-A,45,&H00FFFFFF,&H00FFFFFF,&H00777AC7,&H008D9FCB,0,0,0,0,100,100,1,0,1,2,0,2,15,15,15,1
+Style: Default_up,DFYuanW7-A,40,&H00FFFFFF,&H00FFFFFF,&H00777AC7,&H008D9FCB,0,0,0,0,100,100,1,0,1,2,0,8,15,15,15,1
+"""
+    parsed = parse_ass_style_to_fx_plan(sample_ass, style_name="Default")
+    plan = parsed["fx_plan"]
+    meta = parsed["meta"]
+    assert meta["source_play_res"] == [1280, 720]
+    assert meta["top_track_scale"] == 0.89
+    assert plan["font"] == "DFYuanW7-A"
+    assert plan["bold"] is False
+    assert plan["translation_style"]["font_size"] == 68  # round(45 * 1.5)
+    assert plan["translation_style"]["outline_color"] == "#C77A77"
+    assert plan["translation_style"]["spacing"] == 1.5
+    assert plan["translation_style"]["shadow"] == 0.0
+    assert plan["safe_zones"]["bottom"] == 22  # round(15 * 1.5) = 22 (banker's rounding)
+    assert plan["top_track_scale"] == 0.89
+
+    ass_file = tmp_path / "group3.ass"
+    ass_file.write_text(sample_ass, encoding="utf-8-sig")
+    runner = CliRunner()
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    monkeypatch.chdir(proj)
+    res = runner.invoke(
+        app,
+        ["style", "import-ass", str(ass_file), "--name", "my_rose", "--scope", "project"],
+    )
+    assert res.exit_code == 0, res.stdout
+    saved = proj / ".subhue" / "styles" / "my_rose.json"
+    assert saved.is_file()

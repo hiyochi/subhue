@@ -8,7 +8,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
 - Auto-disables `karaoke` (recording the reason in `adjustments`) when > 25% of singing lines lack healthy word timing or on fast mixed-language singing.
 - Detects repeated `chorus` lines (bridging short 1–2 line gaps), labels `speech` as `mc`, filters `lalala` vocalizations, and conservatively flags a short ending climax line as `hook`.
 - Emits `review_items` (`mc_verify`, `long_cue` > 7s, `vocalization`) for targeted verification, and reports `adjustments` + `font_check` (pass `--no-sample` for IR-only mode).
-- Manage reusable themes with `subhue style list` and `subhue style save --name <name> --from fx_plan.json --scope project|global` (automatically strips per-video `title_card`, `calls`, and `segment_roles`).
+- Manage reusable themes with `subhue style list`, `subhue style save --name <name> --from fx_plan.json --scope project|global` (automatically strips per-video `title_card`, `calls`, and `segment_roles`), and `subhue style import-ass <file.ass> --name <name> [--style-name Default] [--scope project|global] [--dry-run]` (parses `PlayResY`, scales metrics to 1080p, converts `&HAABBGGRR` → `#RRGGBB`, and derives `top_track_scale` if a `*_up`/`Default_up` style exists).
 
 ### Preset & Stage FX Selection Guide
 - **Non-singing content**: choose by `aspect_profile` (`portrait` / `square` / `landscape`), keeping `tr_top`, `glow_fx: false`, `karaoke: false`, and solid white translations without speaker colors unless requested.
@@ -109,12 +109,13 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. Pick a starting pr
   - `colored_outline_mode`: `"fixed"` (default, keeps `outline_color` / `lyric_outline_color`) | `"tint"` (recommended for multi-color `[color=#HEX]` lyrics—derives a same-hue darkened/softened Oklab outline per grapheme so rainbow fills never clash with a fixed Staff-table border, keeping karaoke `\kf` clean) | `"match"` (outline matches fill color exactly). Unmarked graphemes always stay on the fixed theme outline.
 - **Declarative concert stage FX** (optional, all stripped in `--editable` exports):
   - `accent_font` / `accent_bold` / `accent_color` / `accent_outline_color`: optional display font (defaults to `null`; falls back to main font) and colors for `title_card`, `hook`, and `call` badges (font check routes only those texts to `accent_font`). `accent_bold` (`bool | null`, default `null`) defaults to `Bold=0` for single-weight display fonts (e.g. `Smiley Sans`, `Anton`, `ChillRoundM`) and follows `plan.bold` for multi-weight fonts (e.g. `WenYuan Rounded SC`); set explicitly to override. Extra style outlines, shadows, spacings, and `CardVector` sizes scale by `PlayResY / 1080`.
-  - `segment_roles`: maps `seg_id` → `"lyric" | "chorus" | "hook" | "call" | "mc"` (or per-segment `fx.role`):
+  - `segment_roles`: maps `seg_id` → `"lyric" | "chorus" | "hook" | "call" | "mc" | "comment"` (or per-segment `fx.role`):
     - `lyric`: crisp line with **no** outer glow halo even when global `glow_fx: true`.
     - `chorus`: slightly larger font (`+2px` at 1080p), `chorus_outline_color`, selective soft glow (`chorus_glow_blur`), `\fad(180,180)`, keeps `\kf`.
     - `hook`: `accent_font` (`+8px`), bounce pop (`\fscx108\fscy108`), glow halo, no `\kf`, and optional twin flanking rotating 5-pointed vector stars (`hook_stars: true`).
     - `call`: top-center `\an8` badge with fast fade (`\fad(80,90)`) and `114%` beat bounce (renders compact translation underneath in `bilingual` mode or translated badge in `translated_only` mode).
     - `mc`: spoken styling with `mc_outline_color`, no `\kf`, no glow.
+    - `comment`: top-left `\an7` corner note (~78% font size, neutral thin `#000000` outline, `spacing: 0`, `shadow: 0`, tight `10px` margin at 1080p) for on-screen text or translator notes.
   - `title_card`: `{"start_ms", "end_ms", "title", "subtitle", ...}` renders a top-left animated accent bar, spinning vector star, and slide-in title/subtitle.
   - `calls`: `[{"start_ms", "end_ms", "text", "accent"}]` adds independent top-center crowd-call badges (concurrent `calls` / `call` segments auto-stack vertically into non-overlapping lanes, and overlapping `track >= 1` top lines shift below them when `collision_avoidance: true`).
 - **Encoding**: all exported/staged `.ass` files are written with **UTF-8 BOM (`utf-8-sig`)** for reliable CJK decoding in Windows players.

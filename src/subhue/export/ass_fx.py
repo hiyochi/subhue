@@ -418,6 +418,8 @@ def render_char_karaoke_lines(
     layer: int,
     fade_in_ms: int | None = None,
     fade_out_ms: int | None = None,
+    extra_tags: str = "",
+    rest_bord: float | None = None,
 ) -> list[str]:
     """Render 3-phase per-character karaoke highlights (swap / pop) within [seg.start_ms, seg.end_ms]."""
     graphemes = split_graphemes(seg.text)
@@ -431,6 +433,7 @@ def render_char_karaoke_lines(
     stagger = min(plan.char_stagger_ms, max(0, dur_total // max(n * 4, 1)))
     pre_bgr = ass_bgr(plan.karaoke_pre_color)
     blur_base = f"\\blur{base_blur:g}" if base_blur > 0 else ""
+    base_bord = plan.orig_style.outline_width if rest_bord is None else float(rest_bord)
     out: list[str] = []
     mode = plan.karaoke_style
 
@@ -463,7 +466,7 @@ def render_char_karaoke_lines(
                         speaker_name,
                         margin_v,
                         f"{seg.id}#fx",
-                        rf"{{{pos_tag}\1c&H{theme_bgr}&\3c&H{pre_bgr}&{blur_base}\fad({fi},0)}}{ch}",
+                        rf"{{{pos_tag}{extra_tags}\1c&H{theme_bgr}&\3c&H{pre_bgr}&{blur_base}\fad({fi},0)}}{ch}",
                         plan.orig_style.margin_h,
                     )
                 )
@@ -479,7 +482,7 @@ def render_char_karaoke_lines(
                     speaker_name,
                     margin_v,
                     f"{seg.id}#fx",
-                    rf"{{{pos_tag}{blur_base}\1c&H{theme_bgr}&\3c&H{pre_bgr}&{fad_syl}"
+                    rf"{{{pos_tag}{extra_tags}{blur_base}\1c&H{theme_bgr}&\3c&H{pre_bgr}&{fad_syl}"
                     rf"\t(0,{sdur},\1c&H{pre_bgr}&\3c&H{theme_bgr}&)}}{ch}",
                     plan.orig_style.margin_h,
                 )
@@ -495,14 +498,14 @@ def render_char_karaoke_lines(
                         speaker_name,
                         margin_v,
                         f"{seg.id}#fx",
-                        rf"{{{pos_tag}\1c&H{pre_bgr}&\3c&H{theme_bgr}&{blur_base}\fad(0,{fo})}}{ch}",
+                        rf"{{{pos_tag}{extra_tags}\1c&H{pre_bgr}&\3c&H{theme_bgr}&{blur_base}\fad(0,{fo})}}{ch}",
                         plan.orig_style.margin_h,
                     )
                 )
         else:
             # Glow + scale pop highlight (wav.ass pattern).
             hit_ms = min(100, max(20, sdur // 3))
-            glow_bord = plan.orig_style.outline_width + min(3.0, plan.glow_outline_add * 0.6)
+            glow_bord = base_bord + min(3.0, plan.glow_outline_add * 0.6)
             glow_blur = max(3.0, base_blur + 3.0)
             if in_start < syl_s:
                 fi = min(lead_in, syl_s - in_start)
@@ -515,7 +518,7 @@ def render_char_karaoke_lines(
                         speaker_name,
                         margin_v,
                         f"{seg.id}#fx",
-                        rf"{{{pos_tag}\1c&H{p_bgr}&\3c&H{o_bgr}&{blur_base}\fad({fi},0)}}{ch}",
+                        rf"{{{pos_tag}{extra_tags}\1c&H{p_bgr}&\3c&H{o_bgr}&{blur_base}\fad({fi},0)}}{ch}",
                         plan.orig_style.margin_h,
                     )
                 )
@@ -531,9 +534,9 @@ def render_char_karaoke_lines(
                     speaker_name,
                     margin_v,
                     f"{seg.id}#fx",
-                    rf"{{{pos_tag}\1c&H{p_bgr}&\3c&H{o_bgr}&\bord{glow_bord:g}\blur{glow_blur:g}{fad_syl}"
+                    rf"{{{pos_tag}{extra_tags}\1c&H{p_bgr}&\3c&H{o_bgr}&\bord{glow_bord:g}\blur{glow_blur:g}{fad_syl}"
                     rf"\t(0,{hit_ms},\3c&H{pre_bgr}&\fscx124\fscy124)"
-                    rf"\t({hit_ms},{sdur},\3c&H{o_bgr}&\fscx100\fscy100\bord{plan.orig_style.outline_width:g}\blur{base_blur:g})}}{ch}",
+                    rf"\t({hit_ms},{sdur},\3c&H{o_bgr}&\fscx100\fscy100\bord{base_bord:g}\blur{base_blur:g})}}{ch}",
                     plan.orig_style.margin_h,
                 )
             )
@@ -548,7 +551,7 @@ def render_char_karaoke_lines(
                         speaker_name,
                         margin_v,
                         f"{seg.id}#fx",
-                        rf"{{{pos_tag}\1c&H{p_bgr}&\3c&H{o_bgr}&{blur_base}\fad(0,{fo})}}{ch}",
+                        rf"{{{pos_tag}{extra_tags}\1c&H{p_bgr}&\3c&H{o_bgr}&{blur_base}\fad(0,{fo})}}{ch}",
                         plan.orig_style.margin_h,
                     )
                 )
@@ -569,6 +572,7 @@ def render_char_fade_lines(
     layer: int,
     fade_in_ms: int | None = None,
     fade_out_ms: int | None = None,
+    extra_tags: str = "",
 ) -> list[str]:
     """Render staggered per-character lead-in / lead-out transition lines within [seg.start_ms, seg.end_ms]."""
     graphemes = split_graphemes(seg.text)
@@ -601,7 +605,7 @@ def render_char_fade_lines(
                 speaker_name,
                 margin_v,
                 f"{seg.id}#fx",
-                rf"{{\an5\pos({p['x']:g},{p['y']:g})\1c&H{p_bgr}&\3c&H{o_bgr}&{blur_base}\fad({fi},{fo})}}{escape_ass_text(g)}",
+                rf"{{\an5\pos({p['x']:g},{p['y']:g}){extra_tags}\1c&H{p_bgr}&\3c&H{o_bgr}&{blur_base}\fad({fi},{fo})}}{escape_ass_text(g)}",
                 plan.orig_style.margin_h,
             )
         )

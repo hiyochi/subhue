@@ -1177,6 +1177,44 @@ def style_save_cmd(
     return guarded(_run)()
 
 
+@style_app.command("import-ass")
+def style_import_ass_cmd(
+    file: str = typer.Argument(..., help="source .ass file containing [V4+ Styles]"),
+    name: str = typer.Option(..., "--name", help="theme preset name to save"),
+    style_name: str = typer.Option("Default", "--style-name", help="ASS Style name to import"),
+    base_preset: str | None = typer.Option(None, "--base-preset", help="optional base preset to merge onto"),
+    scope: str = typer.Option("project", "--scope", help="project (.subhue/styles) | global (~/.config/subhue/styles)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="preview imported fx_plan JSON without saving"),
+) -> None:
+    def _run() -> dict[str, Any]:
+        from ..export.fx_suggest import parse_ass_style_to_fx_plan
+
+        src = Path(file).expanduser()
+        if not src.is_file():
+            raise SubhueError("SUBTITLE_NOT_FOUND", f"ASS file not found: {src}")
+        proj = project_dir()
+        parsed = parse_ass_style_to_fx_plan(
+            src.read_text(encoding="utf-8-sig", errors="replace"),
+            style_name=style_name,
+            base_preset=base_preset,
+            project_dir=proj,
+        )
+        saved_path: str | None = None
+        if not dry_run:
+            saved = save_style_preset(name, parsed["fx_plan"], scope=scope, project_dir=proj)
+            saved_path = str(saved)
+        return {
+            "ok": True,
+            "name": name,
+            "scope": scope,
+            "dry_run": dry_run,
+            "path": saved_path,
+            **parsed,
+        }
+
+    return guarded(_run)()
+
+
 def _impl_sample_region(
     video: str | None,
     work_dir: str | None,

@@ -296,7 +296,7 @@ def check_plan_fonts(ir, plan, families: list[str], dirs: list[Path]) -> dict[st
             orig_parts.append(badge.text)
     for seg in ir.segments:
         role = plan.segment_roles.get(seg.id) or (seg.fx.get("role") if isinstance(seg.fx, dict) else None)
-        is_lyric = seg.kind == "singing" and role not in {"call", "mc", "hook"}
+        is_lyric = seg.kind == "singing" and role not in {"call", "mc", "hook", "comment"}
         if plan.accent_font and role in {"hook", "call"}:
             accent_parts.append(seg.text)
         elif plan.lyric_font and is_lyric:

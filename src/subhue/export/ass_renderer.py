@@ -339,7 +339,10 @@ def render_ass(
     uses_lyric_font = bool(
         not editable
         and (plan.lyric_font or plan.lyric_translation_font)
-        and any(seg.kind == "singing" and segment_role(seg, plan) not in {"call", "mc", "hook"} for seg in segments)
+        and any(
+            seg.kind == "singing" and segment_role(seg, plan) not in {"call", "mc", "hook", "comment"}
+            for seg in segments
+        )
     )
     families = [plan.font]
     if plan.translation_font and plan.translation_font not in families:
@@ -562,11 +565,44 @@ def render_ass(
         orig_is_top = True if split_mode == "split_orig_top" else (False if split_mode == "split_tr_top" else is_top)
         tr_is_top = True if split_mode == "split_tr_top" else (False if split_mode == "split_orig_top" else is_top)
         role = segment_role(seg, plan)
-        is_lyric_line = seg.kind == "singing" and role not in {"call", "mc"}
+        is_lyric_line = seg.kind == "singing" and role not in {"call", "mc", "comment"}
         if is_lyric_line and plan.lyric_color and (not speaker_colors or speaker_colors == ["#FFFFFF"]):
             fallback = [plan.lyric_color]
         else:
             fallback = speaker_colors or ["#FFFFFF"]
+        if role == "comment" and not editable:
+            cm_margin = max(8, round(10 * scale_y))
+            cm_size = max(12, round(plan.orig_style.font_size * 0.78))
+            cm_bord = max(1.0, round(1.2 * scale_y, 2))
+            cm_tr = seg.translations.get(lang, "").strip()
+            cm_orig = seg.text.strip()
+            if plan.display_mode == "translated_only":
+                cm_body = escape_ass_text(cm_tr) if cm_tr else ""
+                cm_font = plan.translation_font or plan.font
+            elif plan.display_mode == "original_only":
+                cm_body = escape_ass_text(cm_orig) if cm_orig else ""
+                cm_font = plan.font
+            else:
+                parts_cm = [escape_ass_text(p) for p in (cm_tr, cm_orig) if p]
+                cm_body = r"\N".join(parts_cm)
+                cm_font = (plan.translation_font or plan.font) if cm_tr else plan.font
+            if cm_body:
+                cm_tags = f"{{\\an7\\fn{cm_font}\\fs{cm_size}\\fsp0\\bord{cm_bord:g}\\shad0\\1c&HFFFFFF&\\3c&H000000&}}"
+                lines.append(
+                    dialogue(
+                        plan.layer("fx") + 1,
+                        seg.start_ms,
+                        seg.end_ms,
+                        "Orig",
+                        speaker_name,
+                        cm_margin,
+                        f"{seg.id}#fx",
+                        cm_tags + cm_body,
+                        cm_margin,
+                    )
+                )
+                stats["fx_lines"] += 1
+            continue
         if role == "call" and not editable:
             c_lines, c_fx, c_tr = render_call_segment_lines(
                 seg,
@@ -639,14 +675,17 @@ def render_ass(
             margin_v_orig = base_split_bottom
         elif is_top:
             base_top_orig = top_margin_by_seg.get(seg.id, metrics["top_margin_v"])
+            top_scale = plan.top_track_scale if (not editable and plan.top_track_scale != 1.0) else 1.0
+            scaled_tr_lh = max(1, round(metrics["tr_line_h"] * top_scale))
+            scaled_orig_lh = max(1, round(metrics["orig_line_h"] * top_scale))
             if use_tr_top:
                 margin_v_tr = base_top_orig
                 tr_pos_y = margin_v_tr
-                margin_v_orig = margin_v_tr + seg_tr_lines * metrics["tr_line_h"] + plan.translation_style.gap
+                margin_v_orig = margin_v_tr + seg_tr_lines * scaled_tr_lh + plan.translation_style.gap
             else:
                 margin_v_orig = base_top_orig
-                margin_v_tr = margin_v_orig + metrics["tr_line_h"]
-                tr_pos_y = margin_v_orig + orig_lines_n * metrics["orig_line_h"] + plan.translation_style.gap
+                margin_v_tr = margin_v_orig + scaled_orig_lh
+                tr_pos_y = margin_v_orig + orig_lines_n * scaled_orig_lh + plan.translation_style.gap
         elif use_tr_top:
             margin_v_orig = plan.safe_zones.bottom + plan.orig_style.margin_v
             margin_v_tr = (
@@ -887,6 +926,12 @@ def render_ass(
                     layer=plan.layer("orig"),
                     fade_in_ms=0 if (plan.suppress_continuous_fade and has_prev) else None,
                     fade_out_ms=0 if (plan.suppress_continuous_fade and has_next) else None,
+                    extra_tags="".join(parts_lt),
+                    rest_bord=(
+                        plan.lyric_outline_width
+                        if (is_lyric_line and not editable and role != "hook" and plan.lyric_outline_width is not None)
+                        else None
+                    ),
                 )
                 if kfx_lines:
                     lines.extend(kfx_lines)
@@ -917,6 +962,7 @@ def render_ass(
                     layer=plan.layer("orig"),
                     fade_in_ms=0 if (plan.suppress_continuous_fade and has_prev) else None,
                     fade_out_ms=0 if (plan.suppress_continuous_fade and has_next) else None,
+                    extra_tags="".join(parts_lt),
                 )
                 if fade_lines:
                     lines.extend(fade_lines)
@@ -938,6 +984,7 @@ def render_ass(
                         text = (
                             orig_pos_tag
                             + fad_tag
+                            + lyric_style_tags
                             + f"{{\\clip({x1},{y0},{x2},{y1})\\c&H{ass_bgr(color)}&\\3c&H{ass_bgr(outline_color)}&}}{plain_text}"
                         )
                         lines.append(

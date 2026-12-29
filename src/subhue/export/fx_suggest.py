@@ -1019,3 +1019,211 @@ def sample_region_colors(
         "box_px": [x1, y1, x2, y2],
         **analysis,
     }
+
+
+def _ass_color_to_hex(raw: str) -> str | None:
+    """Convert ASS &HAABBGGRR / &HBBGGRR color string to #RRGGBB."""
+    s = (raw or "").strip().upper()
+    m = re.fullmatch(r"&H([0-9A-F]{6,8})&?", s)
+    if not m:
+        return None
+    hex_digits = m.group(1)
+    if len(hex_digits) == 8:
+        hex_digits = hex_digits[2:]
+    bb, gg, rr = hex_digits[0:2], hex_digits[2:4], hex_digits[4:6]
+    return f"#{rr}{gg}{bb}"
+
+
+def parse_ass_style_to_fx_plan(
+    ass_text: str,
+    *,
+    style_name: str = "Default",
+    base_preset: str | None = None,
+    project_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Parse an ASS file's [Script Info] + [V4+ Styles] into a normalized 1080p FxPlan draft."""
+    play_res_x: int | None = None
+    play_res_y: int | None = None
+    section = ""
+    fmt_fields: list[str] = []
+    styles: dict[str, dict[str, str]] = {}
+    warnings: list[str] = []
+
+    for raw_line in ass_text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+            continue
+        if section == "script info":
+            k, sep, v = line.partition(":")
+            if not sep:
+                continue
+            kl = k.strip().lower()
+            if kl == "playresx":
+                try:
+                    play_res_x = int(float(v.strip()))
+                except ValueError:
+                    pass
+            elif kl == "playresy":
+                try:
+                    play_res_y = int(float(v.strip()))
+                except ValueError:
+                    pass
+        elif section in {"v4+ styles", "v4 styles"}:
+            if line.lower().startswith("format:"):
+                fmt_fields = [f.strip().lower() for f in line.split(":", 1)[1].split(",")]
+            elif line.lower().startswith("style:") and fmt_fields:
+                vals = [v.strip() for v in line.split(":", 1)[1].split(",")]
+                if len(vals) >= len(fmt_fields):
+                    row = dict(zip(fmt_fields, vals))
+                    name = row.get("name", "")
+                    if name:
+                        styles[name] = row
+
+    if not styles:
+        raise SubhueError("ASS_STYLE_NOT_FOUND", "no [V4+ Styles] entries found in ASS file")
+
+    matched_name = next((n for n in styles if n.lower() == style_name.lower()), None)
+    if matched_name is None:
+        if style_name == "Default":
+            matched_name = next(iter(styles))
+            warnings.append(f"style 'Default' not found; fell back to '{matched_name}'")
+        else:
+            raise SubhueError(
+                "ASS_STYLE_NOT_FOUND",
+                f"style {style_name!r} not found (available: {', '.join(styles)})",
+            )
+    st = styles[matched_name]
+
+    if play_res_y is None or play_res_y <= 0:
+        play_res_y = 288
+        warnings.append("PlayResY missing in [Script Info]; assumed libass default 288")
+    if play_res_x is None or play_res_x <= 0:
+        play_res_x = round(play_res_y * 16 / 9)
+
+    scale = 1080.0 / float(play_res_y)
+    font_name = st.get("fontname") or "Source Han Sans CN"
+    try:
+        raw_fs = float(st.get("fontsize") or 40)
+    except ValueError:
+        raw_fs = 40.0
+    try:
+        raw_spacing = float(st.get("spacing") or 0.0)
+    except ValueError:
+        raw_spacing = 0.0
+    try:
+        raw_outline = float(st.get("outline") or 2.0)
+    except ValueError:
+        raw_outline = 2.0
+    try:
+        raw_shadow = float(st.get("shadow") or 0.0)
+    except ValueError:
+        raw_shadow = 0.0
+    try:
+        raw_ml = float(st.get("marginl") or 15)
+        raw_mr = float(st.get("marginr") or 15)
+        raw_mv = float(st.get("marginv") or 15)
+    except ValueError:
+        raw_ml = raw_mr = raw_mv = 15.0
+    bold_flag = str(st.get("bold") or "0").strip() in {"-1", "1", "true", "True"}
+    primary_hex = _ass_color_to_hex(st.get("primarycolour", "")) or "#FFFFFF"
+    outline_hex = _ass_color_to_hex(st.get("outlinecolour", "")) or "#0D0F14"
+
+    tr_size = max(12, min(200, round(raw_fs * scale)))
+    orig_size = max(12, min(200, round(tr_size * 0.67)))
+    spacing_1080 = round(max(0.0, raw_spacing * scale), 2)
+    outline_1080 = round(max(0.0, raw_outline * scale), 2)
+    shadow_1080 = round(max(0.0, raw_shadow * scale), 2)
+    margin_v_1080 = max(0, round(raw_mv * scale))
+    margin_l_1080 = max(0, round(raw_ml * scale))
+    margin_r_1080 = max(0, round(raw_mr * scale))
+
+    plan_data: dict[str, Any]
+    if base_preset:
+        loaded_plan, _ = load_style_preset(base_preset, project_dir=project_dir)
+        plan_data = dict(loaded_plan)
+    else:
+        plan_data = {
+            "version": "1.0.0",
+            "display_mode": "bilingual",
+            "bilingual_order": "tr_top",
+            "strip_trailing_punct": True,
+            "replace_inner_cjk_punct": True,
+            "render_mode": "char",
+            "clip_steps": 20,
+            "translation_language": "zh-CN",
+            "layers": {"fx": 0, "tr": 1, "orig": 2, "harmony": 3},
+            "collision_avoidance": True,
+            "glow_fx": False,
+            "text_blur": 0.0,
+            "fade_in_ms": 0,
+            "fade_out_ms": 0,
+            "suppress_continuous_fade": True,
+            "continuous_gap_ms": 80,
+            "karaoke": False,
+        }
+
+    top_track_scale = 1.0
+    up_key = next((n for n in styles if n.lower() in {f"{matched_name.lower()}_up", "default_up", "top"}), None)
+    if up_key and up_key != matched_name and raw_fs > 0:
+        try:
+            up_fs = float(styles[up_key].get("fontsize") or raw_fs)
+            ratio = round(up_fs / raw_fs, 2)
+            if 0.5 <= ratio <= 1.2 and ratio != 1.0:
+                top_track_scale = ratio
+        except ValueError:
+            pass
+
+    plan_data.update(
+        {
+            "font": font_name,
+            "translation_font": font_name,
+            "bold": bold_flag,
+            "translation_bold": bold_flag,
+            "safe_zones": {
+                "top": margin_v_1080,
+                "bottom": margin_v_1080,
+                "left": margin_l_1080,
+                "right": margin_r_1080,
+            },
+            "orig_style": {
+                "alignment": 2,
+                "margin_v": 0,
+                "margin_h": max(margin_l_1080, margin_r_1080),
+                "font_size": orig_size,
+                "spacing": round(max(0.0, spacing_1080 * 0.8), 2),
+                "outline_mode": "outline",
+                "outline_color": outline_hex,
+                "outline_width": round(max(0.0, outline_1080 * 0.9), 2),
+                "shadow": shadow_1080,
+                "max_lines": 2,
+                "top_margin_v": margin_v_1080,
+            },
+            "translation_style": {
+                "color_mode": "solid",
+                "fallback_color": primary_hex,
+                "font_size": tr_size,
+                "spacing": spacing_1080,
+                "outline_color": outline_hex,
+                "outline_width": outline_1080,
+                "shadow": shadow_1080,
+                "margin_v": 0,
+                "gap": 8,
+            },
+            "top_track_scale": top_track_scale,
+        }
+    )
+    FxPlan.model_validate(plan_data)
+    return {
+        "fx_plan": plan_data,
+        "meta": {
+            "source_style": matched_name,
+            "available_styles": list(styles.keys()),
+            "source_play_res": [play_res_x, play_res_y],
+            "scale_to_1080p": round(scale, 4),
+            "top_track_scale": top_track_scale,
+            "warnings": warnings,
+        },
+    }
