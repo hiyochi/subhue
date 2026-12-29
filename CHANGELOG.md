@@ -4,6 +4,24 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.15] - 2026-12-30
+
+### Added
+- 新增 **Silero/RMS VAD 补时回退**：`interpolate_words` 与塌缩片段修复在存在重叠语音活动区间时，改为仅在活跃区间内按字素权重分配时间，并在静音边界处跳转至下一段活跃区间。
+- 新增 **WeSpeaker 跨分片声纹重连**：注册 `extract_speaker_embeddings` worker 任务与 `relink_chunk_speakers` 纯 Python 余弦质心匹配；`gemini --fill-blocked-chunks` 自动尝试回填说话人，`host_agent` 汇编阶段生成重连建议（缺环境/模型自动跳过）。
+- 新增 **Whisper Cross-Attention DTW 对齐与 teacher-force 回退**：新增 `align/dtw.py` 与 `align_whisper_dtw` worker 任务，`align_with_dtw(mode="auto")` 优先使用 `faster-whisper`/`ctranslate2` 的 `encode()` + `model.model.align()`，退化或不可用时回退至锚点 DTW 与 VAD 补时插值。
+- 新增可选 **ONNX 句界（SBD）模型钩子**：`resegment` 支持 `--sbd` / `--sbd-model`，仅对超长且内部无硬标点的片段在强制时长切分前触发（默认关闭、缺模型记录 `skipped_no_model`）。
+- 新增单源 Provider 注册表 `src/subhue/providers/registry.py` 及 `test_skill_docs.py` 注册表/文档/worker 任务契约测试；新增 `subhue import-transcript` 支持导入结构化 JSON 转写（`segments`/`utterances`/`words`/`speakers`）直入 `01_raw`。
+- 新增 `commentary` 与 `speech` profile（`podcast` 转为别名）、`review-clips`、`host_agent` token 估算与干声复用、`rounded_rose` 预设、`comment` 角色与 `style import-ass`、`plan` 可选云端 API Key 建议，以及词级导出、热词命中反馈与安全区增强。
+
+### Changed
+- `starter` 字体包纳入 `M PLUS Rounded 1c` 与静态 `Nunito`，默认预设切换为圆体，补齐 `docs/fonts.md` 全部直链下载说明。
+- 收紧横向预设并提升 `original_only` 样式层级，补充 `lyric_tags` 传播、`top_track_scale` 与显式交付目标选择指引；移除未使用的 `prefer_soft_mux_hint` 配置项。
+- 强化跨平台 CI 与发布自动化，同步更新 `skill/`、`AGENT_INSTALL.md`、`README.md` 与 `config.example.toml`。
+
+### Fixed
+- 收紧对齐阶段策略门控、缓存键、联合切分与后处理细节，修复 `host_agent` 代理分片编码联合类型检查及部分文件格式化问题。
+
 ## [0.1.14] - 2026-12-28
 
 ### Added
@@ -280,7 +298,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.14...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.15...HEAD
+[0.1.15]: https://github.com/hiyochi/subhue/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/hiyochi/subhue/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/hiyochi/subhue/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/hiyochi/subhue/compare/v0.1.11...v0.1.12
