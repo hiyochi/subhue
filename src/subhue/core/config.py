@@ -28,6 +28,7 @@ LOCAL_PROVIDER_ENVS = {
     "cohere-transcribe": "local-asr",
 }
 MULTIMODAL_PROVIDERS = {"gemini", "host_agent"}
+SINGING_PROFILES = {"live_concert", "live_concert_local", "live_concert_agent", "studio_mv"}
 
 DEFAULTS: dict[str, Any] = {
     "policies": {
@@ -464,3 +465,106 @@ def resolve_align_mode(profile: dict[str, Any], provider: str) -> str:
     if provider in MULTIMODAL_PROVIDERS:
         return "anchor"
     return "direct"
+
+
+def build_cloud_asr_recommendations(
+    cfg: dict[str, Any],
+    *,
+    project_dir: str | Path | None = None,
+    profile_name: str | None = None,
+    chosen_provider: str | None = None,
+    skipped_providers: list[dict[str, str]] | None = None,
+    offline: bool = False,
+) -> list[dict[str, Any]]:
+    """Return restrained, privacy-respecting API key upgrade tips.
+
+    Returns an empty list when `--offline` is active or `policies.allow_cloud_upload` is false.
+    """
+    if offline or not bool(cfg.get("policies", {}).get("allow_cloud_upload", True)):
+        return []
+
+    recs: list[dict[str, Any]] = []
+    seen_providers: set[str] = set()
+
+    def _add_gemini_rec(reason: str) -> None:
+        if "gemini" in seen_providers:
+            return
+        seen_providers.add("gemini")
+        msg = (
+            "Set GEMINI_API_KEY (env or .env) to enable Gemini multimodal video+audio transcription "
+            "instead of falling back."
+            if reason == "skipped_missing_key"
+            else (
+                "Optional: set GEMINI_API_KEY (env or .env) for multimodal video+audio transcription "
+                "on complex video profiles (live_concert, anime, variety_drama, commentary, screencast, short_clip)."
+            )
+        )
+        recs.append(
+            {
+                "kind": "api_key",
+                "provider": "gemini",
+                "env_var": "GEMINI_API_KEY",
+                "reason": reason,
+                "message": msg,
+                "benefit": "multimodal visual cues, speaker anchoring, and no local VRAM requirement",
+            }
+        )
+
+    def _add_moss_rec(reason: str) -> None:
+        if "moss" in seen_providers:
+            return
+        seen_providers.add("moss")
+        recs.append(
+            {
+                "kind": "api_key",
+                "provider": "moss",
+                "env_var": "MOSS_API_KEY",
+                "reason": reason,
+                "message": (
+                    "Optional: set MOSS_API_KEY and pass `--provider moss` for live/singing transcription "
+                    "with speaker diarization (follow with `align --aligner ctc`; third-party API api.mosi.cn)."
+                ),
+                "benefit": "strong live singing recall and built-in speaker diarization without local GPU",
+                "experimental": True,
+            }
+        )
+
+    # Context 1: `plan` (profile or skipped_providers provided)
+    if profile_name is not None or skipped_providers is not None:
+        for item in skipped_providers or []:
+            prov = str(item.get("provider") or "")
+            reason = str(item.get("reason") or "")
+            if prov not in CLOUD_PROVIDERS or not reason.startswith("missing_"):
+                continue
+            if prov == "gemini":
+                _add_gemini_rec("skipped_missing_key")
+            elif prov == "moss":
+                _add_moss_rec("skipped_missing_key")
+            else:
+                env_var = CLOUD_PROVIDERS[prov]
+                if prov not in seen_providers:
+                    seen_providers.add(prov)
+                    recs.append(
+                        {
+                            "kind": "api_key",
+                            "provider": prov,
+                            "env_var": env_var,
+                            "reason": "skipped_missing_key",
+                            "message": f"Set {env_var} (env or .env) to enable {prov} cloud ASR instead of falling back.",
+                            "benefit": "cloud transcription with native word timestamps and diarization",
+                        }
+                    )
+        if (
+            profile_name in SINGING_PROFILES
+            and chosen_provider not in CLOUD_PROVIDERS
+            and not get_secret("MOSS_API_KEY", project_dir)
+        ):
+            _add_moss_rec("optional_accuracy_upgrade")
+        return recs
+
+    # Context 2: `doctor` (general environment check)
+    if not get_secret("GEMINI_API_KEY", project_dir):
+        _add_gemini_rec("optional_accuracy_upgrade")
+    if not get_secret("MOSS_API_KEY", project_dir):
+        _add_moss_rec("optional_accuracy_upgrade")
+    return recs

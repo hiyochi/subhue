@@ -22,6 +22,7 @@ Profiles support `extends` inheritance and an ordered `provider_chain` fallback 
 | `live_concert_local` | `extends = live_concert` (`qwen3-asr → faster-whisper`) | `audio` | `pre_transcribe` | `auto` / `ctc` | Offline / `allow_cloud_upload = false` |
 
 `--profile auto` resolves to `live_concert` (or `live_concert_local` when `allow_cloud_upload = false`), which enables Demucs vocal separation; for plain audio-only speech or podcasts, pass `--profile speech` (alias `podcast`), or for visual commentary / video essays / talks pass `--profile commentary` / `short_clip` / `variety_drama` / `screencast` (or `--no-vocal-sep`) explicitly.
+Only `gemini` appears in the built-in `provider_chain` defaults; `moss`, `deepgram`, and `assemblyai` remain explicit-only (pass `--provider <name>` or add them to a custom `config.toml` profile). When `allow_cloud_upload = true` and not `--offline`, `subhue doctor` and `subhue plan` emit restrained `recommendations` when `GEMINI_API_KEY` is skipped or optional `MOSS_API_KEY` applies on singing profiles (`live_concert*` / `studio_mv`).
 `vocal_sep_stage = "auto"` runs vocal separation before `transcribe` when a local ASR is selected (reusing `stems/` in `align`), or defers to `align` when a cloud/multimodal provider is selected.
 `align_mode = "auto"` selects `anchor` for multimodal (`gemini`/`host_agent`) and `direct` otherwise.
 `--skip-transcribe --ref <lyrics>` is allowed only for pure studio audio with complete lyrics (e.g. `studio_mv`).

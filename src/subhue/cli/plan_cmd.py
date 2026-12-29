@@ -8,6 +8,7 @@ import typer
 
 from ..core.config import (
     CLOUD_PROVIDERS,
+    build_cloud_asr_recommendations,
     configured_display_mode,
     configured_hdr_mode,
     effective_auto_install_policy,
@@ -305,6 +306,14 @@ def _impl_plan(
         "gate_checks": gate_checks,
         "blockers": blockers,
         "licenses": licenses,
+        "recommendations": build_cloud_asr_recommendations(
+            cfg,
+            project_dir=project_dir(),
+            profile_name=profile_name,
+            chosen_provider=chosen,
+            skipped_providers=skipped,
+            offline=offline,
+        ),
         "cost_estimate": {"status": "unknown", "basis": "depends on provider billing and media length"},
         "media_summary": media_summary,
         "authorization_notes": auth_notes,

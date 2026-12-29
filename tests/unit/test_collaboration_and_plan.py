@@ -131,9 +131,46 @@ def test_plan_command_exposes_routing_policy_and_licenses(tmp_path, monkeypatch,
     assert res["provider"] == "qwen3-asr"
     assert res["provider_tier"] == "stable"
     assert res["data_policy"]["will_upload_media"] is False
+    assert res["recommendations"] == []
     assert any("CC BY-NC 4.0" in lic["license"] for lic in res["licenses"])
     assert res["policy_thresholds"]["advisory_only"] is True
     assert res["media_summary"]["has_video"] is True
+
+    # Online plan with missing keys emits restrained recommendations for skipped gemini and singing moss upgrade
+    res_online = plan_cmd._impl_plan(video=str(sample_video), profile_arg="live_concert")
+    rec_vars = {r["env_var"] for r in res_online["recommendations"]}
+    assert rec_vars == {"GEMINI_API_KEY", "MOSS_API_KEY"}
+    assert any(
+        r["provider"] == "gemini" and r["reason"] == "skipped_missing_key" for r in res_online["recommendations"]
+    )
+    assert any(
+        r["provider"] == "moss" and r["reason"] == "optional_accuracy_upgrade" for r in res_online["recommendations"]
+    )
+
+    # studio_mv suggests optional MOSS_API_KEY without nagging about GEMINI_API_KEY
+    res_mv = plan_cmd._impl_plan(video=str(sample_video), profile_arg="studio_mv")
+    assert [r["env_var"] for r in res_mv["recommendations"]] == ["MOSS_API_KEY"]
+
+    # speech does not nag about cloud keys when none were skipped
+    res_speech = plan_cmd._impl_plan(video=str(sample_video), profile_arg="speech")
+    assert res_speech["recommendations"] == []
+
+    # allow_cloud_upload = false suppresses all cloud API key recommendations
+    (project / "config.toml").write_text("[policies]\nallow_cloud_upload = false\n", encoding="utf-8")
+    res_no_cloud = plan_cmd._impl_plan(video=str(sample_video), profile_arg="live_concert")
+    assert res_no_cloud["recommendations"] == []
+    (project / "config.toml").unlink()
+
+    # doctor context recommends unset GEMINI_API_KEY / MOSS_API_KEY and skips set ones
+    cfg = copy.deepcopy(cfg_mod.DEFAULTS)
+    doctor_recs = cfg_mod.build_cloud_asr_recommendations(cfg, project_dir=project)
+    assert {r["env_var"] for r in doctor_recs} == {"GEMINI_API_KEY", "MOSS_API_KEY"}
+    monkeypatch.setattr(cfg_mod, "get_secret", lambda name, _dir=None: "k" if name == "GEMINI_API_KEY" else None)
+    doctor_recs_partial = cfg_mod.build_cloud_asr_recommendations(cfg, project_dir=project)
+    assert [r["env_var"] for r in doctor_recs_partial] == ["MOSS_API_KEY"]
+    cfg_no_cloud = copy.deepcopy(cfg_mod.DEFAULTS)
+    cfg_no_cloud["policies"]["allow_cloud_upload"] = False
+    assert cfg_mod.build_cloud_asr_recommendations(cfg_no_cloud, project_dir=project) == []
 
     with pytest.raises(SubhueError) as exc_unknown:
         plan_cmd._impl_plan(profile_arg="no_such_profile")

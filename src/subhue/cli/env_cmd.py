@@ -11,7 +11,7 @@ from pathlib import Path
 import typer
 
 from .. import __version__
-from ..core.config import get_secret, load_config
+from ..core.config import build_cloud_asr_recommendations, get_secret, load_config
 from ..core.env_manager import (
     env_status,
     install_env,
@@ -125,6 +125,7 @@ def _impl_doctor() -> dict:
         },
         "skill": _skill_status(),
         "api_keys_present": secrets,
+        "recommendations": build_cloud_asr_recommendations(cfg, project_dir=project),
         "policies": cfg["policies"],
         "defaults": cfg["defaults"],
     }

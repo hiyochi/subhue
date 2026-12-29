@@ -135,6 +135,8 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 
 内置 **9 大正交场景 Profile**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（纯录音室附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`anime`（对白 + OP/ED 混排）、`commentary`（0.5 FPS 视频口播/解说/Vlog）、`speech`（纯音频口播/访谈，旧名 `podcast` 保留为兼容别名）、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档）、`fast_draft`。
 
+> 内置默认 `provider_chain` 中仅包含 `gemini`（缺 Key 时自动回退到 `host_agent` / 本地后端）；`moss`、`deepgram`、`assemblyai` 需显式传 `--provider <name>` 或在 `config.toml` 自定义 Profile 中启用。未禁用上传且非 `--offline` 时，`subhue doctor` / `subhue plan` 会在 `recommendations` 中克制提示可选的 `GEMINI_API_KEY` / `MOSS_API_KEY` 升级项。
+
 ### 内置 12 套样式预设（`skill/templates/styles/`）
 
 | 预设 | 适用场景 | 风格特点 |

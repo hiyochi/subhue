@@ -186,6 +186,52 @@ def _format_doctor(data: dict[str, Any]) -> str:
             f"  API Keys set={', '.join(set_keys) or 'none'}"
             + (f" | unset={', '.join(unset_keys)}" if unset_keys else "")
         )
+    recs = data.get("recommendations") or []
+    if recs:
+        lines.append("  Tips:")
+        for rec in recs:
+            env_var = rec.get("env_var") or rec.get("provider") or "tip"
+            lines.append(f"    - {env_var}: {rec.get('message', '')}")
+    return "\n".join(lines)
+
+
+def _format_plan(data: dict[str, Any]) -> str:
+    profile = data.get("profile") or "?"
+    provider = data.get("provider") or "?"
+    tier = data.get("provider_tier") or "experimental"
+    modality = data.get("modality") or "audio"
+    ready_badge = _ok_badge(bool(data.get("ready", True)), "READY", "BLOCKED")
+    lines = [
+        f"Plan {ready_badge}: profile={profile}  provider={provider} ({tier})  modality={modality}",
+    ]
+    dp = data.get("data_policy") or {}
+    upload = "yes" if dp.get("will_upload_media") else "no"
+    recipient = dp.get("recipient") or "local (no media upload)"
+    align_mode = data.get("align_mode") or "direct"
+    aligner = data.get("aligner") or "auto"
+    lines.append(f"  Data     upload={upload} ({recipient})")
+    lines.append(
+        f"  Align    mode={align_mode}  aligner={aligner}  vocal_sep={bool(data.get('vocal_sep'))} ({data.get('vocal_sep_stage')})"
+    )
+    skipped = data.get("skipped_providers") or []
+    if skipped:
+        parts = [f"{s.get('provider')} ({s.get('reason')})" for s in skipped]
+        lines.append(f"  Skipped  {', '.join(parts)}")
+    licenses = data.get("licenses") or []
+    if licenses:
+        lic_parts = [f"{lic.get('component')}: {lic.get('license')}" for lic in licenses]
+        lines.append(f"  Licenses {'; '.join(lic_parts)}")
+    blockers = data.get("blockers") or []
+    if blockers:
+        lines.append(f"  Blockers ({len(blockers)}):")
+        for blk in blockers:
+            lines.append(f"    - [{blk.get('gate')}] {blk.get('message', '')}")
+    recs = data.get("recommendations") or []
+    if recs:
+        lines.append("  Tips:")
+        for rec in recs:
+            env_var = rec.get("env_var") or rec.get("provider") or "tip"
+            lines.append(f"    - {env_var}: {rec.get('message', '')}")
     return "\n".join(lines)
 
 
@@ -479,6 +525,8 @@ def format_payload(payload: Any, fmt: str | None = None, *, command: str | None 
         return f"subhue {safe['version']} (schema {safe['schema_version']})"
     if "ffmpeg" in safe and "envs" in safe:
         return _format_doctor(safe)
+    if "profile" in safe and "provider" in safe and "data_policy" in safe and "gate_checks" in safe:
+        return _format_plan(safe)
     if "env_root" in safe and "groups" in safe:
         return _format_env_status(safe)
     if "cache_dir" in safe and "models" in safe:

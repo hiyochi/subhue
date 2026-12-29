@@ -132,6 +132,9 @@ def test_human_formatters_for_core_commands():
                 "copies": [{"dest": "/home/.workbuddy/skills/subhue", "version": "0.1.8"}],
             },
             "api_keys_present": {"GEMINI_API_KEY": False, "MOSS_API_KEY": True},
+            "recommendations": [
+                {"env_var": "GEMINI_API_KEY", "message": "Optional: set GEMINI_API_KEY for multimodal video."}
+            ],
         },
         "human",
     )
@@ -142,6 +145,35 @@ def test_human_formatters_for_core_commands():
     assert "1/2 cached" in doctor_text
     assert "Source Han Sans CN" in doctor_text
     assert "SYNC" in doctor_text
+    assert "Tips:" in doctor_text
+    assert "GEMINI_API_KEY" in doctor_text
+
+    plan_text = output.format_payload(
+        {
+            "ok": True,
+            "ready": True,
+            "profile": "live_concert",
+            "provider": "host_agent",
+            "provider_tier": "stable",
+            "modality": "video",
+            "align_mode": "anchor",
+            "aligner": "ctc",
+            "vocal_sep": True,
+            "vocal_sep_stage": "pre_align",
+            "data_policy": {"will_upload_media": True, "recipient": "Host Agent (local session / model provider)"},
+            "skipped_providers": [{"provider": "gemini", "reason": "missing_GEMINI_API_KEY"}],
+            "licenses": [{"component": "MMS_FA", "license": "CC BY-NC 4.0"}],
+            "gate_checks": [],
+            "blockers": [],
+            "recommendations": [{"env_var": "GEMINI_API_KEY", "message": "Set GEMINI_API_KEY to enable Gemini."}],
+        },
+        "human",
+    )
+    assert "Plan [READY]:" in plan_text
+    assert "profile=live_concert" in plan_text
+    assert "gemini (missing_GEMINI_API_KEY)" in plan_text
+    assert "MMS_FA: CC BY-NC 4.0" in plan_text
+    assert "Set GEMINI_API_KEY to enable Gemini." in plan_text
 
     env_text = output.format_payload(
         {
