@@ -29,7 +29,7 @@
 
 ## 2. 安装主 CLI（Core，轻量）
 
-推荐直接从 PyPI 安装（`subhue` 已内置 `skill/` 与全部 7 套样式预设，无需克隆仓库）：
+推荐直接从 PyPI 安装（`subhue` 已内置 `skill/` 与全部 11 套样式预设，无需克隆仓库）：
 
 ```powershell
 uv tool install subhue
@@ -83,9 +83,9 @@ subhue doctor
 
 | 方案 | 适用场景 | 执行命令 |
 | --- | --- | --- |
-| **A. 轻装模式** | 云端 API（Gemini / MOSS / Deepgram / AssemblyAI）或宿主 Agent 多模态（`host_agent`） | 若 `ffmpeg` 缺失或无 `libass`：`subhue env install ffmpeg --async` |
+| **A. 轻装模式** | 云端 API（Gemini / MOSS / Deepgram / AssemblyAI）或宿主 Agent 多模态（`host_agent`，如 `live_concert` / `commentary`） | 若 `ffmpeg` 缺失或无 `libass`：`subhue env install ffmpeg --async` |
 | **B. 现场 Live / MV** | 演唱会、多人合唱、需要干声分离与 20ms 级歌词对齐 | `subhue env install vocal-sep --cuda auto --async` + `subhue env install align-ctc --cuda auto --async`（如要本地转写再加 `align-qwen` 与 `qwen3-asr-1.7b`） |
-| **C. 全本地离线** | 语音访谈 / 播客 / 综艺 / 快草稿，无云端 Key | `subhue env install align-qwen --cuda auto --async` + `subhue env install local-asr --cuda auto --async` |
+| **C. 全本地离线** | 纯音频口播 `speech`（别名 `podcast`）/ 访谈 / 综艺 / 快草稿，或 `commentary` 离线回退 | `subhue env install align-qwen --cuda auto --async` + `subhue env install local-asr --cuda auto --async` |
 
 ### 常用模型拉取（按需）
 
@@ -106,7 +106,7 @@ subhue models pull funasr-fsmn-vad --async       # FunASR VAD
 - **异步跟踪**：带 `--async` 的命令返回 `job_id`，使用以下指令跟踪直到完成：
   ```powershell
   subhue status --job <job_id>
-  subhue wait --job <job_id> --timeout 600
+  subhue wait --job <job_id> --timeout 600 --check
   ```
 - **仅当不需要 GPU** 时传 `--cuda cpu`；否则保持 `--cuda auto`（可选 `cu124` / `cu126` / `cu130`）。
 
@@ -125,7 +125,7 @@ subhue models pull funasr-fsmn-vad --async       # FunASR VAD
    subhue fonts pull --pack starter                      # 仅下载到 ~/.local/share/subhue/fonts/
    subhue fonts pull --pack starter --install-system     # 下载并一并安装到用户级系统字体目录
    ```
-   - 后续需要刷新为上游最新版时可加 `--force`（支持动态解析的 GitHub Release 会自动查询最新 tag；若遇 API 403 限流可配置 `GH_TOKEN` / `GITHUB_TOKEN`）。所有内置预设默认 `accent_font: null`（回退主字体，无商用字体依赖）。
+   - 后续需要刷新为上游最新版时可加 `--force`（支持动态解析的 GitHub Release 会自动查询最新 tag；若遇 API 403 限流可配置 `GH_TOKEN` / `GITHUB_TOKEN`）。所有内置预设仅引用清单中的 `SIL OFL 1.1` 开源字体（无商用字体依赖）；其中 `live_concert_kfx` / `variety_pop` 默认 `accent_font: "Smiley Sans"`，`live_concert_starry` / `rounded_soft` 默认 `accent_font: "WenYuan Rounded SC"`（均包含在 `starter` 包中），其余预设为 `null`（回退主字体）。
 3. **云端密钥与隐私**：如用户要走云端后端，仅提示其自行配置环境变量或 `.env`（如 `MOSS_API_KEY=...`、`GEMINI_API_KEY=...`），不要索要明文密钥。若用户要求禁止任何媒体上传，在 `config.toml` 中设置 `[policies]` `allow_cloud_upload = false` 或运行命令时加 `--offline`。数据上传矩阵与第三方条款说明见 `README.md`“隐私与数据流向”一节。
 
 ---

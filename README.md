@@ -232,10 +232,10 @@ subhue transcribe assemble --for ./song.mp4
 | 类别 | 命令 |
 | --- | --- |
 | 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|pull`、`fonts list\|status\|pull\|install-system\|remove`、`install-skill`、`update-skill` |
-| 工作区与运维 | `probe`、`plan`、`resume-brief`、`status`、`wait [--check]`、`cancel`、`relink`、`cleanup [--include-remote]` |
-| 流水线 | `transcribe [prepare\|ingest\|assemble]`、`diarize`、`reconcile`、`align`、`refine-timing`、`format-layout`、`shift` |
+| 工作区与运维 | `probe`、`plan`、`batch`、`resume-brief`、`status`、`wait [--check]`、`cancel`、`relink`、`cleanup [--include-remote]` |
+| 流水线 | `transcribe [prepare\|ingest\|assemble]`、`diarize`、`reconcile`、`resegment`、`align`、`refine-timing`、`unfreeze`、`format-layout`、`shift` |
 | 交互与体检 | `view`、`inspect`、`patch`、`rollback`、`diff`、`lint`、`verify` |
-| 交付 | `style list\|save`、`suggest-fx`、`export [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`preview-frame`、`burn [--overwrite]`、`mux [--overwrite]` |
+| 交付 | `style list\|save`、`suggest-fx`、`sample-region`、`export [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`preview-frame`、`burn [--overwrite]`、`mux [--overwrite]` |
 
 | 退出码 | 含义 | 处理建议 |
 | --- | --- | --- |
@@ -251,7 +251,7 @@ subhue transcribe assemble --for ./song.mp4
 
 ## Agent Skill
 
-内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 7 套预设），发布包已自带无需克隆仓库：
+内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 11 套预设），发布包已自带无需克隆仓库：
 
 ```bash
 subhue install-skill --detect               # 只读探测本机已有宿主 Skill 目录（加 --all 查看完整清单）

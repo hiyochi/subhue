@@ -83,6 +83,18 @@ safe_zone_detect = true
 align_mode = "auto"
 aligner = "qwen3"
 
+[profiles.anime]
+provider_chain = ["gemini", "host_agent", "qwen3-asr", "cohere-asr"]
+modality = "video"
+fps = 0.5
+vocal_sep = false
+center_channel = "auto"
+dynaudnorm = true
+safe_zone_detect = true
+align_mode = "auto"
+aligner = "auto"
+default_preset = "anime"
+
 [profiles.commentary]
 provider_chain = ["gemini", "host_agent", "qwen3-asr", "cohere-asr"]
 modality = "video"

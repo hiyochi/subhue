@@ -131,7 +131,7 @@ subhue preview-frame --for <video> --fx-plan fx_plan.json --at 00:45
 subhue preview-frame --for <video> --fx-plan fx_plan.json --times 00:10,00:45,01:20 --contact-sheet 3x1
 ```
 
-Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation`, `min_margin_px`, `font_fallback`, and bbox coordinates; top-level `telemetry_ok` summarizes pass/fail. If running ad-hoc `ffmpeg` frame checks outside `preview-frame`, always pass `-copyts -ss <T>` **before** `-i` so frame timestamps match the ASS timeline instead of resetting to `0:00`.
+Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation`, `min_margin_px`, `font_fallback`, and bbox coordinates; top-level `telemetry_ok` summarizes pass/fail. Frames and `contact_sheet.png` are written under `.subwork/runs/<run>/preview/` unless `--out` is passed. If running ad-hoc `ffmpeg` frame checks outside `preview-frame`, always pass `-copyts -ss <T>` **before** `-i` so frame timestamps match the ASS timeline instead of resetting to `0:00`.
 - **Vision agent**: inspect `contact_sheet` directly for legibility, color contrast, and collisions.
 - **Text-only agent**: confirm `telemetry_ok: true` first, then send the `contact_sheet` path to the user for quick visual sign-off before burning.
 
@@ -154,7 +154,7 @@ Flags: `--fx-plan`, `--quality archival|high|balanced|web`, `--hwaccel auto|cpu|
 subhue mux --for <video> --fx-plan fx_plan.json [--editable] [--out out.mkv] [--allow-incomplete] [--overwrite]
 ```
 
-Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` collections while preserving `name` tables for `libass`), copies all existing video/audio/subtitle tracks verbatim (`-c copy`), and encodes & tags only the newly appended ASS subtitle track (`-c:s:<idx> ass`, reporting `existing_subtitle_streams`, `added_subtitle_streams`, `subtitle_streams`, and `tracks`). Existing outputs are protected (`OUTPUT_EXISTS` unless `--overwrite`).
+Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` collections while preserving `name` tables for `libass`), copies all existing video/audio/subtitle tracks verbatim (`-c copy`), and encodes & tags only the newly appended ASS subtitle track (`-c:s:<idx> ass`, reporting `existing_subtitle_streams`, `added_subtitle_streams`, `subtitle_streams`, and `tracks`). Without `--out`, writes `{stem}.{mode_tag}.r{rev:03d}.{fp6}.subhue.mkv` in the project directory. Existing outputs are protected (`OUTPUT_EXISTS` unless `--overwrite`).
 
 ## Delivery Safety & Verification
 

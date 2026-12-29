@@ -121,7 +121,7 @@ subhue lint          --for song.mp4 --fx-plan fx_plan.json --strict
 
 # 7. Preview & deliver (run only the chosen target, not all three)
 subhue preview-frame --for song.mp4 --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
-# 7a. Standalone subtitles only
+# 7a. Standalone subtitles only (defaults to .subwork/.../exports/ unless --out is passed)
 subhue export        --for song.mp4 --format ass --fx-plan fx_plan.json [--out path] [--allow-incomplete]
 # 7b. Lossless soft-sub MKV (recommended default)
 subhue mux           --for song.mp4 --fx-plan fx_plan.json [--overwrite]
@@ -153,7 +153,7 @@ subhue verify        --for song.mp4 --file <output> --fx-plan fx_plan.json --str
 
 ## References
 
-- `references/providers-and-profiles.md` — 8 scene profiles, `--keyterms`, cloud/offline/host-agent protocols, 5.1 center channel, async jobs.
+- `references/providers-and-profiles.md` — 9 scene profiles, `--keyterms`, cloud/offline/host-agent protocols, 5.1 center channel, async jobs.
 - `references/ir-and-patch.md` — Workspace layout, IR v1.0.0 invariants, patch modes, `unfreeze`/`shift`, rollback, stale ledger.
 - `references/translation-and-reconcile.md` — Color markup, Smith-Waterman reconcile, 1:1 translation, dynamic `format-layout`, lint codes.
 - `references/fx-and-burn.md` — `suggest-fx`, `fx_plan.json` schema (`accent_bold`, fonts, Oklab gradients), preview telemetry, HDR10 burn, `.ttc` mux, Aegisub round-trip.

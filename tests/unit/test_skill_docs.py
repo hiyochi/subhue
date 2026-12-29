@@ -79,3 +79,23 @@ def test_skill_md_commands_exist_and_protocol_is_consistent():
     assert referenced_cmds, "Expected SKILL.md to reference CLI commands"
     unknown = sorted(cmd for cmd in referenced_cmds if cmd not in valid_cmds)
     assert not unknown, f"Unknown commands referenced in SKILL.md: {unknown}"
+
+
+def test_config_example_profiles_match_defaults():
+    from subhue.core.config import DEFAULTS
+
+    example = tomllib.loads((REPO_ROOT / "config.example.toml").read_text(encoding="utf-8"))
+    assert set(example["profiles"].keys()) == set(DEFAULTS["profiles"].keys())
+
+
+def test_readme_and_docs_stay_in_sync_with_cli_and_presets():
+    valid_cmds = _cli_top_level_commands()
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    missing_in_readme = sorted(cmd for cmd in valid_cmds if f"`{cmd}" not in readme)
+    assert not missing_in_readme, f"CLI commands missing from README.md: {missing_in_readme}"
+
+    skill_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    agent_install = (REPO_ROOT / "AGENT_INSTALL.md").read_text(encoding="utf-8")
+    assert "7 套预设" not in readme
+    assert "7 套样式预设" not in agent_install
+    assert "8 scene profiles" not in skill_text
