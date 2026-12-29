@@ -780,11 +780,19 @@ def build_fx_suggestion(
         old_sz = int(orig_s.get("font_size") or 0)
         tr_sz = int(tr_s.get("font_size") or 0)
         if old_sz > 0 and tr_sz > old_sz:
+            promoted_notes = [f"font_size {old_sz} -> {tr_sz}"]
             orig_s["font_size"] = tr_sz
             if float(orig_s.get("outline_width") or 0.0) < float(tr_s.get("outline_width") or 0.0):
                 orig_s["outline_width"] = tr_s["outline_width"]
+            if float(orig_s.get("spacing") or 0.0) < float(tr_s.get("spacing") or 0.0):
+                orig_s["spacing"] = tr_s["spacing"]
+            if tr_s.get("shadow") is not None and orig_s.get("shadow") != tr_s["shadow"]:
+                orig_s["shadow"] = tr_s["shadow"]
+            if not plan_data.get("bold") and plan_data.get("translation_bold"):
+                plan_data["bold"] = True
+                promoted_notes.append("bold -> true")
             plan_data["orig_style"] = orig_s
-            adjustments.append(f"original_only mode: promoted orig_style.font_size {old_sz} -> {tr_sz}")
+            adjustments.append(f"original_only mode: promoted orig_style ({', '.join(promoted_notes)})")
 
     aspect = ir.media.aspect_profile or "landscape"
     scaled_info = _scale_plan_for_resolution(plan_data, aspect, ir.media.display_height)

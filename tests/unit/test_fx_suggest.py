@@ -291,7 +291,7 @@ def test_resolution_scaling_original_only_boost_and_multi_preset():
     assert multi["orig_style"]["font_size"] == 48
     assert multi["translation_style"]["font_size"] == 50
 
-    # 2. original_only promotes small tr_top orig font_size (38 -> 54 on landscape 1080p).
+    # 2. original_only promotes small tr_top orig style (40 -> 60, bold/spacing/outline/shadow on landscape 1080p).
     ir_1080 = _make_ir([_seg(1, 0, 2000, "Hello world", kind="speech")])
     res_orig = build_fx_suggestion(
         ir_1080,
@@ -300,7 +300,12 @@ def test_resolution_scaling_original_only_boost_and_multi_preset():
         display_mode="original_only",
         installed_families={"source han sans cn"},
     )
-    assert res_orig["fx_plan"]["orig_style"]["font_size"] == 54
+    assert res_orig["fx_plan"]["orig_style"]["font_size"] == 60
+    assert res_orig["fx_plan"]["orig_style"]["outline_width"] == 3.0
+    assert res_orig["fx_plan"]["orig_style"]["spacing"] == 1.5
+    assert res_orig["fx_plan"]["orig_style"]["shadow"] == 0.0
+    assert res_orig["fx_plan"]["bold"] is True
+    assert res_orig["fx_plan"]["safe_zones"]["bottom"] == 32
     assert any("original_only mode" in a for a in res_orig["adjustments"])
 
     # 3. 4K (2160p) scales landscape metrics 2.0x; 720p scales 0.67x.
@@ -308,17 +313,17 @@ def test_resolution_scaling_original_only_boost_and_multi_preset():
     ir_4k.media.display_width = 3840
     ir_4k.media.display_height = 2160
     res_4k = build_fx_suggestion(ir_4k, {}, sample_frames=False, installed_families={"source han sans cn"})
-    assert res_4k["fx_plan"]["orig_style"]["font_size"] == 76
-    assert res_4k["fx_plan"]["translation_style"]["font_size"] == 108
-    assert res_4k["fx_plan"]["safe_zones"]["bottom"] == 96
+    assert res_4k["fx_plan"]["orig_style"]["font_size"] == 80
+    assert res_4k["fx_plan"]["translation_style"]["font_size"] == 120
+    assert res_4k["fx_plan"]["safe_zones"]["bottom"] == 64
     assert any("3840x2160" in a and "2.00x" in a for a in res_4k["adjustments"])
 
     ir_720 = _make_ir([_seg(1, 0, 2000, "你好世界", kind="speech")])
     ir_720.media.display_width = 1280
     ir_720.media.display_height = 720
     res_720 = build_fx_suggestion(ir_720, {}, sample_frames=False, installed_families={"source han sans cn"})
-    assert res_720["fx_plan"]["orig_style"]["font_size"] == 25
-    assert res_720["fx_plan"]["translation_style"]["font_size"] == 36
+    assert res_720["fx_plan"]["orig_style"]["font_size"] == 27
+    assert res_720["fx_plan"]["translation_style"]["font_size"] == 40
     assert any("1280x720" in a and "0.67x" in a for a in res_720["adjustments"])
 
     # 4. 1080p stays untouched (no scaling adjustment).
