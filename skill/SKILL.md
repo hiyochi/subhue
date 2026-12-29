@@ -29,7 +29,7 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
   2. Whether to also register them in the current user's OS font dir (`--install-system`, no admin required; Aegisub may need a restart).
   - Never pass `--install-system` silently. If fonts are already downloaded locally without system registration, run `subhue fonts install-system` directly without re-running `pull`.
   - Pass `--json` (no `-H`); use `--async` for large packs (`complete` / `lyric` / `genjyuu-gothic` / `all-direct`) and poll `subhue status --job <id>`. On partial failure, retry only `failed` IDs and surface `manual_only` URLs / `system_conflicts`; use `--force` only when the user asks to refresh installed fonts (`GH_TOKEN`/`GITHUB_TOKEN` avoids GitHub API `403`).
-- **Transcription gate**: Before paid cloud calls, host-agent chunks, or long local inference, run `subhue plan --for <video> --profile <profile> [--offline]` and show a 4–5 line plan card (profile, resolved backend + `provider_tier`, `data_policy.recipient`, license notes like `CC BY-NC 4.0` for `MMS_FA`, chunk count, est. runtime/tokens, `display_mode`, proposed `--keyterms`, and Qwen3-ASR model choice) and wait.
+- **Transcription gate**: Before paid cloud calls, host-agent chunks, or long local inference, run `subhue plan --for <video> --profile <profile> [--offline]` and show a 4–5 line plan card (profile, resolved backend + `provider_tier`, `data_policy.recipient`, license notes like `CC BY-NC 4.0` for `MMS_FA`, chunk count, est. runtime/tokens, `display_mode`, delivery target, proposed `--keyterms`, and Qwen3-ASR model choice) and wait.
   - Scene profiles: `live_concert`, `studio_mv`, `variety_drama`, `anime`, `podcast`, `screencast`, `short_clip`, `fast_draft` (plus `live_concert_agent`, `live_concert_local`). `--profile auto` resolves to `live_concert` / `live_concert_local` (enables Demucs); **for plain speech / essays, pass `--profile podcast` (or `short_clip` / `variety_drama` / `screencast` / `--no-vocal-sep`) explicitly**; for mixed dialogue + OP/ED, use `anime`.
   - **Ambiguous video type**: Do not silently fall back to `--profile auto`—ask the user to pick a profile (and `display_mode`) in the gate card. Unknown profile names error with `UNKNOWN_PROFILE`.
   - **Offline / existing subtitles**: `--offline` fails with `NO_ELIGIBLE_PROVIDER` (exit `25`) if no local backend is eligible. `--skip-transcribe --ref` is only for pure studio sources (`studio_mv`), never live concerts with MC talk. If the user already has a subtitle file, initialize directly with `subhue import-sub --for <video> --file <sub.srt> --init`.
@@ -38,6 +38,8 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
   - Target language only → translate, then `translated_only`.
   - Explicit bilingual → translate, then `bilingual`.
   - User only says "make subtitles": if source matches user's language, default to `original_only`; if different, **ask explicitly** in the gate card.
+- **Delivery target (`export` | `mux` | `burn`)**:
+  - User only says "make subtitles" (no format specified): **ask explicitly** in the gate card — `mux` (lossless soft-sub MKV, recommended default), `export` (standalone `.ass`/`.srt`/`.vtt`), or `burn` (hard-subbed video). Never run both `burn` and `mux` unprompted. In unattended mode, follow `burn.output_action` (default `"mux"`).
 - **Hotwords (`--keyterms`)**: Curate up to 20 high-value proper nouns from the prompt, filename/title, or reference text (web lookup only when public and permitted). Disclose them in the gate card since cloud backends upload them.
 - **Qwen3-ASR & offline routing** (when user leaves backend open; details in `references/providers-and-profiles.md`):
   - Choose `qwen3-asr-0.6b` (default) vs `qwen3-asr-1.7b` (noisy/long/multilingual singing) and state it in the plan card.
@@ -58,7 +60,7 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
 
 ### 4. Lyrics, Speaker Separation & Freeze Sequence
 - Reference lyrics **never** skip transcription (MC talk and ad-libs live only in audio).
-- Fixed order: `transcribe` → merge `cN_spk_M` via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` → optional `resegment` / `proofread` patch (on `04_aligned`) → `refine-timing` (freezes `seg_id` and count; use `subhue unfreeze` only if restructuring is truly needed) → windowed `view --compact` + `patch` (`translate_only`) → `suggest-fx` → `format-layout --fx-plan fx_plan.json` → `lint --fx-plan --strict` → `preview-frame` → `burn`/`mux`.
+- Fixed order: `transcribe` → merge `cN_spk_M` via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` → optional `resegment` / `proofread` patch (on `04_aligned`) → `refine-timing` (freezes `seg_id` and count; use `subhue unfreeze` only if restructuring is truly needed) → windowed `view --compact` + `patch` (`translate_only`) → `suggest-fx` → `format-layout --fx-plan fx_plan.json` → `lint --fx-plan --strict` → `preview-frame` → chosen delivery (`export` | `mux` | `burn`) → `verify`.
 - Never reorder, merge, or spoil translations across segments. **Never put two different speakers on one line**: split into separate segments first; for simultaneous speech, use `track: 0` (bottom) and `track: 1` (top `\an8`); `/` is last resort only.
 - Use `subhue shift --offset-ms <N> [--section MM:SS-MM:SS]` for constant global/section delays instead of per-line `set_timing`. Always run `align --aligner ctc` after `moss` (no word timestamps).
 
@@ -117,13 +119,17 @@ subhue style list
 subhue style save    --name my_theme --from fx_plan.json --scope project|global
 subhue lint          --for song.mp4 --fx-plan fx_plan.json --strict
 
-# 7. Export, preview, trial burn, deliver & verify
-subhue export        --for song.mp4 --format ass --fx-plan fx_plan.json [--allow-incomplete]
+# 7. Preview & deliver (run only the chosen target, not all three)
 subhue preview-frame --for song.mp4 --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
+# 7a. Standalone subtitles only
+subhue export        --for song.mp4 --format ass --fx-plan fx_plan.json [--out path] [--allow-incomplete]
+# 7b. Lossless soft-sub MKV (recommended default)
+subhue mux           --for song.mp4 --fx-plan fx_plan.json [--overwrite]
+# 7c. Hard-subbed video (burn gate + trial range first)
 subhue burn          --for song.mp4 --fx-plan fx_plan.json --range 00:40-00:55
 subhue burn          --for song.mp4 --fx-plan fx_plan.json --quality high --async
 subhue wait          --check
-subhue mux           --for song.mp4 --fx-plan fx_plan.json [--overwrite]
+# Verify the delivered artifact
 subhue verify        --for song.mp4 --file <output> --fx-plan fx_plan.json --strict
 ```
 
