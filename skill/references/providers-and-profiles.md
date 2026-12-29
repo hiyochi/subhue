@@ -2,7 +2,7 @@
 
 Config merges in strict precedence: `CLI flags > ./config.toml > ~/.config/subhue/config.toml > built-in defaults`. API keys live only in environment variables or project `.env`—never in `config.toml`.
 
-## Built-in Profiles (8 Orthogonal Scenes + `extends` Aliases)
+## Built-in Profiles (9 Orthogonal Scenes + `extends` Aliases)
 
 Profiles support `extends` inheritance and an ordered `provider_chain` fallback list. Explicit `--provider` always wins; `--offline` skips cloud APIs and `host_agent`.
 
@@ -12,14 +12,16 @@ Profiles support `extends` inheritance and an ordered `provider_chain` fallback 
 | `studio_mv` | `qwen3-asr → faster-whisper` | `audio` | `pre_transcribe` | `direct` / `ctc` | Allows `--skip-transcribe --ref lyrics.txt` |
 | `variety_drama` | `gemini → host_agent → qwen3-asr → cohere-asr` | `video` (0.5 FPS) | off | `auto` / `qwen3` | `center_channel = auto`, `dynaudnorm`, `safe_zone_detect` |
 | `anime` | `gemini → host_agent → qwen3-asr → cohere-asr` | `video` (0.5 FPS) | off | `auto` / `auto` | Dialogue + OP/ED hybrid (`aligner = auto` picks `qwen3` for dialogue-heavy episodes; optionally re-align OP/ED windows with `--aligner ctc --section MM:SS-MM:SS`) |
-| `podcast` | `qwen3-asr → faster-whisper → cohere-asr → deepgram` | `audio` | off | `direct` / `qwen3` | Clean speech / interview |
+| `commentary` | `gemini → host_agent → qwen3-asr → cohere-asr` | `video` (0.5 FPS) | off | `auto` / `qwen3` | YouTube essays / commentary / vlogs using visual cues |
+| `speech` | `qwen3-asr → faster-whisper → cohere-asr` | `audio` | off | `direct` / `qwen3` | Clean audio-only speech / interview / podcast (local-first) |
 | `screencast` | `gemini → host_agent → qwen3-asr` | `video` (0.3 FPS) | off | `auto` / `qwen3` | Low FPS captures slides/code terms cheaply |
 | `short_clip` | `gemini → host_agent → qwen3-asr` | `video` (0.5 FPS) | off | `auto` / `qwen3` | `safe_zone_detect`, `burn_quality = web` |
 | `fast_draft` | `faster-whisper` (`small`) | `audio` | off | `dtw` | Quick rough draft |
+| `podcast` | `extends = speech` | `audio` | off | `direct` / `qwen3` | Back-compatible alias for `speech` |
 | `live_concert_agent` | `extends = live_concert` (`host_agent`) | `video` | `auto` | `auto` / `ctc` | `chunk_minutes = 4`, `max_chunk_mb = 12` |
 | `live_concert_local` | `extends = live_concert` (`qwen3-asr → faster-whisper`) | `audio` | `pre_transcribe` | `auto` / `ctc` | Offline / `allow_cloud_upload = false` |
 
-`--profile auto` resolves to `live_concert` (or `live_concert_local` when `allow_cloud_upload = false`), which enables Demucs vocal separation; for plain speech, video essays, or talks, pass `--profile podcast` / `short_clip` / `variety_drama` / `screencast` (or `--no-vocal-sep`) explicitly.
+`--profile auto` resolves to `live_concert` (or `live_concert_local` when `allow_cloud_upload = false`), which enables Demucs vocal separation; for plain audio-only speech or podcasts, pass `--profile speech` (alias `podcast`), or for visual commentary / video essays / talks pass `--profile commentary` / `short_clip` / `variety_drama` / `screencast` (or `--no-vocal-sep`) explicitly.
 `vocal_sep_stage = "auto"` runs vocal separation before `transcribe` when a local ASR is selected (reusing `stems/` in `align`), or defers to `align` when a cloud/multimodal provider is selected.
 `align_mode = "auto"` selects `anchor` for multimodal (`gemini`/`host_agent`) and `direct` otherwise.
 `--skip-transcribe --ref <lyrics>` is allowed only for pure studio audio with complete lyrics (e.g. `studio_mv`).

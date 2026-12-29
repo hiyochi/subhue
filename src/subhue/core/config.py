@@ -114,12 +114,23 @@ DEFAULTS: dict[str, Any] = {
             "aligner": "auto",
             "default_preset": "anime",
         },
-        "podcast": {
+        "commentary": {
+            "provider_chain": ["gemini", "host_agent", "qwen3-asr", "cohere-asr"],
+            "modality": "video",
+            "fps": 0.5,
+            "vocal_sep": False,
+            "align_mode": "auto",
+            "aligner": "qwen3",
+        },
+        "speech": {
             "provider_chain": ["qwen3-asr", "faster-whisper", "cohere-asr"],
             "modality": "audio",
             "vocal_sep": False,
             "align_mode": "direct",
             "aligner": "qwen3",
+        },
+        "podcast": {
+            "extends": "speech",
         },
         "screencast": {
             "provider_chain": ["gemini", "host_agent", "qwen3-asr"],

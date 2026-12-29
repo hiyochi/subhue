@@ -16,6 +16,8 @@ def test_seven_orthogonal_profiles_and_extends_resolve():
         "studio_mv",
         "variety_drama",
         "anime",
+        "commentary",
+        "speech",
         "podcast",
         "screencast",
         "short_clip",
@@ -48,6 +50,22 @@ def test_seven_orthogonal_profiles_and_extends_resolve():
 
     _, clip = cfg_mod.resolve_profile(cfg_mod.DEFAULTS, "short_clip")
     assert clip["burn_quality"] == "web"
+
+    _, speech = cfg_mod.resolve_profile(cfg_mod.DEFAULTS, "speech")
+    _, podcast = cfg_mod.resolve_profile(cfg_mod.DEFAULTS, "podcast")
+    assert speech["modality"] == "audio"
+    assert speech["vocal_sep"] is False
+    assert speech["align_mode"] == "direct"
+    assert podcast == speech
+
+    _, commentary = cfg_mod.resolve_profile(cfg_mod.DEFAULTS, "commentary")
+    assert commentary["modality"] == "video"
+    assert commentary["fps"] == 0.5
+    assert commentary["vocal_sep"] is False
+    assert commentary["align_mode"] == "auto"
+    assert commentary["aligner"] == "qwen3"
+    assert "font_style" not in commentary
+    assert "burn_quality" not in commentary
 
 
 def test_extends_multilevel_cycle_and_missing_base():
@@ -290,7 +308,7 @@ def test_auto_aligner_and_singing_profile_defaults():
         _, prof = cfg_mod.resolve_profile(cfg_mod.DEFAULTS, singing_prof)
         assert prof["aligner"] == "ctc"
 
-    for speech_prof in ("podcast", "variety_drama", "screencast", "short_clip"):
+    for speech_prof in ("speech", "podcast", "commentary", "variety_drama", "screencast", "short_clip"):
         _, prof = cfg_mod.resolve_profile(cfg_mod.DEFAULTS, speech_prof)
         assert prof["aligner"] == "qwen3"
 

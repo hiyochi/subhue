@@ -49,7 +49,7 @@ hf_endpoint = ""                   # 默认走 Hugging Face 官方；国内网�
 cache_dir = "~/.cache/subhue/models"
 env_root = "~/.local/share/subhue/envs"
 
-# --- 7 大正交内置场景 Profile（均支持用户通过 extends 自由派生） ---
+# --- 9 大正交内置场景 Profile（均支持用户通过 extends 自由派生） ---
 
 [profiles.live_concert]
 provider_chain = ["gemini", "host_agent", "qwen3-asr"]
@@ -83,7 +83,15 @@ safe_zone_detect = true
 align_mode = "auto"
 aligner = "qwen3"
 
-[profiles.podcast]
+[profiles.commentary]
+provider_chain = ["gemini", "host_agent", "qwen3-asr", "cohere-asr"]
+modality = "video"
+fps = 0.5
+vocal_sep = false
+align_mode = "auto"
+aligner = "qwen3"
+
+[profiles.speech]
 provider_chain = ["qwen3-asr", "faster-whisper", "cohere-asr"]
 modality = "audio"
 vocal_sep = false
@@ -117,6 +125,9 @@ vocal_sep = false
 aligner = "dtw"
 
 # --- 基于 extends 的零冗余快捷别名 ---
+
+[profiles.podcast]
+extends = "speech"
 
 [profiles.live_concert_agent]
 extends = "live_concert"
