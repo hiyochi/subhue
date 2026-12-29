@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from subhue.cli.pipeline_cmd import _provider_for, _resolve_profile_cfg
-from subhue.core.config import DEFAULTS, LOCAL_PROVIDER_ENVS
+from subhue.core.config import DEFAULTS, LOCAL_PROVIDER_ENVS, resolve_profile_dict
 from subhue.core.runner import ENV_GROUPS, MODEL_REGISTRY
 from subhue.core.worker import TASKS
 from subhue.core.workers.common import _resolve_cohere_asr_repo, _resolve_hf_model_path
@@ -46,7 +46,8 @@ def test_cohere_model_aliases_and_registry(tmp_path: Path):
     assert "soundfile" in ENV_GROUPS["local-asr"]["packages"]
     assert LOCAL_PROVIDER_ENVS["cohere-asr"] == "local-asr"
     assert "transcribe_cohere_asr" in TASKS
-    assert "cohere-asr" in DEFAULTS["profiles"]["podcast"]["provider_chain"]
+    assert "cohere-asr" in DEFAULTS["profiles"]["speech"]["provider_chain"]
+    assert "cohere-asr" in resolve_profile_dict(DEFAULTS["profiles"], "podcast")["provider_chain"]
     assert "cohere-asr" in DEFAULTS["profiles"]["variety_drama"]["provider_chain"]
 
 

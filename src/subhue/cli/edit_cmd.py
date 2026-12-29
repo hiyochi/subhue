@@ -170,11 +170,7 @@ def _impl_view(
                     "translation_color_spans": {
                         k: [c.model_dump() for c in v] for k, v in s.translation_color_spans.items()
                     },
-                    **(
-                        {"words": [[w.text, w.start_ms, w.end_ms] for w in s.words]}
-                        if with_words
-                        else {}
-                    ),
+                    **({"words": [[w.text, w.start_ms, w.end_ms] for w in s.words]} if with_words else {}),
                 }
                 for s in window_segs
             ],

@@ -195,32 +195,38 @@ def prepare_host_agent(
         stem = f"chunk_{idx:03d}_{input_id}"
         if chosen_modality == "video":
             proxy = out_dir / f"{stem}.mp4"
-            encoder = encode_proxy_chunk_capped
-            options = {"fps": chosen_fps}
-            if vocal_stem_path is not None:
-                options["audio_src"] = vocal_stem_path
-            encode_src = ctx.media_path
             entry["media_path"] = str(proxy)
         else:
             proxy = out_dir / f"{stem}.m4a"
-            encoder = encode_audio_chunk_capped
-            options = {}
-            encode_src = audio_source
             entry["audio_path"] = str(proxy)
         if not already_ingested and (not proxy.is_file() or proxy.stat().st_size == 0):
             with atomic_media_output(proxy) as staged:
-                encoder(
-                    encode_src,
-                    staged,
-                    ctx.cfg,
-                    start_ms=start_ms,
-                    end_ms=end_ms,
-                    max_chunk_mb=max_mb,
-                    center=audio_center,
-                    offset_ms=audio_offset_ms,
-                    audio_stream_index=audio_stream_index,
-                    **options,
-                )
+                if chosen_modality == "video":
+                    encode_proxy_chunk_capped(
+                        ctx.media_path,
+                        staged,
+                        ctx.cfg,
+                        start_ms=start_ms,
+                        end_ms=end_ms,
+                        max_chunk_mb=max_mb,
+                        fps=chosen_fps,
+                        center=audio_center,
+                        offset_ms=audio_offset_ms,
+                        audio_stream_index=audio_stream_index,
+                        audio_src=vocal_stem_path,
+                    )
+                else:
+                    encode_audio_chunk_capped(
+                        audio_source,
+                        staged,
+                        ctx.cfg,
+                        start_ms=start_ms,
+                        end_ms=end_ms,
+                        max_chunk_mb=max_mb,
+                        center=audio_center,
+                        offset_ms=audio_offset_ms,
+                        audio_stream_index=audio_stream_index,
+                    )
         entry["size_bytes"] = proxy.stat().st_size if proxy.is_file() else 0
         if chosen_modality == "audio+keyframes":
             sheet = out_dir / f"{stem}_keyframes.png"

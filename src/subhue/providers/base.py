@@ -110,6 +110,7 @@ def _write_audio_cache_sig(wav: Path, sig: dict[str, Any]) -> None:
     import json
 
     meta_path = _audio_cache_sig_path(wav)
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
     meta_path.write_text(json.dumps(sig, sort_keys=True), encoding="utf-8")
 
 

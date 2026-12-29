@@ -234,9 +234,7 @@ def test_suggest_fx_avoid_bottom_raises_safe_zone(tmp_path: Path, monkeypatch):
         lambda *_a, **_kw: [],
     )
     out_plan = tmp_path / "fx_plan.json"
-    res = io_cmd._impl_suggest_fx(
-        None, str(ws.run_dir), sample_frames=False, out=str(out_plan), avoid_bottom=110
-    )
+    res = io_cmd._impl_suggest_fx(None, str(ws.run_dir), sample_frames=False, out=str(out_plan), avoid_bottom=110)
     assert res["fx_plan"]["safe_zones"]["bottom"] == 110
     assert json.loads(out_plan.read_text(encoding="utf-8"))["safe_zones"]["bottom"] == 110
     assert any("--avoid-bottom" in a for a in res["adjustments"])

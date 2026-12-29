@@ -710,9 +710,7 @@ def _impl_align(
         ws.load_manifest()
         ws.write_stage("04_aligned", ir)
     durations = [max(0, s.end_ms - s.start_ms) for s in ir.segments if s.text.strip()]
-    speech_durations = [
-        max(0, s.end_ms - s.start_ms) for s in ir.segments if s.text.strip() and s.kind == "speech"
-    ]
+    speech_durations = [max(0, s.end_ms - s.start_ms) for s in ir.segments if s.text.strip() and s.kind == "speech"]
     avg_segment_ms = round(sum(durations) / len(durations)) if durations else 0
     max_segment_ms = max(durations) if durations else 0
     avg_speech_ms = round(sum(speech_durations) / len(speech_durations)) if speech_durations else 0
