@@ -303,7 +303,7 @@ uv run --locked python scripts/smoke_repro.py --with-ffmpeg
 
 > 项目目前处于 `0.x` Alpha 阶段；高频功能打磨期间将尽量按批次发版或使用预发布标签（`rc`），详见 [ROADMAP.md](./ROADMAP.md)。
 
-## Acknowledgements / 鸣谢
+## 致谢
 
 以下开源与社区项目在 ASS 卡拉 OK 特效设计、转场节奏与双语排版算法上给予了本项目重要启发（本项目仅借鉴其视觉设计与数学思路，所有功能均在 Python 中独立重写，兼容 `libass` 且未复制其源码或矢量路径常量）：
 
