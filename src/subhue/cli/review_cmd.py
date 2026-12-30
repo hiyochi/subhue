@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import difflib
 import math
+import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -11,25 +14,134 @@ from ..core.config import load_config, resolve_profile
 from ..core.workspace import write_json_atomic
 from ..export.fx_suggest import collect_review_items
 from ..media.chunker import encode_audio_chunk_capped, encode_proxy_chunk_capped, make_keyframe_sheet
+from ..media.ffmpeg import run_binary
 from ..media.vocal_sep import separate_vocals
 from ..postprocess.linter import lint_ir
+from ..providers.base import ProviderContext
+from ..providers.registry import canonical_provider_name
 from ..schema.response import EXIT_USAGE, SubhueError
 from .common import guarded, load_latest, parse_range_ms, project_dir, workspace_required
 from .edit_cmd import _USER_REVIEW_CODES, _fmt_ms_tc
 from .ir_builders import ensure_media, resolve_center_channel, resolve_vocal_sep_engine
 
 _VALID_MODALITIES = {"audio", "audio+keyframes", "video"}
+_DIFF_TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
 _REASON_PRIORITY = {
     "HALLUCINATION": 0,
     "REPEAT_LOOP": 0,
     "ALIGN_COLLAPSED": 1,
     "ALIGN_LONG_CUE": 1,
     "ALIGNMENT_STALE": 1,
+    "LOW_CONFIDENCE": 1,
     "overlapping_tracks": 2,
+    "proper_noun_check": 3,
     "vocalization": 3,
     "long_cue": 4,
     "mc_verify": 5,
 }
+
+
+def _tokenize_for_diff(text: str) -> list[tuple[str, str]]:
+    tokens: list[tuple[str, str]] = []
+    for raw in _DIFF_TOKEN_RE.findall(text or ""):
+        norm = raw.lower().replace("’", "'")
+        tokens.append((raw, norm))
+    return tokens
+
+
+def diff_transcripts(original: str, alternative: str) -> dict[str, Any]:
+    """Compare original IR text against a second ASR pass, ignoring punctuation/casing."""
+    orig_toks = _tokenize_for_diff(original)
+    alt_toks = _tokenize_for_diff(alternative)
+    orig_norm = [t[1] for t in orig_toks]
+    alt_norm = [t[1] for t in alt_toks]
+    if not orig_norm and not alt_norm:
+        return {"similarity": 1.0, "disagreements": []}
+    matcher = difflib.SequenceMatcher(a=orig_norm, b=alt_norm, autojunk=False)
+    disagreements: list[dict[str, str]] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        orig_slice = " ".join(t[0] for t in orig_toks[i1:i2]).strip()
+        alt_slice = " ".join(t[0] for t in alt_toks[j1:j2]).strip()
+        disagreements.append({"type": tag, "original": orig_slice, "alternative": alt_slice})
+    return {
+        "similarity": round(matcher.ratio(), 3),
+        "disagreements": disagreements,
+    }
+
+
+def _run_clip_cross_check(
+    clip_media_path: Path,
+    orig_text: str,
+    *,
+    provider_name: str,
+    model_override: str | None,
+    language: str | None,
+    cfg: dict[str, Any],
+    base_profile: dict[str, Any],
+    profile_name: str,
+    project_root: Path,
+    duration_ms: int,
+) -> dict[str, Any]:
+    from .pipeline_cmd import _provider_for
+
+    canonical = canonical_provider_name(provider_name)
+    provider = _provider_for(canonical, cfg)
+    profile = dict(base_profile)
+    profile["vocal_sep"] = False
+    if model_override:
+        profile["model"] = model_override
+    with tempfile.TemporaryDirectory(prefix="subhue_cc_") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        wav_path = tmp_dir / "clip_16k.wav"
+        run_binary(
+            cfg,
+            "ffmpeg",
+            [
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                str(clip_media_path),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                str(wav_path),
+            ],
+        )
+        ctx = ProviderContext(
+            workspace_dir=tmp_dir,
+            project_dir=project_root,
+            media_path=wav_path,
+            media={
+                "has_video": False,
+                "duration_ms": duration_ms,
+                "audio_start_offset_ms": 0,
+                "audio_stream_index": 0,
+            },
+            cfg=cfg,
+            profile_name=profile_name,
+            profile=profile,
+            extra={
+                "language": language,
+                "audio_path_override": str(wav_path),
+            },
+        )
+        output = provider.transcribe(ctx)
+    alt_text = " ".join(s.text.strip() for s in output.segments if s.text and s.text.strip()).strip()
+    diff = diff_transcripts(orig_text, alt_text)
+    return {
+        "provider": output.provider or canonical,
+        "model": output.model or model_override,
+        "text": alt_text,
+        "similarity": diff["similarity"],
+        "disagreements": diff["disagreements"],
+    }
 
 
 def _collect_flagged_segments(ir, *, codes_filter: set[str] | None = None) -> list[dict[str, Any]]:
@@ -132,6 +244,8 @@ def _impl_review_clips(
     vocal_sep_engine: str | None = None,
     vocal_sep_model: str | None = None,
     range_: str | None = None,
+    cross_check: str | None = None,
+    cross_check_model: str | None = None,
 ) -> dict[str, Any]:
     chosen_modality = modality.strip().lower()
     if chosen_modality not in _VALID_MODALITIES:
@@ -310,6 +424,42 @@ def _impl_review_clips(
                 entry["keyframe_grid"] = [kf_cols, kf_rows]
         clips.append(entry)
 
+    cross_check_summary: dict[str, Any] | None = None
+    if cross_check and clips:
+        cc_provider = canonical_provider_name(cross_check)
+        clips_with_diff = 0
+        total_diffs = 0
+        resolved_model: str | None = cross_check_model
+        for entry in clips:
+            clip_media = Path(entry.get("audio_path") or entry.get("media_path") or "")
+            orig_text = " ".join(s["text"].strip() for s in entry["segments"] if s.get("text"))
+            cc_result = _run_clip_cross_check(
+                clip_media,
+                orig_text,
+                provider_name=cc_provider,
+                model_override=cross_check_model,
+                language=ir.source.primary_language,
+                cfg=cfg,
+                base_profile=profile,
+                profile_name=_profile_name,
+                project_root=ws.project_dir,
+                duration_ms=int(entry["duration_ms"]),
+            )
+            entry["cross_check"] = cc_result
+            if cc_result.get("model"):
+                resolved_model = str(cc_result["model"])
+            n_diff = len(cc_result["disagreements"])
+            if n_diff > 0:
+                clips_with_diff += 1
+                total_diffs += n_diff
+        cross_check_summary = {
+            "provider": cc_provider,
+            "model": resolved_model,
+            "clips_checked": len(clips),
+            "clips_with_disagreements": clips_with_diff,
+            "total_disagreements": total_diffs,
+        }
+
     ratio = round(total_clip_ms / duration_ms, 4) if duration_ms > 0 else 0.0
     manifest_payload: dict[str, Any] = {
         "stage": stage,
@@ -324,22 +474,32 @@ def _impl_review_clips(
         "duration_ratio": ratio,
         "clips": clips,
     }
+    if cross_check_summary is not None:
+        manifest_payload["cross_check"] = cross_check_summary
     if range_:
         manifest_payload["range"] = range_
     manifest_path = target_dir / "manifest.json"
     write_json_atomic(manifest_path, manifest_payload)
+    next_msg = "no flagged segments matched the filter"
+    if clips:
+        if cross_check_summary is not None:
+            next_msg = (
+                f"cross-check found {cross_check_summary['total_disagreements']} disagreement(s) across "
+                f"{cross_check_summary['clips_with_disagreements']}/{cross_check_summary['clips_checked']} clip(s); "
+                f'review audio/keyframes and apply confirmed fixes via `subhue patch --file <patch.json>` ({{"mode": "proofread", "base_revision": {ir.revision}}})'
+            )
+        else:
+            next_msg = (
+                f"spot-check these clips with the host agent and apply fixes via "
+                f'`subhue patch --file <patch.json>` ({{"mode": "proofread", "base_revision": {ir.revision}}})'
+            )
     return {
         "ok": True,
         "workspace": str(ws.run_dir),
         "output_dir": str(target_dir),
         "manifest_path": str(manifest_path),
         **manifest_payload,
-        "next": (
-            f"spot-check these clips with the host agent and apply fixes via "
-            f'`subhue patch --file <patch.json>` ({{"mode": "proofread", "base_revision": {ir.revision}}})'
-            if clips
-            else "no flagged segments matched the filter"
-        ),
+        "next": next_msg,
     }
 
 
@@ -362,6 +522,14 @@ def review_clips_cmd(
     vocal_sep_engine: str | None = typer.Option(None, "--vocal-sep-engine", help="demucs | audio-separator"),
     vocal_sep_model: str | None = typer.Option(None, "--vocal-sep-model", help="model filename for audio-separator"),
     range_: str | None = typer.Option(None, "--range", help="explicit time range START-END (e.g. 00:19-00:27)"),
+    cross_check: str | None = typer.Option(
+        None,
+        "--cross-check",
+        help="re-transcribe exported clips with a second ASR provider (e.g. faster-whisper) and report word diffs",
+    ),
+    cross_check_model: str | None = typer.Option(
+        None, "--cross-check-model", help="optional model override for --cross-check provider"
+    ),
 ) -> None:
     return guarded(_impl_review_clips)(
         video,
@@ -378,6 +546,8 @@ def review_clips_cmd(
         vocal_sep_engine,
         vocal_sep_model,
         range_,
+        cross_check,
+        cross_check_model,
     )
 
 

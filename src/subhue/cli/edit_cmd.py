@@ -198,7 +198,14 @@ def _fmt_ms_tc(ms: int) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}.{milli:03d}" if h else f"{m:02d}:{s:02d}.{milli:03d}"
 
 
-_USER_REVIEW_CODES = {"HALLUCINATION", "REPEAT_LOOP", "ALIGN_COLLAPSED", "ALIGN_LONG_CUE", "ALIGNMENT_STALE"}
+_USER_REVIEW_CODES = {
+    "HALLUCINATION",
+    "REPEAT_LOOP",
+    "ALIGN_COLLAPSED",
+    "ALIGN_LONG_CUE",
+    "ALIGNMENT_STALE",
+    "LOW_CONFIDENCE",
+}
 
 
 def _impl_inspect(

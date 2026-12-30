@@ -52,7 +52,7 @@ Only brainstorm extra domain candidates when the video topic is already narrowly
 - `funasr`: `hotword` (space-joined)
 - `qwen3-asr`: `context` (comma-joined, both single-clip and chunked paths)
 - `cohere-asr`: unsupported (skipped with `keyterms_ignored_reason` in `report`)
-Inspect `keyterms_used` / `keyterms_applied` / `keyterms_hit` / `keyterms_missed` / `keyterms_suspects` / `keyterms_ignored_reason` in the `transcribe` JSON response to verify whether hotwords actually appeared in the transcript (`keyterms_applied` counts terms passed to the backend; `keyterms_suspects` lists fuzzy near-matches for missed terms).
+Inspect `keyterms_used` / `keyterms_applied` / `keyterms_hit` / `keyterms_missed` / `keyterms_suspects` / `keyterms_ignored_reason` in the `transcribe` JSON response to verify whether hotwords actually appeared in the transcript (`keyterms_applied` counts terms passed to the backend; `keyterms_suspects` checks both character similarity and multi-script phonetic similarity via `match_type: "char" | "phonetic"`). For high-precision spot-checking without bypassing `subhue`, run `subhue review-clips --for <video> --cross-check faster-whisper [--cross-check-model small] [--codes proper_noun_check,LOW_CONFIDENCE]` to re-transcribe flagged clips from clean 16 kHz WAVs and inspect word-level `disagreements`.
 
 ## Provider Workflows
 

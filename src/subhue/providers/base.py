@@ -120,6 +120,11 @@ def prepare_analysis_audio(
     prefix: str = "analysis",
     dynaudnorm: bool = True,
 ) -> tuple[Path, bool]:
+    override = ctx.extra.get("audio_path_override")
+    if override:
+        ov_path = Path(str(override))
+        if ov_path.is_file():
+            return ov_path, False
     stems = ctx.workspace_dir / "stems" / "vocals_stereo.wav"
     use_center = bool(ctx.extra.get("center_channel"))
     using_stems = bool(ctx.profile.get("vocal_sep") and stems.is_file())
@@ -189,13 +194,75 @@ def resolve_keyterms(ctx: ProviderContext) -> list[str]:
     return out
 
 
+def _best_phonetic_suspect(
+    term: str,
+    segments: list[tuple[str, str]],
+    *,
+    phonetic_threshold: float,
+) -> dict[str, Any] | None:
+    import regex as rex
+    from rapidfuzz import fuzz
+
+    from ..align.phonetic import phonetic_tokens
+
+    term_tokens = [t.phonetic for t in phonetic_tokens(term) if t.phonetic]
+    if not term_tokens:
+        return None
+    term_spaced = " ".join(term_tokens)
+    term_joined = "".join(term_tokens)
+    if len(term_joined) < 3:
+        return None
+    term_low = term.strip().lower()
+    win_sizes = (
+        sorted({max(1, len(term_tokens) - 1), len(term_tokens), len(term_tokens) + 1})
+        if len(term_tokens) >= 2
+        else [1, 2]
+    )
+    best_score = 0.0
+    best_entry: dict[str, Any] | None = None
+    for seg_id, text in segments:
+        if not text:
+            continue
+        seg_tokens = [t for t in phonetic_tokens(text) if t.phonetic]
+        if not seg_tokens:
+            continue
+        graphemes = rex.findall(r"\X", text)
+        n_tok = len(seg_tokens)
+        for win in win_sizes:
+            if win > n_tok:
+                continue
+            for start in range(n_tok - win + 1):
+                chunk = seg_tokens[start : start + win]
+                cand_spaced = " ".join(t.phonetic for t in chunk)
+                cand_joined = "".join(t.phonetic for t in chunk)
+                score = max(
+                    float(fuzz.ratio(term_spaced, cand_spaced)),
+                    float(fuzz.ratio(term_joined, cand_joined)),
+                )
+                if score >= phonetic_threshold and score > best_score:
+                    g_start = chunk[0].start_grapheme
+                    g_end = chunk[-1].end_grapheme
+                    candidate = "".join(graphemes[g_start:g_end]).strip()
+                    if candidate and candidate.lower() != term_low:
+                        best_score = score
+                        best_entry = {
+                            "term": term,
+                            "candidate": candidate,
+                            "score": round(score, 1),
+                            "seg_id": seg_id,
+                            "match_type": "phonetic",
+                        }
+    return best_entry
+
+
 def evaluate_keyterms(
     keyterms: list[str],
     segments: list[tuple[str, str]],
     *,
     suspect_threshold: float = 70.0,
+    phonetic_threshold: float = 80.0,
 ) -> dict[str, Any]:
-    """Compare requested keyterms against transcribed (seg_id, text) pairs."""
+    """Compare requested keyterms against transcribed (seg_id, text) pairs using char + phonetic matching."""
     import re
 
     from rapidfuzz import fuzz
@@ -225,28 +292,32 @@ def evaluate_keyterms(
             hit.append(term)
             continue
         missed.append(term)
-        if len(term) < 4:
-            continue
-        term_low = term.lower()
-        best_score = 0.0
         best_entry: dict[str, Any] | None = None
-        for seg_id, text in segments:
-            if not text:
-                continue
-            aligned = fuzz.partial_ratio_alignment(term_low, text.lower())
-            if aligned is None:
-                continue
-            score = float(aligned.score)
-            if score >= suspect_threshold and score > best_score:
-                candidate = text[aligned.dest_start : aligned.dest_end].strip()
-                if candidate and candidate.lower() != term_low:
-                    best_score = score
-                    best_entry = {
-                        "term": term,
-                        "candidate": candidate,
-                        "score": round(score, 1),
-                        "seg_id": seg_id,
-                    }
+        term_low = term.lower()
+        if len(term) >= 4:
+            best_score = 0.0
+            for seg_id, text in segments:
+                if not text:
+                    continue
+                aligned = fuzz.partial_ratio_alignment(term_low, text.lower())
+                if aligned is None:
+                    continue
+                score = float(aligned.score)
+                if score >= suspect_threshold and score > best_score:
+                    candidate = text[aligned.dest_start : aligned.dest_end].strip()
+                    if candidate and candidate.lower() != term_low:
+                        best_score = score
+                        best_entry = {
+                            "term": term,
+                            "candidate": candidate,
+                            "score": round(score, 1),
+                            "seg_id": seg_id,
+                            "match_type": "char",
+                        }
+        if len(term) >= 2:
+            ph_entry = _best_phonetic_suspect(term, segments, phonetic_threshold=phonetic_threshold)
+            if ph_entry is not None and (best_entry is None or ph_entry["score"] > best_entry["score"]):
+                best_entry = ph_entry
         if best_entry is not None:
             suspects.append(best_entry)
     return {

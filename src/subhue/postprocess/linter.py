@@ -20,6 +20,8 @@ HALLUCINATION_PATTERNS = [
 MIN_DURATION_MS = 600
 FLICKER_MS = 400
 SPEECH_LONG_CUE_MS = 7000
+LOW_CONFIDENCE_SEG_THRESHOLD = 0.55
+LOW_CONFIDENCE_WORD_THRESHOLD = 0.40
 
 
 def _issue(severity: str, code: str, message: str, seg_id: str | None = None, **extra: Any) -> dict[str, Any]:
@@ -246,6 +248,8 @@ def lint_ir(
     max_cps_singing: float = 16.0,
     display_mode: str | None = None,
     target_language: str | None = None,
+    low_confidence_threshold: float = LOW_CONFIDENCE_SEG_THRESHOLD,
+    low_word_confidence_threshold: float = LOW_CONFIDENCE_WORD_THRESHOLD,
 ) -> dict[str, Any]:
     issues: list[dict[str, Any]] = []
     seen_translations = any(seg.translations for seg in ir.segments)
@@ -366,6 +370,34 @@ def lint_ir(
             )
         if seg.ext.get("alignment_status") is None and seg.text.strip() and not seg.words:
             issues.append(_issue("info", "NO_ALIGNMENT", "segment has no word alignment", seg.id))
+        if seg.confidence is not None and seg.confidence < low_confidence_threshold:
+            issues.append(
+                _issue(
+                    "warning",
+                    "LOW_CONFIDENCE",
+                    f"segment confidence {seg.confidence:.2f} below {low_confidence_threshold:.2f}; verify wording",
+                    seg.id,
+                    confidence=round(float(seg.confidence), 3),
+                )
+            )
+        else:
+            low_words = [
+                w for w in seg.words if w.confidence is not None and w.confidence < low_word_confidence_threshold
+            ]
+            if low_words:
+                min_conf = min(float(w.confidence) for w in low_words if w.confidence is not None)
+                sample_words = [w.text for w in low_words[:8] if w.text]
+                issues.append(
+                    _issue(
+                        "warning",
+                        "LOW_CONFIDENCE",
+                        f"{len(low_words)} word(s) below confidence {low_word_confidence_threshold:.2f} "
+                        f"(min={min_conf:.2f}); verify wording",
+                        seg.id,
+                        min_confidence=round(min_conf, 3),
+                        low_confidence_words=sample_words,
+                    )
+                )
         orig_len = grapheme_len(seg.text)
         for span in seg.color_spans:
             if span.end_grapheme > orig_len:

@@ -113,6 +113,7 @@ Run `subhue lint --for <video> --fx-plan fx_plan.json --strict` (or `--font <nam
 | `COLOR_SPAN_OUT_OF_RANGE` / `TRANSLATION_COLOR_SPAN_OUT_OF_RANGE` | error | Span exceeds grapheme length |
 | `SAME_TRACK_OVERLAP` | error | Overlapping cues on the same `track` |
 | `HALLUCINATION` / `REPEAT_LOOP` | warning | Likely ASR silence boilerplate or repetition loop |
+| `LOW_CONFIDENCE` | warning | Segment confidence `< 0.55` or word confidence `< 0.40` (when emitted by providers like `faster-whisper`, `deepgram`, `assemblyai`); verify with `review-clips` |
 | `FLICKER` / `HIGH_CPS` | warning | Very short cue or reading speed over threshold |
 | `MISSING_TRANSLATION` | warning | Missing target translation entry |
 | `COLOR_SPANS_DIRTY` / `ALIGNMENT_STALE` | warning | Needs re-coloring or re-alignment (common after `import-sub`) |

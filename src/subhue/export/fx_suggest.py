@@ -25,6 +25,23 @@ _VOCALIZE_RE = re.compile(r"^(?:la|ra|na|oh|wo+|yeah|hey|ら|ラ|な|ナ|わ|ワ
 _KANA_RE = re.compile(r"[\u3040-\u30ff]")
 _HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
+_PROPER_PHRASE_RE = re.compile(
+    r"(?:(?<!^)(?<![.!?]\s)\b[A-Z][A-Za-z0-9'’-]*(?:\s+(?:of|the|and|in|on|to|de|no|II|III|IV|V|[A-Z][A-Za-z0-9'’-]*))*)"
+)
+_CJK_TITLE_BRACKET_RE = re.compile(r"[《「『][^》」』]{1,30}[》」』]")
+_COMMON_NON_PROPER_SINGLE = frozenset({"I", "I'm", "I've", "I'd", "I'll", "A", "OK", "TV", "AI", "PC", "UI"})
+
+
+def _has_proper_noun_cluster(text: str) -> bool:
+    """Detect speech lines dense with proper nouns or title enumerations worth extra verification."""
+    if not text or not text.strip():
+        return False
+    if len(_CJK_TITLE_BRACKET_RE.findall(text)) >= 2:
+        return True
+    phrases = [m.group(0).strip() for m in _PROPER_PHRASE_RE.finditer(text)]
+    meaningful = [p for p in phrases if p not in _COMMON_NON_PROPER_SINGLE and len(p) >= 2]
+    return len(meaningful) >= 3
+
 
 _VALID_FONT_STYLES = ("rounded", "sans", "serif", "display")
 _FONT_CANDIDATES: dict[tuple[str, str], list[str]] = {
@@ -456,6 +473,17 @@ def collect_review_items(ir: TranscriptIR, *, long_cue_ms: int = 7000) -> list[d
                     "hint": speech_hint,
                 }
             )
+            if _has_proper_noun_cluster(seg.text):
+                items.append(
+                    {
+                        "seg_id": seg.id,
+                        "reason": "proper_noun_check",
+                        "start_ms": seg.start_ms,
+                        "end_ms": seg.end_ms,
+                        "text": seg.text,
+                        "hint": "verify proper-noun/title enumeration against audio or on-screen text",
+                    }
+                )
         elif seg.kind == "singing" and _is_vocalization(norm):
             items.append(
                 {

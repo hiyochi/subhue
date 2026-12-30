@@ -221,3 +221,148 @@ def test_review_clips_explicit_range_and_fps(tmp_path, monkeypatch):
     with pytest.raises(SubhueError) as exc_mod:
         review_cmd._impl_review_clips(video=str(video), range_="01:00-01:10")
     assert exc_mod.value.error_code == "BAD_RANGE"
+
+
+def test_low_confidence_lint_and_proper_noun_review_items():
+    from subhue.export.fx_suggest import collect_review_items
+    from subhue.postprocess.linter import lint_ir
+    from subhue.schema.ir import Word
+
+    seg_low = make_segment("seg_0001", 0, 3000, "maybe wrong phrase").model_copy(update={"confidence": 0.42})
+    seg_low_word = make_segment("seg_0002", 3100, 6000, "Last of Us boss").model_copy(
+        update={
+            "words": [
+                Word(text="Last", start_ms=3100, end_ms=3600, confidence=0.28),
+                Word(text="of", start_ms=3600, end_ms=3800, confidence=0.91),
+                Word(text="Us", start_ms=3800, end_ms=4200, confidence=0.31),
+            ]
+        }
+    )
+    seg_ok = make_segment("seg_0003", 6100, 9000, "completely fine line").model_copy(update={"confidence": 0.92})
+    seg_enum = make_segment(
+        "seg_0004",
+        9100,
+        13000,
+        "I played Sekiro, Dark Souls III, Demon's Souls, Elden Ring, Last of Us.",
+    )
+    seg_cjk = make_segment("seg_0005", 13100, 16000, "我玩了《只狼》《黑暗之魂 3》")
+    ir = make_ir(revision=1, segments=[seg_low, seg_low_word, seg_ok, seg_enum, seg_cjk])
+
+    lint = lint_ir(ir)
+    low_issues = [i for i in lint["issues"] if i["code"] == "LOW_CONFIDENCE"]
+    assert {i["seg_id"] for i in low_issues} == {"seg_0001", "seg_0002"}
+    assert all(i["severity"] == "warning" for i in low_issues)
+    word_issue = next(i for i in low_issues if i["seg_id"] == "seg_0002")
+    assert word_issue["low_confidence_words"] == ["Last", "Us"]
+
+    items = collect_review_items(ir)
+    proper_ids = {i["seg_id"] for i in items if i["reason"] == "proper_noun_check"}
+    assert proper_ids == {"seg_0004", "seg_0005"}
+
+
+def test_evaluate_keyterms_phonetic_matching():
+    from subhue.providers.base import evaluate_keyterms
+
+    res = evaluate_keyterms(
+        ["匹诺曹", "Soulslike", "FromSoftware"],
+        [
+            ("seg_0001", "我喜欢玩皮诺曹的谎言"),
+            ("seg_0002", "It is hard to put down a Souls like game."),
+            ("seg_0003", "Made by FromSoftware."),
+        ],
+    )
+    assert res["keyterms_hit"] == ["FromSoftware"]
+    assert set(res["keyterms_missed"]) == {"匹诺曹", "Soulslike"}
+    suspects = {s["term"]: s for s in res["keyterms_suspects"]}
+    assert "匹诺曹" in suspects
+    assert suspects["匹诺曹"]["candidate"] == "皮诺曹"
+    assert suspects["匹诺曹"]["match_type"] == "phonetic"
+    assert "Soulslike" in suspects
+    assert suspects["Soulslike"]["score"] == 100.0
+
+
+def test_review_clips_cross_check_and_diff_transcripts(tmp_path, monkeypatch):
+    from subhue.cli import pipeline_cmd
+    from subhue.providers.base import ProviderOutput, ProviderSegment
+
+    diff = review_cmd.diff_transcripts(
+        "I played Elden Ring, Last of Us, Dark Souls.",
+        "I played elden ring Lies of P dark souls!",
+    )
+    assert diff["disagreements"] == [
+        {"type": "replace", "original": "Last", "alternative": "Lies"},
+        {"type": "replace", "original": "Us", "alternative": "P"},
+    ]
+    assert 0.5 < diff["similarity"] < 0.9
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    video = project / "essay.mp4"
+    video.write_bytes(b"v" * 64)
+    ws = Workspace.create(project, video)
+    media = {
+        "file_name": video.name,
+        "coded_width": 1280,
+        "coded_height": 720,
+        "display_width": 1280,
+        "display_height": 720,
+        "duration_ms": 30_000,
+        "has_video": True,
+        "fingerprint": ws.manifest["video"]["fingerprint"],
+    }
+    ws.set_media(media)
+    ir = make_ir(
+        revision=3,
+        segments=[make_segment("seg_0001", 10_000, 14_000, "Elden Ring, Last of Us, Dark Souls.")],
+    )
+    ir.media = MediaInfo.model_validate(media)
+    ws.write_stage("04_aligned", ir)
+    monkeypatch.chdir(project)
+
+    seen_overrides: list[str] = []
+
+    def fake_audio(_src, dst, *_a, **_kw):
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"M4A")
+        return Path(dst)
+
+    def fake_run_binary(_cfg, _bin, args, **_kw):
+        Path(args[-1]).write_bytes(b"WAV")
+
+    class DummyProvider:
+        def transcribe(self, ctx):
+            seen_overrides.append(str(ctx.extra.get("audio_path_override")))
+            assert ctx.profile["model"] == "small"
+            return ProviderOutput(
+                provider="faster-whisper",
+                model="small",
+                modality="audio",
+                primary_language="en",
+                segments=[ProviderSegment(start_ms=0, end_ms=4000, text="Elden Ring, Lies of P, Dark Souls.")],
+                capabilities={"has_word_timestamps": True, "has_diarization": False, "has_confidence": True},
+            )
+
+    monkeypatch.setattr(review_cmd, "encode_audio_chunk_capped", fake_audio)
+    monkeypatch.setattr(review_cmd, "run_binary", fake_run_binary)
+    monkeypatch.setattr(pipeline_cmd, "_provider_for", lambda _name, _cfg: DummyProvider())
+
+    res = review_cmd._impl_review_clips(
+        video=str(video),
+        range_="00:10-00:14",
+        cross_check="faster-whisper",
+        cross_check_model="small",
+    )
+    assert len(seen_overrides) == 1 and seen_overrides[0].endswith("clip_16k.wav")
+    assert res["cross_check"] == {
+        "provider": "faster-whisper",
+        "model": "small",
+        "clips_checked": 1,
+        "clips_with_disagreements": 1,
+        "total_disagreements": 2,
+    }
+    cc = res["clips"][0]["cross_check"]
+    assert cc["disagreements"] == [
+        {"type": "replace", "original": "Last", "alternative": "Lies"},
+        {"type": "replace", "original": "Us", "alternative": "P"},
+    ]
+    assert "cross-check found 2 disagreement" in res["next"]
