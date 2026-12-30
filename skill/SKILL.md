@@ -34,7 +34,7 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
     1. **Tier** (`cloud` | `host_agent` | `local`): inspect `plan.tier_options` (privacy, readiness, cost/protocol). **Self-check host modality first**: if you (the host agent) only support text + images and cannot listen to audio, pass `--no-host-audio` (or set `SUBHUE_HOST_AGENT_SUPPORTS_AUDIO=0`).
     2. **Provider / Model**: inspect `plan.candidate_options[tier]` (capabilities, cached models, language allowlists, license) and present 2–3 best options when ambiguous. When executing, pass `--tier` / `--provider` / `--model` plus `--decided-by agent|human --decision-reason "<short reason>"` so `manifest.json` records who made the choice and why.
   - **Optional cloud API key upgrade**: When `data_policy.allow_cloud_upload` is `true`, not `--offline`, and `plan.recommendations` is non-empty, briefly mention the optional key upgrade in the gate card for complex videos (`GEMINI_API_KEY` for multimodal visual cues & speaker anchoring on `live_concert` / `anime` / `variety_drama` / `commentary` / `screencast` / `short_clip`) or live/singing (`MOSS_API_KEY` with explicit `--provider moss` + `align --aligner ctc`; experimental third-party endpoint `api.mosi.cn`). Never ask for plaintext keys, and omit cloud key prompts when `--offline` or `allow_cloud_upload = false`.
-  - **Host-agent Token control**: When `plan` resolves to `host_agent`, show `host_agent_estimate` (`est_chunks`, `est_video_frames`, `keyframe_sheets`) and let the user pick `--modality audio` (lowest Token), `audio+keyframes` (medium), `video` (highest), or the hybrid path (free local ASR draft → `subhue review-clips --for <video>` spot-check on flagged short clips).
+  - **Host-agent Token control**: When `plan` resolves to `host_agent`, show `host_agent_estimate` (`est_chunks`, `est_video_frames`, `keyframe_sheets`) and let the user pick `--modality audio` (lowest Token), `audio+keyframes` (medium), `video` (highest), or the hybrid path (free local ASR draft → `subhue review-clips --for <video> [--range MM:SS-MM:SS --modality audio+keyframes --fps 3]` spot-check). On <=60s videos, inspect `plan.short_video_guidance` for scene-specific `host_agent` vs `local` recommendations.
   - Scene profiles: `live_concert`, `studio_mv`, `variety_drama`, `anime`, `commentary`, `speech`, `screencast`, `short_clip`, `fast_draft` (plus `extends` aliases `podcast`, `live_concert_agent`, `live_concert_local`). `--profile auto` resolves to `live_concert` / `live_concert_local` (enables Demucs); **for plain audio-only speech / podcasts, pass `--profile speech` (alias `podcast`); for YouTube essays / commentary / vlogs that benefit from visual cues, pass `--profile commentary` (`0.5 FPS`, no Demucs)**; for mixed dialogue + OP/ED, use `anime`.
   - **Ambiguous video type**: Do not silently fall back to `--profile auto`—ask the user to pick a profile (and `display_mode`) in the gate card. Unknown profile names error with `UNKNOWN_PROFILE`.
   - **Offline / existing subtitles**: `--offline` fails with `NO_ELIGIBLE_PROVIDER` (exit `25`) if no local backend is eligible. `--skip-transcribe --ref` is only for pure studio sources (`studio_mv`), never live concerts with MC talk. If the user already has a subtitle file, initialize directly with `subhue import-sub --for <video> --file <sub.srt> --init`.
@@ -45,7 +45,7 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
   - User only says "make subtitles": if source matches user's language, default to `original_only`; if different, **ask explicitly** in the gate card.
 - **Delivery target (`export` | `mux` | `burn`)**:
   - User only says "make subtitles" (no format specified): **ask explicitly** in the gate card — `mux` (lossless soft-sub MKV, recommended default), `export` (standalone `.ass`/`.srt`/`.vtt`), or `burn` (hard-subbed video). Never run both `burn` and `mux` unprompted. In unattended mode, follow `burn.output_action` (default `"mux"`).
-- **Hotwords (`--keyterms`)**: Curate up to 20 high-value proper nouns from the prompt, filename/title, or reference text (web lookup only when public and permitted). Disclose them in the gate card since cloud backends upload them.
+- **Hotwords (`--keyterms`)**: Curate up to 20 high-value proper nouns from the prompt, video filename/title/description (especially for `commentary` / game essays), or reference text (web lookup only when public and permitted). Disclose them in the gate card since cloud backends upload them.
 - **Qwen3-ASR & offline routing** (when user leaves backend open; details in `references/providers-and-profiles.md`):
   - Choose `qwen3-asr-0.6b` (speed-first default, best for drafts) vs `qwen3-asr-1.7b` (recommended for noisy/long/multilingual singing and >=5 min or proper-noun-dense English speech/commentary) and state it in the plan card (inspect `plan`'s `model_guidance` including `qwen_1_7b_cached` and `needs_resegment`).
   - Pure Japanese dialogue/anime: `haas-ja` (or `kanaria` on CPU-only) + `align --aligner cohere` / `qwen3`.
@@ -66,12 +66,12 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
 
 ### 4. Lyrics, Speaker Separation & Freeze Sequence
 - Reference lyrics **never** skip transcription (MC talk and ad-libs live only in audio).
-- **Fixed order**: `transcribe` → merge `cN_spk_M` via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` (pass `--resegment` for chunk-level speech ASR, or run `resegment` afterward) → optional `resegment` / `proofread` patch (on `04_aligned`) → `refine-timing` (freezes `seg_id` and count; use `subhue unfreeze` only if restructuring is truly needed) → windowed `view --compact` + `patch` (`translate_only`) → `suggest-fx` (pass `--avoid-bottom <px>` when avoiding intermittent native/hardcoded bottom subtitles) → `format-layout --fx-plan fx_plan.json` → `lint --fx-plan --strict` → `preview-frame` → chosen delivery (`export` | `mux` | `burn`) → `verify`.
+- **Fixed order**: `transcribe` (follow structured `next_action`, which routes align/resegment before freeze) → merge `cN_spk_M` via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` (pass `--resegment` for chunk-level or short single-utterance speech ASR, or run `resegment` afterward) → optional `resegment --strategy agent --prepare / --apply boundaries.json` or `proofread` patch (`split_before_word` preserves aligned word timestamps) → `refine-timing` (freezes `seg_id` and count; use `subhue unfreeze` only if restructuring is truly needed) → windowed `view --compact` + `patch` (`translate_only`) → `suggest-fx` (pass `--avoid-bottom <px>` when avoiding intermittent native/hardcoded bottom subtitles) → `format-layout --fx-plan fx_plan.json` → `lint --fx-plan --strict` → `preview-frame` → chosen delivery (`export` | `mux` | `burn`) → `verify` (and `subhue stats --for <video> --json` for timing/RTF/VRAM summary).
 - Never reorder, merge, or spoil translations across segments. **Never put two different speakers on one line**: split into separate segments first; for simultaneous speech, use `track: 0` (bottom) and `track: 1` (top `\an8`); `/` is last resort only.
 - Use `subhue shift --offset-ms <N> [--section MM:SS-MM:SS]` for constant global/section delays instead of per-line `set_timing`. Always run `align --aligner ctc` after `moss` (no word timestamps).
 
 ### 5. Declarative FX & Dual-Mode Acceptance
-- Never write `&HBBGGRR&`, `\clip`, `\1vc`/`\3vc`, or soft `\n` into IR or `fx_plan.json`. Multi-color spans render via `libass`-native per-grapheme Oklab gradients (`.ass` files include UTF-8 BOM). Full schema & FX options (`accent_font`, `accent_bold`, `karaoke_style`, `char_transition`, `sparkle_fx`, `hook_shape`, `colored_outline_mode`, `title_card`, `calls`, `segment_roles`) live in `references/fx-and-burn.md`.
+- Never write `&HBBGGRR&`, `\clip`, `\1vc`/`\3vc`, or soft `\n` into IR or `fx_plan.json`. **Never hand-write `fx_plan.json` from scratch** — always start from `subhue suggest-fx --for <video> --out fx_plan.json` (or a built-in preset) and tweak only needed fields. Multi-color spans render via `libass`-native per-grapheme Oklab gradients (`.ass` files include UTF-8 BOM). Full schema & FX options (`accent_font`, `accent_bold`, `karaoke_style`, `char_transition`, `sparkle_fx`, `hook_shape`, `colored_outline_mode`, `title_card`, `calls`, `segment_roles`) live in `references/fx-and-burn.md`.
 - **Preset & theme selection**: Run `subhue suggest-fx --for <video> --out fx_plan.json [--preset <name>] [--title ... --subtitle ...] [--display-mode ...] [--profile ...] [--font-style ...]`.
   - Built-in presets (12): `anime`, `landscape`, `portrait`, `square`, `rounded_soft`, `rounded_rose`, `lyric_cinema`, `variety_pop`, `live_concert_amber`, `live_concert_starry`, `live_concert_kfx`, `live_concert_multi`.
   - `suggest-fx` auto-selects language-aware fonts (favoring rounded `WenYuan Rounded SC` by default; `screencast` uses `sans`), scales sizes by resolution, boosts `original_only`, balances mixed scripts, and emits `review_items` (`mc_verify` / `long_cue` / `vocalization`). Pass `--match-bilingual` for `fontTools` optical balancing.
@@ -111,7 +111,7 @@ subhue patch     --for song.mp4 --file resolve_patch.json
 
 # 4. Align & freeze structure (--center-channel for 5.1/7.1; --vocal-sep-engine demucs|audio-separator)
 subhue align         --for song.mp4 --aligner auto [--resegment]
-# optional before freeze: subhue resegment --for song.mp4 | subhue unfreeze --for song.mp4
+# optional before freeze: subhue resegment --for song.mp4 | subhue resegment --for song.mp4 --strategy agent --prepare/--apply | subhue unfreeze --for song.mp4
 subhue refine-timing --for song.mp4
 
 # 5. Translate 1:1 in 30–50 segment windows (add --with-words for aligned word timestamps)
@@ -136,8 +136,9 @@ subhue mux           --for song.mp4 --fx-plan fx_plan.json [--overwrite]
 subhue burn          --for song.mp4 --fx-plan fx_plan.json --range 00:40-00:55
 subhue burn          --for song.mp4 --fx-plan fx_plan.json --quality high --async
 subhue wait          --check
-# Verify the delivered artifact
+# Verify the delivered artifact (and inspect workflow timing/RTF/VRAM with `subhue stats`)
 subhue verify        --for song.mp4 --file <output> --fx-plan fx_plan.json --strict
+subhue stats         --for song.mp4 --json
 ```
 
 ## Exit Code Recovery

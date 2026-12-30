@@ -659,6 +659,11 @@ def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
     events = list((manifest.get("metrics") or {}).get("events") or [])
     by_stage: dict[str, dict] = {}
     cli_total_ms = 0
+    model_load_total_ms = 0
+    inference_total_ms = 0
+    audio_extract_total_ms = 0
+    worker_total_ms = 0
+    peak_vram_mb: float | None = None
     inter_command_gaps_ms: list[dict] = []
     prev_end_ts: float | None = None
     prev_stage: str | None = None
@@ -672,6 +677,28 @@ def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
         agg["last_ms"] = dur_ms
         if ev.get("rtf") is not None:
             agg["last_rtf"] = ev["rtf"]
+        extra = ev.get("extra") if isinstance(ev.get("extra"), dict) else {}
+        if extra.get("model_load_ms") is not None:
+            ml = int(extra["model_load_ms"])
+            model_load_total_ms += ml
+            agg["model_load_ms"] = int(agg.get("model_load_ms") or 0) + ml
+        if extra.get("inference_ms") is not None:
+            inf = int(extra["inference_ms"])
+            inference_total_ms += inf
+            agg["inference_ms"] = int(agg.get("inference_ms") or 0) + inf
+        if extra.get("audio_extract_ms") is not None:
+            ae = int(extra["audio_extract_ms"])
+            audio_extract_total_ms += ae
+            agg["audio_extract_ms"] = int(agg.get("audio_extract_ms") or 0) + ae
+        if extra.get("worker_ms") is not None:
+            wm = int(extra["worker_ms"])
+            worker_total_ms += wm
+            agg["worker_ms"] = int(agg.get("worker_ms") or 0) + wm
+        if extra.get("peak_vram_mb") is not None:
+            pv = float(extra["peak_vram_mb"])
+            peak_vram_mb = pv if peak_vram_mb is None else max(peak_vram_mb, pv)
+            prev_pv = agg.get("peak_vram_mb")
+            agg["peak_vram_mb"] = pv if prev_pv is None else max(float(prev_pv), pv)
         ev_end_ts = _parse_iso_epoch(ev.get("ts"))
         if ev_end_ts is not None:
             ev_start_ts = ev_end_ts - dur_ms / 1000.0
@@ -686,6 +713,13 @@ def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
     patch_dir = ws.run_dir / "patches"
     patch_files = sorted(patch_dir.glob("rev_*.json")) if patch_dir.is_dir() else []
     patch_count = sum(1 for p in patch_files if not p.name.endswith(".before.json"))
+    worker_summary = {
+        "model_load_ms": model_load_total_ms,
+        "inference_ms": inference_total_ms,
+        "audio_extract_ms": audio_extract_total_ms,
+        "worker_ms": worker_total_ms,
+        "peak_vram_mb": peak_vram_mb,
+    }
     return {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -700,6 +734,7 @@ def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
         "workflow_elapsed_ms": workflow_elapsed_ms,
         "cli_total_ms": cli_total_ms,
         "events_recorded": len(events),
+        "worker_summary": worker_summary,
         "stages": by_stage,
         "inter_command_gaps_ms": inter_command_gaps_ms,
         "fx_plan": manifest.get("fx_plan"),

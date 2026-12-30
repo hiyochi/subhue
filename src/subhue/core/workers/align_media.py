@@ -282,7 +282,17 @@ def _load_qwen_aligner(model_path_override: str | None) -> Callable[[dict[str, A
 
 
 def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
-    return _align_window_batch(_load_qwen_aligner(payload.get("model_path")), payload)
+    import time
+
+    t_load = time.perf_counter()
+    aligner = _load_qwen_aligner(payload.get("model_path"))
+    model_load_ms = round((time.perf_counter() - t_load) * 1000)
+    t_inf = time.perf_counter()
+    res = _align_window_batch(aligner, payload)
+    inference_ms = round((time.perf_counter() - t_inf) * 1000)
+    out = dict(res)
+    out["worker_metrics"] = {"model_load_ms": model_load_ms, "inference_ms": inference_ms}
+    return out
 
 
 def _load_cohere_aligner(model_path_override: str | None) -> Callable[[dict[str, Any]], dict[str, Any]]:

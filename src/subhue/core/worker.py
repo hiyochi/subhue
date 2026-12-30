@@ -4,6 +4,7 @@ import faulthandler
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -141,6 +142,33 @@ TASKS = {
 }
 
 
+def _reset_cuda_peak_if_loaded() -> bool:
+    torch = sys.modules.get("torch")
+    if torch is None:
+        return False
+    try:
+        if torch.cuda.is_available():
+            torch.cuda.reset_peak_memory_stats()
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _read_cuda_peak_mb_if_loaded() -> float | None:
+    torch = sys.modules.get("torch")
+    if torch is None:
+        return None
+    try:
+        if torch.cuda.is_available():
+            peak_bytes = int(torch.cuda.max_memory_allocated())
+            if peak_bytes > 0:
+                return round(peak_bytes / (1024.0 * 1024.0), 1)
+    except Exception:
+        pass
+    return None
+
+
 def _execute_request(extra: str, raw: str) -> tuple[dict[str, Any], bool]:
     try:
         request = json.loads(raw or "{}")
@@ -150,6 +178,8 @@ def _execute_request(extra: str, raw: str) -> tuple[dict[str, Any], bool]:
     fn = TASKS.get(task)
     if fn is None:
         return {"error": {"code": "WORKER_UNKNOWN_TASK", "message": f"unknown task: {task} for env {extra}"}}, False
+    t0 = time.perf_counter()
+    _reset_cuda_peak_if_loaded()
     try:
         result = fn(request.get("payload", {}))
     except _TaskFailed as exc:
@@ -158,7 +188,15 @@ def _execute_request(extra: str, raw: str) -> tuple[dict[str, Any], bool]:
         raise
     except BaseException as exc:
         return {"error": {"code": "WORKER_FAILED", "message": f"{type(exc).__name__}: {exc}"}}, False
-    return {"ok": True, **result}, True
+    worker_ms = round((time.perf_counter() - t0) * 1000)
+    merged_metrics: dict[str, Any] = dict(result.get("worker_metrics") or {})
+    merged_metrics.setdefault("worker_ms", worker_ms)
+    peak_vram = _read_cuda_peak_mb_if_loaded()
+    if peak_vram is not None:
+        merged_metrics["peak_vram_mb"] = peak_vram
+    out = dict(result)
+    out["worker_metrics"] = merged_metrics
+    return {"ok": True, **out}, True
 
 
 def main() -> None:

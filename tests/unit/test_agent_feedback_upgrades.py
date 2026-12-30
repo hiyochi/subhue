@@ -510,3 +510,78 @@ def test_stats_command_aggregates_metrics_and_handles_legacy(tmp_path: Path, mon
     assert stats["stages"]["transcribe"]["last_rtf"] == pytest.approx(0.3333, rel=1e-3)
     assert stats["stages"]["align"]["count"] == 1
     assert len(stats["inter_command_gaps_ms"]) == 2
+
+    record_stage_metric(
+        ws,
+        "transcribe",
+        duration_ms=10_000,
+        media_duration_ms=45_000,
+        extra={"model_load_ms": 2_500, "inference_ms": 6_800, "worker_ms": 9_300, "peak_vram_mb": 4_120.5},
+    )
+    record_stage_metric(
+        ws,
+        "align",
+        duration_ms=5_000,
+        media_duration_ms=45_000,
+        extra={"audio_extract_ms": 400, "model_load_ms": 1_200, "inference_ms": 3_100, "peak_vram_mb": 2_048.0},
+    )
+    stats_w = _impl_stats(None, str(ws.run_dir))
+    assert stats_w["worker_summary"] == {
+        "model_load_ms": 3_700,
+        "inference_ms": 9_900,
+        "audio_extract_ms": 400,
+        "worker_ms": 9_300,
+        "peak_vram_mb": 4_120.5,
+    }
+    assert stats_w["stages"]["align"]["audio_extract_ms"] == 400
+
+
+def test_lint_unbalanced_quotes_and_fx_plan_safety_hints():
+    from subhue.postprocess.linter import lint_fx_plan
+    from subhue.schema.fx_plan import FxPlan
+
+    ir = _make_ir(
+        [
+            Segment(
+                id="seg_0001",
+                start_ms=0,
+                end_ms=3000,
+                text="What makes these games so addictive?”",
+                kind="speech",
+                translations={"zh-CN": "为什么让人上瘾？"},
+            )
+        ]
+    )
+    lint = lint_ir(ir)
+    assert any(i["code"] == "UNBALANCED_QUOTES" and i["severity"] == "info" for i in lint["issues"])
+
+    risky_plan = FxPlan(
+        font="Segoe UI",
+        translation_font="Microsoft YaHei",
+        glow_fx=True,
+        strip_trailing_punct=False,
+        replace_inner_cjk_punct=False,
+        translation_style={"color_mode": "solid", "fallback_color": "#FFE4A8"},
+    )
+    fx_codes = {i["code"] for i in lint_fx_plan(ir, risky_plan)}
+    assert {
+        "FX_SPEECH_GLOW",
+        "FX_TRANSLATION_COLOR",
+        "FX_SYSTEM_DEFAULT_FONT",
+        "FX_PUNCT_CLEANUP_OFF",
+    }.issubset(fx_codes)
+    assert all(i["severity"] == "info" for i in lint_fx_plan(ir, risky_plan))
+
+    # Clean default FxPlan emits zero safety warnings on speech
+    assert lint_fx_plan(ir, FxPlan()) == []
+
+
+def test_worker_execute_request_attaches_worker_ms(monkeypatch):
+    from subhue.core import worker
+
+    monkeypatch.setitem(worker.TASKS, "_test_dummy_task", lambda _p: {"value": 42})
+    resp, ok = worker._execute_request("dummy", json.dumps({"task": "_test_dummy_task", "payload": {}}))
+    assert ok is True
+    assert resp["value"] == 42
+    assert isinstance(resp["worker_metrics"]["worker_ms"], int)
+    assert resp["worker_metrics"]["worker_ms"] >= 0

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import time
 from typing import Any
 
 from .common import (
@@ -123,7 +124,9 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
     if dtype != torch.float32 and not device.startswith("cuda"):
         load_kwargs["dtype"] = dtype
     _apply_attn_impl(load_kwargs, payload)
+    t_load = time.perf_counter()
     model = Qwen3ASRModel.from_pretrained(model_path, **load_kwargs)
+    model_load_ms = round((time.perf_counter() - t_load) * 1000)
     lang_name = _qwen_language_name(payload.get("language"))
     audio_path = str(payload["audio_path"])
     duration_ms = 1000
@@ -134,7 +137,9 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception:
         pass
     context_text = str(payload.get("context") or "").strip()
+    t_inf = time.perf_counter()
     result = model.transcribe(audio=audio_path, context=context_text, language=lang_name)
+    inference_ms = round((time.perf_counter() - t_inf) * 1000)
     items = result if isinstance(result, list) else [result]
     segments: list[dict[str, Any]] = []
     detected_lang: str | None = None
@@ -145,7 +150,10 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
             detected_lang = lang
         if text:
             segments.append({"start_ms": 0, "end_ms": duration_ms, "text": text, "language": lang or None})
-    return {"raw": {"segments": segments, "language": detected_lang}}
+    return {
+        "raw": {"segments": segments, "language": detected_lang},
+        "worker_metrics": {"model_load_ms": model_load_ms, "inference_ms": inference_ms},
+    }
 
 
 def _rms_frames(data: Any, lo_idx: int, hi_idx: int, frame_len: int) -> list[float]:
@@ -295,7 +303,9 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
     if dtype != torch.float32 and not device.startswith("cuda"):
         load_kwargs["dtype"] = dtype
     _apply_attn_impl(load_kwargs, payload)
+    t_load = time.perf_counter()
     model = Qwen3ASRModel.from_pretrained(model_path, **load_kwargs)
+    model_load_ms = round((time.perf_counter() - t_load) * 1000)
     lang_name = _qwen_language_name(payload.get("language"))
     audio_path = str(payload["audio_path"])
     chunk_ms = max(4_000, int(payload.get("chunk_ms") or 12_000))
@@ -373,11 +383,13 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
             )
         chunks.append({"start_ms": s, "end_ms": e, "text": text})
 
+    t_inf = time.perf_counter()
     for offset in range(0, len(spans), batch_size):
         batch_spans = spans[offset : offset + batch_size]
         texts = _run_batch(batch_spans)
         for (s, e), text in zip(batch_spans, texts, strict=True):
             _process_result(s, e, text, 0)
+    inference_ms = round((time.perf_counter() - t_inf) * 1000)
     return {
         "chunks": chunks,
         "duration_ms": dur_ms,
@@ -386,6 +398,7 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
         "retried_chunks": retried_chunks,
         "collapsed_chunks": collapsed_chunks,
         "warnings": warnings,
+        "worker_metrics": {"model_load_ms": model_load_ms, "inference_ms": inference_ms},
     }
 
 

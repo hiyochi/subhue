@@ -198,6 +198,8 @@ def align_with_qwen(
         "anchored_chunks": anchored_chunks,
         **stats,
     }
+    if isinstance(result.get("worker_metrics"), dict):
+        report["worker_metrics"] = result["worker_metrics"]
     if warnings:
         report["warnings"] = warnings
     return report

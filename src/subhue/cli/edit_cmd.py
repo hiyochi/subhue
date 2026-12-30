@@ -482,14 +482,16 @@ def _impl_lint(
     effective_display_mode = display_mode
     target_language: str | None = None
     font_check = None
+    loaded_plan = None
     try:
         if fx_plan or display_mode is not None:
             from .common import check_plan_fonts, load_fx_plan, plan_font_families
 
-            plan = load_fx_plan(fx_plan, display_mode=display_mode)
+            plan = load_fx_plan(fx_plan, display_mode=display_mode, cfg=cfg)
             effective_display_mode = plan.display_mode
             target_language = plan.translation_language
             if fx_plan:
+                loaded_plan = plan
                 font_check = check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
             else:
                 font_name = font or "Source Han Sans CN"
@@ -510,6 +512,15 @@ def _impl_lint(
         display_mode=effective_display_mode,
         target_language=target_language,
     )
+    if loaded_plan is not None:
+        from ..postprocess.linter import lint_fx_plan
+
+        fx_issues = lint_fx_plan(ir, loaded_plan)
+        if fx_issues:
+            result["issues"].extend(fx_issues)
+            for item in fx_issues:
+                sev = item["severity"]
+                result["counts"][sev] = result["counts"].get(sev, 0) + 1
     stale_stages = stale_summary(ws)
     out = {
         "ok": result["ok"],

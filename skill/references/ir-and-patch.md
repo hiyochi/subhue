@@ -64,10 +64,14 @@ burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
     {"op": "rename_speaker", "speaker_id": "spk_0", "name": "Singer A"},
     {"op": "merge_speakers", "from_speaker_id": "c1_spk_0", "to_speaker_id": "spk_1"},
     {"op": "merge_segments", "seg_ids": ["seg_0015", "seg_0016"]},
+    {"op": "split_segment", "seg_id": "seg_0015", "split_before_word": 6, "preserve_alignment": true},
     {"op": "split_segment", "seg_id": "seg_0015", "split_grapheme": 6}
   ]
 }
 ```
+
+- **`split_segment` timing priority**: (1) `split_before_word` or word-boundary-aligned `split_grapheme`/`parts` preserves `words`, exact `start_ms`/`end_ms`, and `alignment_status`; (2) explicit `start_ms`/`end_ms` in `parts` marks `coarse` + `align_note="manual_timing"`; (3) fallback grapheme-proportional estimate marks `coarse`. Set `preserve_alignment: false` only to force proportional splitting.
+- **Agent-guided semantic resegmentation**: run `subhue resegment --for <video> --strategy agent --prepare` to get word-indexed cues, decide semantic boundaries via either `{"base_revision": N, "splits": [{"seg_id": "seg_0001", "split_before_words": [6]}]}` or cross-segment `{"base_revision": N, "groups": [{"from": ["seg_0014", 0], "to": ["seg_0015", 0]}]}`, and apply deterministically with `subhue resegment --for <video> --strategy agent --apply boundaries.json` (preserves word timestamps and alignment metadata).
 
 ### Mode Permissions
 

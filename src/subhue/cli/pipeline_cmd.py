@@ -597,12 +597,15 @@ def _impl_transcribe(
         result_payload["auto_decisions"] = auto_decisions
     if keyterms_warnings:
         result_payload.setdefault("warnings", []).extend(keyterms_warnings)
+    transcribe_extra: dict[str, Any] = {"provider": output.provider, "model": output.model}
+    if isinstance(output.report, dict) and isinstance(output.report.get("worker_metrics"), dict):
+        transcribe_extra.update(output.report["worker_metrics"])
     record_stage_metric(
         ws,
         "transcribe",
         duration_ms=round((time.perf_counter() - t0) * 1000),
         media_duration_ms=int(media.get("duration_ms") or 0) or None,
-        extra={"provider": output.provider, "model": output.model},
+        extra=transcribe_extra,
     )
     return result_payload
 
@@ -656,7 +659,9 @@ def _prepare_align_audio(
         "center": center,
         "dynaudnorm": use_dynaudnorm,
     }
+    audio_extract_ms = 0
     if not _audio_cache_matches(align_wav, sig, require_newer_than_source=want_vocal_sep):
+        t_extract = time.perf_counter()
         extract_audio(
             source,
             align_wav,
@@ -668,9 +673,16 @@ def _prepare_align_audio(
             center=center,
             dynaudnorm=use_dynaudnorm,
         )
+        audio_extract_ms = round((time.perf_counter() - t_extract) * 1000)
         _write_audio_cache_sig(align_wav, sig)
     intervals = detect_speech_intervals_auto(align_wav, cfg)
-    return {"wav": align_wav, "intervals": intervals, "stems": stems_info, "center_channel": center}
+    return {
+        "wav": align_wav,
+        "intervals": intervals,
+        "stems": stems_info,
+        "center_channel": center,
+        "audio_extract_ms": audio_extract_ms,
+    }
 
 
 def _impl_align(
@@ -934,12 +946,17 @@ def _impl_align(
         record_decision(ws, "align", dec["kind"], dec["value"], source=dec["source"], reason=dec["reason"])
     if align_decisions:
         align_result["auto_decisions"] = align_decisions
+    align_extra: dict[str, Any] = {"aligner": align_chosen}
+    if prep and prep.get("audio_extract_ms") is not None:
+        align_extra["audio_extract_ms"] = int(prep["audio_extract_ms"])
+    if isinstance(report.get("worker_metrics"), dict):
+        align_extra.update(report["worker_metrics"])
     record_stage_metric(
         ws,
         "align",
         duration_ms=round((time.perf_counter() - t0_align) * 1000),
         media_duration_ms=int((ws.manifest.get("media") or {}).get("duration_ms") or 0) or None,
-        extra={"aligner": align_chosen},
+        extra=align_extra,
     )
     if resegment:
         from .pipeline_stages import impl_resegment

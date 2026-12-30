@@ -122,6 +122,8 @@ class QwenAsrProvider(Provider):
                 )
             )
         report: dict[str, Any] = {"raw_segments": len(raw_segments), "keyterms_applied": len(keyterms)}
+        if isinstance(result.get("worker_metrics"), dict):
+            report["worker_metrics"] = result["worker_metrics"]
         if not ctx.extra.get("language"):
             report["warnings"] = [
                 "qwen3-asr ran without explicit --language; pass --language <code> to avoid cross-language drift"
@@ -190,6 +192,8 @@ class QwenAsrProvider(Provider):
             report["retried_chunks"] = result["retried_chunks"]
         if result.get("collapsed_chunks"):
             report["collapsed_chunks"] = result["collapsed_chunks"]
+        if isinstance(result.get("worker_metrics"), dict):
+            report["worker_metrics"] = result["worker_metrics"]
         if warnings:
             report["warnings"] = warnings
         output = ProviderOutput(

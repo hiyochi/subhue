@@ -29,6 +29,69 @@ def _issue(severity: str, code: str, message: str, seg_id: str | None = None, **
 
 
 _CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_BALANCED_QUOTE_PAIRS = (("“", "”"), ("‘", "’"), ("《", "》"), ("「", "」"), ("『", "』"))
+_SYSTEM_DEFAULT_FONTS = frozenset({"segoe ui", "microsoft yahei", "microsoft yahei ui", "simsun", "simhei", "arial"})
+
+
+def _find_unbalanced_quotes(text: str) -> list[str]:
+    bad: list[str] = []
+    for open_ch, close_ch in _BALANCED_QUOTE_PAIRS:
+        if text.count(open_ch) != text.count(close_ch):
+            bad.append(f"{open_ch}{close_ch}")
+    return bad
+
+
+def lint_fx_plan(ir: TranscriptIR, plan: Any) -> list[dict[str, Any]]:
+    """Emit non-blocking info warnings when an fx_plan looks hand-written or risky for speech."""
+    issues: list[dict[str, Any]] = []
+    has_singing = any(s.kind == "singing" for s in ir.segments)
+    if not has_singing:
+        if getattr(plan, "glow_fx", False):
+            issues.append(
+                _issue(
+                    "info",
+                    "FX_SPEECH_GLOW",
+                    "speech-only project enables glow_fx=true; built-in non-singing presets keep glow_fx=false",
+                )
+            )
+        tr_style = getattr(plan, "translation_style", None)
+        color_mode = getattr(tr_style, "color_mode", None)
+        fallback_color = str(getattr(tr_style, "fallback_color", "") or "").upper()
+        if color_mode == "solid" and fallback_color and fallback_color != "#FFFFFF":
+            issues.append(
+                _issue(
+                    "info",
+                    "FX_TRANSLATION_COLOR",
+                    f"speech-only translation uses non-white color {fallback_color}; presets default to #FFFFFF",
+                )
+            )
+        elif color_mode == "mirror":
+            issues.append(
+                _issue(
+                    "info",
+                    "FX_TRANSLATION_MIRROR",
+                    "speech-only project uses translation_style.color_mode='mirror'; presets default to 'solid' white",
+                )
+            )
+    for field_name in ("font", "translation_font"):
+        fam = str(getattr(plan, field_name, "") or "").strip()
+        if fam and fam.lower() in _SYSTEM_DEFAULT_FONTS:
+            issues.append(
+                _issue(
+                    "info",
+                    "FX_SYSTEM_DEFAULT_FONT",
+                    f"{field_name}={fam!r} is a generic OS font; prefer `subhue suggest-fx` (e.g. WenYuan Rounded SC / Poppins)",
+                )
+            )
+    if not getattr(plan, "strip_trailing_punct", True) and not getattr(plan, "replace_inner_cjk_punct", True):
+        issues.append(
+            _issue(
+                "info",
+                "FX_PUNCT_CLEANUP_OFF",
+                "both strip_trailing_punct and replace_inner_cjk_punct are false; verify this was intentional",
+            )
+        )
+    return issues
 
 
 def _is_cjk_speech(text: str, language: str | None) -> bool:
@@ -146,6 +209,30 @@ def lint_ir(
                 )
         if len(seg.text) >= 8 and re.search(r"(.{2,6})\1{2,}", seg.text):
             issues.append(_issue("warning", "REPEAT_LOOP", "possible repeated-loop text", seg.id))
+        unbalanced = _find_unbalanced_quotes(seg.text)
+        if unbalanced:
+            issues.append(
+                _issue(
+                    "info",
+                    "UNBALANCED_QUOTES",
+                    f"unbalanced quote pair(s) in original text: {' '.join(unbalanced)}",
+                    seg.id,
+                    pairs=unbalanced,
+                )
+            )
+        for tr_lang, tr_val in seg.translations.items():
+            tr_unbalanced = _find_unbalanced_quotes(tr_val) if tr_val else []
+            if tr_unbalanced:
+                issues.append(
+                    _issue(
+                        "info",
+                        "UNBALANCED_QUOTES",
+                        f"unbalanced quote pair(s) in {tr_lang} translation: {' '.join(tr_unbalanced)}",
+                        seg.id,
+                        lang=tr_lang,
+                        pairs=tr_unbalanced,
+                    )
+                )
         if seg.ext.get("color_spans_dirty"):
             issues.append(
                 _issue("warning", "COLOR_SPANS_DIRTY", "color spans need re-alignment after text edit", seg.id)
