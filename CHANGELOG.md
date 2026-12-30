@@ -4,6 +4,17 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.20] - 2026-12-30
+
+### Added
+- `manifest.json` 单独记录 `fx_plan_baseline`（由 `suggest-fx` 写入，后续 `export` / `preview-frame` / `burn` / `mux` 不再覆盖），并在 `fx_plan.summary` 中补全 `safe_zones.bottom`、`orig_style.margin_v`、`translation_style.margin_v`、`orig_style.font_size`、`translation_style.font_size`、`fade_in_ms`、`fade_out_ms`。
+- `lint_fx_plan` 新增两条非阻断 `warning`：`FX_BASELINE_DRIFT`（精确列出相对 `fx_plan_baseline` 的字段偏离与结构化 `diffs`）与 `FX_ELEVATED_MARGIN`（无基线时按分辨率检测异常抬高的 `margin_v`）；同步接入 `subhue verify --fx-plan`，使样式偏离直接进入 `review_items`。
+
+### Changed
+- 收紧 `skill/SKILL.md` 与 `skill/references/fx-and-burn.md`：明确“默认样式优先”（用户未要求时不改 `suggest-fx` 的字体、标点清理、边距、安全区、字号与淡入淡出），将 HUD 避让限定为用户明确要求或已证实的硬性遮挡，明确 `--strict` 通过不等于可自由改外观，并推荐将 `fx_plan.json` 存放在项目目录或 `.subwork/runs/<run>/`。
+- 收紧 `skill/SKILL.md` 与 `skill/references/providers-and-profiles.md` 的 `--keyterms` 规则：只收高风险、易误听专名（禁止常见词，无风险时留空），限定 AI 联想与联网核实仅用于窄主题的公开内容（不确定时默认按非公开处理），且搜索词仅限公开实体名/标题。
+- 更新 `skill/references/translation-and-reconcile.md` lint 码表（补充 `FX_BASELINE_DRIFT` 与 `FX_ELEVATED_MARGIN`）。
+
 ## [0.1.19] - 2026-12-30
 
 ### Added
