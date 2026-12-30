@@ -392,6 +392,16 @@ class Workspace:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
+    def backup_stage(self, stage: str, prefix: str) -> str | None:
+        """Save a safety snapshot of an existing stage before overwriting it."""
+        path = self.stage_path(stage)
+        if not path.is_file():
+            return None
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        backup_path = self.patches_dir() / f"{prefix}_{stamp}_{uuid.uuid4().hex[:6]}.before.json"
+        write_json_atomic(backup_path, read_json(path))
+        return str(backup_path)
+
     def list_patch_revs(self) -> list[int]:
         revs: list[int] = []
         for f in self.patches_dir().glob("rev_*.json"):

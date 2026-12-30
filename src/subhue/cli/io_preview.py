@@ -96,6 +96,8 @@ def bbox_telemetry(
     }
     safe_bottom = int(plan.safe_zones.bottom * scale_factor)
     safe_top = int(plan.safe_zones.top * scale_factor)
+    # Allow a small anti-aliasing / descender tolerance so 2-3px glyph overhang does not flag every frame.
+    tol = max(2, round(3 * scale_factor)) if (safe_bottom > 0 or safe_top > 0) else 0
     return {
         "subtitle_present": True,
         "x_min": x1,
@@ -108,7 +110,8 @@ def bbox_telemetry(
         "overflow_lines": overflow,
         "min_margin_px": min(margins.values()),
         "margins": margins,
-        "safe_zone_violation": margins["bottom"] < safe_bottom or margins["top"] < safe_top,
+        "safe_zone_tolerance_px": tol,
+        "safe_zone_violation": margins["bottom"] < max(0, safe_bottom - tol) or margins["top"] < max(0, safe_top - tol),
         "canvas": {"width": width, "height": height},
     }
 

@@ -199,7 +199,13 @@ def test_lint_detects_issues():
     segs = [
         make_segment("seg_0001", 0, 300, "请不吝点赞订阅", translations={}),
         make_segment(
-            "seg_0002", 1000, 3000, "normal text here", translations={"zh-CN": "正常"}, ext={"color_spans_dirty": True}
+            "seg_0002",
+            1000,
+            3000,
+            "normal text here",
+            translations={"zh-CN": "正常"},
+            color_spans=[{"start_grapheme": 0, "end_grapheme": 6, "colors": ["#FFEE22"]}],
+            ext={"color_spans_dirty": True},
         ),
         make_segment("seg_0003", 2500, 4000, "overlap", translations={}),
         make_segment(

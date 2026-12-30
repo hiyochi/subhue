@@ -266,12 +266,58 @@ def _merge_segments(ir: TranscriptIR, op: PatchOperation) -> str:
             target.translations[lang] = joiner.join(parts)
     remove_ids = {s.id for s in segs[1:]}
     ir.segments = [s for s in ir.segments if s.id not in remove_ids]
-    target.ext["color_spans_dirty"] = True
+    if any(s.color_spans for s in segs):
+        target.ext["color_spans_dirty"] = True
+    else:
+        target.ext["color_spans_dirty"] = False
     return f"merged {len(segs)} segments into {target.id}"
 
 
 def _norm_for_word_match(text: str) -> str:
     return "".join(ch.lower() for ch in text if ch.isalnum())
+
+
+def _remap_words_normalized(old_words: list[Any], new_tokens: list[str]) -> list[Any] | None:
+    """Remap word timings across punctuation, casing, and hyphenation/space splits.
+
+    Handles 1-to-N and N-to-1 contiguous groupings (e.g. ``Souls like`` -> ``Souls-like``)
+    when the concatenated alphanumeric characters match exactly.
+    """
+    if not old_words or not new_tokens:
+        return None
+    old_norms = [_norm_for_word_match(w.text) for w in old_words]
+    new_norms = [_norm_for_word_match(t) for t in new_tokens]
+    if not all(old_norms) or not all(new_norms):
+        return None
+    if "".join(old_norms) != "".join(new_norms):
+        return None
+    # Build character offset ranges for old words and new tokens over the normalized stream.
+    old_ranges: list[tuple[int, int]] = []
+    pos = 0
+    for norm in old_norms:
+        old_ranges.append((pos, pos + len(norm)))
+        pos += len(norm)
+    remapped: list[Any] = []
+    pos = 0
+    for tok, norm in zip(new_tokens, new_norms, strict=True):
+        t_start = pos
+        t_end = pos + len(norm)
+        pos = t_end
+        overlapping = [w for w, (os_, oe_) in zip(old_words, old_ranges, strict=True) if os_ < t_end and oe_ > t_start]
+        if not overlapping:
+            return None
+        confs = [w.confidence for w in overlapping if getattr(w, "confidence", None) is not None]
+        remapped.append(
+            overlapping[0].model_copy(
+                update={
+                    "text": tok,
+                    "start_ms": int(overlapping[0].start_ms),
+                    "end_ms": int(overlapping[-1].end_ms),
+                    "confidence": min(confs) if confs else None,
+                }
+            )
+        )
+    return remapped
 
 
 def _partition_words_by_texts(words: list[Any], texts: list[str]) -> list[list[Any]] | None:
@@ -400,6 +446,7 @@ def _split_segment(ir: TranscriptIR, op: PatchOperation, id_cursor: list[int]) -
         times = _split_times(seg.start_ms, seg.end_ms, weights)
         timing_mode = "coarse"
 
+    orig_has_spans = bool(seg.color_spans)
     created: list[Segment] = []
     for idx, (text, (start, end)) in enumerate(zip(texts, times, strict=True)):
         part_meta = op.parts[idx] if op.parts else {}
@@ -436,7 +483,10 @@ def _split_segment(ir: TranscriptIR, op: PatchOperation, id_cursor: list[int]) -
                 target.ext["align_note"] = "manual_timing"
         if part_meta.get("translation"):
             target.translations["zh-CN"] = part_meta["translation"]
-        target.ext["color_spans_dirty"] = True
+        if orig_has_spans:
+            target.ext["color_spans_dirty"] = True
+        else:
+            target.ext["color_spans_dirty"] = False
     insert_at = ir.segments.index(seg) + 1
     ir.segments[insert_at:insert_at] = created
     return f"split {seg.id} into {len(texts)} segments ({timing_mode})"
@@ -537,6 +587,9 @@ def apply_patch(
             if op.text is None:
                 raise SubhueError("PATCH_INVALID", "set_text requires text")
             old_text = seg.text
+            if op.text == old_text and op.color_spans is None and op.kind is None:
+                summaries.append(f"set text no-op for {seg.id}")
+                continue
             seg.text = op.text
             word_sync_note: str | None = None
             if op.text != old_text and seg.words:
@@ -547,28 +600,42 @@ def apply_patch(
                     seg.ext.pop("words_dirty", None)
                     word_sync_note = f"synced {len(seg.words)} word(s)"
                 else:
-                    seg.ext["words_dirty"] = True
-                    seg.ext["alignment_status"] = "stale"
-                    word_sync_note = (
-                        f"word count changed ({len(seg.words)} -> {len(new_tokens)}); marked alignment stale"
-                    )
-            if op.text != old_text and op.color_spans is None and seg.color_spans:
-                new_len = grapheme_len(op.text)
-                clipped: list[ColorSpan] = []
-                for sp in seg.color_spans:
-                    if sp.start_grapheme >= new_len:
-                        continue
-                    end_g = min(sp.end_grapheme, new_len)
-                    if end_g > sp.start_grapheme:
-                        clipped.append(
-                            ColorSpan(
-                                start_grapheme=sp.start_grapheme,
-                                end_grapheme=end_g,
-                                colors=list(sp.colors),
-                            )
+                    remapped = _remap_words_normalized(seg.words, new_tokens)
+                    if remapped is not None:
+                        old_count = len(seg.words)
+                        seg.words = remapped
+                        seg.ext.pop("words_dirty", None)
+                        if seg.ext.get("alignment_status") == "stale":
+                            seg.ext["alignment_status"] = "aligned"
+                        word_sync_note = (
+                            f"remapped {old_count} -> {len(remapped)} word(s) across punctuation/hyphenation"
                         )
-                seg.color_spans = clipped
-                seg.ext["color_spans_dirty"] = True
+                    else:
+                        seg.ext["words_dirty"] = True
+                        seg.ext["alignment_status"] = "stale"
+                        word_sync_note = (
+                            f"word count changed ({len(seg.words)} -> {len(new_tokens)}); marked alignment stale"
+                        )
+            if op.text != old_text and op.color_spans is None:
+                if seg.color_spans:
+                    new_len = grapheme_len(op.text)
+                    clipped: list[ColorSpan] = []
+                    for sp in seg.color_spans:
+                        if sp.start_grapheme >= new_len:
+                            continue
+                        end_g = min(sp.end_grapheme, new_len)
+                        if end_g > sp.start_grapheme:
+                            clipped.append(
+                                ColorSpan(
+                                    start_grapheme=sp.start_grapheme,
+                                    end_grapheme=end_g,
+                                    colors=list(sp.colors),
+                                )
+                            )
+                    seg.color_spans = clipped
+                    seg.ext["color_spans_dirty"] = bool(clipped)
+                else:
+                    seg.ext["color_spans_dirty"] = False
             if op.color_spans is not None:
                 _validate_spans(op.color_spans, op.text, seg.id)
                 seg.color_spans = op.color_spans

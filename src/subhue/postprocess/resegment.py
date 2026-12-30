@@ -157,6 +157,63 @@ def _split_text_sentences(text: str) -> list[str]:
     return pieces if len(pieces) > 1 else [text.strip()]
 
 
+def _group_char_len(words: list[Word], *, cjk: bool) -> int:
+    if not words:
+        return 0
+    if cjk:
+        return sum(len(w.text.strip()) for w in words)
+    return len(" ".join(w.text.strip() for w in words if w.text.strip()))
+
+
+def _enforce_max_chars_groups(
+    groups: list[list[Word]],
+    *,
+    max_chars: int,
+    cjk: bool,
+) -> list[list[Word]]:
+    """Hard post-pass splitting any group still over max_chars at the best boundary."""
+    if max_chars <= 0:
+        return groups
+    result: list[list[Word]] = []
+    stack = list(reversed(groups))
+    while stack:
+        grp = stack.pop()
+        if len(grp) < 2 or _group_char_len(grp, cjk=cjk) <= max_chars:
+            result.append(grp)
+            continue
+        # Score split indices 1..len(grp)-1 preferring balanced halves and soft/clause/gap cues.
+        mid = len(grp) / 2.0
+        best_idx = max(1, len(grp) // 2)
+        best_score = float("-inf")
+        for idx in range(1, len(grp)):
+            left = grp[:idx]
+            right = grp[idx:]
+            left_len = _group_char_len(left, cjk=cjk)
+            right_len = _group_char_len(right, cjk=cjk)
+            score = -abs(idx - mid)
+            if left_len <= max_chars:
+                score += 6.0
+            if right_len <= max_chars:
+                score += 6.0
+            prev_tok = left[-1].text.strip()
+            next_tok = right[0].text.strip()
+            if _ends_hard_punct(prev_tok):
+                score += 12.0
+            elif _ends_soft_punct(prev_tok):
+                score += 9.0
+            elif next_tok.lower().strip(".,!?\"'()“”’") in _CLAUSE_STARTERS:
+                score += 5.0
+            gap = right[0].start_ms - left[-1].end_ms
+            if gap >= 150:
+                score += min(gap / 100.0, 5.0)
+            if score > best_score:
+                best_score = score
+                best_idx = idx
+        stack.append(grp[best_idx:])
+        stack.append(grp[:best_idx])
+    return result
+
+
 def _split_segment_by_words(
     seg: Segment,
     *,
@@ -243,8 +300,14 @@ def _split_segment_by_words(
         if _ends_soft_punct(tok) and len(cur) >= 2:
             last_soft_idx = len(cur)
         if dur >= max_duration_ms or cur_chars >= max_chars:
-            # Avoid stranding a 1-word sentence tail (e.g. "playing?") right before hard punctuation.
-            if dur < max_duration_ms + 1200 and idx + 1 < len(words) and _ends_hard_punct(word_display_tokens[idx + 1]):
+            # Avoid stranding a 1-word sentence tail (e.g. "playing?") right before hard punctuation,
+            # but only when the tail stays near max_chars.
+            if (
+                dur < max_duration_ms + 1200
+                and idx + 1 < len(words)
+                and _ends_hard_punct(word_display_tokens[idx + 1])
+                and cur_chars + len(word_display_tokens[idx + 1].strip()) <= max_chars + 4
+            ):
                 continue
             if last_soft_idx is not None and last_soft_idx >= 2:
                 _flush(last_soft_idx)
@@ -256,6 +319,7 @@ def _split_segment_by_words(
                 _flush()
     _flush()
 
+    groups = _enforce_max_chars_groups(groups, max_chars=max_chars, cjk=cjk)
     if len(groups) <= 1:
         return [seg]
     texts = _slice_text_by_words(seg.text, words, groups)

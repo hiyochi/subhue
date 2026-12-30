@@ -1505,6 +1505,47 @@ def sample_region_cmd(
     return guarded(_impl_sample_region)(video, work_dir, at, box, top)
 
 
+fx_plan_app = typer.Typer(
+    name="fx-plan", add_completion=False, no_args_is_help=True, help="Manage per-video fx_plan.json and baseline"
+)
+
+
+@fx_plan_app.command("accept-baseline")
+def fx_plan_accept_baseline_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    fx_plan: str | None = typer.Option(None, "--fx-plan", help="defaults to <workspace>/fx_plan.json"),
+    reason: str = typer.Option(..., "--reason", help="short justification recorded with the accepted baseline"),
+) -> None:
+    def _run() -> dict[str, Any]:
+        ws = workspace_required(video, work_dir)
+        cfg = load_config(project_dir())
+        plan, resolved_path, source = _load_plan_with_source(fx_plan, ws=ws, cfg=cfg)
+        if source == "default" or not resolved_path:
+            raise SubhueError(
+                "FX_PLAN_NOT_FOUND",
+                "no fx_plan.json found to accept as baseline",
+                hint="run `subhue suggest-fx` first or pass `--fx-plan <path>`",
+            )
+        entry = record_fx_plan_usage(ws, "suggest_fx", resolved_path, plan)
+        with ws.lock():
+            ws.load_manifest()
+            ws.manifest["fx_plan_baseline"] = {**entry, "accepted_reason": reason, "accepted_via": "fx-plan accept-baseline"}
+            ws.manifest["fx_plan"] = {**entry, "accepted_reason": reason}
+            ws.save_manifest()
+        record_decision(ws, "fx_plan", "accept_baseline", {"path": resolved_path}, source="human", reason=reason)
+        return {
+            "ok": True,
+            "workspace": str(ws.run_dir),
+            "fx_plan": resolved_path,
+            "fx_plan_source": source,
+            "reason": reason,
+            "baseline": ws.manifest["fx_plan_baseline"],
+        }
+
+    return guarded(_run)()
+
+
 def register(app: typer.Typer) -> None:
     app.command("export")(export_cmd)
     app.command("import-sub")(import_sub_cmd)
@@ -1515,3 +1556,4 @@ def register(app: typer.Typer) -> None:
     app.command("suggest-fx")(suggest_fx_cmd)
     app.command("sample-region")(sample_region_cmd)
     app.add_typer(style_app, name="style")
+    app.add_typer(fx_plan_app, name="fx-plan")

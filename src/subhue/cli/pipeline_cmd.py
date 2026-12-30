@@ -240,10 +240,20 @@ def _impl_transcribe(
     tier: str | None = None,
     decided_by: str | None = None,
     decision_reason: str | None = None,
+    overwrite: bool = False,
+    run_name: str | None = None,
+    compare: str | None = None,
 ) -> dict[str, Any]:
-    ws = _workspace_for_transcribe(video, work_dir)
+    ws = _workspace_for_transcribe(video, work_dir, run_name=run_name) if run_name else _workspace_for_transcribe(video, work_dir)
     cfg = load_config(project_dir())
     t0 = time.perf_counter()
+    if compare:
+        if not ws.has_stage("01_raw"):
+            raise SubhueError(
+                "STAGE_MISSING",
+                "01_raw not found; run `subhue transcribe` first before `--compare`",
+            )
+        provider = compare
     if async_:
         return start_background(
             [
@@ -279,9 +289,25 @@ def _impl_transcribe(
                 *(["--tier", tier] if tier else []),
                 *(["--decided-by", decided_by] if decided_by else []),
                 *(["--decision-reason", decision_reason] if decision_reason else []),
+                *(["--overwrite"] if overwrite else []),
+                *(["--run-name", run_name] if run_name else []),
+                *(["--compare", compare] if compare else []),
             ],
             workspace=ws,
             description=f"transcribe {ws.manifest.get('video', {}).get('name')}",
+        )
+    effective_overwrite = overwrite or bool(cfg.get("policies", {}).get("allow_overwrite", False))
+    if not compare and not resume and not fill_blocked_chunks and ws.has_stage("01_raw") and not effective_overwrite:
+        existing_raw = ws.load_stage("01_raw")
+        raise SubhueError(
+            "STAGE_EXISTS",
+            f"01_raw already exists ({len(existing_raw.segments)} segment(s), provider={existing_raw.source.provider})",
+            hint="pass `--overwrite` to replace 01_raw (a backup snapshot is saved), `--run-name <name>` for a separate workspace, or `--compare <provider>` to cross-check without overwriting",
+            details={
+                "stage": "01_raw",
+                "existing_segments": len(existing_raw.segments),
+                "existing_provider": existing_raw.source.provider,
+            },
         )
     media = _ensure_media(ws, cfg)
     unattended, unattended_source = is_unattended(cfg)
@@ -458,9 +484,77 @@ def _impl_transcribe(
             has_word_ts = bool(out_caps["has_word_timestamps"])
         else:
             has_word_ts = bool(getattr(prov, "capabilities", {}).get("has_word_timestamps", False))
+    if compare:
+        import difflib
+
+        base_ir = ws.load_stage("01_raw")
+        cmp_ir = _build_ir_from_output(ws, media, output)
+        base_text = " ".join(s.text.strip() for s in base_ir.segments if s.text.strip())
+        cmp_text = " ".join(s.text.strip() for s in cmp_ir.segments if s.text.strip())
+        similarity = round(difflib.SequenceMatcher(None, base_text.lower(), cmp_text.lower()).ratio(), 4)
+        base_words = sum(len(s.words) for s in base_ir.segments)
+        cmp_words = sum(len(s.words) for s in cmp_ir.segments)
+        base_first = min((w.start_ms for s in base_ir.segments for w in s.words), default=None)
+        cmp_first = min((w.start_ms for s in cmp_ir.segments for w in s.words), default=None)
+        base_last = max((w.end_ms for s in base_ir.segments for w in s.words), default=None)
+        cmp_last = max((w.end_ms for s in cmp_ir.segments for w in s.words), default=None)
+        base_toks = base_text.split()
+        cmp_toks = cmp_text.split()
+        word_diffs: list[dict[str, Any]] = []
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+            None, [t.lower() for t in base_toks], [t.lower() for t in cmp_toks]
+        ).get_opcodes():
+            if tag != "equal":
+                word_diffs.append(
+                    {
+                        "op": tag,
+                        "baseline": " ".join(base_toks[i1:i2]),
+                        "candidate": " ".join(cmp_toks[j1:j2]),
+                    }
+                )
+        return {
+            "ok": True,
+            "mode": "compare",
+            "workspace": str(ws.run_dir),
+            "baseline_unchanged": True,
+            "baseline": {
+                "provider": base_ir.source.provider,
+                "segments": len(base_ir.segments),
+                "word_count": base_words,
+                "first_word_ms": base_first,
+                "last_word_ms": base_last,
+            },
+            "candidate": {
+                "provider": output.provider,
+                "model": output.model,
+                "segments": len(cmp_ir.segments),
+                "word_count": cmp_words,
+                "first_word_ms": cmp_first,
+                "last_word_ms": cmp_last,
+            },
+            "text_similarity": similarity,
+            "timing_delta_ms": {
+                "first_word": (cmp_first - base_first) if (cmp_first is not None and base_first is not None) else None,
+                "last_word": (cmp_last - base_last) if (cmp_last is not None and base_last is not None) else None,
+            },
+            "diff_count": len(word_diffs),
+            "diffs": word_diffs[:50],
+            "next": "01_raw was NOT modified; pass `--overwrite` or `--run-name` if you want to keep the candidate",
+        }
+    replaced_stage: dict[str, Any] | None = None
     with ws.lock():
         ws.load_manifest()
         ir = _build_ir_from_output(ws, media, output)
+        if ws.has_stage("01_raw"):
+            prev_raw = ws.load_stage("01_raw")
+            backup = ws.backup_stage("01_raw", "transcribe_overwrite")
+            replaced_stage = {
+                "previous_segments": len(prev_raw.segments),
+                "new_segments": len(ir.segments),
+                "previous_provider": prev_raw.source.provider,
+                "new_provider": output.provider,
+                "backup": backup,
+            }
         ws.write_stage("01_raw", ir)
         ws.manifest["profile"] = profile_name
         ws.manifest["provider"] = output.provider
@@ -598,6 +692,12 @@ def _impl_transcribe(
         record_decision(ws, "transcribe", dec["kind"], dec["value"], source=dec["source"], reason=dec["reason"])
     if auto_decisions:
         result_payload["auto_decisions"] = auto_decisions
+    if replaced_stage is not None:
+        result_payload["replaced_stage"] = replaced_stage
+        result_payload.setdefault("warnings", []).append(
+            f"replaced 01_raw: {replaced_stage['previous_segments']} -> {replaced_stage['new_segments']} segment(s) "
+            f"(backup saved to {replaced_stage['backup']})"
+        )
     if keyterms_warnings:
         result_payload.setdefault("warnings", []).extend(keyterms_warnings)
     transcribe_extra: dict[str, Any] = {"provider": output.provider, "model": output.model}
@@ -705,10 +805,15 @@ def _impl_align(
     resegment: bool = False,
     decided_by: str | None = None,
     decision_reason: str | None = None,
+    only_stale: bool = False,
+    seg_ids: str | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     t0_align = time.perf_counter()
+    parsed_seg_ids = {s.strip() for s in seg_ids.split(",") if s.strip()} if seg_ids else None
+    is_partial = bool(scoped or section or only_stale or parsed_seg_ids)
     if async_:
         return start_background(
             [
@@ -733,13 +838,16 @@ def _impl_align(
                 *(["--aligner-model", aligner_model] if aligner_model else []),
                 *(["--decided-by", decided_by] if decided_by else []),
                 *(["--decision-reason", decision_reason] if decision_reason else []),
+                *(["--only-stale"] if only_stale else []),
+                *(["--seg-ids", seg_ids] if seg_ids else []),
+                *(["--force"] if force else []),
             ],
             workspace=ws,
             description=f"align {ws.manifest.get('video', {}).get('name')}",
         )
     ws.refresh_stale()
     if (
-        (section or scoped)
+        is_partial
         and ws.has_stage("04_aligned")
         and not ws.manifest.get("stages", {}).get("04_aligned", {}).get("stale")
     ):
@@ -756,6 +864,41 @@ def _impl_align(
     media = _ensure_media(ws, cfg)
     ir = ws.load_stage(base_stage)
     manifest = ws.load_manifest()
+    # Guard against accidental non-scoped overwrite of an edited/translated 04_aligned stage.
+    overwrote_backup: str | None = None
+    overwrote_segments: int | None = None
+    if not is_partial and ws.has_stage("04_aligned") and base_stage != "04_aligned":
+        existing_aligned = ws.load_stage("04_aligned")
+        existing_ids = [s.id for s in existing_aligned.segments]
+        base_ids = [s.id for s in ir.segments]
+        has_translations = any(any(v.strip() for v in s.translations.values()) for s in existing_aligned.segments)
+        structure_differs = existing_ids != base_ids
+        has_edits = existing_aligned.revision > ir.revision
+        if (structure_differs or has_translations or has_edits or manifest.get("frozen")) and not force:
+            reasons: list[str] = []
+            if structure_differs:
+                reasons.append(f"segment count/ids differ ({len(existing_aligned.segments)} vs {len(ir.segments)})")
+            if has_translations:
+                reasons.append("existing 04_aligned has translations")
+            if has_edits:
+                reasons.append(f"revision would regress ({existing_aligned.revision} -> {ir.revision})")
+            if manifest.get("frozen"):
+                reasons.append("workspace is frozen")
+            raise SubhueError(
+                "ALIGN_WOULD_OVERWRITE",
+                f"non-scoped align from {base_stage} would overwrite 04_aligned ({'; '.join(reasons)})",
+                hint="use `subhue align --scoped --only-stale` (or `--seg-ids seg_XXXX`) to preserve existing segments and translations, or pass `--force` to rebuild and overwrite 04_aligned",
+                details={
+                    "base_stage": base_stage,
+                    "existing_segments": len(existing_aligned.segments),
+                    "base_segments": len(ir.segments),
+                    "existing_revision": existing_aligned.revision,
+                    "base_revision": ir.revision,
+                    "has_translations": has_translations,
+                    "reasons": reasons,
+                },
+            )
+        overwrote_segments = len(existing_aligned.segments)
     manifest_profile = manifest.get("profile") or "auto"
     manifest_align_mode = manifest.get("align_mode")
     _profile_name, profile = resolve_profile(cfg, str(manifest_profile))
@@ -837,20 +980,75 @@ def _impl_align(
     effective_align_model = aligner_model or (
         str(profile["model"]) if profile.get("model") and resolved_aligner in {"anchor", "dtw"} else None
     )
-    report = run_alignment(
-        ir,
-        cfg,
-        aligner=aligner,
-        audio_path=wav_path,
-        speech_intervals=intervals,
-        scoped=scoped,
-        section=section,
-        degrade=degrade,
-        model=effective_align_model,
-        qwen_asr_model=select_qwen_asr_model(profile),
-    )
+    subset_ids: set[str] | None = None
+    if parsed_seg_ids is not None or only_stale:
+        subset_ids = set()
+        for seg in ir.segments:
+            match_id = parsed_seg_ids is None or seg.id in parsed_seg_ids
+            match_stale = (not only_stale) or (
+                seg.ext.get("alignment_status") == "stale" or bool(seg.ext.get("words_dirty"))
+            )
+            if match_id and match_stale:
+                subset_ids.add(seg.id)
+        if not subset_ids:
+            return {
+                "ok": True,
+                "workspace": str(ws.run_dir),
+                "base_stage": base_stage,
+                "stage": base_stage,
+                "aligner": aligner,
+                "aligned": 0,
+                "interpolated": 0,
+                "targeted_segments": [],
+                "skipped": "no_matching_segments" if parsed_seg_ids else "no_stale_segments",
+                "next": "no segments required re-alignment",
+            }
+    if subset_ids is not None:
+        subset_ir = ir.model_copy(
+            update={"segments": [s.model_copy(deep=True) for s in ir.segments if s.id in subset_ids]}
+        )
+        report = run_alignment(
+            subset_ir,
+            cfg,
+            aligner=aligner,
+            audio_path=wav_path,
+            speech_intervals=intervals,
+            scoped=True,
+            section=section,
+            degrade=degrade,
+            model=effective_align_model,
+            qwen_asr_model=select_qwen_asr_model(profile),
+        )
+        updated_by_id = {s.id: s for s in subset_ir.segments}
+        for orig_seg in ir.segments:
+            upd = updated_by_id.get(orig_seg.id)
+            if upd is None:
+                continue
+            orig_seg.words = upd.words
+            orig_seg.start_ms = upd.start_ms
+            orig_seg.end_ms = upd.end_ms
+            for k in ("alignment_status", "align_note", "aligner", "words_dirty"):
+                if k in upd.ext:
+                    orig_seg.ext[k] = upd.ext[k]
+                elif k == "words_dirty":
+                    orig_seg.ext.pop("words_dirty", None)
+    else:
+        report = run_alignment(
+            ir,
+            cfg,
+            aligner=aligner,
+            audio_path=wav_path,
+            speech_intervals=intervals,
+            scoped=scoped,
+            section=section,
+            degrade=degrade,
+            model=effective_align_model,
+            qwen_asr_model=select_qwen_asr_model(profile),
+        )
     with ws.lock():
         ws.load_manifest()
+        if not is_partial and ws.has_stage("04_aligned") and base_stage != "04_aligned":
+            overwrote_backup = ws.backup_stage("04_aligned", "align_overwrite")
         ws.write_stage("04_aligned", ir)
     durations = [max(0, s.end_ms - s.start_ms) for s in ir.segments if s.text.strip()]
     speech_durations = [max(0, s.end_ms - s.start_ms) for s in ir.segments if s.text.strip() and s.kind == "speech"]
@@ -933,7 +1131,14 @@ def _impl_align(
     if report.get("unaligned_words"):
         align_result["unaligned_word_count"] = len(report["unaligned_words"])
         align_result["unaligned_words"] = report["unaligned_words"]
+    if subset_ids is not None:
+        align_result["targeted_segments"] = sorted(subset_ids)
     warnings = list(report.get("warnings") or [])
+    if overwrote_backup is not None:
+        align_result["overwrote_backup"] = overwrote_backup
+        warnings.append(
+            f"overwrote 04_aligned (previously {overwrote_segments} segment(s)); backup saved to {overwrote_backup}"
+        )
     if needs_resegment and not resegment:
         warnings.append(
             f"chunk-level speech segments detected (avg {avg_speech_ms / 1000:.1f}s, max {max_speech_ms / 1000:.1f}s, "
@@ -1012,6 +1217,15 @@ def align_cmd(
     decision_reason: str | None = typer.Option(
         None, "--decision-reason", help="optional short reason recorded with the aligner selection decision"
     ),
+    only_stale: bool = typer.Option(
+        False, "--only-stale", help="only re-align segments marked stale/words_dirty (preserves all other segments)"
+    ),
+    seg_ids: str | None = typer.Option(
+        None, "--seg-ids", help="comma-separated segment IDs to re-align in place (e.g. seg_0014,seg_0015)"
+    ),
+    force: bool = typer.Option(
+        False, "--force", help="allow non-scoped align to rebuild and overwrite an edited/translated 04_aligned"
+    ),
 ) -> None:
     return guarded(_impl_align)(
         video,
@@ -1030,6 +1244,9 @@ def align_cmd(
         resegment,
         decided_by,
         decision_reason,
+        only_stale,
+        seg_ids,
+        force,
     )
 
 
@@ -1069,6 +1286,7 @@ def resegment_cmd(
     strategy: str = typer.Option("auto", "--strategy", help="auto | agent"),
     prepare: bool = typer.Option(False, "--prepare", help="export word-indexed segments JSON for agent splitting"),
     apply_path: str | None = typer.Option(None, "--apply", help="path to agent boundaries JSON"),
+    fx_plan: str | None = typer.Option(None, "--fx-plan", help="optional fx_plan.json for bilingual max_chars budget"),
 ) -> None:
     from .pipeline_stages import impl_resegment
 
@@ -1085,6 +1303,7 @@ def resegment_cmd(
         strategy,
         prepare,
         apply_path,
+        fx_plan,
     )
 
 
@@ -1224,6 +1443,17 @@ def _build_transcribe_app() -> typer.Typer:
         decision_reason: str | None = typer.Option(
             None, "--decision-reason", help="optional short reason recorded with the ASR selection decision"
         ),
+        overwrite: bool = typer.Option(
+            False, "--overwrite", help="allow replacing an existing 01_raw (creates a backup snapshot first)"
+        ),
+        run_name: str | None = typer.Option(
+            None, "--run-name", help="create/use a separate named workspace run instead of overwriting 01_raw"
+        ),
+        compare: str | None = typer.Option(
+            None,
+            "--compare",
+            help="cross-check existing 01_raw against another provider without overwriting 01_raw",
+        ),
     ) -> None:
         if ctx.invoked_subcommand is not None:
             return
@@ -1255,6 +1485,9 @@ def _build_transcribe_app() -> typer.Typer:
             tier,
             decided_by,
             decision_reason,
+            overwrite,
+            run_name,
+            compare,
         )
 
     make_transcribe_subcommands(sub, _resolve_profile_cfg)

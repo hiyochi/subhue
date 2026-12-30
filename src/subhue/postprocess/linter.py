@@ -372,7 +372,7 @@ def lint_ir(
                         pairs=tr_unbalanced,
                     )
                 )
-        if seg.ext.get("color_spans_dirty"):
+        if seg.ext.get("color_spans_dirty") and (seg.color_spans or any(seg.translation_color_spans.values())):
             issues.append(
                 _issue("warning", "COLOR_SPANS_DIRTY", "color spans need re-alignment after text edit", seg.id)
             )

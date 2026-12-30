@@ -60,10 +60,20 @@ def parse_keyterms(
     return terms
 
 
-def workspace_for_transcribe(video: str | None, work_dir: str | None) -> Workspace:
+def workspace_for_transcribe(
+    video: str | None,
+    work_dir: str | None,
+    *,
+    run_name: str | None = None,
+) -> Workspace:
     """Return existing workspace, or auto-probe initialize one for --for <video>."""
     if work_dir or not video:
         return workspace_required(video, work_dir)
+    if run_name:
+        vpath = Path(video).expanduser()
+        if not vpath.is_file():
+            raise SubhueError("VIDEO_NOT_FOUND", f"video file not found: {vpath}")
+        return Workspace.create(project_dir(), vpath, run_name=run_name)
     try:
         return workspace_required(video, None)
     except SubhueError as exc:
@@ -244,6 +254,7 @@ def impl_resegment(
     strategy: str = "auto",
     prepare: bool = False,
     apply_path: str | None = None,
+    fx_plan: str | None = None,
 ) -> dict[str, Any]:
     from ..core.config import load_config
     from ..core.workspace import read_json
@@ -303,17 +314,36 @@ def impl_resegment(
         report = apply_agent_resegment(ir, read_json(bpath), include_singing=include_singing)
     else:
         cfg = load_config() if use_sbd else None
+        effective_max_chars = max_chars
+        max_chars_source = "cli" if max_chars > 0 else "default"
+        if effective_max_chars == 0:
+            from .common import load_fx_plan_with_source
+
+            loaded_plan, _, plan_src = load_fx_plan_with_source(fx_plan, ws=ws)
+            if plan_src != "default" and loaded_plan.display_mode == "bilingual":
+                from ..postprocess.layout import compute_dynamic_line_limits
+                from ..postprocess.resegment import _is_cjk_text
+
+                orig_units, _, _ = compute_dynamic_line_limits(ir, fx_plan=loaded_plan)
+                sample_text = " ".join(s.text for s in ir.segments[:10] if s.text.strip())
+                is_cjk = _is_cjk_text(sample_text, ir.source.primary_language)
+                # Rough unit->char conversion: CJK chars are ~1 unit, Latin avg ~0.5 unit.
+                derived = round(orig_units) if is_cjk else round(orig_units * 1.85)
+                effective_max_chars = max(16, min(32, derived)) if is_cjk else max(36, min(68, derived))
+                max_chars_source = f"fx_plan:{plan_src}"
         report = resegment_ir(
             ir,
             max_duration_ms=max_duration_ms,
             pause_ms=pause_ms,
             min_duration_ms=min_duration_ms,
-            max_chars=max_chars,
+            max_chars=effective_max_chars,
             include_singing=include_singing,
             use_sbd=use_sbd,
             sbd_model=sbd_model,
             cfg=cfg,
         )
+        report["effective_max_chars"] = effective_max_chars
+        report["max_chars_source"] = max_chars_source
     target_stage = "04_aligned" if base_stage == "04_aligned" else "03_resolved"
     with ws.lock():
         ws.load_manifest()

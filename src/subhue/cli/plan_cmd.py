@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -624,6 +625,16 @@ def _impl_plan(
             "confirm_burn_over_minutes": policies.get("confirm_burn_over_minutes"),
         },
     }
+    if chosen == "host_agent" and not os.environ.get("SUBHUE_HOST_AGENT_SUPPORTS_AUDIO", "").strip():
+        auth_notes.append(
+            {
+                "kind": "host_agent_audio_assumed",
+                "message": (
+                    "host_agent was selected assuming the host supports audio input; "
+                    "for text/image-only agents, pass `--no-host-audio` or set SUBHUE_HOST_AGENT_SUPPORTS_AUDIO=0"
+                ),
+            }
+        )
     if check and blockers:
         raise SubhueError(
             "UNATTENDED_GATE_BLOCKED",
@@ -706,6 +717,7 @@ def _impl_verify(
     fx_plan: str | None = None,
     display_mode: str | None = None,
     strict: bool = False,
+    require_ready: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -786,6 +798,13 @@ def _impl_verify(
             f"delivery verification blocked ({len(blockers)} blocker(s))",
             details=payload,
         )
+    if require_ready and delivery_status != "ready":
+        raise SubhueError(
+            "VERIFY_NOT_READY",
+            f"delivery status is {delivery_status!r} (expected 'ready')",
+            hint="resolve review_items or accept intentional FX calibration with `subhue fx-plan accept-baseline --reason ...`",
+            details=payload,
+        )
     return payload
 
 
@@ -835,9 +854,14 @@ def verify_cmd(
     ),
     fx_plan: str | None = typer.Option(None, "--fx-plan"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
-    strict: bool = typer.Option(False, "--strict", help="exit non-zero when delivery_status is blocked"),
+    strict: bool = typer.Option(
+        False, "--strict", help="exit non-zero when delivery_status is blocked (needs_review stays exit 0)"
+    ),
+    require_ready: bool = typer.Option(
+        False, "--require-ready", help="exit non-zero unless delivery_status is ready"
+    ),
 ) -> None:
-    return guarded(_impl_verify)(video, work_dir, file, fx_plan, display_mode, strict)
+    return guarded(_impl_verify)(video, work_dir, file, fx_plan, display_mode, strict, require_ready)
 
 
 def register(app: typer.Typer) -> None:

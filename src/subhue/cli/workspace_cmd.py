@@ -582,10 +582,14 @@ def _impl_gc(
 
 
 def probe_cmd(
-    video: str = typer.Argument(..., help="source video/audio path"),
+    video: str | None = typer.Argument(None, help="source video/audio path"),
+    video_opt: str | None = typer.Option(None, "--for", help="alias for positional video path"),
     run_name: str | None = typer.Option(None, "--run-name"),
 ) -> None:
-    return guarded(_impl_probe)(video, run_name)
+    target = video_opt or video
+    if not target:
+        return guarded(lambda: (_ for _ in ()).throw(SubhueError("USAGE", "video path is required (positional or --for)")))()
+    return guarded(_impl_probe)(target, run_name)
 
 
 def resume_brief_cmd(

@@ -44,7 +44,7 @@ def _find_seg_stage(ws: Workspace, *, with_ref: bool = False, compact: bool = Fa
             return chosen
     if compact:
         chosen = _pick_fresh_stage(
-            ws, ("06_translated", "05_timed", "04_aligned", "03_resolved", "02_proposed", "01_raw")
+            ws, ("07_formatted", "06_translated", "05_timed", "04_aligned", "03_resolved", "02_proposed", "01_raw")
         )
         if chosen:
             return chosen
@@ -93,9 +93,20 @@ def _impl_view(
     context: int = 5,
     lang: str = "zh-CN",
     with_words: bool = False,
+    stage: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
-    stage = _find_seg_stage(ws, with_ref=with_ref, compact=compact)
+    if stage is not None:
+        if stage not in STAGE_ORDER:
+            raise SubhueError(
+                "BAD_STAGE",
+                f"unknown stage: {stage!r}",
+                details={"options": list(STAGE_ORDER)},
+            )
+        if not ws.has_stage(stage):
+            raise SubhueError("STAGE_MISSING", f"stage {stage} not found in workspace")
+    else:
+        stage = _find_seg_stage(ws, with_ref=with_ref, compact=compact)
     ir = ws.load_stage(stage)
     if with_ref:
         proposals = []
@@ -166,6 +177,8 @@ def _impl_view(
                     "speaker_ids": s.speaker_ids,
                     "track": s.track,
                     "color_spans": [c.model_dump() for c in s.color_spans],
+                    "alignment_status": s.ext.get("alignment_status"),
+                    "word_count": len(s.words),
                     "translations": s.translations,
                     "translation_color_spans": {
                         k: [c.model_dump() for c in v] for k, v in s.translation_color_spans.items()
@@ -333,7 +346,7 @@ def _impl_patch(
             rev, raw if isinstance(raw, dict) else request.model_dump(), ir, new_ir, target_stage=target_stage
         )
         ws.write_stage(target_stage, new_ir)
-    return {
+    patch_resp: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "base_stage": base_stage,
@@ -342,6 +355,22 @@ def _impl_patch(
         **summary,
         "stale": stale_summary(ws),
     }
+    if mode == "proofread":
+        stale_align_ids = [
+            s.id for s in new_ir.segments if s.ext.get("alignment_status") == "stale" or s.ext.get("words_dirty")
+        ]
+        if stale_align_ids:
+            patch_resp["next"] = (
+                f"{len(stale_align_ids)} segment(s) need re-alignment; run "
+                "`subhue align --scoped --only-stale` (do NOT run non-scoped `align`)"
+            )
+            patch_resp["next_action"] = {
+                "command": "align",
+                "args": {"scoped": True, "only_stale": True},
+                "reason": "stale_alignment_after_proofread",
+                "seg_ids": stale_align_ids,
+            }
+    return patch_resp
 
 
 def _impl_rollback(video: str | None, work_dir: str | None, to_rev: int) -> dict[str, Any]:
@@ -479,6 +508,7 @@ def _impl_lint(
     display_mode: str | None = None,
     max_cps_speech: float | None = None,
     max_cps_singing: float = 16.0,
+    fail_on_warning: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     stage, ir = load_latest(ws)
@@ -553,6 +583,12 @@ def _impl_lint(
                 details=out,
             )
         raise SubhueError("LINT_FAILED", "lint found blocking errors", details=out)
+    if fail_on_warning and int(result["counts"].get("warning") or 0) > 0:
+        raise SubhueError(
+            "LINT_WARNINGS",
+            f"lint found {result['counts']['warning']} warning(s) (--fail-on-warning)",
+            details=out,
+        )
     return out
 
 
@@ -573,8 +609,9 @@ def view_cmd(
         "--with-words",
         help="include aligned word timestamps (dict objects by default, or compact [text, start_ms, end_ms] with --compact)",
     ),
+    stage: str | None = typer.Option(None, "--stage", help="explicit stage snapshot to view (e.g. 07_formatted)"),
 ) -> None:
-    return guarded(_impl_view)(video, work_dir, with_ref, compact, window, context, lang, with_words)
+    return guarded(_impl_view)(video, work_dir, with_ref, compact, window, context, lang, with_words, stage)
 
 
 def inspect_cmd(
@@ -616,7 +653,9 @@ def diff_cmd(
 def lint_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
-    strict: bool = typer.Option(False, "--strict"),
+    strict: bool = typer.Option(
+        False, "--strict", help="fail on errors or stale snapshots (warnings stay exit 0 unless --fail-on-warning)"
+    ),
     font: str | None = typer.Option(None, "--font"),
     fx_plan: str | None = typer.Option(None, "--fx-plan", help="validate fonts/glyphs against an fx_plan.json"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
@@ -624,8 +663,11 @@ def lint_cmd(
         None, "--max-cps-speech", help="override speech CPS threshold (default: 10 CJK / 20 Latin)"
     ),
     max_cps_singing: float = typer.Option(16.0, "--max-cps-singing", help="override singing CPS threshold"),
+    fail_on_warning: bool = typer.Option(False, "--fail-on-warning", help="exit non-zero when any lint warning exists"),
 ) -> None:
-    return guarded(_impl_lint)(video, work_dir, strict, font, fx_plan, display_mode, max_cps_speech, max_cps_singing)
+    return guarded(_impl_lint)(
+        video, work_dir, strict, font, fx_plan, display_mode, max_cps_speech, max_cps_singing, fail_on_warning
+    )
 
 
 def register(app: typer.Typer) -> None:
