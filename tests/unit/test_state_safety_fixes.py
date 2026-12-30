@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from subhue.cli import edit_cmd, io_cmd, io_preview, pipeline_cmd, plan_cmd
+from subhue.cli import edit_cmd, io_cmd, io_preview, pipeline_cmd, pipeline_stages, plan_cmd
 from subhue.cli.main import app
 from subhue.core.workspace import Workspace
 from subhue.postprocess.linter import lint_ir
@@ -387,6 +387,33 @@ def test_resegment_enforces_hard_max_chars():
     rep = resegment_ir(ir, max_chars=45, max_duration_ms=10000)
     assert rep["after_segments"] >= 2
     assert all(len(s.text) <= 45 for s in ir.segments)
+
+
+def test_impl_resegment_bilingual_fx_plan_dynamic_limits_and_missing_dims(tmp_path: Path, monkeypatch):
+    video, ws = _init_ws(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    plan = FxPlan(display_mode="bilingual")
+    plan_path = tmp_path / "fx_plan.json"
+    plan_path.write_text(plan.model_dump_json(), encoding="utf-8")
+
+    sentence = "This is a deliberately very long English sentence that keeps going until it ends!"
+    words = [Word(text=tok, start_ms=i * 240, end_ms=i * 240 + 220) for i, tok in enumerate(sentence.split())]
+    seg = Segment(id="seg_0001", start_ms=0, end_ms=len(words) * 240, text=sentence, language="en", words=words)
+
+    # Valid dimensions derive effective_max_chars from the bilingual fx_plan using ir.media.aspect_profile.
+    ws.write_stage("04_aligned", _make_ir([seg], duration_ms=10000))
+    res = pipeline_stages.impl_resegment(str(video), None, max_chars=0, use_sbd=False, fx_plan=str(plan_path))
+    assert res["max_chars_source"] == "fx_plan:explicit"
+    assert 36 <= res["effective_max_chars"] <= 68
+
+    # Missing dimensions cause compute_dynamic_line_limits to return None; fallback to default without crashing.
+    ir_no_dims = _make_ir([seg], duration_ms=10000)
+    ir_no_dims.media.display_width = 0
+    ir_no_dims.media.display_height = 0
+    ws.write_stage("04_aligned", ir_no_dims)
+    res_no_dims = pipeline_stages.impl_resegment(str(video), None, max_chars=0, use_sbd=False, fx_plan=str(plan_path))
+    assert res_no_dims["max_chars_source"] == "default"
+    assert res_no_dims["effective_max_chars"] == 0
 
 
 def test_cli_consistency_probe_view_lint_verify_and_plan_note(tmp_path: Path, monkeypatch):
