@@ -29,7 +29,9 @@ def validate_job_id(job_id: str) -> str:
 
 
 def jobs_dir(project_dir: str | Path) -> Path:
-    path = Path(project_dir) / ".subwork" / "jobs"
+    from .config import workspace_root
+
+    path = workspace_root(project_dir) / "jobs"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -137,9 +139,11 @@ def start_async(
     workspace: Path | None = None,
     description: str = "",
 ) -> dict[str, Any]:
+    from .config import workspace_root
+
     root = Path(project_dir).resolve()
     job_id = f"job_{uuid.uuid4().hex[:8]}"
-    log_dir = root / ".subwork" / "logs"
+    log_dir = workspace_root(root) / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"{job_id}.log"
     env = os.environ.copy()
@@ -269,8 +273,11 @@ def cancel_job(project_dir: str | Path, job_id: str) -> dict[str, Any]:
     ws = job.get("workspace")
     project_root = Path(project_dir).resolve()
     if ws and Path(ws).is_dir():
+        from .config import workspace_root
+
         ws_path = Path(ws).resolve()
-        if ws_path.is_relative_to(project_root):
+        ws_root = workspace_root(project_root).resolve()
+        if ws_path.is_relative_to(project_root) or ws_path.is_relative_to(ws_root):
             for pattern in ("**/*.part", "**/*.tmp*"):
                 for f in ws_path.glob(pattern):
                     if f.is_file():

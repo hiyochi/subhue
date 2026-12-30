@@ -178,13 +178,17 @@ def impl_refine_timing(
             shot_points = detect_shots(ws.manifest["video"]["path"], cfg)
         except SubhueError:
             shot_points = []
+    from ..core.cache import find_media_chunk_file
+
     intervals: list[tuple[int, int]] = []
-    chunks_dir = ws.run_dir / "chunks"
-    for wav_name in ("align_16k_vocals.wav", "align_16k_center.wav", "align_16k.wav"):
-        candidate_wav = chunks_dir / wav_name
-        if candidate_wav.is_file():
-            intervals = detect_speech_intervals_auto(candidate_wav, cfg)
-            break
+    candidate_wav = find_media_chunk_file(
+        ws.run_dir,
+        "align_16k_vocals.wav",
+        "align_16k_center.wav",
+        "align_16k.wav",
+    )
+    if candidate_wav is not None:
+        intervals = detect_speech_intervals_auto(candidate_wav, cfg)
     report = refine_timing(
         ir,
         speech_intervals=intervals,
@@ -348,8 +352,10 @@ def impl_format_layout(
 
 
 def _find_or_extract_diarize_audio(ws: Workspace, media: dict[str, Any], cfg: dict[str, Any]) -> Path:
+    from ..core.cache import media_chunks_dir
+
     return resolve_diarize_audio(
-        ws.run_dir / "chunks",
+        media_chunks_dir(ws.run_dir),
         Path(ws.manifest["video"]["path"]),
         media,
         cfg,

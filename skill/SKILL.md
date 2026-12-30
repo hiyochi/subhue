@@ -59,9 +59,10 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
   - Never wait at confirmation cards; follow `config.toml` pre-authorizations (`allow_cloud_upload`, `allow_keyterms_upload`, `allow_policy_local_fallback`, `allow_noncommercial_models`, `allow_incomplete_delivery`, `allow_overwrite`, `auto_install_policy`, `defaults.profile_fallback`, `defaults.display_mode`, `defaults.translation_language`, `defaults.style_preset`, `fonts.default_pack`, `fonts.install_system`, `burn.hdr_mode`, `burn.output_action`). In unattended mode, `auto_install_policy = "ask"` degrades to `"never"`, and `confirm_*_over_minutes` thresholds become hard blockers.
   - Replace manual visual sign-off with strict telemetry gating: require `subhue lint --fx-plan fx_plan.json --strict`, `preview-frame` `telemetry_ok: true`, and `subhue verify --strict`. If telemetry fails, fall back once to a conservative style (disable glow/karaoke/gradients) and re-check; if it still fails, stop at `needs_review` instead of full-length burn. Surface all `auto_decisions` and `needs_user_review` items in the final report.
 
-### 3. Never Touch `.subwork/` or Bypass `ingest`
+### 3. Never Touch `.subwork/` or Auto-Purge Caches
 - In `host_agent` mode, match `--modality` (`video` | `audio` | `audio+keyframes`) to host capability, prefer one stateless sub-agent per chunk, and **always** run `subhue transcribe ingest` before `assemble`.
 - Never hand-edit snapshots, manifests, or patch logs. Always pass `base_revision` from `view` inside `patch.json` (`mode` belongs inside `patch.json`, not as a CLI flag).
+- **Completion ≠ Cleanup**: never delete `.subwork/` or run `subhue cleanup --level media|stems|all` silently after delivery. After `verify`, report the workspace path and `storage` breakdown; only run default `subhue cleanup --level scratch [--include-remote]` unprompted (cleans `burn_stage*`, `*.part`, and tracked remote Gemini files while preserving IR, `patches/`, `chunks/meta/` JSON caches, and `stems/`). Before freeing `media` / `stems` / `all`, run `--dry-run`, show `would_free_bytes` and `preserved_capabilities`, and wait for user confirmation. Use `subhue gc --dry-run` for cross-run TTL/LRU reclamation.
 
 ### 4. Lyrics, Speaker Separation & Freeze Sequence
 - Reference lyrics **never** skip transcription (MC talk and ad-libs live only in audio).

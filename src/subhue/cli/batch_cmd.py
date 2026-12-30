@@ -169,7 +169,9 @@ def _impl_batch(
     for v in videos or []:
         jobs.append({"video": v})
 
-    state_path = Path(state).expanduser() if state else (project_dir() / ".subwork" / "batch_report.json")
+    from ..core.config import workspace_root
+
+    state_path = Path(state).expanduser() if state else (workspace_root(project_dir(), cfg) / "batch_report.json")
     prior = _load_state(state_path) if resume else {}
     default_action = str((cfg.get("burn") or {}).get("output_action") or "mux").strip().lower()
     if default_action not in VALID_BATCH_ACTIONS:

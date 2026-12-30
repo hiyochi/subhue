@@ -59,7 +59,7 @@ Inspect `keyterms_used` / `keyterms_applied` / `keyterms_hit` / `keyterms_missed
 - Anchors known speakers from `palette.json`; newly seen guests receive local IDs (`cN_spk_M`) plus `visual_cue`—merge them in one `proofread` patch (`merge_speakers`).
 - Stitches overlapping chunks at time midpoints with IoU + fuzzy-text deduplication.
 - Tracks File API resource names in `remote_files.json`. Run `subhue cleanup --for <video> --include-remote` to delete remote files (entries that fail deletion or lack an API key stay queued for retry).
-- Policy block (exit 25 `CHUNK_BLOCKED_BY_POLICY`): completed chunks remain cached and `chunks/gemini_state.json` records the blocked indices. Run `subhue transcribe --for <video> --fill-blocked-chunks` to backfill only those chunks locally and stitch into `01_raw.json`.
+- Policy block (exit 25 `CHUNK_BLOCKED_BY_POLICY`): completed chunks remain cached in `chunks/meta/` and `chunks/meta/gemini_state.json` (legacy `chunks/gemini_state.json` still readable) records the blocked indices. Run `subhue transcribe --for <video> --fill-blocked-chunks` to backfill only those chunks locally and stitch into `01_raw.json`.
 
 ### `host_agent` (Inversion-of-Control Native Multimodal)
 No API key required; reuses the exact same stitching math as `gemini`.

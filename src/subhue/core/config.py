@@ -186,6 +186,15 @@ DEFAULTS: dict[str, Any] = {
     "cli": {
         "format": "auto",
     },
+    "workspace": {
+        "root": "",
+    },
+    "retention": {
+        "auto_clean_scratch": True,
+        "media_ttl_days": 7,
+        "stems_ttl_days": 30,
+        "max_cache_gb": 20.0,
+    },
     "burn": {
         "default_quality": "high",
         "default_hwaccel": "auto",
@@ -348,6 +357,48 @@ def get_secret(name: str, project_dir: str | Path | None = None) -> str | None:
 
 def expand_path(value: str | Path) -> Path:
     return Path(str(value)).expanduser()
+
+
+def workspace_root(project_dir: str | Path, cfg: dict[str, Any] | None = None) -> Path:
+    """Resolve the workspace root directory for runs, jobs, logs, and batch reports.
+
+    Defaults to `<project_dir>/.subwork` when `[workspace].root` is unset.
+    """
+    proj = Path(project_dir).expanduser().resolve()
+    resolved_cfg = cfg if cfg is not None else load_config(proj)
+    raw = str((resolved_cfg.get("workspace") or {}).get("root") or "").strip()
+    if not raw:
+        return proj / ".subwork"
+    candidate = expand_path(raw)
+    if not candidate.is_absolute():
+        return (proj / candidate).resolve()
+    return candidate.resolve()
+
+
+def runs_dir(project_dir: str | Path, cfg: dict[str, Any] | None = None) -> Path:
+    return workspace_root(project_dir, cfg) / "runs"
+
+
+def retention_policy(cfg: dict[str, Any]) -> dict[str, Any]:
+    raw = cfg.get("retention") or {}
+    try:
+        media_ttl = max(0.0, float(raw.get("media_ttl_days", 7)))
+    except (TypeError, ValueError):
+        media_ttl = 7.0
+    try:
+        stems_ttl = max(0.0, float(raw.get("stems_ttl_days", 30)))
+    except (TypeError, ValueError):
+        stems_ttl = 30.0
+    try:
+        max_cache_gb = max(0.0, float(raw.get("max_cache_gb", 20.0)))
+    except (TypeError, ValueError):
+        max_cache_gb = 20.0
+    return {
+        "auto_clean_scratch": bool(raw.get("auto_clean_scratch", True)),
+        "media_ttl_days": media_ttl,
+        "stems_ttl_days": stems_ttl,
+        "max_cache_gb": max_cache_gb,
+    }
 
 
 def resolve_profile_dict(

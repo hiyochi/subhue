@@ -9,7 +9,15 @@ from typing import Any, ClassVar
 import httpx
 from rapidfuzz import fuzz
 
-from ..core.cache import atomic_media_output, cache_id, get_cached, put_cached
+from ..core.cache import (
+    atomic_media_output,
+    cache_id,
+    find_gemini_state_path,
+    gemini_state_path,
+    get_cached,
+    media_chunks_dir,
+    put_cached,
+)
 from ..core.config import get_secret
 from ..core.sanitize import redact_text
 from ..core.workspace import read_json, write_json_atomic
@@ -236,7 +244,8 @@ class GeminiProvider(Provider):
             eff_center = use_center
             stem_sig = None
         analysis_id = cache_id("gemini-analysis-v1", media_input, stem_sig)
-        fallback_wav = ctx.workspace_dir / "chunks" / f"gemini_analysis_{analysis_id}.wav"
+        media_dir = media_chunks_dir(ctx.workspace_dir)
+        fallback_wav = media_dir / f"gemini_analysis_{analysis_id}.wav"
         if not fallback_wav.is_file():
             with atomic_media_output(fallback_wav) as staged:
                 extract_audio(
@@ -283,7 +292,7 @@ class GeminiProvider(Provider):
                 end - ranges[idx + 1]["start_ms"] if idx + 1 < len(ranges) and ranges[idx + 1]["start_ms"] < end else 0
             )
             if use_video:
-                clip_src = ctx.workspace_dir / "chunks" / f"clip_{idx:03d}_{input_id}.mp4"
+                clip_src = media_dir / f"clip_{idx:03d}_{input_id}.mp4"
                 if not clip_src.is_file() or clip_src.stat().st_size == 0:
                     with atomic_media_output(clip_src) as staged:
                         encode_proxy_chunk_capped(
@@ -309,7 +318,7 @@ class GeminiProvider(Provider):
                     }
                 )
             else:
-                audio = ctx.workspace_dir / "chunks" / f"audio_chunk_{idx:03d}_{input_id}.m4a"
+                audio = media_dir / f"audio_chunk_{idx:03d}_{input_id}.m4a"
                 if not audio.is_file() or audio.stat().st_size == 0:
                     with atomic_media_output(audio) as staged:
                         encode_audio_chunk_capped(
@@ -630,7 +639,7 @@ class GeminiProvider(Provider):
                 "blocked_chunks": failures,
                 "model": model,
             }
-            write_json_atomic(ctx.workspace_dir / "chunks" / "gemini_state.json", state)
+            write_json_atomic(gemini_state_path(ctx.workspace_dir), state)
             raise SubhueError(
                 "CHUNK_BLOCKED_BY_POLICY",
                 f"chunks blocked by provider policy: {failures}",
@@ -658,8 +667,8 @@ class GeminiProvider(Provider):
 
 
 def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
-    state_path = ctx.workspace_dir / "chunks" / "gemini_state.json"
-    if not state_path.is_file():
+    state_path = find_gemini_state_path(ctx.workspace_dir)
+    if state_path is None:
         raise SubhueError(
             "NO_BLOCKED_STATE",
             "no gemini_state.json found; run transcribe first to capture blocked chunks",
@@ -733,7 +742,7 @@ def fill_blocked_chunks(ctx: ProviderContext) -> ProviderOutput:
         input_suffix = f"_{chunk['input_id']}" if chunk.get("input_id") else ""
         wav_path = ensure_wav_16k(
             chunk["path"],
-            ctx.workspace_dir / "chunks" / f"gemini_fallback_{idx:03d}{input_suffix}_16k.wav",
+            media_chunks_dir(ctx.workspace_dir) / f"gemini_fallback_{idx:03d}{input_suffix}_16k.wav",
             ctx.cfg,
         )
         proc = run_worker(

@@ -679,6 +679,7 @@ def _impl_verify(
         "stale": stale_stages,
         "coverage": coverage,
         "lint": {"ok": lint["ok"], "counts": lint["counts"]},
+        "storage": ws.storage_breakdown(),
         "artifact": artifact_info,
     }
     if strict and delivery_status == "blocked":

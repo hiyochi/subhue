@@ -48,14 +48,54 @@ def stem_vocals_path(workspace_dir: Path) -> Path:
 
 
 def cache_dir(workspace_dir: Path) -> Path:
-    path = workspace_dir / "chunks"
+    """Reusable JSON metadata cache directory (L2, preserved by media cleanup)."""
+    path = workspace_dir / "chunks" / "meta"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
+def legacy_cache_dir(workspace_dir: Path) -> Path:
+    return workspace_dir / "chunks"
+
+
+def media_chunks_dir(workspace_dir: Path) -> Path:
+    """Disposable encoded media slices directory (L1, safe to clean after delivery)."""
+    path = workspace_dir / "chunks" / "media"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def gemini_state_path(workspace_dir: Path) -> Path:
+    return cache_dir(workspace_dir) / "gemini_state.json"
+
+
+def find_gemini_state_path(workspace_dir: Path) -> Path | None:
+    new_path = workspace_dir / "chunks" / "meta" / "gemini_state.json"
+    if new_path.is_file():
+        return new_path
+    legacy = workspace_dir / "chunks" / "gemini_state.json"
+    if legacy.is_file():
+        return legacy
+    return None
+
+
+def find_media_chunk_file(workspace_dir: Path, *names: str) -> Path | None:
+    for base in (workspace_dir / "chunks" / "media", workspace_dir / "chunks"):
+        for name in names:
+            cand = base / name
+            if cand.is_file():
+                return cand
+    return None
+
+
 def load_cache_index(workspace_dir: Path) -> dict[str, Any]:
     path = cache_dir(workspace_dir) / "index.json"
-    return read_json(path) if path.is_file() else {}
+    if path.is_file():
+        return read_json(path)
+    legacy = legacy_cache_dir(workspace_dir) / "index.json"
+    if legacy.is_file():
+        return read_json(legacy)
+    return {}
 
 
 def save_cache_index(workspace_dir: Path, data: dict[str, Any]) -> None:
@@ -63,14 +103,18 @@ def save_cache_index(workspace_dir: Path, data: dict[str, Any]) -> None:
 
 
 def get_cached(workspace_dir: Path, key: str) -> dict[str, Any] | None:
-    index = load_cache_index(workspace_dir)
-    entry = index.get(key)
-    if not entry:
-        return None
-    path = cache_dir(workspace_dir) / entry["file"]
-    if not path.is_file():
-        return None
-    return read_json(path)
+    for base in (cache_dir(workspace_dir), legacy_cache_dir(workspace_dir)):
+        idx_path = base / "index.json"
+        if not idx_path.is_file():
+            continue
+        index = read_json(idx_path)
+        entry = index.get(key)
+        if not entry:
+            continue
+        path = base / entry["file"]
+        if path.is_file():
+            return read_json(path)
+    return None
 
 
 def put_cached(workspace_dir: Path, key: str, data: dict[str, Any]) -> None:
@@ -79,6 +123,7 @@ def put_cached(workspace_dir: Path, key: str, data: dict[str, Any]) -> None:
     write_json_atomic(cdir / filename, data)
     lock = FileLock(str(cdir / ".index.lock"), timeout=15)
     with lock:
-        index = load_cache_index(workspace_dir)
+        idx_path = cdir / "index.json"
+        index = read_json(idx_path) if idx_path.is_file() else {}
         index[key] = {"file": filename}
         save_cache_index(workspace_dir, index)

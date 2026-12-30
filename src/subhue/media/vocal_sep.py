@@ -81,7 +81,9 @@ def separate_vocals(
             meta_matches = True
         if meta_matches:
             return {"path": str(target), "cached": True, "engine": chosen_engine}
-    input_wav = workspace_dir / "chunks" / "input_stereo.wav"
+    from ..core.cache import media_chunks_dir
+
+    input_wav = media_chunks_dir(workspace_dir) / "input_stereo.wav"
     input_wav.parent.mkdir(parents=True, exist_ok=True)
     tmp_out = target.with_suffix(".part.wav")
     try:

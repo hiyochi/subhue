@@ -475,6 +475,7 @@ def _impl_transcribe(
         ws.manifest["transcribe_report"] = output.report
         ws.save_manifest()
         if fill_blocked_chunks:
+            (ws.run_dir / "chunks" / "meta" / "gemini_state.json").unlink(missing_ok=True)
             (ws.run_dir / "chunks" / "gemini_state.json").unlink(missing_ok=True)
     recipient_map = {
         "gemini": "Google Gemini API (cloud upload)",
@@ -594,7 +595,9 @@ def _prepare_align_audio(
         wav_name = "align_16k_center.wav"
     else:
         wav_name = "align_16k.wav"
-    align_wav = ws.run_dir / "chunks" / wav_name
+    from ..core.cache import media_chunks_dir
+
+    align_wav = media_chunks_dir(ws.run_dir) / wav_name
     use_dynaudnorm = (not want_vocal_sep) if dynaudnorm is None else (dynaudnorm and not want_vocal_sep)
     stream_index = media.get("audio_stream_index") if source == video_path else None
     st = source.stat() if source.is_file() else None

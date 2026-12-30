@@ -138,10 +138,14 @@ def resolve_diarize_audio(
     fallback: Path | None = None,
 ) -> Path:
     """Prefer unseparated/center 16 kHz audio over Demucs vocal stems for speaker diarization."""
+    search_dirs = [chunks_dir]
+    if chunks_dir.name == "media" and chunks_dir.parent.name == "chunks":
+        search_dirs.append(chunks_dir.parent)
     for name in DIARIZE_AUDIO_CANDIDATES[:4]:
-        cand = chunks_dir / name
-        if cand.is_file():
-            return cand
+        for base in search_dirs:
+            cand = base / name
+            if cand.is_file():
+                return cand
     if media_path.is_file():
         try:
             return _extract_raw_diarize_wav(chunks_dir, media_path, media, cfg)
@@ -150,9 +154,10 @@ def resolve_diarize_audio(
     if fallback is not None and fallback.is_file():
         return fallback
     for name in DIARIZE_AUDIO_CANDIDATES[4:]:
-        cand = chunks_dir / name
-        if cand.is_file():
-            return cand
+        for base in search_dirs:
+            cand = base / name
+            if cand.is_file():
+                return cand
     return _extract_raw_diarize_wav(chunks_dir, media_path, media, cfg)
 
 
@@ -236,8 +241,10 @@ def diarize_provider_output(
 ) -> ProviderOutput:
     if not output.segments or not should_diarize(ctx):
         return output
+    from ..core.cache import media_chunks_dir
+
     diarize_audio = resolve_diarize_audio(
-        ctx.workspace_dir / "chunks",
+        media_chunks_dir(ctx.workspace_dir),
         ctx.media_path,
         ctx.media,
         ctx.cfg,

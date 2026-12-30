@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..core.cache import atomic_media_output, cache_id
+from ..core.cache import atomic_media_output, cache_id, find_media_chunk_file, media_chunks_dir
 from ..core.workspace import read_json, write_json_atomic
 from ..media.chunker import (
     chunk_ranges,
@@ -126,7 +126,7 @@ def prepare_host_agent(
         audio_center = use_center
         stem_sig = None
     analysis_id = cache_id("host-agent-analysis-v1", media_input, stem_sig)
-    fallback_wav = ctx.workspace_dir / "chunks" / f"host_agent_analysis_{analysis_id}.wav"
+    fallback_wav = media_chunks_dir(ctx.workspace_dir) / f"host_agent_analysis_{analysis_id}.wav"
     if not fallback_wav.is_file():
         with atomic_media_output(fallback_wav) as staged:
             extract_audio(
@@ -548,17 +548,19 @@ def assemble_host_agent(
         for s in segments
     )
     if has_relink_candidates and speakers and bool(ctx.profile.get("relink_speakers", True)):
-        chunks_dir = ctx.workspace_dir / "chunks"
-        existing_audio = next(
-            (
-                chunks_dir / name
-                for name in ("analysis_16k_center.wav", "align_16k_center.wav", "analysis_16k.wav", "align_16k.wav")
-                if (chunks_dir / name).is_file()
-            ),
-            None,
+        existing_audio = find_media_chunk_file(
+            ctx.workspace_dir,
+            "analysis_16k_center.wav",
+            "align_16k_center.wav",
+            "analysis_16k.wav",
+            "align_16k.wav",
         )
         if existing_audio is None:
-            existing_audio = next(chunks_dir.glob("host_agent_analysis_*.wav"), None)
+            for search_dir in (ctx.workspace_dir / "chunks" / "media", ctx.workspace_dir / "chunks"):
+                if search_dir.is_dir():
+                    existing_audio = next(search_dir.glob("host_agent_analysis_*.wav"), None)
+                    if existing_audio is not None:
+                        break
         if existing_audio is not None:
             from .diarize import relink_chunk_speakers
 

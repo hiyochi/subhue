@@ -17,6 +17,7 @@ from filelock import FileLock, Timeout
 from .. import SCHEMA_VERSION
 from ..schema.ir import TranscriptIR, migrate_ir
 from ..schema.response import SubhueError
+from .config import runs_dir as configured_runs_dir
 
 STAGE_ORDER = [
     "01_raw",
@@ -116,7 +117,7 @@ class Workspace:
         base = f"{safe_slug(video.stem)}_{fingerprint}"
         if run_name:
             base = f"{base}_{safe_slug(run_name)}"
-        runs_dir = root / ".subwork" / "runs"
+        runs_dir = configured_runs_dir(root)
         run_dir = runs_dir / base
         if run_name is None and not run_dir.exists() and runs_dir.is_dir():
             for candidate in runs_dir.iterdir():
@@ -179,7 +180,7 @@ class Workspace:
         if not video.exists():
             raise SubhueError("MEDIA_NOT_FOUND", f"video not found: {video}")
         fingerprint = file_fingerprint(video)
-        runs_dir = root / ".subwork" / "runs"
+        runs_dir = configured_runs_dir(root)
         matches: list[Path] = []
         if runs_dir.is_dir():
             for candidate in runs_dir.iterdir():
@@ -463,7 +464,7 @@ class Workspace:
         return ir
 
     def all_workspaces(self) -> list[Workspace]:
-        runs_dir = self.project_dir / ".subwork" / "runs"
+        runs_dir = configured_runs_dir(self.project_dir)
         out: list[Workspace] = []
         if runs_dir.is_dir():
             for candidate in sorted(runs_dir.iterdir()):
@@ -482,3 +483,150 @@ class Workspace:
                     except OSError:
                         pass
         return removed
+
+    def storage_breakdown(self) -> dict[str, int]:
+        """Compute byte usage grouped by retention tier for this workspace."""
+        total = path_size_bytes(self.run_dir)
+        scratch = sum(path_size_bytes(self.run_dir / name) for name in SCRATCH_DIRS)
+        for pattern in ("**/*.part", "**/*.tmp*"):
+            for f in self.run_dir.glob(pattern):
+                if f.is_file() and not any((self.run_dir / name) in f.parents for name in SCRATCH_DIRS):
+                    scratch += path_size_bytes(f)
+        media = sum(path_size_bytes(p) for p in self.media_cache_targets())
+        stems = path_size_bytes(self.run_dir / "stems")
+        meta = path_size_bytes(self.run_dir / "chunks" / "meta")
+        state = max(0, total - scratch - media - stems - meta)
+        return {
+            "total_bytes": total,
+            "scratch_bytes": scratch,
+            "media_bytes": media,
+            "stems_bytes": stems,
+            "meta_cache_bytes": meta,
+            "state_bytes": state,
+        }
+
+    def media_cache_targets(self) -> list[Path]:
+        """Return disposable L1 media-slice directories/files (preserving JSON metadata caches)."""
+        targets: list[Path] = []
+        for rel in (Path("chunks") / "media", Path("review_clips")):
+            p = self.run_dir / rel
+            if p.exists():
+                targets.append(p)
+        for legacy_dir in (self.run_dir / "chunks", self.run_dir / "chunks" / "host_agent"):
+            if not legacy_dir.is_dir():
+                continue
+            for entry in sorted(legacy_dir.iterdir()):
+                if not entry.is_file():
+                    continue
+                if is_disposable_media_file(entry):
+                    targets.append(entry)
+        return targets
+
+    def scratch_targets(self) -> list[Path]:
+        """Return L0 transient scratch dirs and `.part`/`.tmp*` files."""
+        targets: list[Path] = []
+        for name in SCRATCH_DIRS:
+            p = self.run_dir / name
+            if p.exists():
+                targets.append(p)
+        for pattern in ("**/*.part", "**/*.tmp*"):
+            for f in sorted(self.run_dir.glob(pattern)):
+                if f.is_file() and not any((self.run_dir / name) in f.parents for name in SCRATCH_DIRS):
+                    targets.append(f)
+        return targets
+
+    def preserved_capabilities(self, removed_levels: set[str]) -> list[str]:
+        """Describe what can still be re-run without starting over."""
+        caps: list[str] = []
+        if "all" in removed_levels:
+            return caps
+        if self.has_stage("01_raw") or self.has_stage("05_timed"):
+            caps.append("retranslate_and_restyle_without_asr")
+        if self.has_stage("06_translated") or self.has_stage("07_formatted"):
+            caps.append("reexport_remux_reburn_without_retranslation")
+        if (self.run_dir / "chunks" / "meta").is_dir() or (self.run_dir / "chunks" / "index.json").is_file():
+            caps.append("resume_cached_asr_chunks")
+        if (self.run_dir / "stems" / "vocals_stereo.wav").is_file() and "stems" not in removed_levels:
+            caps.append("realign_with_cached_vocal_stem")
+        return caps
+
+    def prune_empty_chunk_dirs(self) -> None:
+        for rel in (
+            Path("chunks") / "media" / "host_agent",
+            Path("chunks") / "media",
+            Path("chunks") / "host_agent",
+            Path("chunks"),
+        ):
+            d = self.run_dir / rel
+            if d.is_dir():
+                try:
+                    if not any(d.iterdir()):
+                        d.rmdir()
+                except OSError:
+                    pass
+
+
+SCRATCH_DIRS = ("burn_stage", "burn_stage_preview")
+DISPOSABLE_MEDIA_EXTS = {
+    ".wav",
+    ".m4a",
+    ".mp4",
+    ".mkv",
+    ".webm",
+    ".mov",
+    ".mp3",
+    ".flac",
+    ".ogg",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+}
+
+
+def is_disposable_media_file(path: Path) -> bool:
+    name = path.name.lower()
+    if name.endswith(".wav.sig.json"):
+        return True
+    return path.suffix.lower() in DISPOSABLE_MEDIA_EXTS
+
+
+def path_size_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    if path.is_file():
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
+    total = 0
+    for item in path.rglob("*"):
+        if item.is_file():
+            try:
+                total += item.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def newest_mtime(path: Path) -> float:
+    if not path.exists():
+        return 0.0
+    if path.is_file():
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+    latest = 0.0
+    for item in path.rglob("*"):
+        try:
+            mt = item.stat().st_mtime
+        except OSError:
+            continue
+        latest = max(latest, mt)
+    if latest == 0.0:
+        try:
+            latest = path.stat().st_mtime
+        except OSError:
+            return 0.0
+    return latest

@@ -2,7 +2,7 @@
 
 ## Isolated Workspace Layout
 
-Every video gets its own directory under `.subwork/runs/{safe_slug}_{fingerprint8}/` (never edit files inside manually):
+Every video gets its own directory under `<workspace_root>/runs/{safe_slug}_{fingerprint8}/` (defaults to `.subwork/runs/...`; configurable via `[workspace].root` in `config.toml`; never edit files inside manually):
 
 ```text
 01_raw.json       # transcribe / transcribe assemble
@@ -14,11 +14,21 @@ Every video gets its own directory under `.subwork/runs/{safe_slug}_{fingerprint
 07_formatted.json # format-layout
 manifest.json     # stage hashes, upstream_hash, revision, stale flags, frozen
 patches/          # rev_XXXX.json (audit log) + rev_XXXX.before.json (rollback state)
-stems/            # vocals_stereo.wav shared across transcribe and align
-chunks/           # proxy/audio slices, host_agent/ drafts, gemini_state.json
-remote_files.json # Gemini File API resources pending cleanup
-burn_stage/       # ASCII-only staging dir holding sub.ass and fonts/
+stems/           # L2: vocals_stereo.wav shared across transcribe and align
+chunks/meta/      # L2: reusable JSON caches (index.json, gemini_state.json, host_agent plan/ingested drafts)
+chunks/media/     # L1: disposable proxy/audio slices and keyframe sheets
+review_clips/     # L1: disposable spot-check clips
+remote_files.json # L0: Gemini File API resources pending cleanup
+burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
 ```
+
+**Tiered cleanup & GC**:
+- `subhue cleanup --for <video> --level scratch` (default): removes only L0 (`burn_stage/`, `burn_stage_preview/`, `*.part`, `*.tmp*`); add `--include-remote` to delete tracked Gemini File API files.
+- `--level media`: also removes L1 (`chunks/media/`, `review_clips/`, legacy media slices), preserving `chunks/meta/` JSON caches, `stems/`, and all IR/patch snapshots.
+- `--level stems`: also removes L2 `stems/` (re-aligning will re-run vocal separation).
+- `--level all`: purges the entire run directory (explicit opt-in only; blocked if a job is running).
+- Add `--dry-run` to preview `would_free_bytes` and `preserved_capabilities` without deleting.
+- `subhue gc [--dry-run] [--media-ttl-days N] [--stems-ttl-days N] [--max-cache-gb G]` applies `[retention]` TTL + LRU across all non-active runs (never deletes L3 IR snapshots, `patches/`, or `chunks/meta/`).
 
 **Stale propagation**: Writing any stage marks all existing downstream stages `stale: true`. `patch`, `export`, `burn`, and `mux` reject stale inputs with exit code `2` (`STALE_SNAPSHOT`). Fix by re-running the affected downstream stages—never by editing `manifest.json`.
 

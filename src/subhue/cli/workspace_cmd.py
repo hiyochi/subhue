@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 import re
+import shutil
+import time
 from pathlib import Path
 
 import typer
 
-from ..core.config import get_secret, load_config
+from ..core.config import get_secret, load_config, retention_policy
+from ..core.config import runs_dir as configured_runs_dir
 from ..core.jobs import cancel_job, list_jobs, refresh_job, wait_job
-from ..core.workspace import STAGE_ORDER, Workspace
+from ..core.workspace import STAGE_ORDER, Workspace, newest_mtime, path_size_bytes
 from ..media.ffmpeg import probe_media
-from ..schema.response import SubhueError
+from ..schema.response import EXIT_USAGE, SubhueError
 from .common import guarded, project_dir
+
+VALID_CLEANUP_LEVELS = ("scratch", "media", "stems", "all")
 
 
 def _suggest_next(ws: Workspace, stages: dict) -> list[str]:
@@ -99,6 +104,7 @@ def _ws_brief(ws: Workspace) -> dict:
         },
         "jobs": [{"job_id": j["job_id"], "status": j["status"], "description": j.get("description")} for j in jobs],
         "reconcile_summary": manifest.get("reconcile_summary"),
+        "storage": ws.storage_breakdown(),
         "next": _suggest_next(ws, stages),
     }
 
@@ -130,7 +136,7 @@ def _impl_resume_brief(video: str | None = None, work_dir: str | None = None) ->
     if video or work_dir:
         ws = Workspace.find(project_dir(), video_path=video, work_dir=work_dir)
         return {"ok": True, **_ws_brief(ws)}
-    runs_dir = project_dir() / ".subwork" / "runs"
+    runs_dir = configured_runs_dir(project_dir())
     entries = []
     if runs_dir.is_dir():
         for candidate in sorted(runs_dir.iterdir()):
@@ -161,7 +167,7 @@ def _impl_status(job: str | None = None) -> dict:
     if job:
         return {"ok": True, "job": refresh_job(project_dir(), job)}
     jobs = list_jobs(project_dir())
-    runs_dir = project_dir() / ".subwork" / "runs"
+    runs_dir = configured_runs_dir(project_dir())
     workspaces = []
     if runs_dir.is_dir():
         for candidate in sorted(runs_dir.iterdir()):
@@ -268,65 +274,301 @@ def _impl_relink(work_dir: str, video: str, force: bool = False) -> dict:
     }
 
 
-def _impl_cleanup(video: str | None, work_dir: str | None, include_remote: bool = False) -> dict:
+def _delete_path(path: Path) -> None:
+    if path.is_dir():
+        shutil.rmtree(path)
+    elif path.is_file() or path.is_symlink():
+        path.unlink(missing_ok=True)
+
+
+def _cleanup_remote_files(ws: Workspace, *, dry_run: bool = False) -> list[dict]:
+    remote_path = ws.run_dir / "remote_files.json"
+    if not remote_path.is_file():
+        return []
+    from ..core.workspace import read_json, write_json_atomic
+
+    entries = read_json(remote_path)
+    if not isinstance(entries, list):
+        return []
+    if dry_run:
+        return [
+            {
+                "uri": e.get("uri"),
+                "name": e.get("name"),
+                "deleted": False,
+                "dry_run": True,
+            }
+            for e in entries
+            if isinstance(e, dict)
+        ]
+    key = get_secret("GEMINI_API_KEY", ws.project_dir)
+    if not key:
+        return [
+            {"uri": e.get("uri"), "deleted": False, "reason": "no GEMINI_API_KEY"}
+            for e in entries
+            if isinstance(e, dict)
+        ]
+    import httpx
+
+    remote_removed: list[dict] = []
+    remaining: list[dict] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        uri = entry.get("uri")
+        target_name = entry.get("name")
+        m = re.search(r"(files/[A-Za-z0-9_-]+)", str(target_name or uri or ""))
+        if not m:
+            remaining.append(entry)
+            remote_removed.append({"uri": uri, "deleted": False, "reason": "unrecognized resource name"})
+            continue
+        try:
+            resp = httpx.delete(
+                f"https://generativelanguage.googleapis.com/v1beta/{m.group(1)}",
+                headers={"x-goog-api-key": key},
+                timeout=30.0,
+            )
+            ok = resp.status_code < 400 or resp.status_code == 404
+            remote_removed.append({"uri": uri, "name": m.group(1), "deleted": ok})
+            if not ok:
+                remaining.append(entry)
+        except Exception:
+            remote_removed.append({"uri": uri, "name": m.group(1), "deleted": False})
+            remaining.append(entry)
+    write_json_atomic(remote_path, remaining)
+    return remote_removed
+
+
+def _impl_cleanup(
+    video: str | None,
+    work_dir: str | None,
+    include_remote: bool = False,
+    level: str = "scratch",
+    dry_run: bool = False,
+) -> dict:
+    chosen_level = str(level or "scratch").strip().lower()
+    if chosen_level not in VALID_CLEANUP_LEVELS:
+        raise SubhueError(
+            "BAD_CLEANUP_LEVEL",
+            f"unsupported cleanup level: {chosen_level!r}",
+            exit_code=EXIT_USAGE,
+            details={"options": list(VALID_CLEANUP_LEVELS)},
+        )
     ws = Workspace.find(project_dir(), video_path=video, work_dir=work_dir)
+    if chosen_level == "all":
+        running_jobs = [
+            j
+            for j in list_jobs(ws.project_dir)
+            if j.get("workspace") == str(ws.run_dir) and j.get("status") == "running"
+        ]
+        if running_jobs:
+            raise SubhueError(
+                "WORKSPACE_BUSY",
+                f"cannot purge workspace with running job(s): {[j['job_id'] for j in running_jobs]}",
+                exit_code=EXIT_USAGE,
+                hint="wait for or cancel running jobs first",
+            )
+
+    removed_levels: set[str] = set()
+    targets: list[Path] = []
+    if chosen_level == "all":
+        removed_levels = {"scratch", "media", "stems", "all"}
+        targets = [ws.run_dir]
+    else:
+        removed_levels.add("scratch")
+        targets.extend(ws.scratch_targets())
+        if chosen_level in {"media", "stems"}:
+            removed_levels.add("media")
+            targets.extend(ws.media_cache_targets())
+        if chosen_level == "stems":
+            removed_levels.add("stems")
+            stems_dir = ws.run_dir / "stems"
+            if stems_dir.exists():
+                targets.append(stems_dir)
+
+    # Deduplicate while preserving order.
+    deduped: list[Path] = []
+    seen: set[Path] = set()
+    for t in targets:
+        resolved = t.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            deduped.append(t)
+
+    would_free_bytes = sum(path_size_bytes(t) for t in deduped)
     removed: list[str] = []
-    for sub in ("burn_stage", "burn_stage_preview", "chunks"):
-        target = ws.run_dir / sub
-        if target.is_dir():
-            import shutil
+    freed_bytes = 0
+    remote_removed: list[dict] = []
 
-            shutil.rmtree(target)
-            removed.append(str(target))
-    removed.extend(ws.cleanup_part_files())
-    remote_removed: list = []
     if include_remote:
-        remote_path = ws.run_dir / "remote_files.json"
-        if remote_path.is_file():
-            from ..core.workspace import read_json, write_json_atomic
+        remote_removed = _cleanup_remote_files(ws, dry_run=dry_run)
 
-            entries = read_json(remote_path)
-            if not isinstance(entries, list):
-                entries = []
-            key = get_secret("GEMINI_API_KEY", ws.project_dir)
-            remaining: list = []
-            if key:
-                import httpx
+    if not dry_run:
+        for target in deduped:
+            size = path_size_bytes(target)
+            if target.exists():
+                _delete_path(target)
+                removed.append(str(target))
+                freed_bytes += size
+        if chosen_level != "all":
+            ws.prune_empty_chunk_dirs()
 
-                for entry in entries:
-                    if not isinstance(entry, dict):
-                        continue
-                    uri = entry.get("uri")
-                    target_name = entry.get("name")
-                    m = re.search(r"(files/[A-Za-z0-9_-]+)", str(target_name or uri or ""))
-                    if not m:
-                        remaining.append(entry)
-                        remote_removed.append({"uri": uri, "deleted": False, "reason": "unrecognized resource name"})
-                        continue
-                    try:
-                        resp = httpx.delete(
-                            f"https://generativelanguage.googleapis.com/v1beta/{m.group(1)}",
-                            headers={"x-goog-api-key": key},
-                            timeout=30.0,
-                        )
-                        ok = resp.status_code < 400 or resp.status_code == 404
-                        remote_removed.append({"uri": uri, "name": m.group(1), "deleted": ok})
-                        if not ok:
-                            remaining.append(entry)
-                    except Exception:
-                        remote_removed.append({"uri": uri, "name": m.group(1), "deleted": False})
-                        remaining.append(entry)
-                write_json_atomic(remote_path, remaining)
-            else:
-                remote_removed = [
-                    {"uri": e.get("uri"), "deleted": False, "reason": "no GEMINI_API_KEY"}
-                    for e in entries
-                    if isinstance(e, dict)
-                ]
+    remaining_bytes = 0 if (chosen_level == "all" and not dry_run) else path_size_bytes(ws.run_dir)
+    if dry_run:
+        remaining_bytes = max(0, path_size_bytes(ws.run_dir) - would_free_bytes)
+
+    preserved = ws.preserved_capabilities(removed_levels)
     return {
         "ok": True,
         "workspace": str(ws.run_dir),
+        "level": chosen_level,
+        "dry_run": dry_run,
+        "targets": [str(t) for t in deduped],
         "removed": removed,
+        "would_free_bytes": would_free_bytes,
+        "freed_bytes": freed_bytes,
+        "remaining_bytes": remaining_bytes,
+        "preserved_capabilities": preserved,
+        "remote_removed": remote_removed,
+    }
+
+
+def _impl_gc(
+    dry_run: bool = False,
+    media_ttl_days: float | None = None,
+    stems_ttl_days: float | None = None,
+    max_cache_gb: float | None = None,
+    include_remote: bool = False,
+) -> dict:
+    cfg = load_config(project_dir())
+    policy = retention_policy(cfg)
+    eff_media_ttl = policy["media_ttl_days"] if media_ttl_days is None else max(0.0, float(media_ttl_days))
+    eff_stems_ttl = policy["stems_ttl_days"] if stems_ttl_days is None else max(0.0, float(stems_ttl_days))
+    eff_max_gb = policy["max_cache_gb"] if max_cache_gb is None else max(0.0, float(max_cache_gb))
+    max_cache_bytes = int(eff_max_gb * (1024**3))
+
+    rdir = configured_runs_dir(project_dir(), cfg)
+    active_ws = {
+        str(Path(j["workspace"]).resolve())
+        for j in list_jobs(project_dir())
+        if j.get("status") == "running" and j.get("workspace")
+    }
+
+    now = time.time()
+    media_cutoff = now - eff_media_ttl * 86400.0
+    stems_cutoff = now - eff_stems_ttl * 86400.0
+
+    runs: list[Workspace] = []
+    if rdir.is_dir():
+        for candidate in sorted(rdir.iterdir()):
+            if (candidate / "manifest.json").is_file():
+                runs.append(Workspace(project_dir(), candidate))
+
+    skipped_active: list[str] = []
+    planned: list[tuple[str, Workspace, Path, int, float]] = []
+    seen_targets: set[Path] = set()
+    kept_media: list[tuple[Workspace, Path, int, float]] = []
+    kept_stems: list[tuple[Workspace, Path, int, float]] = []
+    remote_removed: list[dict] = []
+
+    for ws in runs:
+        if str(ws.run_dir.resolve()) in active_ws:
+            skipped_active.append(str(ws.run_dir))
+            continue
+
+        if policy["auto_clean_scratch"]:
+            for t in ws.scratch_targets():
+                rt = t.resolve()
+                if rt not in seen_targets:
+                    seen_targets.add(rt)
+                    planned.append(("scratch", ws, t, path_size_bytes(t), newest_mtime(t)))
+
+        for t in ws.media_cache_targets():
+            size = path_size_bytes(t)
+            mt = newest_mtime(t)
+            if eff_media_ttl > 0 and mt < media_cutoff:
+                rt = t.resolve()
+                if rt not in seen_targets:
+                    seen_targets.add(rt)
+                    planned.append(("media", ws, t, size, mt))
+            elif size > 0:
+                kept_media.append((ws, t, size, mt))
+
+        stems_dir = ws.run_dir / "stems"
+        if stems_dir.exists():
+            size = path_size_bytes(stems_dir)
+            mt = newest_mtime(stems_dir)
+            if eff_stems_ttl > 0 and mt < stems_cutoff:
+                rt = stems_dir.resolve()
+                if rt not in seen_targets:
+                    seen_targets.add(rt)
+                    planned.append(("stems", ws, stems_dir, size, mt))
+            elif size > 0:
+                kept_stems.append((ws, stems_dir, size, mt))
+
+        if include_remote:
+            remote_removed.extend(_cleanup_remote_files(ws, dry_run=dry_run))
+
+    # Phase 4: enforce total L1+L2 cache budget via LRU (evict L1 media first, then L2 stems).
+    remaining_cache_bytes = sum(i[2] for i in kept_media) + sum(i[2] for i in kept_stems)
+    if max_cache_bytes > 0 and remaining_cache_bytes > max_cache_bytes:
+        for tier_name, bucket in (("media_lru", kept_media), ("stems_lru", kept_stems)):
+            bucket.sort(key=lambda item: item[3])
+            for ws, t, size, mt in bucket:
+                if remaining_cache_bytes <= max_cache_bytes:
+                    break
+                rt = t.resolve()
+                if rt in seen_targets:
+                    continue
+                seen_targets.add(rt)
+                planned.append((tier_name, ws, t, size, mt))
+                remaining_cache_bytes = max(0, remaining_cache_bytes - size)
+
+    by_tier: dict[str, dict[str, int]] = {}
+    would_free_bytes = 0
+    freed_bytes = 0
+    removed: list[str] = []
+    touched_ws: set[Path] = set()
+
+    for tier, ws, target, size, _mt in planned:
+        would_free_bytes += size
+        bucket = by_tier.setdefault(tier, {"count": 0, "bytes": 0})
+        bucket["count"] += 1
+        bucket["bytes"] += size
+        if not dry_run and target.exists():
+            _delete_path(target)
+            removed.append(str(target))
+            freed_bytes += size
+            touched_ws.add(ws.run_dir)
+
+    if not dry_run:
+        for ws in runs:
+            if ws.run_dir in touched_ws:
+                ws.prune_empty_chunk_dirs()
+
+    remaining_total = sum(path_size_bytes(ws.run_dir) for ws in runs)
+    if dry_run:
+        remaining_total = max(0, remaining_total - would_free_bytes)
+
+    return {
+        "ok": True,
+        "runs_dir": str(rdir),
+        "dry_run": dry_run,
+        "policy": {
+            "auto_clean_scratch": policy["auto_clean_scratch"],
+            "media_ttl_days": eff_media_ttl,
+            "stems_ttl_days": eff_stems_ttl,
+            "max_cache_gb": eff_max_gb,
+        },
+        "runs_scanned": len(runs),
+        "skipped_active": skipped_active,
+        "targets": [str(item[2]) for item in planned],
+        "removed": removed,
+        "by_tier": by_tier,
+        "would_free_bytes": would_free_bytes,
+        "freed_bytes": freed_bytes,
+        "remaining_cache_bytes": remaining_cache_bytes,
+        "remaining_total_bytes": remaining_total,
         "remote_removed": remote_removed,
     }
 
@@ -374,9 +616,21 @@ def relink_cmd(
 def cleanup_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
+    level: str = typer.Option("scratch", "--level", help="scratch | media | stems | all"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="preview files to delete without removing anything"),
     include_remote: bool = typer.Option(False, "--include-remote"),
 ) -> None:
-    return guarded(_impl_cleanup)(video, work_dir, include_remote)
+    return guarded(_impl_cleanup)(video, work_dir, include_remote, level, dry_run)
+
+
+def gc_cmd(
+    dry_run: bool = typer.Option(False, "--dry-run", help="preview expired/over-budget caches without deleting"),
+    media_ttl_days: float | None = typer.Option(None, "--media-ttl-days", help="override retention.media_ttl_days"),
+    stems_ttl_days: float | None = typer.Option(None, "--stems-ttl-days", help="override retention.stems_ttl_days"),
+    max_cache_gb: float | None = typer.Option(None, "--max-cache-gb", help="override retention.max_cache_gb"),
+    include_remote: bool = typer.Option(False, "--include-remote", help="also delete tracked remote Gemini files"),
+) -> None:
+    return guarded(_impl_gc)(dry_run, media_ttl_days, stems_ttl_days, max_cache_gb, include_remote)
 
 
 def register(app: typer.Typer) -> None:
@@ -387,3 +641,4 @@ def register(app: typer.Typer) -> None:
     app.command("cancel")(cancel_cmd)
     app.command("relink")(relink_cmd)
     app.command("cleanup")(cleanup_cmd)
+    app.command("gc")(gc_cmd)

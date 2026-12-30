@@ -232,7 +232,7 @@ def test_host_agent_resume_binds_drafts_to_chunk_ranges_and_audio_track(tmp_path
         ingest_host_agent_chunk(ctx, chunk_index=chunk["index"], input_path=draft)
     previous = assemble_host_agent(ctx)
     assert previous.segments[1].start_ms == 238_000
-    records = list((ws.run_dir / "chunks" / "host_agent").glob("*.ingested.json"))
+    records = list((ws.run_dir / "chunks" / "meta" / "host_agent").glob("*.ingested.json"))
     assert len(records) == old["total_chunks"]
 
     changed = prepare_host_agent(ctx, modality="audio", chunk_minutes=2)

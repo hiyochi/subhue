@@ -58,19 +58,38 @@ class HostAgentDraft(BaseModel):
     segments: list[HostAgentDraftSegment] = Field(default_factory=list)
 
 
+def host_agent_meta_dir(workspace_dir: Path) -> Path:
+    path = workspace_dir / "chunks" / "meta" / "host_agent"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def host_agent_dir(workspace_dir: Path) -> Path:
-    path = workspace_dir / "chunks" / "host_agent"
+    path = workspace_dir / "chunks" / "media" / "host_agent"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def plan_path(workspace_dir: Path) -> Path:
-    return host_agent_dir(workspace_dir) / "plan.json"
+    new_path = workspace_dir / "chunks" / "meta" / "host_agent" / "plan.json"
+    if new_path.is_file():
+        return new_path
+    legacy = workspace_dir / "chunks" / "host_agent" / "plan.json"
+    if legacy.is_file():
+        return legacy
+    return new_path
 
 
 def ingested_chunk_path(workspace_dir: Path, chunk_index: int, input_id: str | None = None) -> Path:
     suffix = f"_{input_id}" if input_id else ""
-    return host_agent_dir(workspace_dir) / f"chunk_{chunk_index:03d}{suffix}.ingested.json"
+    name = f"chunk_{chunk_index:03d}{suffix}.ingested.json"
+    new_path = workspace_dir / "chunks" / "meta" / "host_agent" / name
+    if new_path.is_file():
+        return new_path
+    legacy = workspace_dir / "chunks" / "host_agent" / name
+    if legacy.is_file():
+        return legacy
+    return new_path
 
 
 def load_ingested_chunk(workspace_dir: Path, chunk: dict[str, Any]) -> dict[str, Any] | None:

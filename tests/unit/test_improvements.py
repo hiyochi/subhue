@@ -189,7 +189,7 @@ def test_gemini_policy_block_tracks_chunk_index_and_fills_locally(tmp_path, monk
         provider.transcribe(ctx)
     assert exc.value.error_code == "CHUNK_BLOCKED_BY_POLICY"
     assert exc.value.exit_code == 25
-    state = json.loads((ctx.workspace_dir / "chunks" / "gemini_state.json").read_text(encoding="utf-8"))
+    state = json.loads((ctx.workspace_dir / "chunks" / "meta" / "gemini_state.json").read_text(encoding="utf-8"))
     assert state["completed_chunks"] == [0, 2]
     assert state["blocked_chunks"] == [{"chunk_index": 1, "reason": "RECITATION"}]
     for idx in (0, 2):

@@ -180,6 +180,15 @@ vocal_sep_stage = "pre_transcribe"
 [cli]
 format = "auto"                    # auto（默认：TTY 终端 human，管道/非 TTY 紧凑 json）| json | pretty | human
 
+[workspace]
+root = ""                          # 留空默认 `<project_dir>/.subwork`；设为 `~/.cache/subhue/work` 可让视频目录保持整洁
+
+[retention]
+auto_clean_scratch = true          # gc 时自动回收 L0 暂存（burn_stage* / *.part / *.tmp*）
+media_ttl_days = 7                 # L1 可重建媒体切片（chunks/media/、review_clips/）过期天数
+stems_ttl_days = 30                # L2 干声缓存（stems/）过期天数
+max_cache_gb = 20                  # L1+L2 跨任务总容量上限（超限按 LRU 先清 media 再清 stems；永不删 IR/patches/chunks/meta）
+
 [burn]
 default_quality = "high"           # archival | high | balanced | web
 default_hwaccel = "auto"           # auto | cpu | nvenc | qsv | videotoolbox | amf

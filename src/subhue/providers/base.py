@@ -137,7 +137,9 @@ def prepare_analysis_audio(
         wav_name = f"{prefix}_16k_center.wav"
     else:
         wav_name = f"{prefix}_16k.wav"
-    audio = ctx.workspace_dir / "chunks" / wav_name
+    from ..core.cache import find_media_chunk_file, media_chunks_dir
+
+    audio = media_chunks_dir(ctx.workspace_dir) / wav_name
     st = source_path.stat() if source_path.is_file() else None
     sig = {
         "source": str(source_path.resolve()),
@@ -148,7 +150,10 @@ def prepare_analysis_audio(
         "center": use_center,
         "dynaudnorm": dynaudnorm,
     }
-    if not _audio_cache_matches(audio, sig, require_newer_than_source=using_stems):
+    existing = find_media_chunk_file(ctx.workspace_dir, wav_name)
+    if existing is not None and _audio_cache_matches(existing, sig, require_newer_than_source=using_stems):
+        audio = existing
+    elif not _audio_cache_matches(audio, sig, require_newer_than_source=using_stems):
         extract_audio(
             source_path,
             audio,

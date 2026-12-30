@@ -252,7 +252,7 @@ def test_local_asr_providers_reuse_vocal_stems(tmp_path, monkeypatch):
     assert extracted[0]["center"] is False
     assert out_whisper.segments[0].start_ms == 600
 
-    (ctx.workspace_dir / "chunks" / "analysis_16k_vocals.wav").unlink()
+    (ctx.workspace_dir / "chunks" / "media" / "analysis_16k_vocals.wav").unlink()
     extracted.clear()
     FunAsrProvider().transcribe(ctx)
     assert payloads[1]["audio_path"].endswith("analysis_16k_vocals.wav")

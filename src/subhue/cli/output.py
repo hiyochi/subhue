@@ -570,6 +570,60 @@ def _format_fonts(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2)
 
 
+def _fmt_bytes(num: float) -> str:
+    val = float(max(0, num))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if val < 1024.0 or unit == "TB":
+            return f"{val:.1f} {unit}" if unit != "B" else f"{int(val)} B"
+        val /= 1024.0
+    return f"{int(val)} B"
+
+
+def _format_cleanup(data: dict[str, Any]) -> str:
+    is_dry = bool(data.get("dry_run"))
+    mode = "DRY-RUN" if is_dry else "CLEANED"
+    size_key = "would_free_bytes" if is_dry else "freed_bytes"
+    size_label = "would_free" if is_dry else "freed"
+    lines = [
+        f"cleanup [{data.get('level', 'scratch')}] ({mode}): {data.get('workspace')}",
+        f"  {size_label}: {_fmt_bytes(data.get(size_key, 0))} | remaining: {_fmt_bytes(data.get('remaining_bytes', 0))}",
+    ]
+    items = data.get("targets") if is_dry else data.get("removed")
+    if items:
+        lines.append(f"  entries: {len(items)}")
+    caps = data.get("preserved_capabilities") or []
+    if caps:
+        lines.append(f"  preserved: {', '.join(caps)}")
+    remote = data.get("remote_removed") or []
+    if remote:
+        lines.append(f"  remote: {len(remote)} entry(s)")
+    return "\n".join(lines)
+
+
+def _format_gc(data: dict[str, Any]) -> str:
+    is_dry = bool(data.get("dry_run"))
+    mode = "DRY-RUN" if is_dry else "GC"
+    size_key = "would_free_bytes" if is_dry else "freed_bytes"
+    size_label = "would_free" if is_dry else "freed"
+    policy = data.get("policy") or {}
+    lines = [
+        f"gc ({mode}): {data.get('runs_dir')} ({data.get('runs_scanned', 0)} run(s))",
+        f"  policy: media_ttl={policy.get('media_ttl_days')}d, stems_ttl={policy.get('stems_ttl_days')}d, max_cache={policy.get('max_cache_gb')} GB",
+        (
+            f"  {size_label}: {_fmt_bytes(data.get(size_key, 0))}"
+            f" | remaining_cache: {_fmt_bytes(data.get('remaining_cache_bytes', 0))}"
+            f" | remaining_total: {_fmt_bytes(data.get('remaining_total_bytes', 0))}"
+        ),
+    ]
+    by_tier = data.get("by_tier") or {}
+    for tier, info in by_tier.items():
+        lines.append(f"  - {tier}: {info.get('count', 0)} item(s), {_fmt_bytes(info.get('bytes', 0))}")
+    skipped = data.get("skipped_active") or []
+    if skipped:
+        lines.append(f"  skipped_active: {len(skipped)}")
+    return "\n".join(lines)
+
+
 def format_payload(payload: Any, fmt: str | None = None, *, command: str | None = None) -> str:
     from ..core.sanitize import redact_obj
 
@@ -603,6 +657,10 @@ def format_payload(payload: Any, fmt: str | None = None, *, command: str | None 
         return _format_resume_brief(safe)
     if "counts" in safe and "issues" in safe:
         return _format_lint(safe)
+    if "level" in safe and "would_free_bytes" in safe and "preserved_capabilities" in safe:
+        return _format_cleanup(safe)
+    if "runs_scanned" in safe and "policy" in safe and "by_tier" in safe:
+        return _format_gc(safe)
     if (
         "system_font_dir" in safe
         or ("system_dir" in safe and "missing_managed" in safe)
