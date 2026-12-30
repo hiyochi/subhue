@@ -4,6 +4,29 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.18] - 2026-12-30
+
+### Added
+- 新增 **Agent 语义分段接口**：`subhue resegment --strategy agent --prepare / --apply <boundaries.json>`，支持单段 `split_before_words` 与跨段闭区间 `groups`（`from` / `to` 词游标），确定性切片并保留逐词时间戳与对齐元数据。
+- **`split_segment` 保留逐词对齐**：`patch` 新增 `split_before_word` 与 `preserve_alignment`（默认 `true`），按「逐词边界 / 可映射词序列 → `parts` 显式起止时间 → 字符比例估算」优先级处理，仅在缺少可靠对齐数据时降级为 `coarse`。
+- **`review-clips --range`**：支持 `--range START-END` 导出指定时间窗口的复核包，并在 `audio+keyframes` 模式下按 `--fps` 自动调整联系表网格（2–24 帧）。
+- **短视频路由提示与性能统计**：
+  - `subhue plan` 对 ≤ 60s 视频输出 `short_video_guidance`（区分 `host_agent + audio+keyframes`、`host_agent + audio` 与 `local` 策略）。
+  - 新增 `subhue stats --for <video> --json`，记录并汇总各阶段执行次数、累计/平均耗时、`rtf`、相邻命令间隔、`workflow_elapsed_ms`、`revisions`/`patch_count`、`fx_plan` 摘要及 `storage` 分布；同时透传 worker 的 `worker_ms`、`model_load_ms`、`inference_ms`、`audio_extract_ms` 与 CUDA `peak_vram_mb`。
+- **Linter 防呆与引号检查**：新增 `UNBALANCED_QUOTES` 与 `lint --fx-plan` 非阻断 `info` 提示（`FX_SPEECH_GLOW`、`FX_TRANSLATION_COLOR`、`FX_TRANSLATION_MIRROR`、`FX_SYSTEM_DEFAULT_FONT`、`FX_PUNCT_CLEANUP_OFF`）。
+- **Provider 元数据集中化与云端 allowlist**：集中维护 Provider 注册表与 `explicit_only` / `policies.allowed_cloud_providers` 边界校验。
+
+### Fixed
+- 修复 `plan` 对 `qwen3-asr` / `funasr-nano` 短视频（≤ 60s / ≤ 25s）的分段预判，区分 `asr_chunk_count` 与 `segmentation_level`（`utterance` / `chunk`），正确标记 `requires_word_alignment`、`needs_resegment` 与 `recommended_next`。
+- 修复 `transcribe` 返回的 `next` 硬编码 `align --aligner ctc` 且先冻结再对齐的问题，改为按实际 `profile.aligner`、`has_word_ts` 与片段长度动态生成 `next` 和结构化 `next_action`（`moss` / `live_concert*` / `studio_mv` 未指定时默认 `ctc`）。
+- 补齐 `_impl_preview_frame` 与 `_impl_lint` 调用 `load_fx_plan` 时传入 `cfg=cfg`。
+- 修复 `apply_agent_resegment` `groups` 分支在单段子切片时误用整段文本切片的问题。
+
+### Changed
+- 将 `FxPlan` 底层默认值与内置安全预设对齐：`strip_trailing_punct = true`、`replace_inner_cjk_punct = true`、`glow_fx = false`、`translation_style.color_mode = "solid"`（`fallback_color = "#FFFFFF"`）；保留 `font = "Source Han Sans CN"` 作为未安装 `starter` 字体包时的安全兜底。
+- `suggest-fx` / `export` / `preview-frame` / `burn` / `mux` 将实际使用的 `fx_plan` 路径、`sha256` 及关键样式摘要记入 `manifest.json`。
+- 同步更新 `skill/SKILL.md`、`skill/references/*.md` 与 `README.md`（明确禁止从零手写 `fx_plan.json`）。
+
 ## [0.1.17] - 2026-12-30
 
 ### Added
