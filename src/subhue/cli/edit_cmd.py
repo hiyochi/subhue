@@ -515,7 +515,7 @@ def _impl_lint(
     if loaded_plan is not None:
         from ..postprocess.linter import lint_fx_plan
 
-        fx_issues = lint_fx_plan(ir, loaded_plan)
+        fx_issues = lint_fx_plan(ir, loaded_plan, baseline=ws.manifest.get("fx_plan_baseline"))
         if fx_issues:
             result["issues"].extend(fx_issues)
             for item in fx_issues:

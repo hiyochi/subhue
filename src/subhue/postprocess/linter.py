@@ -41,10 +41,47 @@ def _find_unbalanced_quotes(text: str) -> list[str]:
     return bad
 
 
-def lint_fx_plan(ir: TranscriptIR, plan: Any) -> list[dict[str, Any]]:
-    """Emit non-blocking info warnings when an fx_plan looks hand-written or risky for speech."""
+def _fx_summary_for_diff(plan: Any) -> dict[str, Any]:
+    orig_style = getattr(plan, "orig_style", None)
+    tr_style = getattr(plan, "translation_style", None)
+    safe_zones = getattr(plan, "safe_zones", None)
+    return {
+        "display_mode": getattr(plan, "display_mode", None),
+        "bilingual_order": getattr(plan, "bilingual_order", None),
+        "font": getattr(plan, "font", None),
+        "translation_font": getattr(plan, "translation_font", None),
+        "strip_trailing_punct": bool(getattr(plan, "strip_trailing_punct", True)),
+        "replace_inner_cjk_punct": bool(getattr(plan, "replace_inner_cjk_punct", True)),
+        "translation_color_mode": getattr(tr_style, "color_mode", None),
+        "translation_fallback_color": getattr(tr_style, "fallback_color", None),
+        "glow_fx": bool(getattr(plan, "glow_fx", False)),
+        "karaoke": bool(getattr(plan, "karaoke", False)),
+        "safe_zones.bottom": int(getattr(safe_zones, "bottom", 0) or 0),
+        "orig_style.margin_v": int(getattr(orig_style, "margin_v", 0) or 0),
+        "translation_style.margin_v": int(getattr(tr_style, "margin_v", 0) or 0),
+        "orig_style.font_size": int(getattr(orig_style, "font_size", 0) or 0),
+        "translation_style.font_size": int(getattr(tr_style, "font_size", 0) or 0),
+        "fade_in_ms": int(getattr(plan, "fade_in_ms", 0) or 0),
+        "fade_out_ms": int(getattr(plan, "fade_out_ms", 0) or 0),
+    }
+
+
+def _fx_values_equal(field: str, a: Any, b: Any) -> bool:
+    if field in {"font", "translation_font", "translation_fallback_color"}:
+        return str(a or "").strip().lower() == str(b or "").strip().lower()
+    return a == b
+
+
+def lint_fx_plan(
+    ir: TranscriptIR,
+    plan: Any,
+    *,
+    baseline: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Emit style advisories for risky overrides, elevated margins, or drift from suggest-fx baseline."""
     issues: list[dict[str, Any]] = []
     has_singing = any(s.kind == "singing" for s in ir.segments)
+    tr_style = getattr(plan, "translation_style", None)
     if not has_singing:
         if getattr(plan, "glow_fx", False):
             issues.append(
@@ -54,7 +91,6 @@ def lint_fx_plan(ir: TranscriptIR, plan: Any) -> list[dict[str, Any]]:
                     "speech-only project enables glow_fx=true; built-in non-singing presets keep glow_fx=false",
                 )
             )
-        tr_style = getattr(plan, "translation_style", None)
         color_mode = getattr(tr_style, "color_mode", None)
         fallback_color = str(getattr(tr_style, "fallback_color", "") or "").upper()
         if color_mode == "solid" and fallback_color and fallback_color != "#FFFFFF":
@@ -89,6 +125,56 @@ def lint_fx_plan(ir: TranscriptIR, plan: Any) -> list[dict[str, Any]]:
                 "info",
                 "FX_PUNCT_CLEANUP_OFF",
                 "both strip_trailing_punct and replace_inner_cjk_punct are false; verify this was intentional",
+            )
+        )
+
+    baseline_summary: dict[str, Any] | None = None
+    if isinstance(baseline, dict):
+        inner = baseline.get("summary")
+        baseline_summary = inner if isinstance(inner, dict) else baseline
+    current_summary = _fx_summary_for_diff(plan)
+
+    if baseline_summary:
+        diffs: list[dict[str, Any]] = []
+        for field, base_val in baseline_summary.items():
+            if field not in current_summary:
+                continue
+            cur_val = current_summary[field]
+            if not _fx_values_equal(field, base_val, cur_val):
+                diffs.append({"field": field, "baseline": base_val, "actual": cur_val})
+        if diffs:
+            summary_txt = ", ".join(f"{d['field']}: {d['baseline']!r} -> {d['actual']!r}" for d in diffs)
+            issues.append(
+                _issue(
+                    "warning",
+                    "FX_BASELINE_DRIFT",
+                    f"fx_plan deviates from suggest-fx baseline ({summary_txt}); confirm user request or rendering defect",
+                    diffs=diffs,
+                )
+            )
+
+    media = getattr(ir, "media", None)
+    display_h = int(getattr(media, "display_height", 0) or 1080)
+    aspect = str(getattr(media, "aspect_profile", "") or "landscape").lower()
+    scale = max(0.4, min(4.0, float(display_h) / 1080.0))
+    orig_mv = current_summary["orig_style.margin_v"]
+    tr_mv = current_summary["translation_style.margin_v"]
+    orig_limit = round(140 * scale)
+    tr_limit = round(70 * scale)
+    elevated: list[str] = []
+    base_orig_mv = baseline_summary.get("orig_style.margin_v") if baseline_summary else None
+    base_tr_mv = baseline_summary.get("translation_style.margin_v") if baseline_summary else None
+    if tr_mv > tr_limit and tr_mv != base_tr_mv:
+        elevated.append(f"translation_style.margin_v={tr_mv}px (> {tr_limit}px)")
+    if aspect == "landscape" and orig_mv > orig_limit and orig_mv != base_orig_mv:
+        elevated.append(f"orig_style.margin_v={orig_mv}px (> {orig_limit}px)")
+    if elevated:
+        issues.append(
+            _issue(
+                "warning",
+                "FX_ELEVATED_MARGIN",
+                f"unusually high subtitle margin ({', '.join(elevated)}); confirm explicit user request or hard occlusion",
+                elevated=elevated,
             )
         )
     return issues

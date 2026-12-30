@@ -349,6 +349,29 @@ def check_plan_fonts(ir, plan, families: list[str], dirs: list[Path]) -> dict[st
     }
 
 
+def summarize_fx_plan(plan) -> dict[str, Any]:
+    """Return a compact, comparable summary of style-defining FxPlan fields."""
+    return {
+        "display_mode": plan.display_mode,
+        "bilingual_order": plan.bilingual_order,
+        "font": plan.font,
+        "translation_font": plan.translation_font,
+        "strip_trailing_punct": bool(plan.strip_trailing_punct),
+        "replace_inner_cjk_punct": bool(plan.replace_inner_cjk_punct),
+        "translation_color_mode": plan.translation_style.color_mode,
+        "translation_fallback_color": plan.translation_style.fallback_color,
+        "glow_fx": bool(plan.glow_fx),
+        "karaoke": bool(plan.karaoke),
+        "safe_zones.bottom": int(plan.safe_zones.bottom),
+        "orig_style.margin_v": int(plan.orig_style.margin_v),
+        "translation_style.margin_v": int(plan.translation_style.margin_v),
+        "orig_style.font_size": int(plan.orig_style.font_size),
+        "translation_style.font_size": int(plan.translation_style.font_size),
+        "fade_in_ms": int(plan.fade_in_ms),
+        "fade_out_ms": int(plan.fade_out_ms),
+    }
+
+
 def record_fx_plan_usage(
     ws: Workspace,
     action: str,
@@ -373,22 +396,13 @@ def record_fx_plan_usage(
         "path": resolved_path,
         "sha256": sha256,
         "ts": now_iso(),
-        "summary": {
-            "display_mode": plan.display_mode,
-            "bilingual_order": plan.bilingual_order,
-            "font": plan.font,
-            "translation_font": plan.translation_font,
-            "strip_trailing_punct": bool(plan.strip_trailing_punct),
-            "replace_inner_cjk_punct": bool(plan.replace_inner_cjk_punct),
-            "translation_color_mode": plan.translation_style.color_mode,
-            "translation_fallback_color": plan.translation_style.fallback_color,
-            "glow_fx": bool(plan.glow_fx),
-            "karaoke": bool(plan.karaoke),
-        },
+        "summary": summarize_fx_plan(plan),
     }
     with ws.lock():
         ws.load_manifest()
         ws.manifest["fx_plan"] = entry
+        if action == "suggest_fx":
+            ws.manifest["fx_plan_baseline"] = entry
         ws.save_manifest()
     return entry
 

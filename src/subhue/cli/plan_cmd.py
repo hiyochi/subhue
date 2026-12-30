@@ -716,6 +716,15 @@ def _impl_verify(
         display_mode=plan.display_mode,
         target_language=plan.translation_language,
     )
+    if fx_plan:
+        from ..postprocess.linter import lint_fx_plan
+
+        fx_issues = lint_fx_plan(ir, plan, baseline=ws.manifest.get("fx_plan_baseline"))
+        if fx_issues:
+            lint["issues"].extend(fx_issues)
+            for item in fx_issues:
+                sev = item["severity"]
+                lint["counts"][sev] = lint["counts"].get(sev, 0) + 1
     blockers: list[str] = []
     review_items: list[dict[str, Any]] = []
     if stale_stages:

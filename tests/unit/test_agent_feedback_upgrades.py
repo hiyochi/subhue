@@ -576,6 +576,110 @@ def test_lint_unbalanced_quotes_and_fx_plan_safety_hints():
     assert lint_fx_plan(ir, FxPlan()) == []
 
 
+def test_fx_plan_baseline_drift_elevated_margin_and_verify(tmp_path: Path):
+    from subhue.cli.common import record_fx_plan_usage
+    from subhue.cli.plan_cmd import _impl_verify
+    from subhue.postprocess.linter import lint_fx_plan
+    from subhue.schema.fx_plan import FxPlan
+
+    video = tmp_path / "essay.mp4"
+    video.write_bytes(b"v" * 32)
+    ws = Workspace.create(tmp_path, video)
+    ir = _make_ir(
+        [
+            Segment(
+                id="seg_0001",
+                start_ms=0,
+                end_ms=3000,
+                text="Have you ever asked yourself",
+                kind="speech",
+                translations={"zh-CN": "你有没有问过自己"},
+            )
+        ]
+    )
+    ws.write_stage("07_formatted", ir)
+
+    baseline_plan = FxPlan(
+        font="Nunito",
+        translation_font="WenYuan Rounded SC",
+        strip_trailing_punct=True,
+        replace_inner_cjk_punct=True,
+        fade_in_ms=120,
+        fade_out_ms=120,
+        safe_zones={"top": 32, "bottom": 32, "left": 80, "right": 80},
+        orig_style={"margin_v": 0, "font_size": 40},
+        translation_style={"margin_v": 0, "font_size": 60},
+    )
+    baseline_path = tmp_path / "baseline.json"
+    baseline_path.write_text(baseline_plan.model_dump_json(), encoding="utf-8")
+    record_fx_plan_usage(ws, "suggest_fx", str(baseline_path), baseline_plan)
+
+    drifted_plan = FxPlan(
+        font="Arial",
+        translation_font="Source Han Sans CN",
+        strip_trailing_punct=False,
+        replace_inner_cjk_punct=False,
+        fade_in_ms=0,
+        fade_out_ms=0,
+        safe_zones={"top": 32, "bottom": 40, "left": 80, "right": 80},
+        orig_style={"margin_v": 204, "font_size": 42},
+        translation_style={"margin_v": 204, "font_size": 64},
+    )
+    drifted_path = tmp_path / "drifted.json"
+    drifted_path.write_text(drifted_plan.model_dump_json(), encoding="utf-8")
+    record_fx_plan_usage(ws, "export", str(drifted_path), drifted_plan)
+
+    ws.load_manifest()
+    assert ws.manifest["fx_plan"]["action"] == "export"
+    assert ws.manifest["fx_plan_baseline"]["action"] == "suggest_fx"
+    assert ws.manifest["fx_plan_baseline"]["summary"]["orig_style.margin_v"] == 0
+    assert ws.manifest["fx_plan"]["summary"]["orig_style.margin_v"] == 204
+
+    # Matching baseline produces zero drift or margin warnings.
+    assert lint_fx_plan(ir, baseline_plan, baseline=ws.manifest["fx_plan_baseline"]) == []
+
+    # Without baseline, elevated margins still trigger FX_ELEVATED_MARGIN, while presets stay quiet.
+    no_base_issues = lint_fx_plan(ir, drifted_plan)
+    assert any(i["code"] == "FX_ELEVATED_MARGIN" and i["severity"] == "warning" for i in no_base_issues)
+    concert_plan = FxPlan(orig_style={"margin_v": 62}, translation_style={"margin_v": 0})
+    assert not any(i["code"] == "FX_ELEVATED_MARGIN" for i in lint_fx_plan(ir, concert_plan))
+    portrait_ir = ir.model_copy(
+        update={
+            "media": ir.media.model_copy(
+                update={"aspect_profile": "portrait", "display_width": 1080, "display_height": 1920}
+            )
+        }
+    )
+    portrait_plan = FxPlan(
+        safe_zones={"top": 80, "bottom": 520, "left": 40, "right": 96},
+        orig_style={"margin_v": 6},
+        translation_style={"margin_v": 0},
+    )
+    assert not any(i["code"] == "FX_ELEVATED_MARGIN" for i in lint_fx_plan(portrait_ir, portrait_plan))
+
+    # verify surfaces FX_BASELINE_DRIFT + FX_ELEVATED_MARGIN as review_items (non-blocking needs_review).
+    ver_drift = _impl_verify(work_dir=str(ws.run_dir), fx_plan=str(drifted_path), strict=True)
+    review_codes = {i["code"] for i in ver_drift["review_items"]}
+    assert {"FX_BASELINE_DRIFT", "FX_ELEVATED_MARGIN"}.issubset(review_codes)
+    assert ver_drift["delivery_status"] == "needs_review"
+    drift_item = next(i for i in ver_drift["review_items"] if i["code"] == "FX_BASELINE_DRIFT")
+    drift_fields = {d["field"] for d in drift_item["diffs"]}
+    assert {
+        "font",
+        "translation_font",
+        "strip_trailing_punct",
+        "replace_inner_cjk_punct",
+        "orig_style.margin_v",
+        "translation_style.margin_v",
+        "safe_zones.bottom",
+        "fade_in_ms",
+    }.issubset(drift_fields)
+
+    ver_clean = _impl_verify(work_dir=str(ws.run_dir), fx_plan=str(baseline_path), strict=True)
+    assert not any(i["code"] in {"FX_BASELINE_DRIFT", "FX_ELEVATED_MARGIN"} for i in ver_clean["review_items"])
+    assert ver_clean["delivery_status"] == "ready"
+
+
 def test_worker_execute_request_attaches_worker_ms(monkeypatch):
     from subhue.core import worker
 
