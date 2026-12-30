@@ -18,6 +18,29 @@ _HARD_PUNCT_RE = re.compile(r"[。！？!?；;]+[\"”’」』）】\)]*$|\.(?!
 _SOFT_PUNCT_RE = re.compile(r"[,，、：:]+[\"”’」』）】\)]*$")
 _ABBREV_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|etc|e\.g|i\.e)\.$", re.IGNORECASE)
 _CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_CLAUSE_STARTERS = frozenset(
+    {
+        "and",
+        "but",
+        "or",
+        "so",
+        "because",
+        "once",
+        "when",
+        "while",
+        "if",
+        "than",
+        "that",
+        "which",
+        "who",
+        "where",
+        "although",
+        "though",
+        "until",
+        "before",
+        "after",
+    }
+)
 
 
 def _is_cjk_text(text: str, language: str | None) -> bool:
@@ -174,9 +197,10 @@ def _split_segment_by_words(
     last_soft_idx: int | None = None
     last_gap_idx: int | None = None
     last_gap_ms = 0
+    last_clause_idx: int | None = None
 
     def _flush(split_idx: int | None = None) -> None:
-        nonlocal cur_chars, last_soft_idx, last_gap_idx, last_gap_ms
+        nonlocal cur_chars, last_soft_idx, last_gap_idx, last_gap_ms, last_clause_idx
         if not cur:
             return
         if split_idx is None or split_idx <= 0 or split_idx >= len(cur):
@@ -186,6 +210,7 @@ def _split_segment_by_words(
             last_soft_idx = None
             last_gap_idx = None
             last_gap_ms = 0
+            last_clause_idx = None
         else:
             groups.append(cur[:split_idx])
             rest = cur[split_idx:]
@@ -195,6 +220,7 @@ def _split_segment_by_words(
             last_soft_idx = None
             last_gap_idx = None
             last_gap_ms = 0
+            last_clause_idx = None
 
     for idx, word in enumerate(words):
         tok = word_display_tokens[idx]
@@ -206,6 +232,8 @@ def _split_segment_by_words(
             elif gap > last_gap_ms and len(cur) >= 2:
                 last_gap_ms = gap
                 last_gap_idx = len(cur)
+            if tok.strip().lower().strip(".,!?\"'()“”’") in _CLAUSE_STARTERS and len(cur) >= 2:
+                last_clause_idx = len(cur)
         cur.append(word)
         cur_chars += len(tok.strip()) + (0 if cjk else 1)
         dur = cur[-1].end_ms - cur[0].start_ms
@@ -215,10 +243,15 @@ def _split_segment_by_words(
         if _ends_soft_punct(tok) and len(cur) >= 2:
             last_soft_idx = len(cur)
         if dur >= max_duration_ms or cur_chars >= max_chars:
+            # Avoid stranding a 1-word sentence tail (e.g. "playing?") right before hard punctuation.
+            if dur < max_duration_ms + 1200 and idx + 1 < len(words) and _ends_hard_punct(word_display_tokens[idx + 1]):
+                continue
             if last_soft_idx is not None and last_soft_idx >= 2:
                 _flush(last_soft_idx)
             elif last_gap_idx is not None and last_gap_ms >= 150 and last_gap_idx >= 2:
                 _flush(last_gap_idx)
+            elif last_clause_idx is not None and last_clause_idx >= 2:
+                _flush(last_clause_idx)
             elif len(cur) >= 2:
                 _flush()
     _flush()

@@ -430,8 +430,9 @@ def suggest_segment_roles(ir: TranscriptIR) -> tuple[dict[str, SegmentRole], dic
                 hook_idx = cand
 
     roles: dict[str, SegmentRole] = {}
+    has_singing = any(s.kind == "singing" for s in segs)
     for idx, seg in enumerate(segs):
-        if seg.kind == "speech":
+        if seg.kind == "speech" and has_singing:
             roles[seg.id] = "mc"
         elif idx == hook_idx:
             roles[seg.id] = "hook"
@@ -463,16 +464,17 @@ def collect_review_items(ir: TranscriptIR, *, long_cue_ms: int = 7000) -> list[d
         norm = _normalize_lyric(seg.text)
         dur_ms = max(0, seg.end_ms - seg.start_ms)
         if seg.kind == "speech":
-            items.append(
-                {
-                    "seg_id": seg.id,
-                    "reason": "mc_verify",
-                    "start_ms": seg.start_ms,
-                    "end_ms": seg.end_ms,
-                    "text": seg.text,
-                    "hint": speech_hint,
-                }
-            )
+            if has_singing:
+                items.append(
+                    {
+                        "seg_id": seg.id,
+                        "reason": "mc_verify",
+                        "start_ms": seg.start_ms,
+                        "end_ms": seg.end_ms,
+                        "text": seg.text,
+                        "hint": speech_hint,
+                    }
+                )
             if _has_proper_noun_cluster(seg.text):
                 items.append(
                     {

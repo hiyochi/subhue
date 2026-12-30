@@ -24,7 +24,7 @@ from .common import guarded, load_latest, parse_range_ms, project_dir, workspace
 from .edit_cmd import _USER_REVIEW_CODES, _fmt_ms_tc
 from .ir_builders import ensure_media, resolve_center_channel, resolve_vocal_sep_engine
 
-_VALID_MODALITIES = {"audio", "audio+keyframes", "video"}
+_VALID_MODALITIES = {"audio", "keyframes", "audio+keyframes", "video"}
 _DIFF_TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
 _REASON_PRIORITY = {
     "HALLUCINATION": 0,
@@ -262,6 +262,12 @@ def _impl_review_clips(
     has_video = bool(media.get("has_video"))
     if chosen_modality in {"video", "audio+keyframes"} and not has_video:
         chosen_modality = "audio"
+    elif chosen_modality == "keyframes" and not has_video:
+        raise SubhueError(
+            "NO_VIDEO_STREAM",
+            "cannot export --modality keyframes for an audio-only media file",
+            exit_code=EXIT_USAGE,
+        )
     duration_ms = int(media.get("duration_ms") or 0)
     if range_:
         req_start, req_end = parse_range_ms(range_)
@@ -388,21 +394,22 @@ def _impl_review_clips(
                 )
             entry["media_path"] = str(clip_path)
         else:
-            clip_path = target_dir / f"{stem}.m4a"
-            with atomic_media_output(clip_path) as staged:
-                encode_audio_chunk_capped(
-                    audio_src,
-                    staged,
-                    cfg,
-                    start_ms=start_ms,
-                    end_ms=end_ms,
-                    max_chunk_mb=2.0,
-                    center=audio_center,
-                    offset_ms=audio_offset_ms,
-                    audio_stream_index=audio_stream_index,
-                )
-            entry["audio_path"] = str(clip_path)
-            if chosen_modality == "audio+keyframes":
+            if chosen_modality in {"audio", "audio+keyframes"}:
+                clip_path = target_dir / f"{stem}.m4a"
+                with atomic_media_output(clip_path) as staged:
+                    encode_audio_chunk_capped(
+                        audio_src,
+                        staged,
+                        cfg,
+                        start_ms=start_ms,
+                        end_ms=end_ms,
+                        max_chunk_mb=2.0,
+                        center=audio_center,
+                        offset_ms=audio_offset_ms,
+                        audio_stream_index=audio_stream_index,
+                    )
+                entry["audio_path"] = str(clip_path)
+            if chosen_modality in {"keyframes", "audio+keyframes"}:
                 sheet_path = target_dir / f"{stem}_keyframes.png"
                 if range_:
                     frame_count = max(2, min(24, round((end_ms - start_ms) / 1000.0 * fps)))
@@ -431,7 +438,24 @@ def _impl_review_clips(
         total_diffs = 0
         resolved_model: str | None = cross_check_model
         for entry in clips:
-            clip_media = Path(entry.get("audio_path") or entry.get("media_path") or "")
+            clip_media_raw = entry.get("audio_path") or entry.get("media_path")
+            if not clip_media_raw:
+                tmp_m4a = target_dir / f"clip_{entry['index']:03d}_{_fmt_file_tc(int(entry['start_ms']))}.m4a"
+                with atomic_media_output(tmp_m4a) as staged:
+                    encode_audio_chunk_capped(
+                        audio_src,
+                        staged,
+                        cfg,
+                        start_ms=int(entry["start_ms"]),
+                        end_ms=int(entry["end_ms"]),
+                        max_chunk_mb=2.0,
+                        center=audio_center,
+                        offset_ms=audio_offset_ms,
+                        audio_stream_index=audio_stream_index,
+                    )
+                entry["audio_path"] = str(tmp_m4a)
+                clip_media_raw = str(tmp_m4a)
+            clip_media = Path(clip_media_raw)
             orig_text = " ".join(s["text"].strip() for s in entry["segments"] if s.get("text"))
             cc_result = _run_clip_cross_check(
                 clip_media,
@@ -506,7 +530,7 @@ def _impl_review_clips(
 def review_clips_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
-    modality: str = typer.Option("audio", "--modality", help="audio | audio+keyframes | video"),
+    modality: str = typer.Option("audio", "--modality", help="audio | keyframes | audio+keyframes | video"),
     codes: str | None = typer.Option(
         None, "--codes", help="comma-separated lint codes or review reasons (e.g. mc_verify,ALIGN_COLLAPSED)"
     ),

@@ -538,6 +538,20 @@ def apply_patch(
                 raise SubhueError("PATCH_INVALID", "set_text requires text")
             old_text = seg.text
             seg.text = op.text
+            word_sync_note: str | None = None
+            if op.text != old_text and seg.words:
+                new_tokens = op.text.split()
+                if len(new_tokens) == len(seg.words):
+                    for word_obj, new_tok in zip(seg.words, new_tokens, strict=True):
+                        word_obj.text = new_tok
+                    seg.ext.pop("words_dirty", None)
+                    word_sync_note = f"synced {len(seg.words)} word(s)"
+                else:
+                    seg.ext["words_dirty"] = True
+                    seg.ext["alignment_status"] = "stale"
+                    word_sync_note = (
+                        f"word count changed ({len(seg.words)} -> {len(new_tokens)}); marked alignment stale"
+                    )
             if op.text != old_text and op.color_spans is None and seg.color_spans:
                 new_len = grapheme_len(op.text)
                 clipped: list[ColorSpan] = []
@@ -568,9 +582,10 @@ def apply_patch(
                         f"invalid kind {op.kind!r}; expected one of {', '.join(sorted(_VALID_KINDS))}",
                     )
                 seg.kind = cast(Literal["speech", "singing", "sound_event", "music"], op.kind)
-                summaries.append(f"set text and kind={op.kind} for {seg.id}")
+                msg = f"set text and kind={op.kind} for {seg.id}"
             else:
-                summaries.append(f"set text for {seg.id}")
+                msg = f"set text for {seg.id}"
+            summaries.append(f"{msg} ({word_sync_note})" if word_sync_note else msg)
         elif op.op == "set_kind":
             seg = _find_segment(new_ir, op.seg_id)
             if op.kind is None or op.kind not in _VALID_KINDS:

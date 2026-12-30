@@ -280,21 +280,70 @@ def lint_ir(
             )
         chars = grapheme_len(seg.text)
         if duration > 0:
-            cps = chars / (duration / 1000)
-            speech_limit = (
+            dur_s = duration / 1000
+            orig_cps = chars / dur_s
+            orig_speech_limit = (
                 max_cps_speech
                 if max_cps_speech is not None
                 else _default_speech_cps(seg.text, seg.language or ir.source.primary_language)
             )
-            limit = max_cps_singing if seg.kind == "singing" else speech_limit
-            if cps > limit:
+            orig_limit = max_cps_singing if seg.kind == "singing" else orig_speech_limit
+
+            tr_lang_for_cps: str | None = None
+            tr_text_for_cps: str | None = None
+            if display_mode in {"bilingual", "translated_only"}:
+                cand_lang = target_language or coverage["target_language"]
+                if cand_lang and seg.translations.get(cand_lang, "").strip():
+                    tr_lang_for_cps = cand_lang
+                    tr_text_for_cps = seg.translations[cand_lang]
+                elif not cand_lang:
+                    for lg, val in seg.translations.items():
+                        if val and val.strip():
+                            tr_lang_for_cps = lg
+                            tr_text_for_cps = val
+                            break
+
+            if tr_text_for_cps is not None:
+                tr_cps = grapheme_len(tr_text_for_cps) / dur_s
+                tr_speech_limit = (
+                    max_cps_speech
+                    if max_cps_speech is not None
+                    else _default_speech_cps(tr_text_for_cps, tr_lang_for_cps)
+                )
+                tr_limit = max_cps_singing if seg.kind == "singing" else tr_speech_limit
+                if tr_cps > tr_limit:
+                    issues.append(
+                        _issue(
+                            "warning",
+                            "HIGH_CPS",
+                            f"translation CPS {tr_cps:.1f} exceeds limit {tr_limit} [{tr_lang_for_cps}]",
+                            seg.id,
+                            cps=round(tr_cps, 2),
+                            tr_cps=round(tr_cps, 2),
+                            orig_cps=round(orig_cps, 2),
+                            lang=tr_lang_for_cps,
+                        )
+                    )
+                if orig_cps > orig_limit and display_mode == "bilingual":
+                    issues.append(
+                        _issue(
+                            "info",
+                            "ORIG_HIGH_CPS",
+                            f"source CPS {orig_cps:.1f} exceeds limit {orig_limit}",
+                            seg.id,
+                            orig_cps=round(orig_cps, 2),
+                            tr_cps=round(tr_cps, 2),
+                        )
+                    )
+            elif orig_cps > orig_limit:
                 issues.append(
                     _issue(
                         "warning",
                         "HIGH_CPS",
-                        f"CPS {cps:.1f} exceeds limit {limit}",
+                        f"CPS {orig_cps:.1f} exceeds limit {orig_limit}",
                         seg.id,
-                        cps=round(cps, 2),
+                        cps=round(orig_cps, 2),
+                        orig_cps=round(orig_cps, 2),
                     )
                 )
         if len(seg.text) >= 8 and re.search(r"(.{2,6})\1{2,}", seg.text):

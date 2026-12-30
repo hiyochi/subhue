@@ -229,6 +229,7 @@ def test_verify_command_and_enriched_inspect_resume_brief(tmp_path, monkeypatch,
         strict=True,
     )
     assert ver_ok["delivery_status"] == "needs_review"
+    assert ver_ok["deliverable"] is True
     assert ver_ok["artifact"]["packets"] == 2
     assert ver_ok["blockers"] == []
 

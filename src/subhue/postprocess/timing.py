@@ -180,11 +180,21 @@ def refine_timing(
                 trimmed += 1
     for seg in ir.segments:
         _clamp_words(seg)
+    id_map: dict[str, str] = {}
+    if splits > 0:
+        ordered = sorted(ir.segments, key=lambda s: (s.start_ms, s.track, s.id))
+        for new_idx, seg in enumerate(ordered, start=1):
+            new_id = f"seg_{new_idx:04d}"
+            if seg.id != new_id:
+                id_map[seg.id] = new_id
+                seg.id = new_id
+        ir.segments = ordered
     has_cross_overlap = mark_overlapping_tracks(ir) > 0
     return {
         "segments": len(ir.segments),
         "split_segments": splits,
         "trimmed_overlaps": trimmed,
         "cross_track_overlap": has_cross_overlap,
+        "id_map": id_map,
         "frozen": True,
     }

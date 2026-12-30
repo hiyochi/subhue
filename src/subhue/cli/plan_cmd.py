@@ -10,6 +10,7 @@ import typer
 from ..core.config import (
     CLOUD_PROVIDERS,
     LOCAL_PROVIDER_ENVS,
+    MULTIMODAL_PROVIDERS,
     _local_env_installed,
     build_cloud_asr_recommendations,
     configured_display_mode,
@@ -214,8 +215,8 @@ def _build_short_video_guidance(
         reason = "offline or cloud upload disabled; use local ASR with optional review-clips --range spot-check"
     elif no_host_audio:
         tier = "local"
-        modality = "audio+keyframes"
-        reason = "host agent lacks audio input; use local ASR + targeted keyframe review with `review-clips --range`"
+        modality = "keyframes"
+        reason = "host agent lacks audio input; use local ASR + timestamped keyframe review with `review-clips --modality keyframes --range`"
     elif profile_name in visual_profiles:
         tier = "host_agent"
         modality = "audio+keyframes"
@@ -246,7 +247,7 @@ def _build_short_video_guidance(
         "reason": reason,
         "hybrid_alternative": (
             "run local ASR + align first, then export ambiguous windows with "
-            "`subhue review-clips --for <video> --range MM:SS-MM:SS --modality audio+keyframes --fps 3`"
+            f"`subhue review-clips --for <video> --range MM:SS-MM:SS --modality {'keyframes' if no_host_audio else 'audio+keyframes'} --fps 3`"
         ),
     }
 
@@ -526,7 +527,7 @@ def _impl_plan(
         "candidate_options": matrix["candidate_options"],
         "aligner_options": aligner_options,
         "skipped_providers": skipped,
-        "modality": profile.get("modality", "audio"),
+        "modality": str(profile.get("modality", "audio")) if chosen in MULTIMODAL_PROVIDERS else "audio",
         "vocal_sep": bool(profile.get("vocal_sep")),
         "vocal_sep_stage": sep_stage,
         "align_mode": align_mode,
@@ -762,7 +763,7 @@ def _impl_verify(
         "display_mode": plan.display_mode,
         "translation_language": plan.translation_language,
         "delivery_status": delivery_status,
-        "deliverable": delivery_status == "ready",
+        "deliverable": not blockers,
         "blockers": blockers,
         "review_items": review_items,
         "stale": stale_stages,

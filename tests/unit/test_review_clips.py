@@ -141,7 +141,9 @@ def test_review_clips_cli_real_ffmpeg(tmp_path, monkeypatch, sample_video):
     media = probe_media(sample_video, cfg)
     media["fingerprint"] = ws.manifest["video"]["fingerprint"]
     ws.set_media(media)
-    ir = make_ir(segments=[make_segment("seg_0001", 500, 1500, "check me", kind="speech")])
+    ir = make_ir(
+        segments=[make_segment("seg_0001", 500, 1500, "check me", kind="speech", ext={"align_note": "collapsed_span"})]
+    )
     ir.media = MediaInfo.model_validate(media)
     ws.write_stage("04_aligned", ir)
 
@@ -366,3 +368,170 @@ def test_review_clips_cross_check_and_diff_transcripts(tmp_path, monkeypatch):
         {"type": "replace", "original": "Us", "alternative": "P"},
     ]
     assert "cross-check found 2 disagreement" in res["next"]
+
+
+def test_review_clips_keyframes_only_and_guidance(tmp_path, monkeypatch):
+    from subhue.cli.plan_cmd import _build_short_video_guidance
+
+    guidance = _build_short_video_guidance(
+        profile_name="commentary",
+        media_summary={"duration_ms": 45_000},
+        offline=False,
+        no_host_audio=True,
+        allow_cloud_upload=True,
+    )
+    assert guidance is not None
+    assert guidance["recommended_modality"] == "keyframes"
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    video = project / "essay.mp4"
+    video.write_bytes(b"v" * 64)
+    ws = Workspace.create(project, video)
+    media = {
+        "file_name": video.name,
+        "coded_width": 1280,
+        "coded_height": 720,
+        "display_width": 1280,
+        "display_height": 720,
+        "duration_ms": 30_000,
+        "has_video": True,
+        "fingerprint": ws.manifest["video"]["fingerprint"],
+    }
+    ws.set_media(media)
+    ir = make_ir(revision=1, segments=[make_segment("seg_0001", 10_000, 14_000, "Lies of P boss")])
+    ir.media = MediaInfo.model_validate(media)
+    ws.write_stage("04_aligned", ir)
+    monkeypatch.chdir(project)
+
+    audio_called = False
+
+    def fail_audio(*_a, **_kw):
+        nonlocal audio_called
+        audio_called = True
+        raise AssertionError("audio should not be encoded for --modality keyframes")
+
+    def fake_sheet(_src, dst, *_a, **_kw):
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"PNG")
+        return Path(dst)
+
+    monkeypatch.setattr(review_cmd, "encode_audio_chunk_capped", fail_audio)
+    monkeypatch.setattr(review_cmd, "make_keyframe_sheet", fake_sheet)
+
+    res = review_cmd._impl_review_clips(video=str(video), modality="keyframes", fps=2.0, range_="00:10-00:14")
+    assert not audio_called
+    assert "audio_path" not in res["clips"][0]
+    assert Path(res["clips"][0]["keyframes_path"]).is_file()
+
+
+def test_set_text_word_sync_bilingual_cps_and_refine_timing_ids():
+    from subhue.postprocess.linter import lint_ir
+    from subhue.postprocess.resegment import _split_segment_by_words
+    from subhue.postprocess.timing import refine_timing
+    from subhue.schema.ir import Word
+    from subhue.schema.patch import PatchRequest, apply_patch
+
+    # 1. set_text preserves timestamps on same word count, flags stale on changed count
+    ir = make_ir(
+        revision=1,
+        segments=[
+            make_segment("seg_0001", 0, 2000, "Last of Us").model_copy(
+                update={
+                    "words": [
+                        Word(text="Last", start_ms=0, end_ms=500),
+                        Word(text="of", start_ms=500, end_ms=800),
+                        Word(text="Us", start_ms=800, end_ms=1400),
+                    ],
+                    "ext": {"alignment_status": "aligned"},
+                }
+            )
+        ],
+    )
+    patched_same, report_same = apply_patch(
+        ir,
+        PatchRequest(
+            base_revision=1,
+            mode="proofread",
+            operations=[{"op": "set_text", "seg_id": "seg_0001", "text": "Lies of P"}],
+        ),
+    )
+    s1 = patched_same.segments[0]
+    assert [w.text for w in s1.words] == ["Lies", "of", "P"]
+    assert [(w.start_ms, w.end_ms) for w in s1.words] == [(0, 500), (500, 800), (800, 1400)]
+    assert s1.ext["alignment_status"] == "aligned"
+    assert "synced 3 word(s)" in report_same["summaries"][0]
+
+    patched_diff, report_diff = apply_patch(
+        patched_same,
+        PatchRequest(
+            base_revision=2,
+            mode="proofread",
+            operations=[{"op": "set_text", "seg_id": "seg_0001", "text": "Bloodborne"}],
+        ),
+    )
+    assert patched_diff.segments[0].ext["words_dirty"] is True
+    assert patched_diff.segments[0].ext["alignment_status"] == "stale"
+    assert "marked alignment stale" in report_diff["summaries"][0]
+
+    # 2. Bilingual HIGH_CPS checks translation CPS as warning and source CPS as info
+    bi_ir = make_ir(
+        revision=1,
+        segments=[
+            make_segment(
+                "seg_0001",
+                0,
+                1000,
+                "Why does a game that constantly kills us feel good?",
+                translations={"zh-CN": "它为什么好玩？"},
+            )
+        ],
+    )
+    bi_lint = lint_ir(bi_ir, display_mode="bilingual", target_language="zh-CN")
+    assert not any(i["code"] == "HIGH_CPS" for i in bi_lint["issues"])
+    assert any(i["code"] == "ORIG_HIGH_CPS" and i["severity"] == "info" for i in bi_lint["issues"])
+
+    # 3. refine_timing renumbers IDs chronologically after pause splits
+    t_ir = make_ir(
+        revision=1,
+        segments=[
+            make_segment("seg_0001", 0, 3000, "First second").model_copy(
+                update={
+                    "words": [
+                        Word(text="First", start_ms=0, end_ms=500),
+                        Word(text="second", start_ms=1200, end_ms=1700),
+                    ]
+                }
+            ),
+            make_segment("seg_0002", 2500, 3500, "Third"),
+        ],
+    )
+    t_res = refine_timing(t_ir, pause_ms=300)
+    assert [s.id for s in t_ir.segments] == ["seg_0001", "seg_0002", "seg_0003"]
+    assert t_res["id_map"]
+
+    # 4. resegment does not strand a 1-word tail right before hard punctuation
+    r_seg = make_segment("seg_0001", 0, 6200, "hard to put down once you've started playing?").model_copy(
+        update={
+            "words": [
+                Word(text="hard", start_ms=0, end_ms=600),
+                Word(text="to", start_ms=600, end_ms=1200),
+                Word(text="put", start_ms=1200, end_ms=1800),
+                Word(text="down", start_ms=1800, end_ms=2600),
+                Word(text="once", start_ms=2600, end_ms=3400),
+                Word(text="you've", start_ms=3400, end_ms=4400),
+                Word(text="started", start_ms=4400, end_ms=5600),
+                Word(text="playing?", start_ms=5600, end_ms=6200),
+            ]
+        }
+    )
+    split_parts = _split_segment_by_words(
+        r_seg,
+        max_duration_ms=5500,
+        pause_ms=300,
+        min_duration_ms=600,
+        max_chars=120,
+        cjk=False,
+        existing_ids={"seg_0001"},
+    )
+    assert all(p.text.strip() != "playing?" for p in split_parts)

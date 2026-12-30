@@ -121,5 +121,6 @@ Run `subhue lint --for <video> --fx-plan fx_plan.json --strict` (or `--font <nam
 | `MISSING_FONT` / `FONT_FALLBACK` | warning | Configured font or glyphs missing |
 | `SHORT_SEGMENT` / `NO_ALIGNMENT` / `OVERLAPPING_TRACKS` / `RELAY_COLOR_NO_TR_SPANS` | info | Advisory cues for timing, multi-track review, or relay-colored lines lacking `translation_color_spans` |
 | `UNBALANCED_QUOTES` | info | Mismatched typographic/CJK quote pairs (`“”`, `‘’`, `《》`, `「」`, `『』`) in original text or translation |
+| `ORIG_HIGH_CPS` | info | In `bilingual` mode, source audio speech rate exceeds the threshold while `HIGH_CPS` checks the target translation |
 | `FX_SPEECH_GLOW` / `FX_TRANSLATION_COLOR` / `FX_TRANSLATION_MIRROR` / `FX_SYSTEM_DEFAULT_FONT` / `FX_PUNCT_CLEANUP_OFF` | info | Advisory `lint --fx-plan` checks when an `fx_plan.json` deviates from safe speech presets (likely hand-written) |
 | `FX_BASELINE_DRIFT` / `FX_ELEVATED_MARGIN` | warning | Style fields drifted from `manifest.fx_plan_baseline` (written by `suggest-fx`) or subtitle margins are unusually high; also surfaced in `verify --fx-plan` `review_items` — justify with user request or confirmed rendering defect, or restore defaults |

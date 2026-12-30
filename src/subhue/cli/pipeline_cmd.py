@@ -465,9 +465,13 @@ def _impl_transcribe(
         ws.manifest["profile"] = profile_name
         ws.manifest["provider"] = output.provider
         ws.manifest["align_mode"] = align_mode
-        ws.manifest["vocal_sep_engine"] = sep_engine
-        if sep_model:
-            ws.manifest["vocal_sep_model"] = str(sep_model)
+        if profile.get("vocal_sep"):
+            ws.manifest["vocal_sep_engine"] = sep_engine
+            if sep_model:
+                ws.manifest["vocal_sep_model"] = str(sep_model)
+        else:
+            ws.manifest.pop("vocal_sep_engine", None)
+            ws.manifest.pop("vocal_sep_model", None)
         if output.provider == "qwen3-asr" and output.model:
             ws.manifest["qwen_asr_model"] = output.model
         else:
@@ -561,7 +565,7 @@ def _impl_transcribe(
         "decision": decision_summary,
         "align_mode": align_mode,
         "vocal_sep_stage": sep_stage,
-        "vocal_sep_engine": sep_engine,
+        "vocal_sep_engine": sep_engine if profile.get("vocal_sep") else None,
         "skipped_providers": skipped_providers,
         "data_policy": data_policy,
         "segments": len(ir.segments),
@@ -858,7 +862,7 @@ def _impl_align(
     needs_resegment = long_speech_count > 0 and (avg_speech_ms > 7000 or max_speech_ms > 10000)
 
     align_chosen = str(report.get("aligner") or resolved_aligner)
-    align_default_source = "human" if explicit_aligner != "auto" else ("policy" if align_decisions else "default")
+    align_default_source = "policy" if (explicit_aligner != "auto" or align_decisions) else "default"
     align_decided_by = normalize_decided_by(decided_by, fallback=align_default_source)
     align_reason = str(
         decision_reason or (align_decisions[0]["reason"] if align_decisions else f"aligner={align_chosen}")
