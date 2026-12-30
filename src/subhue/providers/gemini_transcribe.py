@@ -48,6 +48,36 @@ def _parse_offset_ms(value: Any) -> int | None:
         return None
 
 
+def _is_cjk_char(ch: str) -> bool:
+    code = ord(ch)
+    return (
+        0x3000 <= code <= 0x303F  # CJK symbols and punctuation
+        or 0x3040 <= code <= 0x309F  # Hiragana
+        or 0x30A0 <= code <= 0x30FF  # Katakana
+        or 0x3400 <= code <= 0x4DBF  # CJK Extension A
+        or 0x4E00 <= code <= 0x9FFF  # CJK Unified Ideographs
+        or 0xAC00 <= code <= 0xD7AF  # Hangul
+        or 0xF900 <= code <= 0xFAFF  # CJK Compatibility Ideographs
+        or 0xFF00 <= code <= 0xFFEF  # Fullwidth forms
+    )
+
+
+def _join_tokens(tokens: list[str]) -> str:
+    """Join word or part strings without inserting spaces between CJK tokens or before punctuation."""
+    parts = [str(t).strip() for t in tokens if str(t).strip()]
+    if not parts:
+        return ""
+    out = parts[0]
+    for tok in parts[1:]:
+        prev_ch = out[-1]
+        next_ch = tok[0]
+        if next_ch in ".,!?;:)]}" or _is_cjk_char(prev_ch) or _is_cjk_char(next_ch):
+            out += tok
+        else:
+            out += " " + tok
+    return out
+
+
 def _normalize_speaker_label(raw: str | None) -> str | None:
     label = str(raw or "").strip()
     if not label:
@@ -154,7 +184,7 @@ def extract_transcription_parts(response: dict[str, Any]) -> dict[str, Any]:
                 entry["language"] = p_lang
             words.append(entry)
     return {
-        "text": " ".join(text_pieces).strip(),
+        "text": _join_tokens(text_pieces),
         "language": primary_language,
         "words": words,
     }
@@ -188,7 +218,7 @@ def _group_words_into_segments(
             if local_id not in discovered_speakers:
                 discovered_speakers.append(local_id)
         lang = str(bucket[0].get("language") or primary_language or "") or None
-        text = " ".join(str(w["text"]) for w in bucket).strip()
+        text = _join_tokens([str(w["text"]) for w in bucket])
         abs_words = [
             {
                 "text": str(w["text"]),

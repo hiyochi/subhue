@@ -593,6 +593,39 @@ def _fmt_bytes(num: float) -> str:
     return f"{int(val)} B"
 
 
+def _format_models_catalog(data: dict[str, Any]) -> str:
+    tier = data.get("tier") or "cloud"
+    provider = data.get("provider")
+    scope = f"tier={tier}, provider={provider}" if provider else f"tier={tier}"
+    lines = [f"Models catalog ({scope}): {data.get('count', 0)} model(s)"]
+    for item in data.get("models") or []:
+        prov = item.get("provider") or "?"
+        model_id = item.get("model") or "?"
+        status = item.get("status") or "active"
+        cost = item.get("cost_tier") or "?"
+        caps: list[str] = []
+        if "video" in (item.get("modalities") or []):
+            caps.append("video")
+        if item.get("word_timestamps"):
+            caps.append("word_ts")
+        if item.get("diarization"):
+            max_d = item.get("max_diarization_minutes")
+            caps.append(f"diarize<={max_d}m" if max_d else "diarize")
+        kt = item.get("keyterms_limit") or 0
+        if kt:
+            caps.append(f"keyterms<={kt}")
+        cap_desc = f"  [{', '.join(caps)}]" if caps else ""
+        replaced = f" -> {item['replaced_by']}" if item.get("replaced_by") else ""
+        pricing = item.get("pricing_ref") if isinstance(item.get("pricing_ref"), dict) else None
+        p_note = ""
+        if pricing and pricing.get("as_of"):
+            stale = " stale" if pricing.get("pricing_stale") else ""
+            p_note = f" (pricing as_of={pricing['as_of']}{stale})"
+        best = f" — {item['best_for']}" if item.get("best_for") else ""
+        lines.append(f"  {prov}/{model_id} [{status}, {cost}]{replaced}{cap_desc}{p_note}{best}")
+    return "\n".join(lines)
+
+
 def _format_cleanup(data: dict[str, Any]) -> str:
     is_dry = bool(data.get("dry_run"))
     mode = "DRY-RUN" if is_dry else "CLEANED"
@@ -661,6 +694,8 @@ def format_payload(payload: Any, fmt: str | None = None, *, command: str | None 
         return _format_env_status(safe)
     if "cache_dir" in safe and "models" in safe:
         return _format_models_status(safe)
+    if "models" in safe and "tier" in safe and "count" in safe and "cache_dir" not in safe:
+        return _format_models_catalog(safe)
     if "jobs" in safe or "job" in safe:
         return _format_status(safe)
     if ("stages" in safe and "next" in safe) or (

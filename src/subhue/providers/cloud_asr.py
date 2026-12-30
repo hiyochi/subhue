@@ -9,7 +9,7 @@ import httpx
 
 from ..core.config import get_secret
 from ..core.sanitize import redact_text
-from ..schema.response import EXIT_HARDWARE, EXIT_NETWORK, EXIT_USAGE, SubhueError
+from ..schema.response import EXIT_DEPENDENCY, EXIT_HARDWARE, EXIT_NETWORK, EXIT_USAGE, SubhueError
 from .base import Provider, ProviderContext, ProviderOutput, ProviderSegment
 
 MOSS_API_URL = "https://api.mosi.cn/v1/audio/transcriptions"
@@ -70,6 +70,19 @@ def extract_keyterms_from_ref(
         if len(terms) >= limit:
             break
     return terms
+
+
+def _raise_auth_if_needed(resp: httpx.Response, *, provider: str, env_var: str, prefix: str = "") -> None:
+    if resp.status_code not in {401, 403}:
+        return
+    label = f"{prefix}: " if prefix else ""
+    raise SubhueError(
+        "API_KEY_INVALID",
+        f"{label}{provider} API authentication failed (HTTP {resp.status_code}): {redact_text((resp.text or '')[:300])}",
+        exit_code=EXIT_DEPENDENCY,
+        hint=f"verify {env_var} in env / .env, or switch to another provider",
+        details={"provider": provider, "status_code": resp.status_code, "env_var": env_var},
+    )
 
 
 _CAPABILITIES_BY_PROVIDER: dict[str, dict[str, bool]] = {
@@ -155,10 +168,11 @@ class CloudAsrProvider(Provider):
                     content=fh,
                 )
             if resp.status_code >= 400:
+                _raise_auth_if_needed(resp, provider="deepgram", env_var="DEEPGRAM_API_KEY")
                 raise SubhueError(
                     "DEEPGRAM_ERROR",
                     f"HTTP {resp.status_code}: {redact_text(resp.text[:300])}",
-                    exit_code=EXIT_NETWORK if resp.status_code in {429, 500, 502, 503} else 10,
+                    exit_code=EXIT_NETWORK if resp.status_code in {429, 500, 502, 503} else EXIT_DEPENDENCY,
                 )
             data = resp.json()
         except httpx.HTTPError as exc:
@@ -252,6 +266,9 @@ class CloudAsrProvider(Provider):
                     content=fh,
                 )
             if upload.status_code >= 400:
+                _raise_auth_if_needed(
+                    upload, provider="assemblyai", env_var="ASSEMBLYAI_API_KEY", prefix="upload failed"
+                )
                 raise SubhueError(
                     "ASSEMBLYAI_ERROR",
                     f"upload failed ({upload.status_code}): {redact_text(upload.text[:200])}",
@@ -270,6 +287,9 @@ class CloudAsrProvider(Provider):
                 body["word_boost"] = keyterms
             created = client.post("https://api.assemblyai.com/v2/transcript", headers=headers, json=body)
             if created.status_code >= 400:
+                _raise_auth_if_needed(
+                    created, provider="assemblyai", env_var="ASSEMBLYAI_API_KEY", prefix="transcript create failed"
+                )
                 raise SubhueError(
                     "ASSEMBLYAI_ERROR",
                     f"transcript create failed ({created.status_code})",
@@ -294,10 +314,13 @@ class CloudAsrProvider(Provider):
                     time.sleep(3.0)
                     continue
                 if poll.status_code >= 400:
+                    _raise_auth_if_needed(
+                        poll, provider="assemblyai", env_var="ASSEMBLYAI_API_KEY", prefix="poll failed"
+                    )
                     raise SubhueError(
                         "ASSEMBLYAI_ERROR",
                         f"poll failed ({poll.status_code}): {redact_text(poll.text[:200])}",
-                        exit_code=10,
+                        exit_code=EXIT_DEPENDENCY,
                     )
                 transient_errors = 0
                 data = poll.json()
@@ -447,12 +470,13 @@ class CloudAsrProvider(Provider):
                     files={"file": (audio.name, fh, "audio/wav")},
                 )
             if resp.status_code >= 400:
+                _raise_auth_if_needed(resp, provider="moss", env_var="MOSS_API_KEY")
                 if resp.status_code in {429, 500, 502, 503, 504}:
                     code = EXIT_NETWORK
                 elif resp.status_code == 400:
                     code = EXIT_USAGE
                 else:
-                    code = 10
+                    code = EXIT_DEPENDENCY
                 raise SubhueError(
                     "MOSS_ERROR",
                     f"HTTP {resp.status_code}: {redact_text(resp.text[:300])}",

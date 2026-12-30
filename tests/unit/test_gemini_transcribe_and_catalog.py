@@ -7,16 +7,18 @@ from typing import Any, ClassVar
 import httpx
 import pytest
 
-from subhue.cli import env_cmd, pipeline_cmd
+from subhue.cli import env_cmd, output, pipeline_cmd
 from subhue.core import config as config_mod
 from subhue.core.decision_matrix import build_decision_matrix
 from subhue.core.workspace import Workspace
 from subhue.providers.base import ProviderContext, ProviderOutput, ProviderSegment
+from subhue.providers.cloud_asr import _raise_auth_if_needed
 from subhue.providers.gemini import GeminiProvider, raise_gemini_http_error
 from subhue.providers.gemini_transcribe import (
     DEFAULT_GEMINI_TRANSCRIBE_MODEL,
     GeminiTranscribeProvider,
     _group_words_into_segments,
+    _join_tokens,
     build_transcribe_request_body,
     extract_transcription_parts,
 )
@@ -56,6 +58,12 @@ def test_gemini_and_catalog_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert any(m["tier"] == "cloud" for m in cat_all["models"])
     assert any(m["tier"] == "local" for m in cat_all["models"])
 
+    human_cat = output.format_payload(cat, fmt="human")
+    assert "Models catalog (tier=cloud, provider=gemini-transcribe): 2 model(s)" in human_cat
+    assert "gemini-transcribe/gemini-transcribe-1 [recommended, low]" in human_cat
+    assert "-> gemini-transcribe-1" in human_cat
+    assert "pricing as_of=" in human_cat
+
     monkeypatch.setattr(config_mod, "get_secret", lambda name, _p=None: "k" if name == "GEMINI_API_KEY" else None)
     cfg = copy.deepcopy(config_mod.DEFAULTS)
     _name, prof = config_mod.resolve_profile(cfg, "commentary")
@@ -92,6 +100,26 @@ def test_raise_gemini_http_error_auth_vs_retryable() -> None:
         raise_gemini_http_error(resp_429, provider="gemini")
     assert exc2.value.error_code == "GEMINI_RETRYABLE"
     assert exc2.value.exit_code == EXIT_NETWORK
+
+    # cloud_asr auth errors also normalize to API_KEY_INVALID (exit 10).
+    for prov_name, env_var, status in (
+        ("deepgram", "DEEPGRAM_API_KEY", 401),
+        ("assemblyai", "ASSEMBLYAI_API_KEY", 401),
+        ("moss", "MOSS_API_KEY", 403),
+    ):
+        with pytest.raises(SubhueError) as exc3:
+            _raise_auth_if_needed(httpx.Response(status, text="denied"), provider=prov_name, env_var=env_var)
+        assert exc3.value.error_code == "API_KEY_INVALID"
+        assert exc3.value.exit_code == EXIT_DEPENDENCY
+        assert exc3.value.details["env_var"] == env_var
+
+
+def test_gemini_transcribe_cjk_token_joining() -> None:
+    assert _join_tokens(["こんにちは", "世界", "！"]) == "こんにちは世界！"
+    assert _join_tokens(["你好", "世界"]) == "你好世界"
+    assert _join_tokens(["MyGO", "です"]) == "MyGOです"
+    assert _join_tokens(["Hello", "world", "."]) == "Hello world."
+    assert _join_tokens(["Hello", "world"]) == "Hello world"
 
 
 def test_gemini_transcribe_helpers_and_provider_mock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
