@@ -8,6 +8,7 @@ from .base import (
     ProviderContext,
     ProviderOutput,
     ProviderSegment,
+    inject_runtime_options,
     prepare_analysis_audio,
     resolve_keyterms,
 )
@@ -34,6 +35,7 @@ class KanariaProvider(Provider):
             "audio_path": str(audio),
             "model_path": model,
         }
+        inject_runtime_options(payload, ctx)
         result = run_worker("local-asr", "transcribe_kanaria", payload, ctx.cfg, timeout=7200)
         segments: list[ProviderSegment] = []
         for item in result.get("segments") or []:

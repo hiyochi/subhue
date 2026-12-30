@@ -287,15 +287,22 @@ def align_with_dtw(
                 }
                 for seg in targets
             ]
+            models_cfg = cfg.get("models") if isinstance(cfg, dict) else {}
+            dtw_payload: dict[str, Any] = {
+                "audio_path": str(audio_path),
+                "model": chosen_model,
+                "language": ir.source.primary_language,
+                "items": payload_items,
+            }
+            if isinstance(models_cfg, dict):
+                if models_cfg.get("device"):
+                    dtw_payload["device"] = str(models_cfg["device"]).strip()
+                if models_cfg.get("compute_type"):
+                    dtw_payload["compute_type"] = str(models_cfg["compute_type"]).strip()
             res = run_worker(
                 "local-asr",
                 "align_whisper_dtw",
-                {
-                    "audio_path": str(audio_path),
-                    "model": chosen_model,
-                    "language": ir.source.primary_language,
-                    "items": payload_items,
-                },
+                dtw_payload,
                 cfg,
                 timeout=3600,
             )

@@ -17,6 +17,7 @@ from ..core.env_manager import (
     install_env,
     install_portable_ffmpeg,
     models_status,
+    probe_runtime_cuda,
     pull_model,
     remove_env,
 )
@@ -56,7 +57,7 @@ def _probe_worker_python(python_path: str | None) -> dict:
         return {"exec_ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def _impl_doctor() -> dict:
+def _impl_doctor(probe_cuda: bool = False) -> dict:
     from ..export.fonts import build_font_index, find_font, font_cmap, font_search_dirs
 
     cfg = load_config(project_dir())
@@ -65,6 +66,8 @@ def _impl_doctor() -> dict:
     for group_info in envs.get("groups", {}).values():
         if group_info.get("installed"):
             group_info["probe"] = _probe_worker_python(group_info.get("python"))
+            if probe_cuda:
+                group_info["cuda_probe"] = probe_runtime_cuda(group_info.get("python"))
     models = models_status(cfg)
     project = project_dir()
     fonts_dir = Path(cfg["defaults"].get("fonts_dir") or "./fonts")
@@ -135,9 +138,14 @@ def _cmd_doctor() -> None:
     return guarded(_impl_doctor)()
 
 
-def _impl_env_status() -> dict:
+def _impl_env_status(probe_cuda: bool = False) -> dict:
     cfg = load_config(project_dir())
-    return {"ok": True, **env_status(cfg)}
+    status = env_status(cfg)
+    if probe_cuda:
+        for group_info in status.get("groups", {}).values():
+            if group_info.get("installed"):
+                group_info["cuda_probe"] = probe_runtime_cuda(group_info.get("python"))
+    return {"ok": True, **status}
 
 
 def _impl_env_install(extra: str, cuda: str = "auto", async_: bool = False) -> dict:
@@ -577,8 +585,10 @@ def _impl_install_skill(
 
 
 @env_app.command("status")
-def env_status_cmd() -> None:
-    return guarded(_impl_env_status)()
+def env_status_cmd(
+    probe_cuda: bool = typer.Option(False, "--probe-cuda", help="run real PyTorch/CT2/ORT CUDA probes inside installed venvs"),
+) -> None:
+    return guarded(_impl_env_status)(probe_cuda)
 
 
 @env_app.command("install")
@@ -608,8 +618,10 @@ def models_pull_cmd(
     return guarded(_impl_models_pull)(name, async_)
 
 
-def doctor_cmd() -> None:
-    return guarded(_impl_doctor)()
+def doctor_cmd(
+    probe_cuda: bool = typer.Option(False, "--probe-cuda", help="run real PyTorch/CT2/ORT CUDA probes inside installed venvs"),
+) -> None:
+    return guarded(_impl_doctor)(probe_cuda)
 
 
 def install_skill_cmd(

@@ -167,6 +167,115 @@ def torch_index_for(cuda: str, detected: dict[str, Any]) -> str | None:
     return f"https://download.pytorch.org/whl/{tag}"
 
 
+def _extra_pip_packages_for_env(extra: str, index_url: str | None) -> list[str]:
+    """Return conditional runtime helper packages needed for the resolved CUDA tag."""
+    if extra == "local-asr" and index_url and "/cu13" in index_url:
+        # ctranslate2 wheels currently link cublas64_12.dll; pair torch+cu13x with CUDA 12 cuBLAS.
+        return ["nvidia-cublas-cu12"]
+    return []
+
+
+def _cuda_lib_presence(python_path: str | None) -> dict[str, Any]:
+    """Fast filesystem check for CUDA DLL/shared-library availability inside a venv."""
+    if not python_path:
+        return {}
+    py = Path(python_path)
+    venv_root = py.parent.parent
+    site_packages = [
+        venv_root / "Lib" / "site-packages",
+        *venv_root.glob("lib/python*/site-packages"),
+    ]
+    cublas12 = False
+    cublas13 = False
+    cudnn9 = False
+    for sp in site_packages:
+        if not sp.is_dir():
+            continue
+        for candidate in (sp / "torch" / "lib", *sp.glob("nvidia/*/bin"), *sp.glob("nvidia/*/lib")):
+            if not candidate.is_dir():
+                continue
+            if (candidate / "cublas64_12.dll").is_file() or any(candidate.glob("libcublas.so.12*")):
+                cublas12 = True
+            if (candidate / "cublas64_13.dll").is_file() or any(candidate.glob("libcublas.so.13*")):
+                cublas13 = True
+            if (candidate / "cudnn64_9.dll").is_file() or any(candidate.glob("libcudnn.so.9*")):
+                cudnn9 = True
+    return {
+        "cublas12_bundled": cublas12,
+        "cublas13_bundled": cublas13,
+        "cudnn9_bundled": cudnn9,
+    }
+
+
+def probe_runtime_cuda(python_path: str | None, *, timeout: float = 25.0) -> dict[str, Any]:
+    """Run a real Python probe inside a worker venv for PyTorch, CTranslate2, and ONNX Runtime CUDA."""
+    if not python_path:
+        return {"ok": False, "reason": "not_installed"}
+    script = (
+        "import json\n"
+        "out = {}\n"
+        "try:\n"
+        "    import torch\n"
+        "    out['torch'] = {\n"
+        "        'version': torch.__version__,\n"
+        "        'cuda_compiled': torch.version.cuda,\n"
+        "        'cuda_available': torch.cuda.is_available(),\n"
+        "        'device_name': torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,\n"
+        "        'bf16_supported': torch.cuda.is_bf16_supported() if torch.cuda.is_available() else False,\n"
+        "    }\n"
+        "except Exception as exc:\n"
+        "    out['torch_error'] = repr(exc)\n"
+        "try:\n"
+        "    import ctranslate2\n"
+        "    cnt = ctranslate2.get_cuda_device_count()\n"
+        "    out['ctranslate2'] = {\n"
+        "        'version': ctranslate2.__version__,\n"
+        "        'cuda_device_count': cnt,\n"
+        "        'cuda_compute_types': sorted(ctranslate2.get_supported_compute_types('cuda')) if cnt > 0 else [],\n"
+        "    }\n"
+        "except ImportError:\n"
+        "    pass\n"
+        "except Exception as exc:\n"
+        "    out['ctranslate2_error'] = repr(exc)\n"
+        "try:\n"
+        "    import onnxruntime as ort\n"
+        "    out['onnxruntime'] = {'version': ort.__version__, 'providers': ort.get_available_providers()}\n"
+        "except ImportError:\n"
+        "    pass\n"
+        "except Exception as exc:\n"
+        "    out['onnxruntime_error'] = repr(exc)\n"
+        "print(json.dumps(out, ensure_ascii=False))\n"
+    )
+    from .runner import worker_env_vars
+
+    py = Path(python_path)
+    env = worker_env_vars({}, "", py)
+    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    try:
+        proc = subprocess.run(
+            [python_path, "-c", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=timeout,
+            creationflags=creationflags,
+        )
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    if proc.returncode != 0:
+        return {"ok": False, "returncode": proc.returncode, "stderr": proc.stderr[-500:].strip()}
+    for line in reversed(proc.stdout.splitlines()):
+        try:
+            data = json.loads(line)
+            if isinstance(data, dict):
+                return {"ok": True, **data, **_cuda_lib_presence(python_path)}
+        except json.JSONDecodeError:
+            continue
+    return {"ok": False, "error": "invalid probe JSON output"}
+
+
 def env_status(cfg: dict[str, Any]) -> dict[str, Any]:
     entries = {}
     for name, group in ENV_GROUPS.items():
@@ -178,6 +287,7 @@ def env_status(cfg: dict[str, Any]) -> dict[str, Any]:
             "python": str(python) if python.is_file() else None,
             "packages": group["packages"],
             "size_mb": group["size_mb"],
+            "cuda_libs": _cuda_lib_presence(str(python)) if python.is_file() else {},
         }
     bins = managed_bin_dir(cfg)
     return {
@@ -267,6 +377,8 @@ def install_env(cfg: dict[str, Any], extra: str, cuda: str = "auto") -> dict[str
     ordered_pkgs = [p for p in group["packages"] if p == "torch" or p.startswith("torch")] + [
         p for p in group["packages"] if not (p == "torch" or p.startswith("torch"))
     ]
+    extra_pkgs = _extra_pip_packages_for_env(extra, index_url)
+    ordered_pkgs.extend(p for p in extra_pkgs if p not in ordered_pkgs)
     for pkg in ordered_pkgs:
         spec = pkg
         if pkg == "audio-separator":
@@ -289,7 +401,7 @@ def install_env(cfg: dict[str, Any], extra: str, cuda: str = "auto") -> dict[str
         "path": str(root),
         "gpu": detected,
         "torch_index": index_url,
-        "packages": group["packages"],
+        "packages": ordered_pkgs,
     }
 
 

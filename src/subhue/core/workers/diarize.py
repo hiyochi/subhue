@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from .common import _fail, _load_wav_mono16, _resolve_funasr_model, _resolve_hf_model_path
+from .common import _fail, _load_wav_mono16, _ort_providers, _resolve_funasr_model, _resolve_hf_model_path
 
 _WESPEAKER_REPOS = {
     "wespeaker-resnet293": ("Wespeaker/wespeaker-voxceleb-resnet293-LM", "voxceleb_resnet293_LM.onnx"),
@@ -125,7 +125,7 @@ def _extract_wespeaker_embeddings(
         )
 
     onnx_path = _resolve_wespeaker_onnx(model_name)
-    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    sess = ort.InferenceSession(str(onnx_path), providers=_ort_providers("cpu", ort))
     in_name = sess.get_inputs()[0].name
     out_name = sess.get_outputs()[0].name
     total_samples = len(samples)

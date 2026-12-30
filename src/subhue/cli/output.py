@@ -148,7 +148,22 @@ def _format_doctor(data: dict[str, Any]) -> str:
             size = info.get("size_mb") or ""
             if str(size).isdigit():
                 size = f"{size} MB"
-            lines.append(f"    {name:<12} {badge}  {size}".rstrip())
+            extra_notes: list[str] = []
+            cuda_probe = info.get("cuda_probe") or {}
+            torch_probe = cuda_probe.get("torch") or {}
+            if torch_probe:
+                if torch_probe.get("cuda_available"):
+                    extra_notes.append(f"torch={torch_probe.get('version')} cuda")
+                else:
+                    extra_notes.append(f"torch={torch_probe.get('version')} cpu")
+            ct2_probe = cuda_probe.get("ctranslate2") or {}
+            if ct2_probe:
+                extra_notes.append(f"ct2_cuda={ct2_probe.get('cuda_device_count', 0)}")
+            cuda_libs = info.get("cuda_libs") or {}
+            if name == "local-asr" and cuda_libs.get("cublas13_bundled") and not cuda_libs.get("cublas12_bundled"):
+                extra_notes.append("missing cublas64_12")
+            suffix = f"  [{', '.join(extra_notes)}]" if extra_notes else ""
+            lines.append(f"    {name:<12} {badge}  {size}{suffix}".rstrip())
 
     models = (data.get("models") or {}).get("models") or {}
     if models:

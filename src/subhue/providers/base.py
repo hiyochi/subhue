@@ -251,6 +251,41 @@ def evaluate_keyterms(
     }
 
 
+def inject_runtime_options(payload: dict[str, Any], ctx: ProviderContext) -> dict[str, Any]:
+    """Copy optional local ASR runtime knobs (device/compute_type/dtype/batch/attn/onnx) into worker payload."""
+    models_cfg = ctx.cfg.get("models") if isinstance(ctx.cfg, dict) else {}
+    if not isinstance(models_cfg, dict):
+        models_cfg = {}
+    profile = ctx.profile if isinstance(ctx.profile, dict) else {}
+    mappings = (
+        ("device", ("asr_device", "device")),
+        ("compute_type", ("asr_compute_type", "compute_type")),
+        ("dtype", ("asr_dtype", "dtype")),
+        ("attn_implementation", ("attn_implementation",)),
+        ("onnx_provider", ("onnx_provider",)),
+    )
+    for target_key, source_keys in mappings:
+        if payload.get(target_key):
+            continue
+        for src_key in source_keys:
+            val = profile.get(src_key) or models_cfg.get(src_key)
+            if val is not None and str(val).strip():
+                payload[target_key] = str(val).strip()
+                break
+    if not payload.get("batch_size"):
+        for src_key in ("asr_batch_size", "batch_size"):
+            val = profile.get(src_key) or models_cfg.get(src_key)
+            if val is not None and str(val).strip() not in {"", "0"}:
+                try:
+                    bs = int(val)
+                except (TypeError, ValueError):
+                    continue
+                if bs > 0:
+                    payload["batch_size"] = bs
+                    break
+    return payload
+
+
 class Provider:
     name = "base"
     capabilities: ClassVar[dict[str, bool]] = {

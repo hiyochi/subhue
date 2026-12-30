@@ -2,8 +2,37 @@ from __future__ import annotations
 
 import faulthandler
 import json
+import os
 import sys
 from pathlib import Path
+from typing import Any
+
+_DLL_DIR_HANDLES: list[object] = []
+
+
+def _register_cuda_dll_dirs() -> None:
+    """Register venv CUDA DLL directories on Windows so CTranslate2 finds cublas64_12.dll."""
+    if os.name != "nt" or not hasattr(os, "add_dll_directory"):
+        return
+    venv_root = Path(sys.executable).resolve().parent.parent
+    site_packages = [venv_root / "Lib" / "site-packages"]
+    existing_path = os.environ.get("PATH", "")
+    added_path: list[str] = []
+    for sp in site_packages:
+        if not sp.is_dir():
+            continue
+        for d in (*sorted(sp.glob("nvidia/*/bin")), sp / "torch" / "lib"):
+            if d.is_dir():
+                try:
+                    _DLL_DIR_HANDLES.append(os.add_dll_directory(str(d)))
+                except OSError:
+                    pass
+                added_path.append(str(d))
+    if added_path:
+        os.environ["PATH"] = os.pathsep.join([*added_path, existing_path]) if existing_path else os.pathsep.join(added_path)
+
+
+_register_cuda_dll_dirs()
 
 try:
     faulthandler.enable(file=sys.stderr, all_threads=False)
@@ -76,6 +105,8 @@ try:
         _resolve_moss_local_repo,
         _resolve_qwen_asr_repo,
         _snapshot_complete,
+        _TaskFailed,
+        set_serve_mode,
     )
     from subhue.core.workers.diarize import (
         _task_diarize_campplus,
@@ -108,25 +139,49 @@ TASKS = {
 }
 
 
-def main() -> None:
-    if len(sys.argv) < 2:
-        _fail("WORKER_USAGE", "usage: worker.py EXTRA")
-    extra = sys.argv[1]
+def _execute_request(extra: str, raw: str) -> tuple[dict[str, Any], bool]:
     try:
-        request = json.loads(sys.stdin.read() or "{}")
+        request = json.loads(raw or "{}")
     except Exception as exc:
-        _fail("WORKER_BAD_REQUEST", f"invalid JSON request: {exc}")
+        return {"error": {"code": "WORKER_BAD_REQUEST", "message": f"invalid JSON request: {exc}"}}, False
     task = request.get("task")
     fn = TASKS.get(task)
     if fn is None:
-        _fail("WORKER_UNKNOWN_TASK", f"unknown task: {task} for env {extra}")
+        return {"error": {"code": "WORKER_UNKNOWN_TASK", "message": f"unknown task: {task} for env {extra}"}}, False
     try:
         result = fn(request.get("payload", {}))
+    except _TaskFailed as exc:
+        return {"error": {"code": exc.code, "message": exc.message}}, False
     except SystemExit:
         raise
     except BaseException as exc:
-        _fail("WORKER_FAILED", f"{type(exc).__name__}: {exc}")
-    print(json.dumps({"ok": True, **result}, ensure_ascii=False))
+        return {"error": {"code": "WORKER_FAILED", "message": f"{type(exc).__name__}: {exc}"}}, False
+    return {"ok": True, **result}, True
+
+
+def main() -> None:
+    if len(sys.argv) < 2:
+        _fail("WORKER_USAGE", "usage: worker.py EXTRA [--serve]")
+    extra = sys.argv[1]
+    serve = "--serve" in sys.argv[2:]
+    if not serve:
+        resp, _ok = _execute_request(extra, sys.stdin.read())
+        print(json.dumps(resp, ensure_ascii=False), flush=True)
+        return
+    set_serve_mode(True)
+    try:
+        for line in sys.stdin:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                resp, _ok = _execute_request(extra, text)
+            except SystemExit:
+                resp = {"error": {"code": "WORKER_FAILED", "message": "worker task exited unexpectedly"}}
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+    finally:
+        set_serve_mode(False)
 
 
 if __name__ == "__main__":

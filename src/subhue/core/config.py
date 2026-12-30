@@ -57,6 +57,13 @@ DEFAULTS: dict[str, Any] = {
         "hf_endpoint": "",
         "cache_dir": "~/.cache/subhue/models",
         "env_root": "~/.local/share/subhue/envs",
+        "device": "",
+        "compute_type": "",
+        "dtype": "",
+        "attn_implementation": "",
+        "batch_size": 0,
+        "onnx_provider": "",
+        "worker_keepalive": False,
     },
     "profiles": {
         "live_concert": {

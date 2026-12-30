@@ -12,6 +12,7 @@ from .base import (
     ProviderContext,
     ProviderOutput,
     ProviderSegment,
+    inject_runtime_options,
     prepare_analysis_audio,
     resolve_keyterms,
 )
@@ -387,14 +388,16 @@ class CohereAsrProvider(Provider):
         language = normalize_cohere_language(ctx.extra.get("language"))
         audio, _using_stems = prepare_analysis_audio(ctx)
         model = select_cohere_asr_model(ctx.profile)
+        payload: dict[str, Any] = {
+            "audio_path": str(audio),
+            "language": language,
+            "model_path": model,
+        }
+        inject_runtime_options(payload, ctx)
         result = run_worker(
             "local-asr",
             "transcribe_cohere_asr",
-            {
-                "audio_path": str(audio),
-                "language": language,
-                "model_path": model,
-            },
+            payload,
             ctx.cfg,
             timeout=7200,
         )

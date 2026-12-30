@@ -5,8 +5,24 @@ import os
 from pathlib import Path
 from typing import Any, NoReturn
 
+_SERVE_MODE = False
+
+
+class _TaskFailed(RuntimeError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def set_serve_mode(enabled: bool) -> None:
+    global _SERVE_MODE
+    _SERVE_MODE = bool(enabled)
+
 
 def _fail(code: str, message: str) -> NoReturn:
+    if _SERVE_MODE:
+        raise _TaskFailed(code, message)
     print(json.dumps({"error": {"code": code, "message": message}}, ensure_ascii=False))
     raise SystemExit(0)
 
@@ -267,3 +283,55 @@ def _load_wav_mono16(path: str) -> Any:
     if channels > 1:
         samples = samples.reshape(-1, channels).mean(axis=1)
     return samples
+
+
+def _resolve_torch_device(requested: Any, torch_mod: Any) -> str:
+    raw = str(requested or "").strip().lower()
+    if raw and raw != "auto":
+        return raw
+    try:
+        return "cuda" if torch_mod.cuda.is_available() else "cpu"
+    except Exception:
+        return "cpu"
+
+
+def _resolve_torch_dtype(requested: Any, device: str, torch_mod: Any) -> Any:
+    raw = str(requested or "").strip().lower()
+    if not raw or raw == "auto":
+        return torch_mod.bfloat16 if device.startswith("cuda") else torch_mod.float32
+    mapping = {
+        "bf16": torch_mod.bfloat16,
+        "bfloat16": torch_mod.bfloat16,
+        "fp16": torch_mod.float16,
+        "float16": torch_mod.float16,
+        "fp32": torch_mod.float32,
+        "float32": torch_mod.float32,
+    }
+    return mapping.get(raw, torch_mod.bfloat16 if device.startswith("cuda") else torch_mod.float32)
+
+
+def _resolve_ct2_device_compute(payload: dict[str, Any]) -> tuple[str, str]:
+    device = str(payload.get("device") or "auto").strip().lower() or "auto"
+    compute_type = str(payload.get("compute_type") or "auto").strip().lower() or "auto"
+    return device, compute_type
+
+
+def _apply_attn_impl(kwargs: dict[str, Any], payload: dict[str, Any]) -> None:
+    attn = str(payload.get("attn_implementation") or "").strip()
+    if attn:
+        kwargs["attn_implementation"] = attn
+
+
+def _ort_providers(requested: Any, ort_mod: Any) -> list[str]:
+    """Resolve ONNX Runtime execution providers; defaults to CPU for low-overhead small models."""
+    raw = str(requested or "cpu").strip().lower()
+    if raw in {"", "cpu"}:
+        return ["CPUExecutionProvider"]
+    available: list[str] = []
+    try:
+        available = list(ort_mod.get_available_providers())
+    except Exception:
+        return ["CPUExecutionProvider"]
+    if raw in {"cuda", "gpu", "auto"} and "CUDAExecutionProvider" in available:
+        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    return ["CPUExecutionProvider"]

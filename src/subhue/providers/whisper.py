@@ -8,6 +8,7 @@ from .base import (
     ProviderContext,
     ProviderOutput,
     ProviderSegment,
+    inject_runtime_options,
     prepare_analysis_audio,
     resolve_keyterms,
 )
@@ -33,6 +34,7 @@ class WhisperProvider(Provider):
         }
         if keyterms:
             payload["hotwords"] = ", ".join(keyterms)
+        inject_runtime_options(payload, ctx)
         result = run_worker(
             "local-asr",
             "transcribe_faster_whisper",

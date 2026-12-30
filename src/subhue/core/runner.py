@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -169,6 +171,218 @@ def model_cache_dir(cfg: dict[str, Any]) -> Path:
     return expand_path(cfg["models"]["cache_dir"])
 
 
+def extra_cuda_lib_dirs(python: Path) -> list[Path]:
+    """Discover bundled CUDA library directories (nvidia/*/bin|lib and torch/lib) in a venv."""
+    venv_root = python.parent.parent
+    site_packages = [
+        venv_root / "Lib" / "site-packages",
+        *venv_root.glob("lib/python*/site-packages"),
+    ]
+    dirs: list[Path] = []
+    seen: set[str] = set()
+    for sp in site_packages:
+        if not sp.is_dir():
+            continue
+        candidates = (
+            (*sorted(sp.glob("nvidia/*/bin")), sp / "torch" / "lib")
+            if os.name == "nt"
+            else (*sorted(sp.glob("nvidia/*/lib")), sp / "torch" / "lib")
+        )
+        for d in candidates:
+            if d.is_dir():
+                key = os.path.normcase(str(d.resolve()))
+                if key not in seen:
+                    seen.add(key)
+                    dirs.append(d)
+    return dirs
+
+
+def worker_env_vars(cfg: dict[str, Any], _extra: str, python: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    models_cfg = cfg.get("models", {}) if isinstance(cfg, dict) else {}
+    hf_endpoint = str(models_cfg.get("hf_endpoint") or "").strip()
+    if hf_endpoint:
+        env.setdefault("HF_ENDPOINT", hf_endpoint)
+    if models_cfg.get("cache_dir"):
+        cache_dir = str(model_cache_dir(cfg))
+        env["HF_HOME"] = cache_dir
+        env["HF_HUB_CACHE"] = cache_dir
+        env["SUBHUE_MODEL_CACHE"] = cache_dir
+    lib_dirs = [str(d) for d in extra_cuda_lib_dirs(python)]
+    if lib_dirs:
+        if os.name == "nt":
+            existing = env.get("PATH", "")
+            env["PATH"] = os.pathsep.join([*lib_dirs, existing]) if existing else os.pathsep.join(lib_dirs)
+        else:
+            existing = env.get("LD_LIBRARY_PATH", "")
+            env["LD_LIBRARY_PATH"] = os.pathsep.join([*lib_dirs, existing]) if existing else os.pathsep.join(lib_dirs)
+    return env
+
+
+def _worker_keepalive_enabled(cfg: dict[str, Any]) -> bool:
+    env_val = str(os.environ.get("SUBHUE_WORKER_KEEPALIVE") or "").strip().lower()
+    if env_val in {"1", "true", "yes", "on"}:
+        return True
+    if env_val in {"0", "false", "no", "off"}:
+        return False
+    models_cfg = cfg.get("models", {}) if isinstance(cfg, dict) else {}
+    return bool(models_cfg.get("worker_keepalive"))
+
+
+_WORKER_POOL_LOCK = threading.Lock()
+_WORKER_POOL: dict[tuple[str, str, str, str], subprocess.Popen[bytes]] = {}
+
+
+def shutdown_workers() -> None:
+    """Terminate any warm background worker subprocesses."""
+    with _WORKER_POOL_LOCK:
+        procs = list(_WORKER_POOL.values())
+        _WORKER_POOL.clear()
+    for proc in procs:
+        try:
+            if proc.stdin is not None and not proc.stdin.closed:
+                proc.stdin.close()
+        except Exception:
+            pass
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=3)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
+atexit.register(shutdown_workers)
+
+
+def _raise_worker_error(
+    result: dict[str, Any],
+    *,
+    extra: str,
+    task: str,
+    python: Path,
+    returncode: int | None,
+    stderr_tail: str,
+) -> None:
+    code = result["error"].get("code", "WORKER_FAILED")
+    exit_code = {
+        "DEPENDENCY_MISSING": EXIT_DEPENDENCY,
+        "POLICY_BLOCKED": EXIT_POLICY,
+        "NETWORK_ERROR": EXIT_NETWORK,
+    }.get(code, EXIT_DEPENDENCY)
+    raise SubhueError(
+        code,
+        result["error"].get("message", "worker failed"),
+        exit_code=exit_code,
+        details={
+            "extra": extra,
+            "task": task,
+            "python": str(python),
+            "returncode": returncode,
+            "stderr": stderr_tail,
+        },
+    )
+
+
+def _run_worker_keepalive(
+    extra: str,
+    task: str,
+    payload: dict[str, Any],
+    python: Path,
+    env: dict[str, str],
+    *,
+    timeout: float,
+) -> dict[str, Any]:
+    key = (extra, str(python), env.get("HF_HUB_CACHE", ""), env.get("HF_ENDPOINT", ""))
+    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    with _WORKER_POOL_LOCK:
+        proc = _WORKER_POOL.get(key)
+        if proc is None or proc.poll() is not None:
+            proc = subprocess.Popen(
+                [str(python), str(WORKER_SCRIPT), extra, "--serve"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+                creationflags=creationflags,
+            )
+            _WORKER_POOL[key] = proc
+
+    assert proc.stdin is not None and proc.stdout is not None
+    req_line = (json.dumps({"task": task, "payload": payload}, ensure_ascii=False) + "\n").encode("utf-8")
+    result_holder: dict[str, Any] = {}
+    error_holder: list[BaseException] = []
+
+    def _exchange() -> None:
+        try:
+            proc.stdin.write(req_line)  # type: ignore[union-attr]
+            proc.stdin.flush()  # type: ignore[union-attr]
+            while True:
+                line = proc.stdout.readline()  # type: ignore[union-attr]
+                if not line:
+                    result_holder["eof"] = True
+                    return
+                text = line.decode("utf-8", errors="replace").strip()
+                if not text:
+                    continue
+                try:
+                    parsed = json.loads(text)
+                except Exception:
+                    continue
+                if isinstance(parsed, dict):
+                    result_holder["result"] = parsed
+                    return
+        except BaseException as exc:
+            error_holder.append(exc)
+
+    th = threading.Thread(target=_exchange, daemon=True)
+    th.start()
+    th.join(timeout=timeout)
+    if th.is_alive() or error_holder or result_holder.get("eof") or "result" not in result_holder:
+        with _WORKER_POOL_LOCK:
+            if _WORKER_POOL.get(key) is proc:
+                _WORKER_POOL.pop(key, None)
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        if th.is_alive():
+            raise SubhueError(
+                "WORKER_TIMEOUT",
+                f"worker {extra}/{task} timed out after {timeout}s",
+                exit_code=EXIT_DEPENDENCY,
+                details={"extra": extra, "task": task, "python": str(python)},
+            )
+        raise SubhueError(
+            "WORKER_FAILED",
+            f"warm worker {extra}/{task} failed (exit {proc.poll()})",
+            exit_code=EXIT_DEPENDENCY,
+            hint="disable models.worker_keepalive or retry once",
+            details={
+                "extra": extra,
+                "task": task,
+                "python": str(python),
+                "returncode": proc.poll(),
+                "error": repr(error_holder[0]) if error_holder else "unexpected EOF",
+            },
+        )
+    result = result_holder["result"]
+    if result.get("error"):
+        _raise_worker_error(
+            result,
+            extra=extra,
+            task=task,
+            python=python,
+            returncode=proc.poll(),
+            stderr_tail="",
+        )
+    return result
+
+
 def run_worker(
     extra: str,
     task: str,
@@ -186,15 +400,9 @@ def run_worker(
             install_cmd=["subhue", "env", "install", extra, "--cuda", "auto", "--async"],
             degrade=group.get("degrade", "unavailable"),
         )
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    hf_endpoint = str(cfg.get("models", {}).get("hf_endpoint") or "").strip()
-    if hf_endpoint:
-        env.setdefault("HF_ENDPOINT", hf_endpoint)
-    cache_dir = str(model_cache_dir(cfg))
-    env["HF_HOME"] = cache_dir
-    env["HF_HUB_CACHE"] = cache_dir
-    env["SUBHUE_MODEL_CACHE"] = cache_dir
+    env = worker_env_vars(cfg, extra, python)
+    if _worker_keepalive_enabled(cfg):
+        return _run_worker_keepalive(extra, task, payload, python, env, timeout=timeout)
     request = {"task": task, "payload": payload}
     cmd = [str(python), str(WORKER_SCRIPT), extra]
     creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -241,22 +449,12 @@ def run_worker(
             },
         )
     if result.get("error"):
-        code = result["error"].get("code", "WORKER_FAILED")
-        exit_code = {
-            "DEPENDENCY_MISSING": EXIT_DEPENDENCY,
-            "POLICY_BLOCKED": EXIT_POLICY,
-            "NETWORK_ERROR": EXIT_NETWORK,
-        }.get(code, EXIT_DEPENDENCY)
-        raise SubhueError(
-            code,
-            result["error"].get("message", "worker failed"),
-            exit_code=exit_code,
-            details={
-                "extra": extra,
-                "task": task,
-                "python": str(python),
-                "returncode": proc.returncode,
-                "stderr": stderr_tail,
-            },
+        _raise_worker_error(
+            result,
+            extra=extra,
+            task=task,
+            python=python,
+            returncode=proc.returncode,
+            stderr_tail=stderr_tail,
         )
     return result

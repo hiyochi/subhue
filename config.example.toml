@@ -48,6 +48,14 @@ ffmpeg_sha256 = ""
 hf_endpoint = ""                   # 默认走 Hugging Face 官方；国内网络可设为 "https://hf-mirror.com"
 cache_dir = "~/.cache/subhue/models"
 env_root = "~/.local/share/subhue/envs"
+# 可选本地推理调优（留空为自动探测）：
+# device = "auto"                  # auto | cuda | cuda:0 | cpu
+# compute_type = "auto"            # faster-whisper 专用：auto | float16 | int8_float16 | int8 | float32
+# dtype = "auto"                   # PyTorch 专用：auto | bfloat16 | float16 | float32
+# attn_implementation = ""         # 可选：sdpa | flash_attention_2 | eager
+# batch_size = 0                   # qwen3-asr 分块批大小（0 = CUDA 默认 4，CPU 默认 1）
+# onnx_provider = "cpu"            # cpu | cuda | auto（仅在安装了 onnxruntime-gpu 时生效）
+# worker_keepalive = false         # true 时复用常驻 worker 子进程，减少连续调用冷启动开销
 
 # --- 9 大正交内置场景 Profile（均支持用户通过 extends 自由派生） ---
 

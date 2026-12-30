@@ -9,6 +9,7 @@ from .base import (
     ProviderContext,
     ProviderOutput,
     ProviderSegment,
+    inject_runtime_options,
     prepare_analysis_audio,
     resolve_keyterms,
 )
@@ -72,6 +73,7 @@ class QwenAsrProvider(Provider):
         }
         if keyterms:
             payload["context"] = ", ".join(keyterms)
+        inject_runtime_options(payload, ctx)
         result = run_worker(
             "align-qwen",
             "transcribe_qwen_asr",
@@ -152,6 +154,7 @@ class QwenAsrProvider(Provider):
         }
         if keyterms:
             payload["context"] = ", ".join(keyterms)
+        inject_runtime_options(payload, ctx)
         result = run_worker(
             "align-qwen",
             "transcribe_qwen_asr_chunks",

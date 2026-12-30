@@ -4,10 +4,13 @@ import math
 from typing import Any
 
 from .common import (
+    _apply_attn_impl,
     _fail,
     _load_wav_mono16,
+    _ort_providers,
     _qwen_language_name,
     _resolve_cohere_asr_repo,
+    _resolve_ct2_device_compute,
     _resolve_faster_whisper_model,
     _resolve_funasr_model,
     _resolve_funasr_nano_repo,
@@ -15,6 +18,8 @@ from .common import (
     _resolve_kanaria_repo,
     _resolve_moss_local_repo,
     _resolve_qwen_asr_repo,
+    _resolve_torch_device,
+    _resolve_torch_dtype,
 )
 
 
@@ -24,7 +29,8 @@ def _task_transcribe_faster_whisper(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"faster-whisper unavailable: {exc}")
     model_name = str(payload.get("model") or "small")
-    model = WhisperModel(_resolve_faster_whisper_model(model_name), device="auto", compute_type="auto")
+    device, compute_type = _resolve_ct2_device_compute(payload)
+    model = WhisperModel(_resolve_faster_whisper_model(model_name), device=device, compute_type=compute_type)
     transcribe_kwargs: dict[str, Any] = {
         "word_timestamps": True,
         "language": payload.get("language"),
@@ -74,6 +80,16 @@ def _task_asr_funasr(payload: dict[str, Any]) -> dict[str, Any]:
         "hub": "hf",
         "disable_update": True,
     }
+    requested_device = str(payload.get("device") or "").strip().lower()
+    if requested_device and requested_device != "auto":
+        model_kwargs["device"] = requested_device
+    else:
+        try:
+            import torch  # ty: ignore[import-not-found]
+
+            model_kwargs["device"] = _resolve_torch_device(requested_device, torch)
+        except Exception:
+            pass
     gen_kwargs: dict[str, Any] = {"input": payload["audio_path"], "pred_timestamp": True}
     if payload.get("hotword"):
         gen_kwargs["hotword"] = str(payload["hotword"])
@@ -97,9 +113,16 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
     repo_or_path = _resolve_qwen_asr_repo(payload.get("model_path"))
     model_path = _resolve_hf_model_path(repo_or_path, required=True)
+    device = _resolve_torch_device(payload.get("device"), torch)
+    dtype = _resolve_torch_dtype(payload.get("dtype"), device, torch)
     load_kwargs: dict[str, Any] = (
-        {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
+        {"device_map": f"{device}:0" if device == "cuda" else device, "dtype": dtype}
+        if device.startswith("cuda")
+        else {"device_map": device}
     )
+    if dtype != torch.float32 and not device.startswith("cuda"):
+        load_kwargs["dtype"] = dtype
+    _apply_attn_impl(load_kwargs, payload)
     model = Qwen3ASRModel.from_pretrained(model_path, **load_kwargs)
     lang_name = _qwen_language_name(payload.get("language"))
     audio_path = str(payload["audio_path"])
@@ -262,13 +285,22 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
     repo_or_path = _resolve_qwen_asr_repo(payload.get("model_path"))
     model_path = _resolve_hf_model_path(repo_or_path, required=True)
+    device = _resolve_torch_device(payload.get("device"), torch)
+    dtype = _resolve_torch_dtype(payload.get("dtype"), device, torch)
     load_kwargs: dict[str, Any] = (
-        {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
+        {"device_map": f"{device}:0" if device == "cuda" else device, "dtype": dtype}
+        if device.startswith("cuda")
+        else {"device_map": device}
     )
+    if dtype != torch.float32 and not device.startswith("cuda"):
+        load_kwargs["dtype"] = dtype
+    _apply_attn_impl(load_kwargs, payload)
     model = Qwen3ASRModel.from_pretrained(model_path, **load_kwargs)
     lang_name = _qwen_language_name(payload.get("language"))
     audio_path = str(payload["audio_path"])
     chunk_ms = max(4_000, int(payload.get("chunk_ms") or 12_000))
+    batch_size_raw = payload.get("batch_size")
+    batch_size = max(1, int(batch_size_raw)) if batch_size_raw else (4 if device.startswith("cuda") else 1)
     data, sr = sf.read(audio_path, dtype="float32")
     if getattr(data, "ndim", 1) > 1:
         data = np.mean(data, axis=1)
@@ -283,15 +315,38 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
 
     context_text = str(payload.get("context") or "").strip()
 
-    def _run_span(s: int, e: int) -> str:
+    def _extract_item_text(item: Any) -> str:
+        return str(getattr(item, "text", "") if not isinstance(item, dict) else item.get("text", "")).strip()
+
+    def _slice_span(s: int, e: int) -> tuple[Any, int]:
         s_idx = max(0, min(len(data), int(s / 1000.0 * sr)))
         e_idx = max(s_idx + 1, min(len(data), int(e / 1000.0 * sr)))
-        res = model.transcribe(audio=(data[s_idx:e_idx], int(sr)), context=context_text, language=lang_name)
-        first = res[0] if isinstance(res, list) and res else res
-        return str(getattr(first, "text", "") if not isinstance(first, dict) else first.get("text", "")).strip()
+        return (data[s_idx:e_idx], int(sr))
 
-    def _transcribe_adaptive(s: int, e: int, depth: int = 0) -> None:
-        text = _run_span(s, e)
+    def _run_span(s: int, e: int) -> str:
+        res = model.transcribe(audio=_slice_span(s, e), context=context_text, language=lang_name)
+        first = res[0] if isinstance(res, list) and res else res
+        return _extract_item_text(first)
+
+    def _run_batch(batch_spans: list[tuple[int, int]]) -> list[str]:
+        if len(batch_spans) == 1:
+            return [_run_span(batch_spans[0][0], batch_spans[0][1])]
+        audio_batch = [_slice_span(s, e) for s, e in batch_spans]
+        try:
+            res = model.transcribe(audio=audio_batch, context=context_text, language=lang_name)
+            items = list(res) if isinstance(res, (list, tuple)) else [res]
+            if len(items) == len(batch_spans):
+                return [_extract_item_text(it) for it in items]
+        except Exception as exc:
+            is_oom = "out of memory" in str(exc).lower() or type(exc).__name__ == "OutOfMemoryError"
+            if is_oom and device.startswith("cuda"):
+                try:
+                    torch.cuda.empty_cache()
+                except Exception:
+                    pass
+        return [_run_span(s, e) for s, e in batch_spans]
+
+    def _process_result(s: int, e: int, text: str, depth: int = 0) -> None:
         collapsed, active_sec, n_chars = _is_collapsed_asr_chunk(data, int(sr), s, e, text)
         if collapsed and (e - s) >= 10_000 and depth < 2:
             mid = (s + e) // 2
@@ -306,8 +361,8 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
                         "active_sec": round(active_sec, 1),
                     }
                 )
-                _transcribe_adaptive(s, cut, depth + 1)
-                _transcribe_adaptive(cut, e, depth + 1)
+                _process_result(s, cut, _run_span(s, cut), depth + 1)
+                _process_result(cut, e, _run_span(cut, e), depth + 1)
                 return
         if collapsed:
             collapsed_chunks.append(
@@ -318,12 +373,16 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
             )
         chunks.append({"start_ms": s, "end_ms": e, "text": text})
 
-    for s, e in spans:
-        _transcribe_adaptive(s, e, 0)
+    for offset in range(0, len(spans), batch_size):
+        batch_spans = spans[offset : offset + batch_size]
+        texts = _run_batch(batch_spans)
+        for (s, e), text in zip(batch_spans, texts, strict=True):
+            _process_result(s, e, text, 0)
     return {
         "chunks": chunks,
         "duration_ms": dur_ms,
         "chunk_strategy": "energy_valley",
+        "batch_size": batch_size,
         "retried_chunks": retried_chunks,
         "collapsed_chunks": collapsed_chunks,
         "warnings": warnings,
@@ -372,10 +431,12 @@ def _task_transcribe_cohere_asr(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception:
         pass
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    device = _resolve_torch_device(payload.get("device"), torch)
+    dtype = _resolve_torch_dtype(payload.get("dtype"), device, torch)
+    load_kwargs: dict[str, Any] = {"dtype": dtype, "local_files_only": True}
+    _apply_attn_impl(load_kwargs, payload)
     processor = AutoProcessor.from_pretrained(model_path, local_files_only=True)
-    model = AutoModelForSpeechSeq2Seq.from_pretrained(model_path, dtype=dtype, local_files_only=True)
+    model = AutoModelForSpeechSeq2Seq.from_pretrained(model_path, **load_kwargs)
     model = model.to(device).eval()
 
     inputs = processor.apply_transcription_request(audio_path, language=language).to(device, dtype=dtype)
@@ -424,7 +485,9 @@ def _task_transcribe_cohere_asr(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _load_moss_local_bundle(model_path: str, dtype: Any, device: str) -> tuple[Any, Any]:
+def _load_moss_local_bundle(
+    model_path: str, dtype: Any, device: str, attn_implementation: str | None = None
+) -> tuple[Any, Any]:
     """Load MOSS-Transcribe-Diarize with native transformers classes (no trust_remote_code)."""
     import json
     from pathlib import Path
@@ -447,15 +510,10 @@ def _load_moss_local_bundle(model_path: str, dtype: Any, device: str) -> tuple[A
     is_legacy_repo = "adaptor_input_dim" in raw_cfg
     if not is_legacy_repo:
         processor = MossTranscribeDiarizeProcessor.from_pretrained(model_path, local_files_only=True)
-        model = (
-            MossTranscribeDiarizeForConditionalGeneration.from_pretrained(
-                model_path,
-                dtype=dtype,
-                local_files_only=True,
-            )
-            .to(device)
-            .eval()
-        )
+        load_kwargs: dict[str, Any] = {"dtype": dtype, "local_files_only": True}
+        if attn_implementation:
+            load_kwargs["attn_implementation"] = attn_implementation
+        model = MossTranscribeDiarizeForConditionalGeneration.from_pretrained(model_path, **load_kwargs).to(device).eval()
         return processor, model
 
     raw_cfg.pop("adaptor_input_dim", None)
@@ -516,9 +574,10 @@ def _task_transcribe_moss_local(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception:
         pass
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = torch.bfloat16 if device == "cuda" else torch.float32
-    processor, model = _load_moss_local_bundle(model_path, dtype, device)
+    device = _resolve_torch_device(payload.get("device"), torch)
+    dtype = _resolve_torch_dtype(payload.get("dtype"), device, torch)
+    attn_impl = str(payload.get("attn_implementation") or "").strip() or None
+    processor, model = _load_moss_local_bundle(model_path, dtype, device, attn_implementation=attn_impl)
     prompt = str(payload.get("prompt") or _MOSS_LOCAL_DEFAULT_PROMPT)
     keywords = payload.get("keywords")
     if keywords:
@@ -588,18 +647,12 @@ def _task_transcribe_funasr_nano(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception:
         pass
     samples = _load_wav_mono16(audio_path)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    device = _resolve_torch_device(payload.get("device"), torch)
+    dtype = _resolve_torch_dtype(payload.get("dtype"), device, torch)
     processor = FunAsrNanoProcessor.from_pretrained(model_path, local_files_only=True)
-    model = (
-        FunAsrNanoForConditionalGeneration.from_pretrained(
-            model_path,
-            dtype=dtype,
-            local_files_only=True,
-        )
-        .to(device)
-        .eval()
-    )
+    load_kwargs: dict[str, Any] = {"dtype": dtype, "local_files_only": True}
+    _apply_attn_impl(load_kwargs, payload)
+    model = FunAsrNanoForConditionalGeneration.from_pretrained(model_path, **load_kwargs).to(device).eval()
     req_kwargs: dict[str, Any] = {}
     lang_raw = payload.get("language")
     if lang_raw:
@@ -674,13 +727,14 @@ def _task_transcribe_kanaria(payload: dict[str, Any]) -> dict[str, Any]:
             line.rsplit(" ", 1) for line in tok_path.read_text(encoding="utf-8").splitlines() if line.strip()
         )
     }
+    ort_providers = _ort_providers(payload.get("onnx_provider") or "cpu", ort)
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = max(1, int(payload.get("threads") or 4))
-    enc_sess = ort.InferenceSession(str(enc_path), opts, providers=["CPUExecutionProvider"])
+    enc_sess = ort.InferenceSession(str(enc_path), opts, providers=ort_providers)
     dec_opts = ort.SessionOptions()
     dec_opts.intra_op_num_threads = 1
-    dec_sess = ort.InferenceSession(str(dec_path), dec_opts, providers=["CPUExecutionProvider"])
-    join_sess = ort.InferenceSession(str(join_path), dec_opts, providers=["CPUExecutionProvider"])
+    dec_sess = ort.InferenceSession(str(dec_path), dec_opts, providers=ort_providers)
+    join_sess = ort.InferenceSession(str(join_path), dec_opts, providers=ort_providers)
 
     samples = np.asarray(_load_wav_mono16(str(payload["audio_path"])), dtype=np.float32)
     dur_ms = int(len(samples) / 16000 * 1000)

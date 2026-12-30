@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .common import _fail, _load_wav_mono16, _resolve_faster_whisper_model
+from .common import _fail, _load_wav_mono16, _resolve_ct2_device_compute, _resolve_faster_whisper_model
 
 _WHISPER_HOP_MS = 20.0
 _MAX_CHUNK_FRAMES = 3000  # 30 s at 100 fps mel frames
@@ -138,7 +138,8 @@ def _task_align_whisper_dtw(payload: dict[str, Any]) -> dict[str, Any]:
         return {"available": True, "results": []}
 
     model_name = str(payload.get("model") or "small")
-    model = WhisperModel(_resolve_faster_whisper_model(model_name), device="auto", compute_type="auto")
+    device, compute_type = _resolve_ct2_device_compute(payload)
+    model = WhisperModel(_resolve_faster_whisper_model(model_name), device=device, compute_type=compute_type)
     if not (hasattr(model, "encode") and hasattr(model, "feature_extractor") and hasattr(model.model, "align")):
         return {
             "available": False,

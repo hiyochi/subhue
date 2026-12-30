@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .common import _fail, _qwen_language_name, _resolve_hf_model_path
+from .common import _fail, _ort_providers, _qwen_language_name, _resolve_hf_model_path
 
 DEFAULT_AUDIO_SEPARATOR_MODEL = "UVR-MDX-NET-Voc_FT.onnx"
 
@@ -757,7 +757,9 @@ def _task_silero_vad(payload: dict[str, Any]) -> dict[str, Any]:
     samples = struct.unpack("<" + "h" * total, frames[: total * 2])
     if channels > 1:
         samples = samples[::channels]
-    session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+    session = ort.InferenceSession(
+        str(model_path), providers=_ort_providers(payload.get("onnx_provider") or "cpu", ort)
+    )
     input_names = [i.name for i in session.get_inputs()]
     chunk_size = 512 if rate == 16000 else 256
     threshold = float(payload.get("threshold", 0.5))
