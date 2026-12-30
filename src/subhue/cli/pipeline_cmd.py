@@ -510,6 +510,7 @@ def _impl_transcribe(
         base_norms = ["".join(ch.lower() for ch in t if ch.isalnum()) for t in base_toks]
         cmp_norms = ["".join(ch.lower() for ch in t if ch.isalnum()) for t in cmp_toks]
         raw_diff_count = 0
+        formatting_diffs: list[dict[str, Any]] = []
         word_diffs: list[dict[str, Any]] = []
         for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, base_norms, cmp_norms).get_opcodes():
             if tag != "equal":
@@ -518,15 +519,17 @@ def _impl_transcribe(
                 c_slice = " ".join(cmp_toks[j1:j2])
                 b_joined = "".join(base_norms[i1:i2])
                 c_joined = "".join(cmp_norms[j1:j2])
-                if b_joined == c_joined:
+                if base_norms[i1:i2] == cmp_norms[j1:j2]:
                     continue
-                word_diffs.append(
-                    {
-                        "op": tag,
-                        "baseline": b_slice,
-                        "candidate": c_slice,
-                    }
-                )
+                item = {
+                    "op": tag,
+                    "baseline": b_slice,
+                    "candidate": c_slice,
+                }
+                if b_joined == c_joined:
+                    formatting_diffs.append(item)
+                else:
+                    word_diffs.append(item)
         return {
             "ok": True,
             "mode": "compare",
@@ -554,6 +557,8 @@ def _impl_transcribe(
                 "last_word": (cmp_last - base_last) if (cmp_last is not None and base_last is not None) else None,
             },
             "raw_diff_count": raw_diff_count,
+            "formatting_diff_count": len(formatting_diffs),
+            "formatting_diffs": formatting_diffs[:50],
             "diff_count": len(word_diffs),
             "diffs": word_diffs[:50],
             "next": "01_raw was NOT modified; pass `--overwrite` or `--run-name` if you want to keep the candidate",

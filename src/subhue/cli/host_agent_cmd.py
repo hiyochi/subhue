@@ -139,8 +139,17 @@ def make_transcribe_subcommands(
         media = ensure_media(ws, cfg)
         chosen_profile = _plan_profile_name(ws.run_dir, profile_arg)
         profile_name, profile, _skipped = resolve_profile_cfg(cfg, chosen_profile, "host_agent", None)
-        sep_engine = resolve_vocal_sep_engine(cfg, profile, None)
-        sep_model = profile.get("vocal_sep_model") or cfg.get("defaults", {}).get("vocal_sep_model")
+        p_path = plan_path(ws.run_dir)
+        saved_plan = read_json(p_path) if p_path.is_file() else {}
+        used_vocal_sep = (
+            bool(saved_plan.get("vocal_sep")) if "vocal_sep" in saved_plan else bool(profile.get("vocal_sep"))
+        )
+        sep_engine = resolve_vocal_sep_engine(cfg, profile, None) if used_vocal_sep else None
+        sep_model = (
+            (profile.get("vocal_sep_model") or cfg.get("defaults", {}).get("vocal_sep_model"))
+            if used_vocal_sep
+            else None
+        )
         ctx = ProviderContext(
             cfg=cfg,
             profile=profile,
@@ -158,9 +167,15 @@ def make_transcribe_subcommands(
             ws.manifest["profile"] = profile_name
             ws.manifest["provider"] = output.provider
             ws.manifest["align_mode"] = resolve_align_mode(profile, output.provider)
-            ws.manifest["vocal_sep_engine"] = sep_engine
-            if sep_model:
-                ws.manifest["vocal_sep_model"] = str(sep_model)
+            if used_vocal_sep and sep_engine:
+                ws.manifest["vocal_sep_engine"] = sep_engine
+                if sep_model:
+                    ws.manifest["vocal_sep_model"] = str(sep_model)
+                else:
+                    ws.manifest.pop("vocal_sep_model", None)
+            else:
+                ws.manifest.pop("vocal_sep_engine", None)
+                ws.manifest.pop("vocal_sep_model", None)
             ws.manifest["transcribe_report"] = output.report
             ws.save_manifest()
         align_hint = "subhue align --aligner ctc" if profile.get("aligner") == "ctc" else "subhue align"

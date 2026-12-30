@@ -213,13 +213,15 @@ def test_transcribe_overwrite_guard_and_compare_mode(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr(pipeline_cmd, "_provider_for", lambda _name, _cfg: _FakeProv())
 
-    # --compare leaves 01_raw untouched and exposes normalized similarity without punctuation noise.
+    # --compare leaves 01_raw untouched and separates formatting diffs from content diffs.
     cmp_res = pipeline_cmd._impl_transcribe(str(video), None, compare="qwen3-asr", vocal_sep=False)
     assert cmp_res["mode"] == "compare"
     assert cmp_res["baseline_unchanged"] is True
     assert cmp_res["diff_count"] >= 1
     assert "normalized_similarity" in cmp_res
     assert "raw_diff_count" in cmp_res
+    assert "formatting_diff_count" in cmp_res
+    assert "formatting_diffs" in cmp_res
     assert ws.load_stage("01_raw").source.provider == "faster-whisper"
 
     # --overwrite backs up previous 01_raw and reports replacement counts.

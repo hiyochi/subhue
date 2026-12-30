@@ -85,6 +85,7 @@ burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
 ### Optimistic Locking, Adoption & Rollback
 
 - **Always dry-run first**: `subhue patch --for <video> --file patch.json --dry-run`.
+- **`set_text` safety**: identical text edits are clean no-ops; edits that only change punctuation, casing, or hyphenation/spacing (`Souls like` → `Souls-like`) remap existing `words` timestamps in place without marking alignment stale. Empty `color_spans` are never flagged `COLOR_SPANS_DIRTY` by `set_text`, `merge_segments`, `split_segment`, or `lint`. When `proofread` leaves stale alignments, `patch` returns `next_action` pointing to `align --scoped --only-stale`.
 - `base_revision` must match the latest `revision` returned by `view`. On `REVISION_CONFLICT` (exit 2), re-read via `view` and rebuild—never force overwrite.
 - **1:N adoption** splits the source segment into proposed lines with non-overlapping placeholder times proportional to grapheme length and sets `alignment_status = "coarse"`.
 - **N:1 adoption** merges fragments across the combined time span. Always follow with `align` to refine word boundaries.
@@ -96,7 +97,7 @@ burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
 
 Never read `.subwork/runs/<run>/04_aligned.json` directly. Use the public CLI interfaces:
 
-- **Windowed inspection**: `subhue view --for <video> --with-words [--window START:END]` returns full word dicts; adding `--compact` returns compact `[text, start_ms, end_ms]` tuples per segment.
+- **Windowed inspection**: `subhue view --for <video> [--stage STAGE] --with-words [--window START:END]` returns full word dicts (defaulting to the latest fresh stage including `07_formatted`); adding `--compact` returns compact `[text, start_ms, end_ms]` tuples plus `alignment_status` and `word_count` per segment.
 - **Stable export contract**: `subhue export --for <video> --format json|jsonl [--with-words/--no-with-words] [--compact-words] [--out path]` exports aligned/translated cues for custom ASS or external renderers without running font checks or ASS compilation:
 
 ```json

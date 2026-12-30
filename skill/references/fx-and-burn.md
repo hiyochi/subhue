@@ -8,7 +8,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. **Default style fi
 - Auto-disables `karaoke` (recording the reason in `adjustments`) when > 25% of singing lines lack healthy word timing or on fast mixed-language singing.
 - Detects repeated `chorus` lines (bridging short 1–2 line gaps), labels `speech` as `mc`, filters `lalala` vocalizations, and conservatively flags a short ending climax line as `hook`.
 - Emits `review_items` (`mc_verify`, `long_cue` > 7s, `vocalization`) for targeted verification, and reports `adjustments` + `font_check` (pass `--no-sample` for IR-only mode).
-- Manage reusable themes with `subhue style list`, `subhue style save --name <name> --from .subwork/runs/<run>/fx_plan.json --scope project|global` (automatically strips per-video `title_card`, `calls`, and `segment_roles`), and `subhue style import-ass <file.ass> --name <name> [--style-name Default] [--scope project|global] [--dry-run]` (parses `PlayResY`, scales metrics to 1080p, converts `&HAABBGGRR` → `#RRGGBB`, and derives `top_track_scale` if a `*_up`/`Default_up` style exists).
+- Manage reusable themes with `subhue style list`, `subhue style save --name <name> --from .subwork/runs/<run>/fx_plan.json --scope project|global` (automatically strips per-video `title_card`, `calls`, and `segment_roles`), and `subhue style import-ass <file.ass> --name <name> [--style-name Default] [--scope project|global] [--dry-run]` (parses `PlayResY`, scales metrics to 1080p, converts `&HAABBGGRR` → `#RRGGBB`, and derives `top_track_scale` if a `*_up`/`Default_up` style exists). To accept an intentional per-video calibration (e.g. a margin tweak) as the new baseline without creating a preset, run `subhue fx-plan accept-baseline --for <video> --reason "<reason>"`.
 
 ### Preset & Stage FX Selection Guide
 - **Non-singing content**: choose by `aspect_profile` (`portrait` / `square` / `landscape`), keeping `tr_top`, `glow_fx: false`, `karaoke: false`, and solid white translations without speaker colors unless requested.
@@ -134,7 +134,7 @@ subhue preview-frame --for <video> --at 00:45
 subhue preview-frame --for <video> --times 00:10,00:45,01:20 --contact-sheet 3x1
 ```
 
-Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation`, `min_margin_px`, `font_fallback`, and bbox coordinates; top-level `telemetry_ok` summarizes pass/fail. Frames and `contact_sheet.png` are written under `.subwork/runs/<run>/preview/` unless `--out` is passed. If running ad-hoc `ffmpeg` frame checks outside `preview-frame`, always pass `-copyts -ss <T>` **before** `-i` so frame timestamps match the ASS timeline instead of resetting to `0:00`.
+Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation` (includes a small `safe_zone_tolerance_px` anti-aliasing/descender margin: 2–3 px depending on scale), `min_margin_px`, `font_fallback`, and bbox coordinates; top-level `telemetry_ok` summarizes pass/fail. Frames and `contact_sheet.png` are written under `.subwork/runs/<run>/preview/` unless `--out` is passed. If running ad-hoc `ffmpeg` frame checks outside `preview-frame`, always pass `-copyts -ss <T>` **before** `-i` so frame timestamps match the ASS timeline instead of resetting to `0:00`.
 - **Vision agent**: inspect `contact_sheet` directly for legibility, color contrast, and collisions.
 - **Text-only agent**: confirm `telemetry_ok: true` first, then send the `contact_sheet` path to the user for quick visual sign-off before burning.
 
@@ -167,7 +167,7 @@ Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` c
   - `mux` / formal `burn` / trial `burn --range`: written in the project directory (`ws.project_dir`) as noted below.
 - **Trial vs formal burn paths**: `burn --range START-END` without `--out` writes to a distinct preview filename so it never replaces a full-length output. Formal default names include language, display mode, revision, and a short source fingerprint hash. Existing outputs fail with `OUTPUT_EXISTS` unless `--overwrite` is passed.
 - **`translated_only` completeness**: `export`, `burn`, and `mux` block missing target-language translations (`INCOMPLETE_TRANSLATION`; pass `--allow-incomplete` only for explicit drafts), `lint --strict` treats them as errors, and `preview-frame` marks `telemetry_ok: false` when expected subtitles are missing (`telemetry_summary.missing_frames > 0`).
-- **Final read-back**: `subhue verify --for <video> --file <artifact> --display-mode <mode> --strict` checks container duration/tracks, SRT/VTT packet counts, ASS Dialogue count, lint/stale state, and returns `delivery_status` (`ready` / `needs_review` / `draft` / `blocked`).
+- **Final read-back**: `subhue verify --for <video> --file <artifact> --display-mode <mode> --strict [--require-ready]` checks container duration/tracks, SRT/VTT packet counts, ASS Dialogue count, lint/stale state, and returns `delivery_status` (`ready` / `needs_review` / `draft` / `blocked`). `--strict` exits non-zero only on `blocked`; add `--require-ready` to also fail on `needs_review` / `draft`.
 
 ## Aegisub Round-Trip & Standalone Subtitle Init (`export --editable` ↔ `import-sub`)
 
