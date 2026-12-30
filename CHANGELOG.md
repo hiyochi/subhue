@@ -4,6 +4,24 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.17] - 2026-12-30
+
+### Added
+- 新增 **分级留存、工作区隔离与 `subhue gc`**：
+  - 新增 `[workspace].root`（留空默认 `<project_dir>/.subwork`）与 `[retention]`（`auto_clean_scratch`、`media_ttl_days`、`stems_ttl_days`、`max_cache_gb`）配置段，支持将运行目录、任务日志与批处理报告统一隔离到项目外缓存目录。
+  - `subhue cleanup` 新增 `--level scratch|media|stems|all`（默认 `scratch`）与 `--dry-run`，返回 `would_free_bytes`、`freed_bytes`、`remaining_bytes` 与 `preserved_capabilities`；`--level all` 在工作区存在运行中任务时报错 `WORKSPACE_BUSY`。
+  - 新增 `subhue gc [--dry-run] [--media-ttl-days N] [--stems-ttl-days N] [--max-cache-gb G] [--include-remote]`：自动跳过活跃任务，按 TTL 回收 L0/L1/L2，超容量时按 LRU 先淘汰 L1 `media` 再淘汰 L2 `stems`，永不删除 L3（IR、`manifest.json`、`patches/`、`chunks/meta/`）。
+  - `resume-brief` 与 `verify` 新增 `storage` 分层占用统计；`cleanup` / `gc` 新增 human 排版输出。
+- 新增 **ASR/对齐两层决策矩阵与宿主音频能力门控**：
+  - `src/subhue/core/decision_matrix.py` 在 `subhue plan` 中输出 `tier_options`、`candidate_options` 与 `aligner_options`（并在 `--human` 模式渲染 Tiers / Options / Aligners）。
+  - `plan` / `transcribe` 支持 `--tier`、`--language`、`--no-host-audio`、`--decided-by`、`--decision-reason`，记录 `asr_selection` 至 `manifest.json` 的 `decisions`，并校验 `BAD_TIER` 与 `PROVIDER_TIER_MISMATCH`。
+  - 新增 `policies.host_agent_supports_audio`、`SUBHUE_HOST_AGENT_SUPPORTS_AUDIO` 与 `local_asr_ready` / `local_model_cached` 预检门控；`subhue batch` manifest 透传 `tier`、`no_host_audio`、`decided_by`、`decision_reason`。
+
+### Changed
+- 将工作区 `chunks/` 拆分为 **`chunks/meta/`**（L2 可复用 JSON 缓存：`index.json`、分片缓存 JSON、`gemini_state.json`、`host_agent` 的 `plan.json` 与 `*.ingested.json`）与 **`chunks/media/`**（L1 可丢弃音视频切片与拼图 PNG），所有读取路径均保留旧版 `chunks/` 兜底兼容。
+- `haas-ja` runner 透传 `onnx_provider` 与 `worker_env_vars`。
+- 更新 `skill/SKILL.md`（新增 **Completion ≠ Cleanup** 硬规则与两层 Transcription Gate）、`skill/references/ir-and-patch.md`、`skill/references/providers-and-profiles.md`、`config.example.toml` 与 `README.md`。
+
 ## [0.1.16] - 2026-12-30
 
 ### Added
