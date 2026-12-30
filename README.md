@@ -85,7 +85,7 @@ subhue fonts pull --pack starter --force               # 强制更新到上游�
 
 | 后端 | 接收端点 | 实际上传内容 | 远程清理 / 离线关闭 |
 | --- | --- | --- | --- |
-| `gemini`（默认云端 `provider_chain` 首位） | `generativelanguage.googleapis.com` | 切分后的代理视频或音频切片、提示词 | `remote_files.json` 追踪；`subhue cleanup --for <video> --include-remote` 删除远程文件 |
+| `gemini` / `gemini-transcribe`（默认云端 `provider_chain` 首位为 `gemini`） | `generativelanguage.googleapis.com` | 切分后的代理视频或音频切片、提示词（`gemini-transcribe` 仅传音频与可选词表） | `remote_files.json` 追踪；`subhue cleanup --for <video> --include-remote` 删除远程文件 |
 | `moss`（`api.mosi.cn`） | `api.mosi.cn/v1/audio/transcriptions` | 16 kHz 单声道 WAV（≤ 512 MB）、可选 `--keyterms` / `--ref` 提取的最多 20 个热词 | 同步直传无本地远程 ID；数据留存与训练政策以服务商条款为准 |
 | `deepgram` | `api.deepgram.com/v1/listen` | 16 kHz 单声道 WAV | 数据留存与训练政策以服务商条款为准 |
 | `assemblyai` | `api.assemblyai.com/v2/*` | 16 kHz 单声道 WAV | 数据留存与训练政策以服务商条款为准 |
@@ -105,11 +105,33 @@ subhue fonts pull --pack starter --force               # 强制更新到上游�
 
 ## 核心特色
 
-- **三条转写路径，同一份 Canonical IR**：无缝切换云端多模态 / 云端音频 ASR（Gemini、MOSS、Deepgram、AssemblyAI）、免 Key 的宿主 Agent 原生多模态（`host_agent`），以及纯本地离线推理（Qwen3-ASR、Faster-Whisper、FunASR）。
-- **Live 级歌词对账与声学对齐**：支持 `[color=#HEX,...]` 应援色标记、跨脚本音素归一（`pypinyin` + `pykakasi`）与迭代 Smith-Waterman 重复副歌对账；`MMS_FA` CTC（20ms 帧）与 `Qwen3-ForcedAligner`（80ms 帧）双后端自动分轨路由，配合干声缓存复用与塌缩区间修复。
-- **Oklab 渐变、卡拉 OK 与声明式舞台特效**：多色应援渐变在 Oklab 空间插值（避免发灰过渡），`libass` 原生兼容逐字标签或夹紧 `clip` 条带；内置柔光、`\fad`、健康词时序检测的 `\kf` 卡拉 OK、MC 描边区分、入场标题卡（`title_card`）、顶部打 call 徽章（`calls`）与 `segment_roles` 分级发光，全部 `.ass` 输出带 UTF-8 BOM。
-- **电影级交付与可逆精修**：`preview-frame` 输出拼图 PNG + 排版遥测 JSON；`burn` 支持原片直喂 `-i`、原子 `.part` 写入与 **HDR10 203 nits PQ** 透明层叠加；`mux` 支持 `.ttc` 字体集子集化零重编码封装 MKV；`export --editable` ↔ `import-sub` 打通 Aegisub 往返精修。
-- **为 Agent 而生的状态治理**：每个视频物理隔离在 `.subwork/runs/{slug}_{fingerprint8}/`，所有阶段带 `sha256` + `upstream_hash` 脏检测、`base_revision` 乐观锁、`rollback --to-rev N` 无损回退、PID 探活异步任务与凭据自动脱敏。
+- **三条转写路径与两层决策矩阵**：统一输出同一份 Canonical IR，无缝切换 5 款云端后端（`gemini`、`gemini-transcribe`、`deepgram`、`assemblyai`、`moss`）、免 Key 的宿主 Agent 原生多模态（`host_agent` 三段式 `prepare`/`ingest`/`assemble`）以及 8 款纯本地离线 ASR（`qwen3-asr`、`faster-whisper`、`funasr`、`funasr-nano`、`cohere-asr`、`moss-local`、`kanaria`、`haas-ja`）。`subhue plan` 在执行前输出 `tier_options`、`candidate_options` 与 `aligner_options`（含缓存状态、许可证与隐私流向），按 CUDA 显存与语种自动选型（`local_model_selection = "auto"`），并将授权/选型决定写入 `manifest.json` 审计记录。
+- **Live 级歌词对账、声纹分离与多后端对齐**：支持 `[color=#HEX,...]` 应援色标记、跨脚本音素归一（`pypinyin` + `pykakasi`）与迭代 Smith-Waterman 重复副歌对账；内置离线说话人分离（`funasr-campplus`、`wespeaker-resnet293`、`nemotron-3-diarization` 端到端支持重叠语音，最多 8 人）与跨分片声纹重连；声学对齐按 `track` 分组路由，覆盖 `MMS_FA` CTC（20 ms）、`Qwen3-ForcedAligner`（80 ms）、商用友好 `cohere`（10 ms，Apache-2.0）、可选歌声专用 `sofa`（MIT）及 `dtw` / `anchor` 回退，并配合干声缓存复用与塌缩区间修复。
+- **语义精修与交叉复核闭环**：支持 `resegment --strategy agent` 语义分段、`split_before_word` 保留逐词时间戳拆句，以及冻结后通过 `proofread` 原位修字并自动重映射词级时间戳；`review-clips --cross-check` 可导出疑难短切片并调用第二后端做词级差异对照；`transcribe --compare` 支持在不覆盖 `01_raw` 的前提下横向对比两套 ASR 输出。
+- **Oklab 渐变、光学排版匹配与 `libass` 原生舞台特效**：多色应援渐变在 Oklab 空间插值（避免发灰过渡），`libass` 原生兼容逐字标签或夹紧 `clip` 条带；支持 `fontTools` 双语字面框等重匹配（`suggest-fx --match-bilingual`）、`sample-region` 画面精确取色、`karaoke_style`（`kf` / `swap` / `pop`）、`char_transition`（`fade` / `wipe` / `focus`）、连续同轨淡入淡出抑制、分层闪烁粒子、`colored_outline_mode`（`fixed` / `tint` / `match`）、MC 描边区分、入场标题卡（`title_card`）、顶部打 call 徽章（`calls`）与 `segment_roles` 分级发光（含 `comment` 批注角色），并支持 `style import-ass` 从已有 ASS 导入主题预设，全部 `.ass` 输出带 UTF-8 BOM。
+- **电影级交付、质量门控与可逆精修**：`preview-frame` 输出拼图 PNG + 排版遥测 JSON；`burn` 支持原片直喂 `-i`、原子 `.part` 写入、安全区检测与 **HDR10 203 nits PQ** / HLG 透明层叠加；`mux` 支持 `.ttc` 字体集子集化零重编码封装 MKV；`translated_only` 缺译硬拦截（`INCOMPLETE_TRANSLATION`）、`FX_BASELINE_DRIFT` 样式基线偏离告警、`verify --strict` / `--require-ready` 回读验收、`import-sub --init` 无 ASR 建项及三方并发合并保护（打通 Aegisub 往返精修）、`import-transcript` 结构化 JSON 直入 `01_raw`、`relink` 原片重定位与 `stats`（耗时 / RTF / CUDA 峰值显存）统计。
+- **面向 Agent 与批处理的状态治理**：每个视频物理隔离在 `.subwork/runs/{slug}_{fingerprint8}/`（可通过 `[workspace].root` 迁移到项目外），所有阶段带 `sha256` + `upstream_hash` 脏检测、`base_revision` 乐观锁、覆写前自动备份（`patches/*.before.json` / `ALIGN_WOULD_OVERWRITE` / `STAGE_EXISTS`）与 `rollback --to-rev N` 无损回退；内置 **L0–L3 分层留存与 `gc` 自动回收**（按 TTL/LRU 清理暂存、切片与干声，永不删 L3 状态）、**无人值守与批处理队列**（`plan --check`、`batch --manifest` 失败隔离与断点续跑）、**云端白名单/故障切换与预算熔断**（`allowed_cloud_providers`、`cloud_provider_priority`、`allow_cloud_failover`、`max_cloud_tokens_per_run`）、PID 探活异步任务与凭据自动脱敏。
+
+---
+
+## 典型场景与差异化优势
+
+### 典型使用场景
+
+| 场景 | 推荐入口 / 预设 | 核心能力组合 |
+| --- | --- | --- |
+| **多歌手 Live / 音乐现场** | `live_concert` / `live_concert_local` + `live_concert_*` 预设 | 干声分离复用、`[color=...]` 应援色与重复副歌对账、分轨防撞、Oklab 渐变与舞台特效 |
+| **番剧 / 动画（对白 + OP/ED）** | `anime` Profile + `anime.json` | `tr_top` + `split_orig_top` 上下分轨、`sample-region` Staff 表取色、`comment` 批注与标点清理 |
+| **播客 / 访谈 / 会议** | `speech` / `zh_meeting_local` / `ja_speech_local` | 本地免上传、`campplus` / `wespeaker-resnet293` 声纹分离、重叠语音 `nemotron-3-diarization` |
+| **解说 / 录屏 / 竖屏切片** | `commentary` / `screencast` / `short_clip` | 低 FPS 视觉抓 PPT 与术语、安全区检测、竖屏紧凑排版与 `web` 档输出 |
+| **已有字幕精修 / 批量队列** | `import-sub --init` / `import-transcript` / `batch` | 免 ASR 建项、Aegisub 三方并发往返、无人值守 `plan --check` 预检与失败隔离续跑 |
+
+### 差异化优势
+
+- **解耦架构而非一次性脚本**：以版本化 Canonical IR 隔离“识别”与“对账 / 对齐 / 翻译 / 渲染 / 封装”，换后端、改画幅、调样式或补译文均无需从头重跑全片。
+- **确定性边界与可逆审计**：重型推理在独立 venv 短生命周期子进程中运行，高风险操作（覆写、过期快照、缺译、云端上传、非商用权重）由 CLI 代码级拦截，并保留 `manifest.json` 决策日志、乐观锁与无损回滚。
+- **不绑定单一模型或厂商**：同一套工作流既可用云端多模态，也可走免 Key 的 `host_agent` 反转控制或全本地离线推理；支持 `provider_chain` 回退与双引擎交叉对照。
+- **工程级成片交付而非裸文本**：原生适配旋转/SAR、VFR、5.1 中置声道提取、HDR10 203 nits PQ / HLG 透明叠加、`.ttc` 字体集子集化 MKV 封装、排版遥测与回读校验。
 
 ---
 
@@ -133,7 +155,7 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 | 宿主 Agent 原生多模态 | `live_concert_agent`（`extends`） | 无（免 API Key） | 宿主支持直接读视频或「音频 + 关键帧拼图」（`prepare` 自动复用已有干声，也可先走本地 ASR 再用 `review-clips` 导出疑难短切片复核） |
 | 纯本地离线 | `studio_mv` / `speech`（别名 `podcast`） / `fast_draft` / `live_concert_local` | 托管 venv + 本地模型 | 无 Key、禁用上传或传入 `--offline` |
 
-内置 **9 大正交场景 Profile**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（纯录音室附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`anime`（对白 + OP/ED 混排）、`commentary`（0.5 FPS 视频口播/解说/Vlog）、`speech`（纯音频口播/访谈，旧名 `podcast` 保留为兼容别名）、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档）、`fast_draft`。
+内置 **9 大正交场景 Profile**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（纯录音室附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`anime`（对白 + OP/ED 混排）、`commentary`（0.5 FPS 视频口播/解说/Vlog）、`speech`（纯音频口播/访谈，旧名 `podcast` 保留为兼容别名）、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档）、`fast_draft`。另附常用预设别名与本地专精 Profile：`live_concert_agent`、`live_concert_local`、`zh_meeting_local`、`ja_speech_local`。
 
 > 内置默认 `provider_chain` 中的云端后端仅包含 `gemini`（缺 Key 时自动回退到 `host_agent` / 本地后端）；`gemini-transcribe`、`deepgram`、`assemblyai` 与 `moss` 不在默认链中，需显式传 `--provider <name>` 或在 `config.toml` 自定义 Profile 中启用。未禁用上传且非 `--offline` 时，`subhue doctor` / `subhue plan` 会在 `recommendations` 中按需提示可选的 `GEMINI_API_KEY` / `MOSS_API_KEY` 升级项。
 
@@ -234,11 +256,11 @@ subhue transcribe assemble --for ./song.mp4
 
 | 类别 | 命令 |
 | --- | --- |
-| 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|pull`、`fonts list\|status\|pull\|install-system\|remove`、`install-skill`、`update-skill` |
+| 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|catalog\|pull`、`fonts list\|status\|pull\|install-system\|remove`、`install-skill`、`update-skill` |
 | 工作区与运维 | `probe`、`plan`、`batch`、`resume-brief`、`stats`、`status`、`wait [--check]`、`cancel`、`relink`、`cleanup [--level scratch\|media\|stems\|all] [--dry-run] [--include-remote]`、`gc [--dry-run]` |
 | 流水线 | `transcribe [prepare\|ingest\|assemble] [--overwrite\|--run-name\|--compare]`、`diarize`、`reconcile`、`resegment [--strategy auto\|agent]`、`align [--scoped\|--only-stale\|--seg-ids\|--force]`、`refine-timing`、`unfreeze`、`format-layout`、`shift` |
 | 交互与体检 | `view [--stage]`、`inspect`、`review-clips [--range]`、`patch`、`rollback`、`diff`、`lint [--fail-on-warning]`、`verify [--require-ready]` |
-| 交付 | `style list\|save`、`fx-plan accept-baseline`、`suggest-fx`、`sample-region`、`export [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`import-transcript [--dry-run\|--overwrite]`、`preview-frame`、`burn [--overwrite]`、`mux [--overwrite]` |
+| 交付 | `style list\|save\|import-ass`、`fx-plan accept-baseline`、`suggest-fx`、`sample-region`、`export [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`import-transcript [--dry-run\|--overwrite]`、`preview-frame`、`burn [--overwrite]`、`mux [--overwrite]` |
 
 | 退出码 | 含义 | 处理建议 |
 | --- | --- | --- |
