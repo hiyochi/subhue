@@ -44,6 +44,7 @@ from .common import (
     plan_font_families,
     project_dir,
     record_decision,
+    record_fx_plan_usage,
     require_fresh,
     start_background,
     workspace_required,
@@ -365,6 +366,7 @@ def _impl_export(
         "degraded": rendered_info["degraded"],
         "warnings": [*cov_warnings, *rendered_info["warnings"]],
     }
+    record_fx_plan_usage(ws, "export", fx_plan, rendered_info["plan"])
     if editable_meta is not None:
         payload["editable_meta"] = editable_meta
     return payload
@@ -641,8 +643,9 @@ def _impl_preview_frame(
             "AUDIO_ONLY",
             "preview-frame requires a video stream; audio-only source needs a cover",
         )
-    plan = _load_plan(fx_plan, display_mode=display_mode)
+    plan = _load_plan(fx_plan, display_mode=display_mode, cfg=cfg)
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir)
+    record_fx_plan_usage(ws, "preview_frame", fx_plan, rendered_info["plan"])
     return run_preview_frame(
         ws,
         cfg,
@@ -830,6 +833,7 @@ def _impl_burn(
     )
     for dec in auto_decisions:
         record_decision(ws, "burn", dec["kind"], dec["value"], source=dec["source"])
+    record_fx_plan_usage(ws, "burn", fx_plan, rendered_info["plan"])
     warnings = [*cov_warnings, *rendered_info["warnings"]]
     if media.get("is_vfr") and not cfr:
         warnings.append("VFR source: fps passthrough enabled")
@@ -965,6 +969,7 @@ def _impl_mux(
     out_tracks = _probe_streams_summary(part, cfg)
     total_sub_count = sum(1 for s in out_tracks if s.get("codec_type") == "subtitle")
     os.replace(part, out_path)
+    record_fx_plan_usage(ws, "mux", fx_plan, rendered_info["plan"])
     return {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -1280,6 +1285,7 @@ def _impl_suggest_fx(
         out_path.parent.mkdir(parents=True, exist_ok=True)
         write_json_atomic(out_path, result["fx_plan"])
         out_path_str = str(out_path)
+    record_fx_plan_usage(ws, "suggest_fx", out_path_str, plan)
     return {
         "ok": True,
         "workspace": str(ws.run_dir),

@@ -779,7 +779,14 @@ def test_clean_render_text_is_index_preserving_and_mirror_uses_orig_spans() -> N
         speakers={"spk_0": Speaker(name="Default", style=SpeakerStyle(color="#FFFFFF"))},
         segments=[seg],
     )
-    out = render_ass(ir, FxPlan(display_mode="bilingual", bilingual_gradient_align=False))
+    out = render_ass(
+        ir,
+        FxPlan(
+            display_mode="bilingual",
+            bilingual_gradient_align=False,
+            translation_style={"color_mode": "mirror"},
+        ),
+    )
     tr_line = next(ln for ln in out["ass_text"].splitlines() if "#tr:zh-CN" in ln)
     expected_first = gradient_color(["#FF0000", "#0000FF"], 0.5 / 4)
     assert f"&H{ass_bgr(expected_first)}&" in tr_line.upper()

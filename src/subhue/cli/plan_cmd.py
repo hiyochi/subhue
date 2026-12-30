@@ -114,6 +114,14 @@ def _build_model_guidance(
         selected = select_qwen_asr_model(profile)
         is_06b = "0.6b" in selected.lower()
         chunked = duration_ms > 60_000
+        asr_chunk_count = max(1, math.ceil(duration_ms / 15_000.0)) if chunked else 1
+        needs_resegment = chunked or duration_ms == 0 or duration_ms > 7_000
+        aligner_opt = str(profile.get("aligner") or "qwen3").strip()
+        if not aligner_opt or aligner_opt == "auto":
+            aligner_opt = "qwen3"
+        recommended_next = (
+            f"align --aligner {aligner_opt} --resegment" if needs_resegment else f"align --aligner {aligner_opt}"
+        )
         try:
             ms = models_status(cfg)
             qwen_17b_cached = bool(((ms.get("models") or {}).get("qwen3-asr-1.7b") or {}).get("cached"))
@@ -121,10 +129,14 @@ def _build_model_guidance(
             qwen_17b_cached = False
         notes: list[str] = []
         if chunked:
-            est_chunks = max(1, math.ceil(duration_ms / 15_000.0))
             notes.append(
-                f"qwen3-asr outputs chunk-level segments (~15s, ~{est_chunks} raw chunks); "
-                "run `subhue align --resegment` or `subhue resegment` after alignment to get subtitle-length cues"
+                f"qwen3-asr outputs chunk-level segments (~15s, ~{asr_chunk_count} raw chunks); "
+                f"run `subhue {recommended_next}` or `subhue resegment` after alignment to get subtitle-length cues"
+            )
+        elif needs_resegment:
+            notes.append(
+                "qwen3-asr infers <=60s audio in a single pass without word timestamps; "
+                f"run `subhue {recommended_next}` (or `subhue resegment` after alignment) to get subtitle-length cues"
             )
         recommended_model = selected
         if is_06b and duration_min >= 5.0:
@@ -142,24 +154,43 @@ def _build_model_guidance(
             "selected_model": selected,
             "recommended_model": recommended_model,
             "qwen_1_7b_cached": qwen_17b_cached,
-            "segmentation_level": "chunk" if chunked else "segment",
-            "needs_resegment": chunked,
-            "estimated_raw_chunks": max(1, math.ceil(duration_ms / 15_000.0)) if chunked else None,
+            "asr_chunk_count": asr_chunk_count,
+            "segmentation_level": "chunk" if chunked else ("utterance" if needs_resegment else "segment"),
+            "requires_word_alignment": True,
+            "needs_resegment": needs_resegment,
+            "estimated_raw_chunks": asr_chunk_count if chunked else None,
+            "recommended_next": recommended_next,
             "notes": notes,
         }
     if provider == "funasr-nano":
         chunked = duration_ms > 25_000
+        asr_chunk_count = max(1, math.ceil(duration_ms / 25_000.0)) if chunked else 1
+        needs_resegment = chunked or duration_ms == 0 or duration_ms > 7_000
+        aligner_opt = str(profile.get("aligner") or "qwen3").strip()
+        if not aligner_opt or aligner_opt == "auto":
+            aligner_opt = "qwen3"
+        recommended_next = (
+            f"align --aligner {aligner_opt} --resegment" if needs_resegment else f"align --aligner {aligner_opt}"
+        )
+        notes = []
+        if chunked:
+            notes.append(
+                f"funasr-nano outputs chunk-level segments (~25s); run `subhue {recommended_next}` for subtitle cues"
+            )
+        elif needs_resegment:
+            notes.append(
+                f"funasr-nano outputs utterance-level text without word timestamps; run `subhue {recommended_next}` for subtitle cues"
+            )
         return {
             "provider": provider,
             "selected_model": str(profile.get("model") or "Fun-ASR-Nano-2512-hf"),
-            "segmentation_level": "chunk" if chunked else "segment",
-            "needs_resegment": chunked,
-            "estimated_raw_chunks": max(1, math.ceil(duration_ms / 25_000.0)) if chunked else None,
-            "notes": (
-                ["funasr-nano outputs chunk-level segments (~25s); run `subhue align --resegment` for subtitle cues"]
-                if chunked
-                else []
-            ),
+            "asr_chunk_count": asr_chunk_count,
+            "segmentation_level": "chunk" if chunked else ("utterance" if needs_resegment else "segment"),
+            "requires_word_alignment": True,
+            "needs_resegment": needs_resegment,
+            "estimated_raw_chunks": asr_chunk_count if chunked else None,
+            "recommended_next": recommended_next,
+            "notes": notes,
         }
     return None
 

@@ -347,3 +347,47 @@ def check_plan_fonts(ir, plan, families: list[str], dirs: list[Path]) -> dict[st
         "missing_fonts": missing_fonts,
         "missing_glyphs": missing_glyphs,
     }
+
+
+def record_fx_plan_usage(
+    ws: Workspace,
+    action: str,
+    fx_plan_path: str | None,
+    plan,
+) -> dict[str, Any]:
+    """Persist a compact summary of the fx_plan used by render/export/suggest commands."""
+    from ..core.workspace import file_sha256, now_iso
+
+    resolved_path: str | None = None
+    sha256: str | None = None
+    if fx_plan_path:
+        p = Path(fx_plan_path).expanduser()
+        resolved_path = str(p)
+        if p.is_file():
+            try:
+                sha256 = file_sha256(p)
+            except Exception:
+                sha256 = None
+    entry: dict[str, Any] = {
+        "action": action,
+        "path": resolved_path,
+        "sha256": sha256,
+        "ts": now_iso(),
+        "summary": {
+            "display_mode": plan.display_mode,
+            "bilingual_order": plan.bilingual_order,
+            "font": plan.font,
+            "translation_font": plan.translation_font,
+            "strip_trailing_punct": bool(plan.strip_trailing_punct),
+            "replace_inner_cjk_punct": bool(plan.replace_inner_cjk_punct),
+            "translation_color_mode": plan.translation_style.color_mode,
+            "translation_fallback_color": plan.translation_style.fallback_color,
+            "glow_fx": bool(plan.glow_fx),
+            "karaoke": bool(plan.karaoke),
+        },
+    }
+    with ws.lock():
+        ws.load_manifest()
+        ws.manifest["fx_plan"] = entry
+        ws.save_manifest()
+    return entry

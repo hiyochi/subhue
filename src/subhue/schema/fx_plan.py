@@ -78,7 +78,7 @@ class OrigStyle(BaseModel):
 
 class TranslationStyle(BaseModel):
     model_config = ConfigDict(extra="allow")
-    color_mode: Literal["mirror", "subtle_outline", "solid"] = "mirror"
+    color_mode: Literal["mirror", "subtle_outline", "solid"] = "solid"
     fallback_color: str = "#FFFFFF"
     font_size: int = 44
     spacing: float = 0.0
@@ -95,8 +95,8 @@ class FxPlan(BaseModel):
     display_mode: Literal["bilingual", "translated_only", "original_only"] = "bilingual"
     bilingual_order: BilingualOrder = "orig_top"
     singing_layout: SingingLayout = "inherit"
-    strip_trailing_punct: bool = False
-    replace_inner_cjk_punct: bool = False
+    strip_trailing_punct: bool = True
+    replace_inner_cjk_punct: bool = True
     render_mode: Literal["char", "clip"] = "char"
     clip_steps: int = Field(default=20, ge=2, le=64)
     font: str = "Source Han Sans CN"
@@ -114,7 +114,7 @@ class FxPlan(BaseModel):
     translation_language: str = "zh-CN"
     layers: dict[str, int] = Field(default_factory=lambda: {"fx": 0, "tr": 1, "orig": 2, "harmony": 3})
     collision_avoidance: bool = True
-    glow_fx: bool = True
+    glow_fx: bool = False
     glow_blur: float = Field(default=6.0, ge=0.0)
     glow_outline_add: float = Field(default=8.0, ge=0.0)
     chorus_glow_blur: float = Field(default=6.0, ge=0.0)

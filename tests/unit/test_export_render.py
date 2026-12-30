@@ -70,7 +70,12 @@ def test_render_ass_core_features_and_effects():
         segments=segs,
         media=make_media(rotation=90, display_width=1080, display_height=1920, aspect_profile="portrait"),
     )
-    plan = FxPlan(font="TestFont", safe_zones={"top": 60, "bottom": 150, "left": 50, "right": 50})
+    plan = FxPlan(
+        font="TestFont",
+        glow_fx=True,
+        translation_style={"color_mode": "mirror"},
+        safe_zones={"top": 60, "bottom": 150, "left": 50, "right": 50},
+    )
     out = render_ass(ir, plan)
     text = out["ass_text"]
     assert "PlayResX: 1080" in text
@@ -129,7 +134,7 @@ def test_render_translation_mirror_fallback_gradient():
         translations={"zh-CN": "中文译文"},
     )
     ir = make_ir(segments=[seg])
-    out = render_ass(ir, FxPlan(display_mode="translated_only"))
+    out = render_ass(ir, FxPlan(display_mode="translated_only", translation_style={"color_mode": "mirror"}))
     tr_line = next(l for l in out["ass_text"].splitlines() if "#tr:zh-CN" in l)
     expected_first = gradient_color(["#FFEE22", "#FFEE55"], 0.5 / 4)
     assert f"&H{ass_bgr(expected_first)}&" in tr_line.upper()
@@ -705,8 +710,24 @@ def test_geometry_inspired_continuity_gradient_align_focus_and_stratified_sparkl
         translations={"zh-CN": "短译"},
     )
     ir_bi = make_ir(segments=[long_orig])
-    a2 = render_ass(ir_bi, FxPlan(font="TestFont", bilingual_gradient_align=True, glow_fx=False))["ass_text"]
-    u2 = render_ass(ir_bi, FxPlan(font="TestFont", bilingual_gradient_align=False, glow_fx=False))["ass_text"]
+    a2 = render_ass(
+        ir_bi,
+        FxPlan(
+            font="TestFont",
+            bilingual_gradient_align=True,
+            glow_fx=False,
+            translation_style={"color_mode": "mirror"},
+        ),
+    )["ass_text"]
+    u2 = render_ass(
+        ir_bi,
+        FxPlan(
+            font="TestFont",
+            bilingual_gradient_align=False,
+            glow_fx=False,
+            translation_style={"color_mode": "mirror"},
+        ),
+    )["ass_text"]
     tr_a2 = next(ln for ln in a2.splitlines() if "#tr:zh-CN" in ln)
     tr_u2 = next(ln for ln in u2.splitlines() if "#tr:zh-CN" in ln)
     assert tr_a2 != tr_u2

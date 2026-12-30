@@ -332,3 +332,94 @@ def test_proofread_set_timing_rescales_words_and_validates():
     )
     with pytest.raises(SubhueError):
         apply_patch(new_ir, bad)
+
+
+def test_split_segment_preserves_words_by_word_index_and_grapheme():
+    words = [
+        {"text": "easy", "start_ms": 9760, "end_ms": 10000},
+        {"text": "somehow", "start_ms": 10000, "end_ms": 10480},
+        {"text": "make", "start_ms": 10560, "end_ms": 10800},
+        {"text": "us", "start_ms": 10800, "end_ms": 11040},
+    ]
+    ir = make_ir(
+        segments=[
+            make_segment(
+                "seg_0001",
+                9760,
+                11040,
+                "easy somehow make us",
+                language="en",
+                words=words,
+                ext={"alignment_status": "aligned", "aligner": "qwen3"},
+            )
+        ]
+    )
+    # 1. Explicit word-boundary split preserves exact timestamps and word arrays
+    by_word, _ = apply_patch(
+        ir,
+        PatchRequest(
+            base_revision=0,
+            mode="proofread",
+            operations=[{"op": "split_segment", "seg_id": "seg_0001", "split_before_word": 1}],
+        ),
+    )
+    assert len(by_word.segments) == 2
+    s0, s1 = by_word.segments
+    assert (s0.text, s0.start_ms, s0.end_ms) == ("easy", 9760, 10000)
+    assert (s1.text, s1.start_ms, s1.end_ms) == ("somehow make us", 10000, 11040)
+    assert [w.text for w in s0.words] == ["easy"]
+    assert [w.text for w in s1.words] == ["somehow", "make", "us"]
+    assert s0.ext["alignment_status"] == "aligned"
+    assert s1.ext["alignment_status"] == "aligned"
+    assert s1.ext["aligner"] == "qwen3"
+
+    # 2. split_grapheme aligned to a word boundary also preserves words automatically
+    by_grapheme, _ = apply_patch(
+        ir,
+        PatchRequest(
+            base_revision=0,
+            mode="proofread",
+            operations=[{"op": "split_segment", "seg_id": "seg_0001", "split_grapheme": 5}],
+        ),
+    )
+    assert (by_grapheme.segments[0].start_ms, by_grapheme.segments[0].end_ms) == (9760, 10000)
+    assert (by_grapheme.segments[1].start_ms, by_grapheme.segments[1].end_ms) == (10000, 11040)
+    assert [w.text for w in by_grapheme.segments[1].words] == ["somehow", "make", "us"]
+
+    # 3. preserve_alignment=False forces coarse proportional split
+    forced_coarse, _ = apply_patch(
+        ir,
+        PatchRequest(
+            base_revision=0,
+            mode="proofread",
+            operations=[
+                {"op": "split_segment", "seg_id": "seg_0001", "split_grapheme": 5, "preserve_alignment": False}
+            ],
+        ),
+    )
+    assert forced_coarse.segments[0].words == []
+    assert forced_coarse.segments[0].ext["alignment_status"] == "coarse"
+
+    # 4. Explicit part start_ms/end_ms are honored when word alignment cannot be mapped
+    manual_ir = make_ir(segments=[make_segment("seg_0001", 0, 4000, "alpha beta")])
+    by_manual, _ = apply_patch(
+        manual_ir,
+        PatchRequest(
+            base_revision=0,
+            mode="proofread",
+            operations=[
+                {
+                    "op": "split_segment",
+                    "seg_id": "seg_0001",
+                    "parts": [
+                        {"text": "alpha", "start_ms": 100, "end_ms": 900},
+                        {"text": "beta", "start_ms": 1200, "end_ms": 3500},
+                    ],
+                }
+            ],
+        ),
+    )
+    assert (by_manual.segments[0].start_ms, by_manual.segments[0].end_ms) == (100, 900)
+    assert (by_manual.segments[1].start_ms, by_manual.segments[1].end_ms) == (1200, 3500)
+    assert by_manual.segments[0].ext["alignment_status"] == "coarse"
+    assert by_manual.segments[0].ext["align_note"] == "manual_timing"

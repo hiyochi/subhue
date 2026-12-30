@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ from ..media.chunker import encode_audio_chunk_capped, encode_proxy_chunk_capped
 from ..media.vocal_sep import separate_vocals
 from ..postprocess.linter import lint_ir
 from ..schema.response import EXIT_USAGE, SubhueError
-from .common import guarded, load_latest, project_dir, workspace_required
+from .common import guarded, load_latest, parse_range_ms, project_dir, workspace_required
 from .edit_cmd import _USER_REVIEW_CODES, _fmt_ms_tc
 from .ir_builders import ensure_media, resolve_center_channel, resolve_vocal_sep_engine
 
@@ -130,6 +131,7 @@ def _impl_review_clips(
     vocal_sep: bool | None = None,
     vocal_sep_engine: str | None = None,
     vocal_sep_model: str | None = None,
+    range_: str | None = None,
 ) -> dict[str, Any]:
     chosen_modality = modality.strip().lower()
     if chosen_modality not in _VALID_MODALITIES:
@@ -147,22 +149,52 @@ def _impl_review_clips(
     if chosen_modality in {"video", "audio+keyframes"} and not has_video:
         chosen_modality = "audio"
     duration_ms = int(media.get("duration_ms") or 0)
-    codes_filter = {c.strip().lower() for c in codes.split(",") if c.strip()} if codes else None
-    flagged = _collect_flagged_segments(ir, codes_filter=codes_filter)
-    windows = _merge_clip_windows(
-        flagged,
-        duration_ms=duration_ms,
-        pad_ms=max(0, pad_ms),
-        merge_gap_ms=max(0, merge_gap_ms),
-        max_duration_ms=max(1000, max_duration_ms),
-    )
-    total_candidates = len(windows)
-    truncated = total_candidates > max_clips
-    if truncated:
-        windows = sorted(
-            sorted(windows, key=lambda w: (w["priority"], w["start_ms"]))[:max_clips],
-            key=lambda w: w["start_ms"],
+    if range_:
+        req_start, req_end = parse_range_ms(range_)
+        start_clamped = max(0, req_start)
+        end_clamped = min(duration_ms, req_end) if duration_ms > 0 else req_end
+        if end_clamped <= start_clamped:
+            raise SubhueError(
+                "BAD_RANGE",
+                f"range {range_!r} is outside media duration ({duration_ms} ms)",
+                exit_code=EXIT_USAGE,
+            )
+        overlap_items = [
+            {
+                "seg_id": seg.id,
+                "start_ms": seg.start_ms,
+                "end_ms": seg.end_ms,
+                "text": seg.text,
+                "speaker_ids": list(seg.speaker_ids),
+                "track": seg.track,
+                "kind": seg.kind,
+                "reasons": ["manual_range"],
+                "hints": [],
+                "priority": 0,
+            }
+            for seg in ir.segments
+            if seg.end_ms > start_clamped and seg.start_ms < end_clamped
+        ]
+        windows = [{"start_ms": start_clamped, "end_ms": end_clamped, "items": overlap_items, "priority": 0}]
+        total_candidates = 1
+        truncated = False
+    else:
+        codes_filter = {c.strip().lower() for c in codes.split(",") if c.strip()} if codes else None
+        flagged = _collect_flagged_segments(ir, codes_filter=codes_filter)
+        windows = _merge_clip_windows(
+            flagged,
+            duration_ms=duration_ms,
+            pad_ms=max(0, pad_ms),
+            merge_gap_ms=max(0, merge_gap_ms),
+            max_duration_ms=max(1000, max_duration_ms),
         )
+        total_candidates = len(windows)
+        truncated = total_candidates > max_clips
+        if truncated:
+            windows = sorted(
+                sorted(windows, key=lambda w: (w["priority"], w["start_ms"]))[:max_clips],
+                key=lambda w: w["start_ms"],
+            )
 
     target_dir = Path(out_dir).expanduser() if out_dir else ws.run_dir / "review_clips"
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -256,6 +288,12 @@ def _impl_review_clips(
             entry["audio_path"] = str(clip_path)
             if chosen_modality == "audio+keyframes":
                 sheet_path = target_dir / f"{stem}_keyframes.png"
+                if range_:
+                    frame_count = max(2, min(24, round((end_ms - start_ms) / 1000.0 * fps)))
+                    kf_cols = 4 if frame_count > 4 else min(frame_count, 2)
+                    kf_rows = math.ceil(frame_count / kf_cols)
+                else:
+                    kf_cols, kf_rows = 2, 1
                 with atomic_media_output(sheet_path) as staged:
                     make_keyframe_sheet(
                         video_path,
@@ -263,10 +301,11 @@ def _impl_review_clips(
                         cfg,
                         start_ms=start_ms,
                         end_ms=end_ms,
-                        cols=2,
-                        rows=1,
+                        cols=kf_cols,
+                        rows=kf_rows,
                     )
                 entry["keyframes_path"] = str(sheet_path)
+                entry["keyframe_grid"] = [kf_cols, kf_rows]
         clips.append(entry)
 
     ratio = round(total_clip_ms / duration_ms, 4) if duration_ms > 0 else 0.0
@@ -283,6 +322,8 @@ def _impl_review_clips(
         "duration_ratio": ratio,
         "clips": clips,
     }
+    if range_:
+        manifest_payload["range"] = range_
     manifest_path = target_dir / "manifest.json"
     write_json_atomic(manifest_path, manifest_payload)
     return {
@@ -318,6 +359,7 @@ def review_clips_cmd(
     ),
     vocal_sep_engine: str | None = typer.Option(None, "--vocal-sep-engine", help="demucs | audio-separator"),
     vocal_sep_model: str | None = typer.Option(None, "--vocal-sep-model", help="model filename for audio-separator"),
+    range_: str | None = typer.Option(None, "--range", help="explicit time range START-END (e.g. 00:19-00:27)"),
 ) -> None:
     return guarded(_impl_review_clips)(
         video,
@@ -333,6 +375,7 @@ def review_clips_cmd(
         vocal_sep,
         vocal_sep_engine,
         vocal_sep_model,
+        range_,
     )
 
 

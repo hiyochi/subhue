@@ -501,6 +501,52 @@ def _impl_transcribe(
         source=decided_by_val,
         reason=decision_reason_val,
     )
+    has_long_seg = any((s.end_ms - s.start_ms) > 7000 for s in ir.segments if s.text.strip())
+    single_long_seg = len([s for s in ir.segments if s.text.strip()]) == 1 and has_long_seg
+    needs_resegment_after = has_long_seg and (
+        not has_word_ts or output.provider in {"qwen3-asr", "funasr-nano"}
+    )
+    raw_aligner = str(profile.get("aligner") or "").strip()
+    if raw_aligner and raw_aligner != "auto":
+        target_aligner = raw_aligner
+    elif output.provider == "moss" or profile_name in {"live_concert", "live_concert_local", "live_concert_agent", "studio_mv"}:
+        target_aligner = "ctc"
+    else:
+        target_aligner = raw_aligner or "auto"
+    if not has_word_ts:
+        align_args: dict[str, Any] = {"aligner": target_aligner}
+        if needs_resegment_after:
+            align_args["resegment"] = True
+        reason = (
+            "single_long_segment_without_word_timestamps"
+            if single_long_seg
+            else (
+                "chunk_level_segments_without_word_timestamps"
+                if needs_resegment_after
+                else "missing_word_timestamps"
+            )
+        )
+        next_cmd_hint = (
+            f"subhue align --aligner {target_aligner} --resegment"
+            if needs_resegment_after
+            else f"subhue align --aligner {target_aligner}"
+        )
+        next_text = (
+            f"merge speakers / reconcile reference if needed, then run `{next_cmd_hint}` "
+            "before `subhue refine-timing` (which freezes structure)"
+        )
+        next_action: dict[str, Any] = {"command": "align", "args": align_args, "reason": reason}
+    elif needs_resegment_after:
+        next_text = (
+            "run `subhue resegment` / `subhue reconcile --ref <file> --propose` before `subhue refine-timing`"
+        )
+        next_action = {"command": "resegment", "args": {}, "reason": "long_segments_need_splitting"}
+    else:
+        next_text = (
+            "if you need sentence splitting or reference reconcile, run `subhue resegment` / "
+            "`subhue reconcile --ref <file> --propose` before `subhue refine-timing`"
+        )
+        next_action = {"command": "refine-timing", "args": {}, "reason": "ready_for_timing_refinement"}
     result_payload: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -526,11 +572,8 @@ def _impl_transcribe(
             if isinstance(output.report, dict) and output.report.get("keyterms_applied") is not None
             else 0
         ),
-        "next": (
-            "if you need sentence splitting or reference reconcile, run `subhue resegment` / `subhue reconcile --ref <file> --propose` before `subhue refine-timing`, then `subhue align --aligner ctc` for accurate word/karaoke timings"
-            if not has_word_ts
-            else "if you need sentence splitting or reference reconcile, run `subhue resegment` / `subhue reconcile --ref <file> --propose` before `subhue refine-timing`"
-        ),
+        "next": next_text,
+        "next_action": next_action,
     }
     if isinstance(output.report, dict) and output.report.get("keyterms_ignored_reason"):
         result_payload["keyterms_ignored_reason"] = output.report["keyterms_ignored_reason"]
@@ -854,6 +897,11 @@ def _impl_align(
             "run `subhue resegment` before `subhue refine-timing`"
             if needs_resegment and not resegment
             else "if you need sentence splitting / reconcile / merge / split, do it before `subhue refine-timing` (which freezes structure unless `--no-freeze` is passed)"
+        ),
+        "next_action": (
+            {"command": "resegment", "args": {}, "reason": "chunk_level_speech_segments"}
+            if needs_resegment and not resegment
+            else {"command": "refine-timing", "args": {}, "reason": "ready_for_timing_refinement"}
         ),
     }
     if report.get("unaligned_words"):

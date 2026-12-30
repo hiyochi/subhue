@@ -58,6 +58,8 @@ class PatchOperation(BaseModel):
     to_speaker_id: str | None = None
     seg_ids: list[str] | None = None
     split_grapheme: int | None = None
+    split_before_word: int | None = None
+    preserve_alignment: bool = True
     parts: list[dict[str, Any]] | None = None
     kind: str | None = None
     track: int | None = None
@@ -268,23 +270,138 @@ def _merge_segments(ir: TranscriptIR, op: PatchOperation) -> str:
     return f"merged {len(segs)} segments into {target.id}"
 
 
+def _norm_for_word_match(text: str) -> str:
+    return "".join(ch.lower() for ch in text if ch.isalnum())
+
+
+def _partition_words_by_texts(words: list[Any], texts: list[str]) -> list[list[Any]] | None:
+    """Map target text parts onto contiguous slices of existing aligned words when exact."""
+    if not words or not texts:
+        return None
+    target_norms = [_norm_for_word_match(t) for t in texts]
+    if any(not tn for tn in target_norms):
+        return None
+    word_norms = [_norm_for_word_match(str(w.text)) for w in words]
+    groups: list[list[Any]] = []
+    cursor = 0
+    for tn in target_norms:
+        grp: list[Any] = []
+        acc = ""
+        while cursor < len(words) and len(acc) < len(tn):
+            wn = word_norms[cursor]
+            if wn and not tn.startswith(acc + wn):
+                return None
+            grp.append(words[cursor])
+            acc += wn
+            cursor += 1
+        # Absorb trailing punctuation-only word tokens attached to this part.
+        while cursor < len(words) and not word_norms[cursor]:
+            grp.append(words[cursor])
+            cursor += 1
+        if acc != tn or not grp:
+            return None
+        groups.append(grp)
+    if cursor != len(words):
+        return None
+    return groups
+
+
+def _join_words_for_split(words: list[Any], language: str | None) -> str:
+    raw = [str(w.text).strip() for w in words if str(w.text).strip()]
+    if not raw:
+        return ""
+    lang = (language or "").lower()
+    is_cjk = lang.startswith(("zh", "ja", "ko", "chinese", "japanese", "korean"))
+    if is_cjk:
+        return "".join(raw)
+    return " ".join(raw)
+
+
+def _extract_explicit_part_times(parts: list[dict[str, Any]] | None) -> list[tuple[int, int]] | None:
+    if not parts:
+        return None
+    times: list[tuple[int, int]] = []
+    prev_end = -1
+    for p in parts:
+        s_val = p.get("start_ms")
+        e_val = p.get("end_ms")
+        if s_val is None or e_val is None:
+            return None
+        try:
+            start = int(s_val)
+            end = int(e_val)
+        except (TypeError, ValueError):
+            return None
+        if start < 0 or end <= start or start < prev_end:
+            return None
+        times.append((start, end))
+        prev_end = end
+    return times
+
+
 def _split_segment(ir: TranscriptIR, op: PatchOperation, id_cursor: list[int]) -> str:
     seg = _find_segment(ir, op.seg_id)
     graphemes = split_graphemes(seg.text)
-    if op.parts:
+    word_groups: list[list[Any]] | None = None
+    explicit_times: list[tuple[int, int]] | None = None
+    orig_align_status = seg.ext.get("alignment_status")
+    orig_aligner = seg.ext.get("aligner")
+
+    if op.split_before_word is not None:
+        if not seg.words:
+            raise SubhueError(
+                "PATCH_INVALID",
+                f"split_before_word requires aligned word timestamps on {seg.id}",
+            )
+        if not (0 < op.split_before_word < len(seg.words)):
+            raise SubhueError("PATCH_INVALID", "split_before_word out of range")
+        word_groups = [
+            [w.model_copy(deep=True) for w in seg.words[: op.split_before_word]],
+            [w.model_copy(deep=True) for w in seg.words[op.split_before_word :]],
+        ]
+        if op.parts:
+            if len(op.parts) != 2:
+                raise SubhueError("PATCH_INVALID", "parts must have length 2 when combined with split_before_word")
+            texts = [
+                str(p.get("text")) if p.get("text") else _join_words_for_split(g, seg.language)
+                for p, g in zip(op.parts, word_groups, strict=True)
+            ]
+        else:
+            from ..postprocess.resegment import _slice_text_by_words
+
+            sliced = _slice_text_by_words(seg.text, seg.words, word_groups)
+            texts = sliced if sliced is not None else [_join_words_for_split(g, seg.language) for g in word_groups]
+    elif op.parts:
         texts = [str(p.get("text", "")) for p in op.parts]
+        explicit_times = _extract_explicit_part_times(op.parts)
     elif op.split_grapheme is not None:
         if not (0 < op.split_grapheme < len(graphemes)):
             raise SubhueError("PATCH_INVALID", "split_grapheme out of range")
         texts = ["".join(graphemes[: op.split_grapheme]), "".join(graphemes[op.split_grapheme :])]
     else:
-        raise SubhueError("PATCH_INVALID", "split_segment requires split_grapheme or parts")
+        raise SubhueError("PATCH_INVALID", "split_segment requires split_before_word, split_grapheme, or parts")
+
     if len(texts) < 2 or any(t == "" for t in texts):
         raise SubhueError("PATCH_INVALID", "split_segment needs at least two non-empty parts")
-    weights = [max(grapheme_len(t), 1) for t in texts]
-    times = _split_times(seg.start_ms, seg.end_ms, weights)
+
+    if word_groups is None and op.preserve_alignment and seg.words:
+        mapped = _partition_words_by_texts(seg.words, texts)
+        if mapped is not None:
+            word_groups = [[w.model_copy(deep=True) for w in grp] for grp in mapped]
+
+    if word_groups is not None and op.preserve_alignment:
+        times = [(min(w.start_ms for w in g), max(w.end_ms for w in g)) for g in word_groups]
+        timing_mode = "words"
+    elif explicit_times is not None:
+        times = explicit_times
+        timing_mode = "manual"
+    else:
+        weights = [max(grapheme_len(t), 1) for t in texts]
+        times = _split_times(seg.start_ms, seg.end_ms, weights)
+        timing_mode = "coarse"
+
     created: list[Segment] = []
-    for idx, (text, (start, end)) in enumerate(zip(texts, times)):
+    for idx, (text, (start, end)) in enumerate(zip(texts, times, strict=True)):
         part_meta = op.parts[idx] if op.parts else {}
         if idx == 0:
             target = seg
@@ -305,14 +422,24 @@ def _split_segment(ir: TranscriptIR, op: PatchOperation, id_cursor: list[int]) -
             )
             created.append(target)
         target.color_spans = []
-        target.words = []
+        if timing_mode == "words" and word_groups is not None:
+            target.words = word_groups[idx]
+            target.ext["alignment_status"] = (
+                orig_align_status if orig_align_status in {"aligned", "interpolated"} else "aligned"
+            )
+            if orig_aligner is not None:
+                target.ext["aligner"] = orig_aligner
+        else:
+            target.words = []
+            target.ext["alignment_status"] = "coarse"
+            if timing_mode == "manual":
+                target.ext["align_note"] = "manual_timing"
         if part_meta.get("translation"):
             target.translations["zh-CN"] = part_meta["translation"]
-        target.ext["alignment_status"] = "coarse"
         target.ext["color_spans_dirty"] = True
     insert_at = ir.segments.index(seg) + 1
     ir.segments[insert_at:insert_at] = created
-    return f"split {seg.id} into {len(texts)} segments"
+    return f"split {seg.id} into {len(texts)} segments ({timing_mode})"
 
 
 def apply_patch(

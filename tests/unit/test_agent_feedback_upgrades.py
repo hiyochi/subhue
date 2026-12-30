@@ -243,3 +243,114 @@ def test_suggest_fx_avoid_bottom_raises_safe_zone(tmp_path: Path, monkeypatch):
     res_lower = io_cmd._impl_suggest_fx(None, str(ws.run_dir), sample_frames=False, avoid_bottom=20)
     assert res_lower["fx_plan"]["safe_zones"]["bottom"] == 48
     assert not any("--avoid-bottom" in a for a in res_lower["adjustments"])
+
+    # Manifest persists compact fx_plan usage summary & sha256
+    manifest = ws.load_manifest()
+    assert manifest["fx_plan"]["action"] == "suggest_fx"
+    assert manifest["fx_plan"]["summary"]["strip_trailing_punct"] is True
+    assert manifest["fx_plan"]["summary"]["translation_color_mode"] == "solid"
+
+
+def test_plan_model_guidance_for_short_qwen_utterance(monkeypatch):
+    monkeypatch.setattr(
+        plan_cmd,
+        "models_status",
+        lambda _cfg: {"models": {"qwen3-asr-1.7b": {"cached": True}}},
+    )
+    mg = plan_cmd._build_model_guidance(
+        cfg={"defaults": {}},
+        provider="qwen3-asr",
+        profile={"aligner": "qwen3", "model": "qwen3-asr-1.7b"},
+        media_summary={"duration_ms": 44_907},
+    )
+    assert mg is not None
+    assert mg["asr_chunk_count"] == 1
+    assert mg["segmentation_level"] == "utterance"
+    assert mg["requires_word_alignment"] is True
+    assert mg["needs_resegment"] is True
+    assert mg["recommended_next"] == "align --aligner qwen3 --resegment"
+    assert mg["estimated_raw_chunks"] is None
+
+
+def test_transcribe_next_action_uses_profile_aligner_before_freeze(tmp_path: Path, monkeypatch):
+    from typing import ClassVar
+
+    from subhue.providers.base import ProviderOutput, ProviderSegment
+
+    video = tmp_path / "short.mp4"
+    video.write_bytes(b"v" * 32)
+    ws = Workspace.create(tmp_path, video)
+    media = {
+        "file_name": video.name,
+        "coded_width": 1920,
+        "coded_height": 1080,
+        "display_width": 1920,
+        "display_height": 1080,
+        "duration_ms": 44_907,
+        "has_video": True,
+        "fingerprint": ws.manifest["video"]["fingerprint"],
+    }
+    ws.set_media(media)
+
+    class _FakeProvider:
+        name = "qwen3-asr"
+        capabilities: ClassVar[dict[str, bool]] = {"has_word_timestamps": False}
+
+        def transcribe(self, _ctx):
+            return ProviderOutput(
+                provider="qwen3-asr",
+                model="Qwen/Qwen3-ASR-1.7B",
+                modality="audio",
+                primary_language="en",
+                segments=[ProviderSegment(start_ms=0, end_ms=44_907, text="Hello world this is a long clip.")],
+                capabilities={"has_word_timestamps": False},
+                report={"raw_segments": 1},
+            )
+
+    monkeypatch.setattr(pipeline_cmd, "project_dir", lambda: tmp_path)
+    monkeypatch.setattr(pipeline_cmd, "_ensure_media", lambda _ws, _cfg: media)
+    monkeypatch.setattr(pipeline_cmd, "_provider_for", lambda _name, _cfg: _FakeProvider())
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_resolve_profile_cfg",
+        lambda *_a, **_kw: (
+            "commentary",
+            {
+                "provider": "qwen3-asr",
+                "provider_chain": ["qwen3-asr"],
+                "modality": "audio",
+                "vocal_sep": False,
+                "align_mode": "direct",
+                "aligner": "qwen3",
+                "selected_tier": "local",
+                "selection_reason": "test",
+            },
+            [],
+        ),
+    )
+
+    res = pipeline_cmd._impl_transcribe(
+        video=str(video),
+        work_dir=str(ws.run_dir),
+        profile_arg="commentary",
+        provider="qwen3-asr",
+    )
+    assert res["next_action"] == {
+        "command": "align",
+        "args": {"aligner": "qwen3", "resegment": True},
+        "reason": "single_long_segment_without_word_timestamps",
+    }
+    assert "align --aligner qwen3 --resegment" in res["next"]
+    assert "align --aligner ctc" not in res["next"]
+    assert res["next"].index("align") < res["next"].index("refine-timing")
+
+
+def test_fx_plan_safe_defaults():
+    from subhue.schema.fx_plan import FxPlan
+
+    plan = FxPlan()
+    assert plan.strip_trailing_punct is True
+    assert plan.replace_inner_cjk_punct is True
+    assert plan.glow_fx is False
+    assert plan.translation_style.color_mode == "solid"
+    assert plan.translation_style.fallback_color == "#FFFFFF"
