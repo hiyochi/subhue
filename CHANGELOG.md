@@ -4,6 +4,16 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `scripts/smoke_cloud.py` 新增 `moss`（`MOSS_API_KEY`）真实云端冒烟支持，并参数化覆盖 `tests/unit/test_smoke_cloud.py`。
+- 新增多语种 TTS 测试夹具纯文本清单 `scripts/fixtures_manifest.json`、独立生成打包脚本 `scripts/gen_tts_fixtures.py` 与纯标准库拉取校验脚本 `scripts/fetch_fixtures.py`（及单元测试 `tests/unit/test_fixtures_scripts.py`），不向 Git 提交二进制音频。
+
+### Changed
+- 在完成 `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` 多语种/双人夹具实测后，将 `moss`（继续保留 `explicit_only = true` 防止静默上传）与 `moss-local` 从 `experimental` 升为 `beta`；同步更新推荐文案、Skill 文档与 `docs/benchmarks.md`。
+- 在 `docs/production-readiness.md` 补充 `experimental` / `beta` / `stable` 分级标准，并明确其与 `explicit_only` 自动上传边界解耦。
+
 ## [0.1.23] - 2026-12-31
 
 ### Added
