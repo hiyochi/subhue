@@ -15,6 +15,12 @@ from ..core.config import (
     resolve_vocal_sep_stage,
     select_provider_from_chain,
 )
+from ..core.local_select import (
+    apply_explicit_model_override,
+    is_valid_faster_whisper_model,
+    is_valid_funasr_model,
+    resolve_local_model_selection,
+)
 from ..core.workspace import Workspace
 from ..media.chunker import detect_speech_intervals_auto
 from ..media.ffmpeg import extract_audio
@@ -131,6 +137,7 @@ def _resolve_profile_cfg(
     model: str | None,
     *,
     offline: bool = False,
+    language: str | None = None,
 ) -> tuple[str, dict[str, Any], list[dict[str, str]]]:
     name, profile = resolve_profile(cfg, profile_arg)
     if not profile:
@@ -156,7 +163,10 @@ def _resolve_profile_cfg(
         project_dir=project_dir(),
         offline=offline,
         explicit_provider=provider,
+        language=language,
     )
+    if model:
+        apply_explicit_model_override(profile, chosen, model)
     if chosen == "qwen3-asr" and model and resolve_qwen_asr_model(model) is None:
         raise SubhueError(
             "UNKNOWN_MODEL",
@@ -171,6 +181,28 @@ def _resolve_profile_cfg(
             hint="use cohere-transcribe-2.0 (2b), cohere-transcribe-2.0-nano (nano), a Hugging Face CohereLabs/* repo, or an existing local path",
             details={"options": ["cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"]},
         )
+    if chosen in {"faster-whisper", "whisper"} and model and not is_valid_faster_whisper_model(model):
+        raise SubhueError(
+            "UNKNOWN_MODEL",
+            f"unknown faster-whisper model: {model!r}",
+            hint="use tiny, base, small, medium, large-v2, large-v3, large-v3-turbo, distil-large-v3, a Hugging Face repo, or a local path",
+            details={"options": ["small", "medium", "large-v3", "large-v3-turbo"]},
+        )
+    if chosen == "funasr" and model and not is_valid_funasr_model(model):
+        raise SubhueError(
+            "UNKNOWN_MODEL",
+            f"unknown funasr model: {model!r}",
+            hint="use paraformer-zh, paraformer-en, a funasr/* repo, or a local path",
+            details={"options": ["paraformer-zh", "paraformer-en"]},
+        )
+    selection = resolve_local_model_selection(cfg, profile, chosen, explicit_model=model)
+    if selection.get("model"):
+        profile["selected_model"] = selection["model"]
+    profile["selection_reason"] = (
+        selection["reason"]
+        if (model or selection["reason"] != "provider_default" or not provider)
+        else "explicit_provider"
+    )
     profile["provider"] = chosen
     return name, profile, skipped
 
@@ -254,7 +286,7 @@ def _impl_transcribe(
             }
         )
     profile_name, profile, skipped_providers = _resolve_profile_cfg(
-        cfg, effective_profile_arg, provider, model, offline=offline
+        cfg, effective_profile_arg, provider, model, offline=offline, language=language
     )
     use_center = _resolve_center_channel(media, profile, center_channel)
     prov_name = str(profile.get("provider") or "gemini")
@@ -443,6 +475,7 @@ def _impl_transcribe(
         "profile": profile_name,
         "provider": output.provider,
         "model": output.model,
+        "selection_reason": profile.get("selection_reason"),
         "align_mode": align_mode,
         "vocal_sep_stage": sep_stage,
         "vocal_sep_engine": sep_engine,

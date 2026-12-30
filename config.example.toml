@@ -18,6 +18,7 @@ max_cloud_tokens_per_run = 2000000
 profile = "auto"                   # auto 或锁死为具体 profile 名
 profile_fallback = ""              # 无人值守遇到模糊素材时使用的保底 profile（留空则沿用 profile 或拦截）
 aligner = "auto"                   # auto: 演唱段优先 ctc (MMS_FA)，语音段 11 语种内优先 qwen3，否则回退 ctc
+local_model_selection = "auto"     # auto: CUDA 且已缓存大模型时自动升档（1.7b / large-v3-turbo）；minimal: 始终用轻量默认
 display_mode = ""                  # 留空沿用 CLI/fx_plan 默认；可选 bilingual | original_only | translated_only
 translation_language = ""          # 留空沿用 fx_plan 默认（zh-CN）
 style_preset = ""                  # 可选：默认样式预设名（如 landscape / anime / live_concert_multi）
@@ -143,6 +144,20 @@ model = "small"
 modality = "audio"
 vocal_sep = false
 aligner = "dtw"
+
+[profiles.zh_meeting_local]
+provider_chain = ["moss-local", "funasr", "qwen3-asr"]
+modality = "audio"
+vocal_sep = false
+align_mode = "direct"
+aligner = "qwen3"
+
+[profiles.ja_speech_local]
+provider_chain = ["haas-ja", "kanaria", "qwen3-asr"]
+modality = "audio"
+vocal_sep = false
+align_mode = "direct"
+aligner = "qwen3"
 
 # --- 基于 extends 的零冗余快捷别名 ---
 

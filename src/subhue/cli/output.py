@@ -219,6 +219,12 @@ def _format_plan(data: dict[str, Any]) -> str:
     lines = [
         f"Plan {ready_badge}: profile={profile}  provider={provider} ({tier})  modality={modality}",
     ]
+    selected_model = data.get("selected_model")
+    selection_reason = data.get("selection_reason")
+    if selected_model or selection_reason:
+        model_desc = selected_model or "default"
+        reason_desc = f" ({selection_reason})" if selection_reason else ""
+        lines.append(f"  Model    {model_desc}{reason_desc}")
     dp = data.get("data_policy") or {}
     upload = "yes" if dp.get("will_upload_media") else "no"
     recipient = dp.get("recipient") or "local (no media upload)"

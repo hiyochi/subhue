@@ -38,6 +38,7 @@ DEFAULTS: dict[str, Any] = {
         "profile": "auto",
         "profile_fallback": "",
         "aligner": "auto",
+        "local_model_selection": "auto",
         "display_mode": "",
         "translation_language": "",
         "style_preset": "",
@@ -165,6 +166,20 @@ DEFAULTS: dict[str, Any] = {
             "provider_chain": ["qwen3-asr", "faster-whisper"],
             "modality": "audio",
             "vocal_sep_stage": "pre_transcribe",
+        },
+        "zh_meeting_local": {
+            "provider_chain": ["moss-local", "funasr", "qwen3-asr"],
+            "modality": "audio",
+            "vocal_sep": False,
+            "align_mode": "direct",
+            "aligner": "qwen3",
+        },
+        "ja_speech_local": {
+            "provider_chain": ["haas-ja", "kanaria", "qwen3-asr"],
+            "modality": "audio",
+            "vocal_sep": False,
+            "align_mode": "direct",
+            "aligner": "qwen3",
         },
     },
     "cli": {
@@ -390,6 +405,7 @@ def select_provider_from_chain(
     project_dir: str | Path | None = None,
     offline: bool = False,
     explicit_provider: str | None = None,
+    language: str | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
     if explicit_provider:
         return explicit_provider, []
@@ -403,6 +419,11 @@ def select_provider_from_chain(
     allow_cloud = bool(cfg.get("policies", {}).get("allow_cloud_upload", True))
     skipped: list[dict[str, str]] = []
     eligible_locals: list[str] = []
+    installed_uncached_locals: list[str] = []
+    lang_skipped_locals: list[str] = []
+
+    from .local_select import local_provider_has_cached_model, provider_supports_language
+
     for candidate in chain:
         if candidate in CLOUD_PROVIDERS:
             if offline:
@@ -422,14 +443,26 @@ def select_provider_from_chain(
                 continue
             return candidate, skipped
         if candidate in LOCAL_PROVIDER_ENVS:
+            if language and not provider_supports_language(candidate, language):
+                lang_skipped_locals.append(candidate)
+                skipped.append({"provider": candidate, "reason": "unsupported_language"})
+                continue
             eligible_locals.append(candidate)
-            if _local_env_installed(cfg, candidate):
+            if not _local_env_installed(cfg, candidate):
+                skipped.append({"provider": candidate, "reason": "env_not_installed"})
+                continue
+            if local_provider_has_cached_model(cfg, candidate, profile):
                 return candidate, skipped
-            skipped.append({"provider": candidate, "reason": "env_not_installed"})
+            installed_uncached_locals.append(candidate)
+            skipped.append({"provider": candidate, "reason": "model_not_cached"})
             continue
         return candidate, skipped
+    if installed_uncached_locals:
+        return installed_uncached_locals[0], skipped
     if eligible_locals:
         return eligible_locals[0], skipped
+    if lang_skipped_locals:
+        return lang_skipped_locals[0], skipped
     blocked_reasons = {s.get("reason") for s in skipped}
     if offline or not allow_cloud or blocked_reasons & {"offline_mode", "cloud_upload_disabled"}:
         # Never fall back to a provider that was skipped due to offline or cloud policy.

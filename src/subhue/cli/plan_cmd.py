@@ -394,6 +394,8 @@ def _impl_plan(
         "ready": len(blockers) == 0,
         "profile": profile_name,
         "provider": chosen,
+        "selected_model": profile.get("selected_model"),
+        "selection_reason": profile.get("selection_reason"),
         "provider_tier": PROVIDER_TIERS.get(chosen, "experimental"),
         "skipped_providers": skipped,
         "modality": profile.get("modality", "audio"),
