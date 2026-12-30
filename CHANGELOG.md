@@ -4,6 +4,35 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.22] - 2026-12-31
+
+### Added
+- **工作区级 `fx_plan.json` 隔离与自动解析**：
+  - `suggest-fx` 未传 `--out` 时默认写入 `.subwork/runs/<run>/fx_plan.json`（归入 L3 `state_bytes`，不被 `cleanup --level scratch|media|stems` 或 `gc` 删除），避免多视频并发处理时互相覆盖。
+  - `format-layout`、`lint`、`preview-frame`、`export`、`mux`、`burn`、`verify` 与 `plan`（传 `work_dir` 时）按 `显式 --fx-plan > <run_dir>/fx_plan.json > 默认 FxPlan()` 自动解析，并返回 `fx_plan` 与 `fx_plan_source`；`resume-brief` 同步返回工作区 `fx_plan` 状态与路径。
+  - 新增 `subhue fx-plan accept-baseline --for <video> [--fx-plan PATH] --reason "<reason>"`，显式接受合理样式校准为新基线并记录决策审计，无需绕道保存预设。
+- **状态安全保护与定向重对齐**：
+  - 新增 `Workspace.backup_stage(stage, prefix)`，覆盖前自动写入 `patches/{prefix}_{ts}_{id}.before.json`（不干扰 `rev_*.json` 序列）。
+  - 非 scoped `align` 检测到 `04_aligned` 与上游结构不同、已有翻译、revision 会回退或已冻结时拒绝覆盖（`ALIGN_WOULD_OVERWRITE`），显式传 `--force` 才重建并自动备份。
+  - `align` 新增 `--only-stale` 与 `--seg-ids`，按子集 IR 调用任意 aligner 并只回写目标段词级时间与对齐状态（无过期段时直接跳过）。
+  - 重复 `transcribe` 检测到已有 `01_raw` 时报错 `STAGE_EXISTS`；新增 `--overwrite`（自动备份并返回 `replaced_stage`）、`--run-name`（创建独立工作区）以及 `--compare <provider>`（不改写 `01_raw`，继承工作区 profile 并跳过多余 `vocal_sep`，输出 `text_similarity`、`normalized_similarity`、`raw_diff_count`、`formatting_diffs` 与内容 `diffs`）。
+- **CLI 一致性与严格门控**：
+  - `probe` 新增 `--for` 别名；`view` 新增 `--stage`；`lint` 新增 `--fail-on-warning`；`verify` 新增 `--require-ready`（对 `needs_review` / `draft` 也返回非零退出码）。
+  - `plan` 在默认假设宿主支持音频且未显式设置 `SUBHUE_HOST_AGENT_SUPPORTS_AUDIO` 时附加 `host_agent_audio_assumed` 提示。
+
+### Fixed
+- `set_text` 文本与参数未变化时直接 no-op；新增 `_remap_words_normalized`，连字符/空格拆分合并、撇号、标点或大小写改动（如 `Souls like` → `Souls-like`）原位重映射 `Word` 时间戳而不标 `stale`。
+- 修复空 `color_spans` 误报 `COLOR_SPANS_DIRTY`：`set_text`（裁剪后为空时）、`merge_segments`、`split_segment` 及 `lint_ir` 在无颜色跨度时不再置脏或告警。
+- `preview-frame` 的 `safe_zone_violation` 增加抗锯齿/下伸容差 `safe_zone_tolerance_px`（按缩放至少 2px，1080p 下为 3px）。
+- `resegment` 强制执行 `max_chars` 硬上限（新增 `_enforce_max_chars_groups` 后处理，优先在硬/软标点、从句开头与较长停顿处切分），并支持联动 `fx_plan.json` 像素预算推导双语 `effective_max_chars`。
+- `align --resegment` 链式完成后刷新 `segment_stats`，与 `resegment.after_segments` 保持一致。
+- `view --compact` 默认候选列表补上 `07_formatted`，并返回 `alignment_status` 与 `word_count`。
+- `transcribe assemble`（`host_agent`）仅在真正启用 `vocal_sep` 时写入/回显 `vocal_sep_engine` 与 `vocal_sep_model`。
+- `proofread` patch 后若仍有过期对齐，返回 `next` / `next_action` 引导 `align --scoped --only-stale`。
+
+### Changed
+- 同步更新 `README.md`、`skill/SKILL.md` 及 `skill/references/*.md`（明确 `<run_dir>/fx_plan.json` 可编辑豁免、核实自身工具音视频能力再决定是否传 `--no-host-audio`、以及新增防覆盖/基线/CLI 参数说明）。
+
 ## [0.1.21] - 2026-12-30
 
 ### Added
