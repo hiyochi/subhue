@@ -161,6 +161,10 @@ Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` c
 
 ## Delivery Safety & Verification
 
+- **Default output locations**:
+  - Final standalone subtitles (`export --format ass` without `--editable`): written to the project directory (`ws.project_dir`) as `{video_stem}.ass` (consistent with `mux`/`burn`, and next to the source video when run from the video folder; protected by `OUTPUT_EXISTS` unless `--overwrite` is passed).
+  - Working/intermediate outputs (`preview/`, `review_clips/`, `json`/`jsonl` exports, and `--editable` Aegisub round-trips): written inside `.subwork/runs/<run>/` (e.g. `exports/`).
+  - `mux` / formal `burn` / trial `burn --range`: written in the project directory (`ws.project_dir`) as noted below.
 - **Trial vs formal burn paths**: `burn --range START-END` without `--out` writes to a distinct preview filename so it never replaces a full-length output. Formal default names include language, display mode, revision, and a short source fingerprint hash. Existing outputs fail with `OUTPUT_EXISTS` unless `--overwrite` is passed.
 - **`translated_only` completeness**: `export`, `burn`, and `mux` block missing target-language translations (`INCOMPLETE_TRANSLATION`; pass `--allow-incomplete` only for explicit drafts), `lint --strict` treats them as errors, and `preview-frame` marks `telemetry_ok: false` when expected subtitles are missing (`telemetry_summary.missing_frames > 0`).
 - **Final read-back**: `subhue verify --for <video> --file <artifact> --display-mode <mode> --strict` checks container duration/tracks, SRT/VTT packet counts, ASS Dialogue count, lint/stale state, and returns `delivery_status` (`ready` / `needs_review` / `draft` / `blocked`).

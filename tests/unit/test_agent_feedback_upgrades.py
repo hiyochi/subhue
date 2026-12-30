@@ -585,3 +585,39 @@ def test_worker_execute_request_attaches_worker_ms(monkeypatch):
     assert resp["value"] == 42
     assert isinstance(resp["worker_metrics"]["worker_ms"], int)
     assert resp["worker_metrics"]["worker_ms"] >= 0
+
+
+def test_export_default_path_next_to_video_and_overwrite_guard(tmp_path: Path, monkeypatch):
+    from subhue.schema.response import SubhueError
+
+    video_dir = tmp_path / "media"
+    video_dir.mkdir()
+    proj_dir = tmp_path / "proj"
+    proj_dir.mkdir()
+    video = video_dir / "essay.mp4"
+    video.write_bytes(b"v" * 32)
+    ws = Workspace.create(proj_dir, video)
+    ir = _make_ir(
+        [Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Hello world", translations={"zh-CN": "你好世界"})]
+    )
+    ws.write_stage("06_translated", ir)
+    monkeypatch.setattr(io_cmd, "project_dir", lambda: proj_dir)
+    monkeypatch.setattr(io_cmd, "workspace_required", lambda _v, _w: ws)
+
+    res = io_cmd._impl_export(str(video), None, format="ass")
+    expected = proj_dir / "essay.ass"
+    assert Path(res["files"]["ass"]) == expected
+    assert expected.is_file()
+
+    # Second export without --overwrite raises OUTPUT_EXISTS
+    with pytest.raises(SubhueError) as exc_mod:
+        io_cmd._impl_export(str(video), None, format="ass")
+    assert exc_mod.value.error_code == "OUTPUT_EXISTS"
+
+    # --overwrite replaces existing deliverable
+    res_ov = io_cmd._impl_export(str(video), None, format="ass", overwrite=True)
+    assert Path(res_ov["files"]["ass"]) == expected
+
+    # --editable stays inside workspace exports/
+    res_ed = io_cmd._impl_export(str(video), None, format="ass", editable=True)
+    assert Path(res_ed["files"]["ass"]) == ws.run_dir / "exports" / "essay.ass"

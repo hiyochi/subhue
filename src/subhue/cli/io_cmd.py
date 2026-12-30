@@ -255,6 +255,7 @@ def _impl_export(
     allow_incomplete: bool = False,
     with_words: bool = True,
     compact_words: bool = False,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     ws = workspace_required(video, work_dir)
@@ -265,6 +266,7 @@ def _impl_export(
     effective_allow_incomplete = allow_incomplete or bool(
         cfg.get("policies", {}).get("allow_incomplete_delivery", False)
     )
+    effective_overwrite = overwrite or bool(cfg.get("policies", {}).get("allow_overwrite", False))
     coverage, cov_warnings = _check_delivery_coverage(
         ir, plan, allow_incomplete=effective_allow_incomplete, context="export"
     )
@@ -283,10 +285,24 @@ def _impl_export(
             out_dir = out_path
             out_dir.mkdir(parents=True, exist_ok=True)
             targets = {f: out_dir / f"{video_stem}.{f}" for f in formats}
+    elif fmt in {"ass", "srt", "vtt", "all"} and not editable:
+        out_dir = ws.project_dir
+        out_dir.mkdir(parents=True, exist_ok=True)
+        targets = {f: out_dir / f"{video_stem}.{f}" for f in formats}
     else:
         out_dir = ws.run_dir / "exports"
         out_dir.mkdir(parents=True, exist_ok=True)
         targets = {f: out_dir / f"{video_stem}.{f}" for f in formats}
+
+    if fmt in {"ass", "srt", "vtt", "all"} and not editable and not effective_overwrite:
+        for target in targets.values():
+            if target.exists():
+                raise SubhueError(
+                    "OUTPUT_EXISTS",
+                    f"output file already exists: {target}",
+                    hint="pass --overwrite to replace it or choose a different --out path",
+                    details={"output": str(target)},
+                )
 
     if fmt in {"json", "jsonl"}:
         target = targets[fmt]
@@ -1016,6 +1032,7 @@ def export_cmd(
         "--compact-words",
         help="encode words as [text, start_ms, end_ms] tuples in json/jsonl exports",
     ),
+    overwrite: bool = typer.Option(False, "--overwrite", help="overwrite existing exported subtitle file(s)"),
 ) -> None:
     return guarded(_impl_export)(
         video,
@@ -1028,6 +1045,7 @@ def export_cmd(
         allow_incomplete,
         with_words,
         compact_words,
+        overwrite,
     )
 
 
