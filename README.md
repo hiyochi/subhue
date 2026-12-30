@@ -236,8 +236,8 @@ subhue transcribe assemble --for ./song.mp4
 | --- | --- |
 | 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|pull`、`fonts list\|status\|pull\|install-system\|remove`、`install-skill`、`update-skill` |
 | 工作区与运维 | `probe`、`plan`、`batch`、`resume-brief`、`stats`、`status`、`wait [--check]`、`cancel`、`relink`、`cleanup [--level scratch\|media\|stems\|all] [--dry-run] [--include-remote]`、`gc [--dry-run]` |
-| 流水线 | `transcribe [prepare\|ingest\|assemble]`、`diarize`、`reconcile`、`resegment`、`align`、`refine-timing`、`unfreeze`、`format-layout`、`shift` |
-| 交互与体检 | `view`、`inspect`、`patch`、`rollback`、`diff`、`lint`、`verify` |
+| 流水线 | `transcribe [prepare\|ingest\|assemble]`、`diarize`、`reconcile`、`resegment [--strategy auto\|agent]`、`align`、`refine-timing`、`unfreeze`、`format-layout`、`shift` |
+| 交互与体检 | `view`、`inspect`、`review-clips [--range]`、`patch`、`rollback`、`diff`、`lint`、`verify` |
 | 交付 | `style list\|save`、`suggest-fx`、`sample-region`、`export [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`import-transcript [--dry-run\|--overwrite]`、`preview-frame`、`burn [--overwrite]`、`mux [--overwrite]` |
 
 | 退出码 | 含义 | 处理建议 |

@@ -119,3 +119,5 @@ Run `subhue lint --for <video> --fx-plan fx_plan.json --strict` (or `--font <nam
 | `STALE_STAGE` | warning | Downstream snapshot older than upstream |
 | `MISSING_FONT` / `FONT_FALLBACK` | warning | Configured font or glyphs missing |
 | `SHORT_SEGMENT` / `NO_ALIGNMENT` / `OVERLAPPING_TRACKS` / `RELAY_COLOR_NO_TR_SPANS` | info | Advisory cues for timing, multi-track review, or relay-colored lines lacking `translation_color_spans` |
+| `UNBALANCED_QUOTES` | info | Mismatched typographic/CJK quote pairs (`“”`, `‘’`, `《》`, `「」`, `『』`) in original text or translation |
+| `FX_SPEECH_GLOW` / `FX_TRANSLATION_COLOR` / `FX_TRANSLATION_MIRROR` / `FX_SYSTEM_DEFAULT_FONT` / `FX_PUNCT_CLEANUP_OFF` | info | Advisory `lint --fx-plan` checks when an `fx_plan.json` deviates from safe speech presets (likely hand-written) |

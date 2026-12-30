@@ -66,6 +66,16 @@
 - [x] 结构化 JSON 转写直通导入命令 `subhue import-transcript`（支持 `segments`/`utterances`/`words`/`speakers` 直入 `01_raw`）。
 - [x] 修复发布前 `ruff format`、`ty check`、`test_cohere_asr.py` 与 `_write_audio_cache_sig` 目录创建问题，并推送 `v0.1.15`。
 
+### 已落地（v0.1.18）
+- [x] 短视频分段预判修复（区分 `asr_chunk_count` 与 `segmentation_level`）、`transcribe` 动态结构化 `next_action`。
+- [x] `split_segment` 新增 `split_before_word` 与 `preserve_alignment`，优先保留逐词时间戳与对齐状态。
+- [x] `resegment --strategy agent --prepare / --apply`（支持单段切分与跨段闭区间重组）。
+- [x] `review-clips --range START-END` 及按 `--fps` 自动调整联系表网格。
+- [x] `plan.short_video_guidance` 短视频 `host_agent` 路由提示。
+- [x] `subhue stats` 性能统计与 worker 耗时 / CUDA 峰值显存透传。
+- [x] `FxPlan` 默认值与安全预设对齐，`manifest.json` 记录 `fx_plan` 摘要，并新增 `UNBALANCED_QUOTES` 与 `lint --fx-plan` 非阻断 `info` 防呆检查。
+- [x] 同步 `skill/SKILL.md` 与 `skill/references/*.md`（含禁止从零手写 `fx_plan.json` 规则）。
+
 ### 待办清单
 
 > 生产可用性专项检查清单另见 [docs/production-readiness.md](./docs/production-readiness.md)。
