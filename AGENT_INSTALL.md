@@ -23,7 +23,7 @@
 
 1. `git --version`
 2. `uv --version`（推荐用于安装与运行；若缺失，先征得用户同意再按 [uv 官方文档](https://docs.astral.sh/uv/getting-started/installation/) 安装）
-3. Python `>= 3.11`（`uv sync` 会自动解析，无需手动折腾虚拟环境）
+3. Python `>= 3.11`（`uv sync` 会自动解析，无需手动创建或管理虚拟环境）
 
 ---
 
@@ -55,7 +55,7 @@ subhue doctor
    ```powershell
    subhue install-skill --detect
    ```
-2. 结合返回 JSON 中的 `detected` 与你自身的宿主环境，**简短询问用户希望怎么安装**（不要盲装，也不要同时往多个宿主目录重复复制；若你自身宿主的已知 Skill 目录未出现在 `detected` 中，如尚未创建的 `~/.workbuddy/skills/subhue`，也应一并列为选项；若当前宿主不支持回合内续跑，提问会结束本回合，则直接默认装到 `default_dest`，或让用户在初始指令中预先指定 `--host <ID>` / `--dest <DEST>`）：
+2. 结合返回 JSON 中的 `detected` 与你自身的宿主环境，**简短询问用户选择哪种安装方式**（不要盲装，也不要同时往多个宿主目录重复复制；若你自身宿主的已知 Skill 目录未出现在 `detected` 中，如尚未创建的 `~/.workbuddy/skills/subhue`，也应一并列为选项；若当前宿主不支持回合内续跑，提问会结束本回合，则直接默认装到 `default_dest`，或让用户在初始指令中预先指定 `--host <ID>` / `--dest <DEST>`）：
    - **全局安装**（默认 `~/.agents/skills/subhue`，或 `--host <ID>` 如 `--host workbuddy`、`--host claude`）
    - **项目级安装**（如 `--host agents_project`、`--host claude_project` 或 `--host workbuddy_project`）
    - **自定义路径**（`subhue install-skill --dest <DEST>`）

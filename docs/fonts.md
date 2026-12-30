@@ -50,7 +50,7 @@ subhue fonts remove source-han-sans-cn
 | `rounded` | 中/日/英开源圆体与准圆体，适合 Vlog、日常、动漫与歌词 | ~89.56 MB | `open-huninn`, `wenyuan-rounded`, `chill-round-m`, `line-seed-jp`, `m-plus-rounded-1c`, `zen-maru-gothic`, `nunito`, `rubik`, `varela-round` |
 | `lyric` | 宋体、明朝体与硬笔楷书，适合电影、纪录片与抒情歌词 | ~117.68 MB | `source-han-serif-cn`, `lxgw-wenkai`, `source-han-serif-jp`, `shippori-mincho`, `klee-one`, `lora` |
 | `variety` | 粗圆 POP 与冲击展示体，适合短句吐槽、综艺花字与标题 | ~13.07 MB | `smiley-sans`, `mochiy-pop-one`, `dela-gothic-one`, `anton`, `bangers` |
-| `complete` | 精选全风格合集（starter ∪ rounded ∪ lyric ∪ variety，23 款约 258 MB，覆盖全部 12 套内置预设） | ~258.04 MB | 合集（`starter` ∪ `rounded` ∪ `lyric` ∪ `variety`，共 23 款） |
+| `complete` | 精选全风格合集，覆盖全部 12 套内置预设 | ~258.04 MB | 合集（`starter` ∪ `rounded` ∪ `lyric` ∪ `variety`，共 23 款） |
 | `all-direct` | 全部可直链下载的开源字体（体积较大，请先 `--dry-run`） | ~947.04 MB | 所有 68 款 `source_mode = direct` 条目 |
 
 ## 一、中文字体
@@ -214,7 +214,7 @@ subhue fonts remove source-han-sans-cn
 - **文艺 / 歌词风**：`source-han-serif-cn` / `lxgw-wenkai` + `shippori-mincho` / `klee-one` + `lora`
 - **内置预设对应字体包**：
   - `starter`（~107 MB）：覆盖 `anime` / `landscape` / `portrait` / `square` / `live_concert_multi` / `live_concert_amber` / `live_concert_starry`（`WenYuan Rounded SC`）/ `live_concert_kfx`（`Smiley Sans`）/ `variety_pop`（`Smiley Sans`）
-  - `rounded`（~89 MB）：覆盖 `rounded_soft` / `rounded_rose`（`Zen Maru Gothic` + `WenYuan Rounded SC`）
+  - `rounded`（~90 MB）：覆盖 `rounded_soft` / `rounded_rose`（`Zen Maru Gothic` + `WenYuan Rounded SC`）
   - `lyric`（~118 MB）：覆盖 `lyric_cinema`（`Source Han Serif JP/CN`）
   - `variety`（~13 MB）：覆盖 `variety_pop`（搭配 `starter` 的 `Source Han Sans CN` + `Smiley Sans`）
   - `complete`（~258 MB）：精选全风格合集，一次覆盖全部 12 套内置预设（远小于 `all-direct` ~947 MB）

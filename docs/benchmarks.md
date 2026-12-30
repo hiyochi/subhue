@@ -5,7 +5,7 @@
 >
 > 如需在自己机器上验证核心确定性链路可运行（冒烟检查，**非性能基准**），见下方 [可复现合成冒烟检查（`scripts/smoke_repro.py`）](#可复现合成冒烟检查)。
 
-本文档记录 `subhue` 的基准测试摘要、公开语音样本回归和跨平台兼容性说明，供评估模型选型、硬件需求与故障排查参考。私有演唱和访谈素材只记录规格与结果，媒体文件不随仓库分发。
+本文档汇总基准测试摘要、公开语音样本回归与跨平台兼容性说明，供模型选型、硬件评估与故障排查参考。
 
 ## 参考测试环境
 
@@ -94,7 +94,7 @@
 | **ASR** | `moss-local`（0.9B，免 `trust_remote_code`） | `en15`（17 s）/ `short`（70 s） | `8.64s` / `40.84s` | `9` 段（`22.8 tok/s`）/ `16` 段带标点与说话人标签 |
 | **ASR** | **`kanaria`（纯 CPU INT8 ONNX，~275 MB）** | `short`（70 s）/ `multi_talk`（160 s） | **`10.49s` / `15.49s`** | `6.7×` / `10.3×` 实时，40 ms 逐字时间戳，命中 `若葉睦`/`渡瀬ゆずき` |
 | **ASR** | **`haas-ja-v1.5-int8`（ONNX，733 MB，零 NeMo）** | `short`（70 s）/ `multi_talk`（160 s） | **`3.29s` / `4.85–8.81s`** | `--chunk-seconds 180` 完整保留开场首句；串联 `resegment` + `align cohere` 共 `23.87s`（`53/53 aligned`、`0` 未对齐词） |
-| **ASR（对照）** | `cohere-2b` / `qwen3-1.7b`（GPU） | `short`（70 s）/ `multi_talk`（160 s） | `30.7s/29.3s`｜`45.9s/81.2s` | 专有名词与标点对照见上 |
+| **ASR（对照）** | `cohere-2b` / `qwen3-1.7b`（GPU） | `short`（70 s）/ `multi_talk`（160 s） | `30.7s/29.3s`｜`45.9s/81.2s` | 仅记录单机耗时对照 |
 
 ### 多语种 CTC 与中文 FunASR
 
@@ -136,7 +136,7 @@ uv run python scripts/smoke_cloud.py --provider gemini --language en --allow-upl
 1. **`audio-separator 0.49.1`（Windows）**：依赖 `diffq-fixed 0.2.4`（仅提供 `cp310–cp313` wheel）、`onnxruntime-gpu`/`onnxruntime` extra 与上游漏声明的 `audioread`。`ENV_GROUPS["vocal-sep"]` 已固定 Python `3.13`（版本不匹配时自动重建），按 CUDA 自动选择 `[gpu]`/`[cpu]` extra 并显式安装 `audioread`。
 2. **`faster-whisper 1.2.1` + `av 19.1.0`**：存在 `av.open(metadata_errors=...)` 不兼容。worker 经标准库 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕过 PyAV 解码。
 3. **FunASR 与镜像下载**：模型统一走 Hugging Face 缓存（`hub="hf", disable_update=True`），`models pull` 默认设置 `HF_HUB_DISABLE_XET=1` 以兼容 `hf-mirror` 等第三方镜像端点。
-4. **Windows 系统默认字体**：`msyh.ttc` 缺少 `♪` 等符号字形，建议在项目 `./fonts/` 中放入完整 CJK+符号字体（如 Source Han Sans / Noto Sans CJK）并通过 `subhue lint --fx-plan --strict` 验证。
+4. **Windows 系统默认字体**：`msyh.ttc` 缺少 `♪` 等符号字形，建议通过 `subhue fonts pull --pack starter` 安装（或将完整 CJK+符号字体放入 `./fonts/`），并运行 `subhue lint --strict` 验证。
 5. **FFmpeg 9.x `-filters` 输出格式**：部分构建第一列 flags 为 2 位字符（如 `..`、`TS`、`.S`），`check_capabilities()` 已兼容 2~3 位 flags 解析。
 
 ---

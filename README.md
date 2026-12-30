@@ -6,7 +6,7 @@
 
 **确定性的重活交给 Python CLI，语义与审美决策留给 AI Agent（或人）。**
 
-`subhue` 是一个面向 AI Agent 编排、多歌手 Live 现场与成品压制的字幕流水线工具（Python CLI + Agent Skill）。每条命令只做一件事，在 `stdout` 输出单个 JSON 对象；所有阶段产物按视频隔离、不可变快照落盘、支持乐观锁与一键回滚——可中断、可审计、可精修。
+`subhue` 是一个面向 AI Agent 编排、多歌手 Live 现场与成品压制的字幕流水线工具（Python CLI + Agent Skill）。每条命令只做一件事，在非 TTY 或 `--json` 模式下向 `stdout` 输出单个 JSON 对象；所有阶段产物按视频隔离、不可变快照落盘、支持乐观锁与一键回滚——可中断、可审计、可精修。
 
 ---
 
@@ -45,7 +45,7 @@ uv run subhue doctor
 
 ### 按需安装托管推理环境与权重
 
-主环境始终保持纯 Python 轻量；重型引擎装在 `~/.local/share/subhue/envs/` 独立 venv 中，子进程退出即 100% 释放显存：
+主环境始终保持纯 Python 轻量；重型引擎装在 `~/.local/share/subhue/envs/` 独立 venv 中，子进程退出即由操作系统回收显存：
 
 ```bash
 subhue env install ffmpeg --async                         # 可选：便携完整静态 FFmpeg
@@ -98,7 +98,7 @@ subhue fonts pull --pack starter --force               # 强制更新到上游�
   allow_cloud_upload = false
   ```
   开启后，任何云端后端调用都会被 CLI 硬拦截并返回 exit `25`（`CLOUD_UPLOAD_DISABLED`）。
-- **关于 `api.mosi.cn` “直连”提示**：文档中建议直连仅用于排查部分本地代理在上传大体积 WAV 时触发 TLS 断连（exit `20`）的问题，并非要求绕过网络或安全审计；若环境不允许直连第三方 API，请使用 `--offline` 切回本地引擎。
+- **关于 `api.mosi.cn` 代理异常**：上传大体积 WAV 时若遇本地代理触发 TLS 断连（exit `20`），请排查代理规则；若环境不允许访问第三方 API，请使用 `--offline` 切回本地引擎。
 - **第三方留存政策**：`subhue` 本身不收集任何遥测数据；各云端 API 的数据留存时长、是否用于训练等条款完全取决于对应服务商，请在上传敏感素材前自行查阅其最新隐私政策。
 
 ---
@@ -135,7 +135,7 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 
 内置 **9 大正交场景 Profile**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（纯录音室附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`anime`（对白 + OP/ED 混排）、`commentary`（0.5 FPS 视频口播/解说/Vlog）、`speech`（纯音频口播/访谈，旧名 `podcast` 保留为兼容别名）、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档）、`fast_draft`。
 
-> 内置默认 `provider_chain` 中仅包含 `gemini`（缺 Key 时自动回退到 `host_agent` / 本地后端）；`moss`、`deepgram`、`assemblyai` 需显式传 `--provider <name>` 或在 `config.toml` 自定义 Profile 中启用。未禁用上传且非 `--offline` 时，`subhue doctor` / `subhue plan` 会在 `recommendations` 中克制提示可选的 `GEMINI_API_KEY` / `MOSS_API_KEY` 升级项。
+> 内置默认 `provider_chain` 中的云端后端仅包含 `gemini`（缺 Key 时自动回退到 `host_agent` / 本地后端）；`gemini-transcribe`、`deepgram`、`assemblyai` 与 `moss` 不在默认链中，需显式传 `--provider <name>` 或在 `config.toml` 自定义 Profile 中启用。未禁用上传且非 `--offline` 时，`subhue doctor` / `subhue plan` 会在 `recommendations` 中按需提示可选的 `GEMINI_API_KEY` / `MOSS_API_KEY` 升级项。
 
 ### 内置 12 套样式预设（`skill/templates/styles/`）
 
@@ -242,7 +242,7 @@ subhue transcribe assemble --for ./song.mp4
 
 | 退出码 | 含义 | 处理建议 |
 | --- | --- | --- |
-| `0` | 成功 | 读取 JSON 并继续 |
+| `0` | 成功 | 读取输出并继续（非 TTY 或 `--json` 模式为 JSON） |
 | `2` | 参数 / Schema / `REVISION_CONFLICT` / `STALE_SNAPSHOT` | 修正字段，重跑 `view` 取新版本，或重跑下游阶段 |
 | `10` | 依赖 / FFmpeg / 权重 / 密钥 / 字体缺失 | 按返回选项安装或降级 |
 | `20` | 网络 / 限流 | 稍后配合 `--resume` 重试（上传 `api.mosi.cn` 若遇代理 TLS 断连可检查代理规则或改用 `--offline`） |
@@ -302,7 +302,7 @@ uv run --locked python scripts/smoke_repro.py --with-ffmpeg
 
 [CI](./.github/workflows/ci.yml) 在 Ubuntu 上测试 Python 3.11 和 3.14，在 Windows 上测试 Python 3.14。测试覆盖单元测试、[黄金集指标](./tests/golden/)（WER / CER / 边界 MAE）、真实 FFmpeg 回归（旋转与 SAR 探测、5.1 中置提取、切镜检测、HDR10 203 nits PQ 叠加、异步试烧与封装）及 [合成冒烟检查](./scripts/smoke_repro.py)。
 
-在分支上手动运行 [Release](./.github/workflows/release.yml) 可演练完整 CI、构建和 [wheel 安装检查](./scripts/smoke_wheel.py)。正式发版前同步提交 `pyproject.toml` 和 `uv.lock`，再推送与项目版本一致的 `v` 标签。工作流先发布到 PyPI，成功后再用同一批文件创建 GitHub Release。手动选择 `v` 标签运行也会触发发布。
+在分支上手动运行 [Release](./.github/workflows/release.yml) 可演练完整 CI、构建和 [wheel 安装检查](./scripts/smoke_wheel.py)。正式发版前同步提交 `pyproject.toml` 和 `uv.lock`，待分支 CI 通过后再推送与项目版本一致的 `v` 标签（推荐使用 `uv run --locked python scripts/release.py`）。工作流先发布到 PyPI，成功后再用同一批文件创建 GitHub Release。手动选择 `v` 标签运行也会触发发布。
 
 > 项目目前处于 `0.x` Alpha 阶段；高频功能打磨期间将尽量按批次发版或使用预发布标签（`rc`），详见 [ROADMAP.md](./ROADMAP.md)。
 

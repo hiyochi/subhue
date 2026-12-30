@@ -22,7 +22,7 @@
 | **云端 ASR / 多模态** | `assemblyai` | 🟡 Mock / 单测 | 尚未做真实 Key 端到端回归 |
 | **宿主反转控制** | `host_agent` | ✅ 真片实测（本地回退） | 160 秒日语访谈切为 3 片，已验证关键帧、续跑、换轨、合并、对齐和 SRT 导出。宿主模型独立生成多模态草稿仍待验收。 |
 | **本地离线 ASR** | `qwen3-asr`（0.6B / 1.7B） | ✅ 真片实测 | 默认 15s `energy_valley` 切分 + 塌缩二分重试，需显式传入 `--language` |
-| **本地离线 ASR** | `faster-whisper`（`small` / `large-v3` / `large-v3-turbo`） | ✅ 真片实测 | 默认 `condition_on_previous_text=False` 抑制 BGM/静音复读；原混音 Live 零幻觉；适合语音与快速草稿 |
+| **本地离线 ASR** | `faster-whisper`（`small` / `large-v3` / `large-v3-turbo`） | ✅ 真片实测 | 默认 `condition_on_previous_text=False` 抑制 BGM/静音复读；原混音 Live 样本零幻觉；适合语音与快速草稿 |
 | **本地离线 ASR** | `cohere-asr`（`2.0` / `2.0-nano`） | ✅ 真片实测 | `Apache-2.0` 免门禁，复用 `local-asr`（`transformers>=5.27.0`），14 语种（不含 `ru`）含自动检测与 10 ms 词时间戳；2B 版 160 s 访谈 `6.04 s`（`26.5×`）、峰值 `~5.0 GB` VRAM，`nano` 版 `3.85 s`（`41.6×`）、`~1.6 GB`；Live 混音会循环，演唱仍需干声或 `qwen3-asr` |
 | **本地离线 ASR** | `moss-local`（`MOSS-Transcribe-Diarize` 0.9B） | ✅ 真片实测 | `Apache-2.0`，免 `trust_remote_code` 自动兼容原权重键名；17 s 英文 `8.64 s`（9 段）、70 s 日语 `40.84 s`（16 段带标点与说话人） |
 | **本地离线 ASR** | `funasr-nano`（`Fun-ASR-Nano-2512-hf` 0.8B） | ✅ 真片实测 | `Apache-2.0`，25 s `energy_valley` 分块 + `repetition_penalty=1.05`；70 s 日语 `17.4 s`、160 s 多人日语 `31.05 s` 零复读 |

@@ -581,14 +581,14 @@ prefer_soft_mux_hint = true
 ### 7.2 `SKILL.md` 核心护栏清单（精炼至 200 行内，细则沉入 `references/`）
 
 1. **强制前置探测与显式工作区绑定：** 首步必跑 `doctor` + `probe`（续接任务跑 `resume-brief`），严禁猜测本机 GPU、`libass`、字体、云端密钥、画幅旋转或 `stale` 状态；多视频目录所有后续命令必须显式传 `--for VIDEO_PATH` 或 `-w WORK_DIR`。
-2. **四道门控确认（Plan-before-Execute）：**
+2. **三类门控确认（Plan-before-Execute）：**
    * **二进制与依赖门控：** 严禁 Agent 自行执行 `pip`/`uv pip`/`conda`/`sudo`；缺 FFmpeg（或 `libass`/`zscale`）或重型扩展时，汇报体积并给出“托管异步安装 vs 免安装降级”选项待用户确认。
    * **转写门控：** 涉及付费云端 API、宿主多模态分片或超长重型本地推理前，汇报 4 至 5 行方案卡片（含所选场景 Profile、命中的 `provider_chain` 后端、分片数、预估 Token/耗时）待用户确认。
    * **烧录门控：** 全片烧录前汇报源片规格（有效显示分辨率、帧率、是否 HDR/VFR/纯音频）、编码器与画质档位；HDR 明确询问 `--hdr-tonemap` 或 `--preserve-hdr`；带复杂特效的视频优先建议 `--range` 试烧 15 秒验收后再全片 `--async`。
 3. **宿主多模态转写护栏（`host_agent` 专用）：**
    * 先自检宿主支持读取的媒体形态（视频容器 vs 音频+图片），据此向 `transcribe prepare` 传 `video`、`audio` 或 `audio+keyframes`；
    * 严禁跳过 `transcribe ingest` 直接手写 `01_raw.json`，所有分片草稿必须经 `ingest` 校验入库后统一 `assemble`；
-   * 长视频优先为每个分片派发无状态 Sub-agent 完成“读取 → `ingest`”，防止多段视频撑爆主会话上下文；不支持 Sub-agent 时按分片落盘并支持跨会话 `resume-brief` 续接。
+   * 长视频优先为每个分片派发无状态 Sub-agent 完成“读取 → `ingest`”，避免多段视频耗尽主会话上下文；不支持 Sub-agent 时按分片落盘并支持跨会话 `resume-brief` 续接。
 4. **参考歌词裁决、归并与冻结顺序铁律：** 附带普通或 `[color=...]` 歌词时严禁跳过转写（仅 `studio_mv` 等纯录音室音源例外）；必须按 `transcribe`（若有跨片局部新说话人先归并）→ `reconcile --propose` → Agent `reconcile_resolve` 裁决 → 分轨 `align` → `refine-timing` 冻结 `seg_id` → 滑动窗口 `translate_only`（携带 `base_revision`）严格 1:1 顺译 → `format-layout` 的顺序执行，严禁跨句换序剧透。
 5. **声明式特效、拼图/遥测验收与安全交付：** 多色标记强制走渐变且保序；严禁 Agent 手写 `&HBBGGRR&` 或 `\clip` 坐标，全部通过 `fx_plan.json` 声明（含 `display_mode` 与多轨防撞）；需进 Aegisub 精修时使用 `export --editable`，回导后优先处理 `color_spans_dirty` 与 `stale` 提示；最终交付与烧录前必过 `lint` 并调用 `preview-frame --contact-sheet 2x2`——视觉 Agent 直接看图验收，**纯文本 Agent 先核对结构化排版遥测指标无越界，再将拼图路径交由用户一眼确认**。
 6. **异常自愈闭环：** 多模态 API 或宿主多模态遇策略/版权拦截（`CHUNK_BLOCKED_BY_POLICY`）仅针对被拦分片切本地引擎补片并 `ingest`；批量补丁出错使用 `rollback` 立即回滚；异步任务超时或卡死时支持 `status` 探活与 `cancel` 干净终止；烧录遇缺字默认阻断并提示补装字体或降级 `char` 渐变。
@@ -614,4 +614,4 @@ prefer_soft_mux_hint = true
 | **Phase 1：骨架、隔离区、宿主多模态与云端闭环** | `uv` 工程、`core` 依赖（含读音与 `regex` 字素库）、四层配置与密钥隔离（含 `extends` 与 `provider_chain` 解析）、多视频隔离区与 `manifest` 脏检测、Canonical IR v1（含旋转/SAR 与 `layout` 分离）及 `migrate_ir()`、追加式 `patches/` 日志 + 乐观锁 3 模式 `patch` + `rollback`、凭据脱敏与硬熔断、`doctor`（含 FFmpeg/`libass`/`zscale` 体检）、`probe`/`view`/`lint`/`shift`/`export`、`host_agent` 三段式协议（`prepare`/`ingest`/`assemble` + `audio+keyframes`）与 Gemini 多模态 Adapter（含谷底切片中点缝合、局部新说话人、`RECITATION` 捕获与清理） | 单目录多视频互不冲突；10 分钟视频经 Gemini 或宿主 Agent 原生多模态转写、Agent 1:1 顺译到导出双语 ASS 跑通；补丁可无损 `rollback`；上游修改正确触发下游 `stale`；轻命令冷启动小于 120ms；日志零凭据泄露 |
 | **Phase 2：托管环境、离线 Live 与分轨精准对齐** | `subhue env`（隔离 venv + 便携 FFmpeg）与 `models` 托管安装器、短生命周期子进程调度器、立体声 Demucs + `stems/` 跨阶段缓存、`live_concert_local` 离线预设、Silero VAD、按 `track` 分组且带 VAD 间奏防吸词护栏的 `Qwen3-ForcedAligner-0.6B`（主力）+ Meta MMS CTC（回退）+ `Qwen3-ASR`/Faster-Whisper 与 Anchor 路线 B、`refine-timing` 结构定型 | 仅装 `core` 或无 FFmpeg 机器可平滑引导托管安装或降级；无多模态密钥时可全离线跑通 Live 干声转写与对齐（零重复分离）；多轨重叠与长间奏不致对齐错乱；连续跑多模型零显存残留 |
 | **Phase 3：应援色多对多对账与特效闭环** | `color_markup.py`（字素索引 + 译文接力色）、`phonetic.py` 跨脚本归一与迭代遮罩 `reconcile --propose`（重复副歌 + 1:N 占位时间）、`palette.json`、非破坏性 `format-layout`（横/竖/方屏折行）、Oklab 渐变引擎（`char` + 固定步数夹紧边界 `clip`）、`fx_plan` 多轨防撞、字体校验、`preview-frame`（含 `--contact-sheet` 与排版遥测 JSON）、`--editable` 导出与变更对账 `import-sub` 回导 | 含 MC、重复副歌、换人与粘连断句的 Live 视频能准确提案裁决并渲染无脏灰多色渐变；Aegisub 改字/拆行往返编辑零污染且脏状态准确告警；视觉 Agent 看图与纯文本 Agent 遥测验收闭环均跑通 |
-| **Phase 4：烧录封装、任务治理与 Skill 完备** | `burn`（无软链路径安全、HDR 203 nits PQ 适配/色调映射、VFR/纯音频封面/编码适配、试烧 `--range`、原子落盘）、`mux`（支持 `.ttc` 字体子集 MKV）、无锁 `--async` 队列 + PID 探活 + `cancel` 进程树终止、`resume-brief`、`SKILL.md` 及 7 类黄金集自动回归 | Agent 在多视频目录中仅凭自然语言即可自主完成探测、四道门控确认、裁决对齐、顺译排版、拼图/遥测验收、片段试烧到全片烧录交付的完整闭环 |
+| **Phase 4：烧录封装、任务治理与 Skill 完备** | `burn`（无软链路径安全、HDR 203 nits PQ 适配/色调映射、VFR/纯音频封面/编码适配、试烧 `--range`、原子落盘）、`mux`（支持 `.ttc` 字体子集 MKV）、无锁 `--async` 队列 + PID 探活 + `cancel` 进程树终止、`resume-brief`、`SKILL.md` 及 7 类黄金集自动回归 | Agent 在多视频目录中仅凭自然语言即可自主完成探测、门控确认、裁决对齐、顺译排版、拼图/遥测验收、片段试烧到全片烧录交付的完整闭环 |

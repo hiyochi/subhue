@@ -1,6 +1,6 @@
 # Providers, Profiles & Runtime Controls
 
-Config merges in strict precedence: `CLI flags > ./config.toml > ~/.config/subhue/config.toml > built-in defaults`. API keys live only in environment variables or project `.env`—never in `config.toml`.
+Config merges in strict precedence: `CLI flags > ./config.toml > ~/.config/subhue/config.toml > built-in defaults`. API keys live only in environment variables, project `.env`, or global user `.env`—never in `config.toml`.
 
 ## Built-in Profiles (9 Orthogonal Scenes + `extends` Aliases)
 
@@ -37,7 +37,7 @@ Profiles support `extends` inheritance and an ordered `provider_chain` fallback 
   - `defaults.local_model_selection = "auto" | "minimal"` (`auto` upgrades cached `qwen3-asr-1.7b` / `faster-whisper large-v3-turbo` on CUDA >= 6 GB VRAM; CLI `--model` always overrides `defaults.qwen_asr_model`).
   - `[models]` optional runtime keys: `device`, `compute_type`, `dtype`, `attn_implementation`, `batch_size` (`qwen3-asr` chunk batching, CUDA default `4` with OOM fallback), `onnx_provider` (`cpu` default; forwarded to `kanaria`, `silero_vad`, and `haas-ja`), and `worker_keepalive` (opt-in JSONL `--serve` worker reuse, or `SUBHUE_WORKER_KEEPALIVE=1`).
   - On `cu13*` environments, `subhue env install local-asr` automatically installs `nvidia-cublas-cu12` so `faster-whisper` (`ctranslate2`) loads `cublas64_12.dll`; `subhue doctor --probe-cuda` / `subhue env status --probe-cuda` run real PyTorch/CT2/ORT CUDA checks.
-Only `gemini` appears in the built-in `provider_chain` defaults; `moss`, `deepgram`, and `assemblyai` remain explicit-only (pass `--provider <name>` or add them to a custom `config.toml` profile). When `allow_cloud_upload = true` and not `--offline`, `subhue doctor` and `subhue plan` emit restrained `recommendations` when `GEMINI_API_KEY` is skipped or optional `MOSS_API_KEY` applies on singing profiles (`live_concert*` / `studio_mv`).
+Among cloud providers, only `gemini` appears in the built-in `provider_chain` defaults; `gemini-transcribe`, `deepgram`, `assemblyai`, and `moss` are not in default chains (pass `--provider <name>` or add them to a custom `config.toml` profile; `moss` is also marked `explicit_only = true` and excluded from automatic `--tier cloud` fallback). When `allow_cloud_upload = true` and not `--offline`, `subhue doctor` and `subhue plan` emit restrained `recommendations` when `GEMINI_API_KEY` is skipped or optional `MOSS_API_KEY` applies on singing profiles (`live_concert*` / `studio_mv`).
 `vocal_sep_stage = "auto"` runs vocal separation before `transcribe` when a local ASR is selected (reusing `stems/` in `align`), or defers to `align` when a cloud/multimodal provider is selected.
 `align_mode = "auto"` selects `anchor` for multimodal (`gemini`/`host_agent`) and `direct` otherwise.
 `--skip-transcribe --ref <lyrics>` is allowed only for pure studio audio with complete lyrics (e.g. `studio_mv`).
@@ -71,7 +71,7 @@ No API key required; reuses the exact same stitching math as `gemini`.
    ```text
    subhue transcribe prepare --for <video> --provider host_agent --profile live_concert_agent --modality video|audio|audio+keyframes --chunk-minutes 4 --max-chunk-mb 12
    ```
-   - Supports `--profile` (defaults to `live_concert_agent`; persisted in `plan.json` for `ingest` / `assemble`). For non-singing visual videos (e.g. YouTube essays / commentary), pass `--profile commentary` instead to avoid Demucs vocal separation. Omits `--fps` to inherit the profile's `fps`. Changing `modality`, `chunk_minutes`, `max_chunk_mb`, `fps`, `center_channel`, or vocal stem state invalidates and re-encodes pending chunks.
+   - Supports `--profile` (defaults to `live_concert_agent`; persisted in `plan.json` for `ingest` / `assemble`). For non-singing visual videos (e.g. YouTube essays / commentary), pass `--profile commentary` instead to avoid Demucs vocal separation. Omit `--fps` to inherit the profile's `fps`. Changing `modality`, `chunk_minutes`, `max_chunk_mb`, `fps`, `center_channel`, or vocal stem state invalidates and re-encodes pending chunks.
    - Automatically reuses cached `stems/vocals_stereo.wav` when the profile enables `vocal_sep` (pass `--vocal-sep` to run separation before encoding chunks, or `--no-vocal-sep` to force the raw mix). Cleaner separated vocals improve `host_agent` recall on noisy concerts without adding extra Tokens.
    - **Hybrid low-Token alternative**: run free local ASR first (`qwen3-asr` / `haas-ja` / `cohere-asr`), then run `subhue review-clips --for <video> [--modality audio|keyframes|audio+keyframes|video]` (or pass explicit `--range MM:SS-MM:SS --fps 3` for targeted visual disambiguation of proper nouns like game bosses/titles; use `--modality keyframes` on image-only hosts) to export compact clips with `duration_ratio` telemetry and a `manifest.json` for targeted `proofread` patching.
    - Bitrate-caps video/audio chunks under `--max-chunk-mb` (10% container headroom).

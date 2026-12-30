@@ -250,7 +250,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - 支持 `starter` / `rounded` / `lyric` / `variety` / `all-direct` 分包按需拉取，默认存放在 `~/.local/share/subhue/fonts/<id>/`（并纳入 `font_search_dirs()`）；支持 `--dest project`、`--mirror`、`--async`、`--dry-run`。
   - 新增 `py7zr` 依赖与安全 `.7z` / `.zip` 解压（路径穿越拦截、体积上限、`include_patterns` 子集过滤与许可证文件保留）。
   - 新增 `--install-system`（免管理员权限，仅安装到当前用户系统字体目录：Windows `HKCU` 注册 + `WM_FONTCHANGE`、macOS `~/Library/Fonts/subhue/`、Linux `~/.local/share/fonts/subhue/` + `fc-cache`），带同名冲突保护与 `manifest.json` 归属追踪。
-  - 新增 `--force` 强制更新已安装字体（同步更新已安装的系统的副本并清理旧文件）与动态 GitHub Release 最新版解析（REST API + `GITHUB_TOKEN`/`GH_TOKEN` + `HEAD /releases/latest` `302` 重定向兜底 + 固定 URL 回退）。
+  - 新增 `--force` 强制更新已安装字体（同步更新已安装的系统副本并清理旧文件）与动态 GitHub Release 最新版解析（REST API + `GITHUB_TOKEN`/`GH_TOKEN` + `HEAD /releases/latest` `302` 重定向兜底 + 固定 URL 回退）。
   - `lint` 报 `MISSING_FONT` 时自动附带推荐字体清单 `hint`。
 - 新增全局输出格式选项 `--output-format json|pretty|human` 与快捷开关 `--json`、`--pretty`、`--human` / `-H`（支持 `SUBHUE_FORMAT` 与 `[cli].format` 配置）。
 - 新增 `anime` 内置 Profile 与 `skill/templates/styles/anime.json` 预设，支持 `tr_top` 双语顺序、`singing_layout` 上下分轨、`lyric_color` / `lyric_outline_color` / `lyric_font_size` / `lyric_outline_width` / `lyric_shadow` 与渲染期标点清理。
@@ -430,7 +430,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.16...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.22...HEAD
+[0.1.22]: https://github.com/hiyochi/subhue/compare/v0.1.21...v0.1.22
+[0.1.21]: https://github.com/hiyochi/subhue/compare/v0.1.20...v0.1.21
+[0.1.20]: https://github.com/hiyochi/subhue/compare/v0.1.19...v0.1.20
+[0.1.19]: https://github.com/hiyochi/subhue/compare/v0.1.18...v0.1.19
+[0.1.18]: https://github.com/hiyochi/subhue/compare/v0.1.17...v0.1.18
+[0.1.17]: https://github.com/hiyochi/subhue/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/hiyochi/subhue/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/hiyochi/subhue/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/hiyochi/subhue/compare/v0.1.13...v0.1.14

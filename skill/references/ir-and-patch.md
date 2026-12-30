@@ -10,7 +10,7 @@ Every video gets its own directory under `<workspace_root>/runs/{safe_slug}_{fin
 03_resolved.json  # patch (mode: reconcile_resolve)
 04_aligned.json   # align / resegment / pre-freeze proofread patch
 05_timed.json     # refine-timing (sets manifest.frozen = true)
-06_translated.json# patch (mode: translate_only)
+06_translated.json # patch (mode: translate_only)
 07_formatted.json # format-layout
 fx_plan.json      # per-video FX config (written by suggest-fx; user/agent-editable, preserved in L3 state)
 manifest.json     # stage hashes, upstream_hash, revision, stale flags, frozen
