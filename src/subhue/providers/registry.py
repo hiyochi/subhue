@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 ProviderTier = Literal["cloud", "local", "host"]
 ProviderStability = Literal["stable", "beta", "experimental"]
+ModelStatus = Literal["recommended", "active", "legacy", "deprecated"]
+CostTier = Literal["low", "medium", "high"]
+ModelFamily = Literal["multimodal", "asr_dedicated"]
+
+DEPRECATED_GEMINI_PREFIXES: tuple[str, ...] = ("gemini-2.5-", "gemini-2.0-", "gemini-1.5-", "gemini-4-argon")
 
 _COHERE_LANGUAGES: tuple[str, ...] = (
     "ar",
@@ -45,6 +50,23 @@ class ProviderSpec:
     default_model: str | None = None
 
 
+@dataclass(frozen=True)
+class CloudModelSpec:
+    id: str
+    provider: str
+    family: ModelFamily
+    status: ModelStatus
+    cost_tier: CostTier
+    modalities: tuple[str, ...]
+    word_timestamps: bool = False
+    diarization: bool = False
+    keyterms_limit: int = 0
+    max_diarization_minutes: int | None = None
+    best_for: str = ""
+    replaced_by: str | None = None
+    pricing_ref: dict[str, Any] | None = None
+
+
 PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
     ProviderSpec(
         name="gemini",
@@ -52,10 +74,29 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         env_var="GEMINI_API_KEY",
         multimodal=True,
         stability="stable",
+        model_keys=("gemini-helium", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-carbon"),
+        profile_model_key="gemini_model",
         has_diarization=True,
         license="commercial_api",
         best_for="multimodal video+audio (concerts, anime, variety, commentary, screencasts)",
         recipient="Google Gemini API (cloud upload)",
+        default_model="gemini-helium",
+    ),
+    ProviderSpec(
+        name="gemini-transcribe",
+        tier="cloud",
+        aliases=("gemini_transcribe",),
+        env_var="GEMINI_API_KEY",
+        multimodal=False,
+        stability="beta",
+        model_keys=("gemini-transcribe-1", "gemini-3.5-transcribe"),
+        profile_model_key="gemini_transcribe_model",
+        has_word_timestamps=True,
+        has_diarization=True,
+        license="commercial_api",
+        best_for="dedicated audio-only ASR with word timestamps, diarization (<=15m), and up to 1,000 keyterms",
+        recipient="Google Gemini API (cloud upload)",
+        default_model="gemini-transcribe-1",
     ),
     ProviderSpec(
         name="deepgram",
@@ -195,6 +236,165 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
     ),
 )
 
+CLOUD_MODEL_SPECS: tuple[CloudModelSpec, ...] = (
+    CloudModelSpec(
+        id="gemini-helium",
+        provider="gemini",
+        family="multimodal",
+        status="recommended",
+        cost_tier="medium",
+        modalities=("video", "audio", "image"),
+        diarization=True,
+        best_for="fast token-efficient default for multimodal video+audio and visual speaker anchoring",
+        pricing_ref={
+            "estimate_only": True,
+            "as_of": "2026-12-31",
+            "url": "https://ai.google.dev/gemini-api/docs/pricing",
+            "note": "Check official Gemini API pricing page for current token/audio rates and tier limits.",
+        },
+    ),
+    CloudModelSpec(
+        id="gemini-3.5-flash-lite",
+        provider="gemini",
+        family="multimodal",
+        status="active",
+        cost_tier="low",
+        modalities=("video", "audio", "image"),
+        diarization=True,
+        best_for="fastest, lowest-cost multimodal option for high-volume drafts",
+        pricing_ref={
+            "estimate_only": True,
+            "as_of": "2026-12-31",
+            "url": "https://ai.google.dev/gemini-api/docs/pricing",
+            "note": "Check official Gemini API pricing page for current token/audio rates and tier limits.",
+        },
+    ),
+    CloudModelSpec(
+        id="gemini-4-neon",
+        provider="gemini",
+        family="multimodal",
+        status="active",
+        cost_tier="high",
+        modalities=("video", "audio", "image"),
+        diarization=True,
+        best_for="higher-accuracy reasoning on complex visual scenes when cost is secondary",
+        pricing_ref={
+            "estimate_only": True,
+            "as_of": "2026-12-31",
+            "url": "https://ai.google.dev/gemini-api/docs/pricing",
+            "note": "Check official Gemini API pricing page for current token/audio rates and tier limits.",
+        },
+    ),
+    CloudModelSpec(
+        id="gemini-4-carbon",
+        provider="gemini",
+        family="multimodal",
+        status="active",
+        cost_tier="high",
+        modalities=("video", "audio", "image"),
+        diarization=True,
+        best_for="frontier reasoning model for difficult multimodal disambiguation (highest cost)",
+        pricing_ref={
+            "estimate_only": True,
+            "as_of": "2026-12-31",
+            "url": "https://ai.google.dev/gemini-api/docs/pricing",
+            "note": "Check official Gemini API pricing page for current token/audio rates and tier limits.",
+        },
+    ),
+    CloudModelSpec(
+        id="gemini-transcribe-1",
+        provider="gemini-transcribe",
+        family="asr_dedicated",
+        status="recommended",
+        cost_tier="low",
+        modalities=("audio",),
+        word_timestamps=True,
+        diarization=True,
+        keyterms_limit=1000,
+        max_diarization_minutes=15,
+        best_for="default dedicated audio ASR (word timestamps, verbatim mode, <=1,000 keyterms, <=15m diarization)",
+        pricing_ref={
+            "estimate_only": True,
+            "as_of": "2026-12-31",
+            "url": "https://ai.google.dev/gemini-api/docs/pricing",
+            "note": "37% cheaper than gemini-3.5-transcribe per Gemini docs; check pricing page for exact rates.",
+        },
+    ),
+    CloudModelSpec(
+        id="gemini-3.5-transcribe",
+        provider="gemini-transcribe",
+        family="asr_dedicated",
+        status="legacy",
+        cost_tier="medium",
+        modalities=("audio",),
+        word_timestamps=True,
+        diarization=True,
+        keyterms_limit=1000,
+        max_diarization_minutes=15,
+        best_for="previous-generation dedicated transcription model",
+        replaced_by="gemini-transcribe-1",
+        pricing_ref={
+            "estimate_only": True,
+            "as_of": "2026-12-31",
+            "url": "https://ai.google.dev/gemini-api/docs/pricing",
+            "note": "Prefer gemini-transcribe-1 for new workloads.",
+        },
+    ),
+    CloudModelSpec(
+        id="nova-3",
+        provider="deepgram",
+        family="asr_dedicated",
+        status="recommended",
+        cost_tier="low",
+        modalities=("audio",),
+        word_timestamps=True,
+        diarization=True,
+        keyterms_limit=20,
+        best_for="fast audio-only ASR with native word timestamps, diarization, and keyterms",
+        pricing_ref={
+            "estimate_only": True,
+            "as_of": "2026-12-31",
+            "url": "https://deepgram.com/pricing",
+            "note": "Check Deepgram pricing page for current per-minute rates.",
+        },
+    ),
+    CloudModelSpec(
+        id="universal",
+        provider="assemblyai",
+        family="asr_dedicated",
+        status="recommended",
+        cost_tier="medium",
+        modalities=("audio",),
+        word_timestamps=True,
+        diarization=True,
+        keyterms_limit=20,
+        best_for="audio-only ASR with word timestamps, diarization, and word_boost",
+        pricing_ref={
+            "estimate_only": True,
+            "as_of": "2026-12-31",
+            "url": "https://www.assemblyai.com/pricing",
+            "note": "Check AssemblyAI pricing page for current per-hour rates.",
+        },
+    ),
+    CloudModelSpec(
+        id="moss-transcribe-diarize-pro",
+        provider="moss",
+        family="asr_dedicated",
+        status="recommended",
+        cost_tier="low",
+        modalities=("audio",),
+        diarization=True,
+        keyterms_limit=20,
+        best_for="experimental live singing/stage audio ASR with diarization (explicit-only third-party API)",
+        pricing_ref={
+            "estimate_only": True,
+            "as_of": "2026-12-31",
+            "url": "https://api.mosi.cn",
+            "note": "Third-party endpoint; confirm pricing and data-retention terms before uploading.",
+        },
+    ),
+)
+
 _ALIAS_TO_CANONICAL: dict[str, str] = {
     alias: spec.name for spec in PROVIDER_SPECS for alias in (spec.name, *spec.aliases)
 }
@@ -287,3 +487,13 @@ def provider_default_models_map() -> dict[str, str]:
             for key in (spec.name, *spec.aliases):
                 out[key] = default_m
     return out
+
+
+def cloud_models_for_provider(provider: str) -> tuple[CloudModelSpec, ...]:
+    canonical = canonical_provider_name(provider)
+    return tuple(spec for spec in CLOUD_MODEL_SPECS if spec.provider == canonical)
+
+
+def is_deprecated_gemini_model(model: str) -> bool:
+    norm = str(model or "").strip().lower()
+    return any(norm.startswith(prefix) for prefix in DEPRECATED_GEMINI_PREFIXES)

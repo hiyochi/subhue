@@ -607,9 +607,92 @@ def env_remove_cmd(extra: str = typer.Argument(...)) -> None:
     return guarded(_impl_env_remove)(extra)
 
 
+def _impl_models_catalog(tier: str = "cloud", provider: str | None = None) -> dict:
+    from datetime import date
+
+    from ..providers.registry import (
+        CLOUD_MODEL_SPECS,
+        PROVIDER_SPECS,
+        canonical_provider_name,
+    )
+
+    norm_tier = str(tier or "cloud").strip().lower()
+    norm_provider = canonical_provider_name(provider) if provider else None
+    today = date.today()
+    items: list[dict] = []
+
+    if norm_tier in {"cloud", "all"}:
+        for m in CLOUD_MODEL_SPECS:
+            if norm_provider and m.provider != norm_provider:
+                continue
+            pricing = dict(m.pricing_ref) if isinstance(m.pricing_ref, dict) else None
+            if pricing and pricing.get("as_of"):
+                try:
+                    age_days = (today - date.fromisoformat(str(pricing["as_of"]))).days
+                    pricing["pricing_stale"] = age_days > 180
+                except ValueError:
+                    pricing["pricing_stale"] = True
+            items.append(
+                {
+                    "tier": "cloud",
+                    "provider": m.provider,
+                    "model": m.id,
+                    "family": m.family,
+                    "status": m.status,
+                    "cost_tier": m.cost_tier,
+                    "modalities": list(m.modalities),
+                    "word_timestamps": m.word_timestamps,
+                    "diarization": m.diarization,
+                    "keyterms_limit": m.keyterms_limit,
+                    "max_diarization_minutes": m.max_diarization_minutes,
+                    "best_for": m.best_for,
+                    **({"replaced_by": m.replaced_by} if m.replaced_by else {}),
+                    **({"pricing_ref": pricing} if pricing else {}),
+                }
+            )
+    if norm_tier in {"local", "all"}:
+        for spec in PROVIDER_SPECS:
+            if spec.tier != "local":
+                continue
+            if norm_provider and spec.name != norm_provider:
+                continue
+            for idx, m_key in enumerate(spec.model_keys):
+                items.append(
+                    {
+                        "tier": "local",
+                        "provider": spec.name,
+                        "model": m_key,
+                        "family": "asr_dedicated",
+                        "status": "recommended" if idx == 0 else "active",
+                        "cost_tier": "free_local",
+                        "modalities": ["audio"],
+                        "word_timestamps": spec.has_word_timestamps,
+                        "diarization": spec.has_diarization,
+                        "languages": list(spec.languages) if spec.languages else None,
+                        "license": spec.license,
+                        "best_for": spec.best_for,
+                    }
+                )
+    return {
+        "ok": True,
+        "tier": norm_tier,
+        "provider": norm_provider,
+        "count": len(items),
+        "models": items,
+    }
+
+
 @models_app.command("status")
 def models_status_cmd() -> None:
     return guarded(_impl_models_status)()
+
+
+@models_app.command("catalog")
+def models_catalog_cmd(
+    tier: str = typer.Option("cloud", "--tier", help="cloud | local | all"),
+    provider: str | None = typer.Option(None, "--provider", help="filter by canonical provider name"),
+) -> None:
+    return guarded(_impl_models_catalog)(tier, provider)
 
 
 @models_app.command("pull")

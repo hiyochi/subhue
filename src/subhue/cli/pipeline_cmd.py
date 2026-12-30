@@ -9,6 +9,7 @@ import typer
 from ..align import resolve_aligner, run_alignment
 from ..core.config import (
     CLOUD_PROVIDERS,
+    eligible_cloud_failover_providers,
     is_unattended,
     load_config,
     resolve_align_mode,
@@ -39,12 +40,13 @@ from ..providers.funasr import FunAsrProvider
 from ..providers.funasr_nano import FunAsrNanoProvider
 from ..providers.gemini import GeminiProvider
 from ..providers.gemini import fill_blocked_chunks as _fill_blocked_chunks
+from ..providers.gemini_transcribe import GeminiTranscribeProvider
 from ..providers.haas_ja import HaasJaProvider
 from ..providers.kanaria import KanariaProvider
 from ..providers.moss_local import MossLocalProvider
 from ..providers.qwen_asr import QwenAsrProvider, resolve_qwen_asr_model, select_qwen_asr_model
 from ..providers.whisper import WhisperProvider
-from ..schema.response import EXIT_POLICY, SubhueError
+from ..schema.response import EXIT_DEPENDENCY, EXIT_POLICY, SubhueError
 from .common import (
     guarded,
     project_dir,
@@ -97,6 +99,7 @@ from .pipeline_stages import (
 
 _PROVIDER_FACTORIES = {
     "gemini": GeminiProvider,
+    "gemini-transcribe": GeminiTranscribeProvider,
     "qwen3-asr": QwenAsrProvider,
     "faster-whisper": WhisperProvider,
     "funasr": FunAsrProvider,
@@ -199,6 +202,15 @@ def _resolve_profile_cfg(
             hint="use paraformer-zh, paraformer-en, a funasr/* repo, or a local path",
             details={"options": ["paraformer-zh", "paraformer-en"]},
         )
+    if chosen in {"gemini", "gemini-transcribe"} and model:
+        from ..providers.registry import is_deprecated_gemini_model
+
+        if is_deprecated_gemini_model(model):
+            raise SubhueError(
+                "DEPRECATED_MODEL",
+                f"model {model!r} is deprecated by the Gemini API",
+                hint=("use `gemini-helium` (multimodal) or `gemini-transcribe-1` (dedicated audio ASR) instead"),
+            )
     selection = resolve_local_model_selection(cfg, profile, chosen, explicit_model=model)
     if selection.get("model"):
         profile["selected_model"] = selection["model"]
@@ -485,8 +497,52 @@ def _impl_transcribe(
         output = _fill_blocked_chunks(ctx)
         has_word_ts = bool(getattr(output, "capabilities", {}).get("has_word_timestamps", False))
     else:
-        prov = _provider_for(prov_name, cfg)
-        output = prov.transcribe(ctx)
+        from ..providers.registry import get_provider_spec
+
+        allow_failover = bool(policies.get("allow_cloud_failover", False))
+        attempted: list[str] = [prov_name]
+        failed_envs: set[str] = set()
+        current_name = prov_name
+        while True:
+            prov = _provider_for(current_name, cfg)
+            try:
+                output = prov.transcribe(ctx)
+                break
+            except SubhueError as exc:
+                if (
+                    exc.error_code == "API_KEY_INVALID"
+                    and exc.exit_code == EXIT_DEPENDENCY
+                    and current_name in CLOUD_PROVIDERS
+                ):
+                    spec = get_provider_spec(current_name)
+                    if spec and spec.env_var:
+                        failed_envs.add(spec.env_var)
+                    fallbacks = eligible_cloud_failover_providers(
+                        cfg,
+                        exclude=set(attempted),
+                        exclude_env_vars=failed_envs,
+                        project_dir=ws.project_dir,
+                    )
+                    if allow_failover and not provider and not compare and fallbacks:
+                        nxt = fallbacks[0]
+                        attempted.append(nxt)
+                        auto_decisions.append(
+                            {
+                                "kind": "cloud_failover",
+                                "value": {"from": current_name, "to": nxt},
+                                "from": current_name,
+                                "to": nxt,
+                                "source": "policy",
+                                "reason": f"{current_name} returned API_KEY_INVALID; switched to {nxt} (allow_cloud_failover=true)",
+                            }
+                        )
+                        current_name = nxt
+                        prov_name = nxt
+                        ctx.profile = {**ctx.profile, "provider": nxt}
+                        continue
+                    if fallbacks and "fallback_options" not in exc.details:
+                        exc.details["fallback_options"] = fallbacks
+                raise
         out_caps = getattr(output, "capabilities", None)
         if isinstance(out_caps, dict) and "has_word_timestamps" in out_caps:
             has_word_ts = bool(out_caps["has_word_timestamps"])

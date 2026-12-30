@@ -3,7 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..providers.registry import PROVIDER_SPECS, canonical_provider_name, get_provider_spec
+from ..providers.registry import (
+    PROVIDER_SPECS,
+    canonical_provider_name,
+    cloud_models_for_provider,
+    get_provider_spec,
+)
 from ..schema.response import EXIT_USAGE, SubhueError
 from .local_select import (
     PROVIDER_DEFAULT_MODEL_KEYS,
@@ -118,6 +123,22 @@ def _evaluate_candidate(
     ha_source: str | None = None
 
     if tier == "cloud":
+        default_model = spec.default_model if spec else None
+        available_models = [
+            {
+                "model": m.id,
+                "status": m.status,
+                "cost_tier": m.cost_tier,
+                "family": m.family,
+                "modalities": list(m.modalities),
+                "word_timestamps": m.word_timestamps,
+                "diarization": m.diarization,
+                "keyterms_limit": m.keyterms_limit,
+                "best_for": m.best_for,
+                **({"replaced_by": m.replaced_by} if m.replaced_by else {}),
+            }
+            for m in cloud_models_for_provider(provider)
+        ]
         if offline:
             status, reason = "blocked", "offline_mode"
         elif not allow_cloud:
@@ -170,6 +191,8 @@ def _evaluate_candidate(
         entry["available_models"] = available_models
         if lang_allow is not None:
             entry["languages"] = sorted(lang_allow)
+    elif tier == "cloud" and available_models:
+        entry["available_models"] = available_models
     elif tier == "host_agent":
         entry["requires_protocol"] = "prepare/ingest/assemble"
         if ha_source is not None:

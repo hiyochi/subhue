@@ -17,6 +17,7 @@
 | --- | --- | --- | --- |
 | **云端 ASR / 多模态** | `moss` | ✅ 真片实测 | `moss-transcribe-diarize-pro`，干声 + `reconcile` + `align --aligner ctc` 跑通 |
 | **云端 ASR / 多模态** | `gemini` | 🟡 Mock / 单测 | 尚未做真实 Key 端到端回归（含策略拦截与分片续跑） |
+| **云端 ASR / 多模态** | `gemini-transcribe` | 🟡 Mock / 单测 | 专用音频转写（`gemini-transcribe-1`，词级时间戳 / diarization / 1,000 热词），待真 Key 回归 |
 | **云端 ASR / 多模态** | `deepgram` | 🟡 Mock / 单测 | 尚未做真实 Key 端到端回归 |
 | **云端 ASR / 多模态** | `assemblyai` | 🟡 Mock / 单测 | 尚未做真实 Key 端到端回归 |
 | **宿主反转控制** | `host_agent` | ✅ 真片实测（本地回退） | 160 秒日语访谈切为 3 片，已验证关键帧、续跑、换轨、合并、对齐和 SRT 导出。宿主模型独立生成多模态草稿仍待验收。 |

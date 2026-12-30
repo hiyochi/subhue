@@ -24,6 +24,7 @@ DEFAULTS: dict[str, Any] = {
         "allow_cloud_upload": True,
         "allowed_cloud_providers": [],
         "cloud_provider_priority": [],
+        "allow_cloud_failover": False,
         "allow_keyterms_upload": True,
         "allow_policy_local_fallback": True,
         "allow_noncommercial_models": True,
@@ -253,6 +254,46 @@ def cloud_provider_priority(cfg: dict[str, Any]) -> list[str]:
             seen.add(name)
             out.append(name)
     return out
+
+
+def eligible_cloud_failover_providers(
+    cfg: dict[str, Any],
+    *,
+    exclude: set[str] | None = None,
+    exclude_env_vars: set[str] | None = None,
+    project_dir: str | Path | None = None,
+) -> list[str]:
+    """Return other configured, allowed, non-explicit-only cloud providers in priority order."""
+    from ..providers.registry import PROVIDER_SPECS, canonical_provider_name
+
+    if not bool((cfg.get("policies") or {}).get("allow_cloud_upload", True)):
+        return []
+    allowed = allowed_cloud_providers(cfg)
+    excluded = {canonical_provider_name(p) for p in (exclude or set())}
+    excluded_envs = set(exclude_env_vars or set())
+    candidates: list[str] = []
+    for spec in PROVIDER_SPECS:
+        if spec.tier != "cloud":
+            continue
+        if spec.name in excluded:
+            continue
+        if spec.env_var and spec.env_var in excluded_envs:
+            continue
+        if allowed is not None and spec.name not in allowed:
+            continue
+        if spec.explicit_only and not (allowed is not None and spec.name in allowed):
+            continue
+        if spec.env_var and not get_secret(spec.env_var, project_dir):
+            continue
+        candidates.append(spec.name)
+    prio = cloud_provider_priority(cfg)
+    if prio:
+        prio_rank = {name: idx for idx, name in enumerate(prio)}
+        candidates = sorted(
+            candidates,
+            key=lambda p: (0 if p in prio_rank else 1, prio_rank.get(p, 999)),
+        )
+    return candidates
 
 
 def host_agent_audio_capability(cfg: dict[str, Any], *, cli_no_host_audio: bool = False) -> tuple[bool, str]:

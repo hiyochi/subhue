@@ -30,6 +30,7 @@ from ..media.chunker import (
 from ..media.ffmpeg import extract_audio
 from ..schema.response import (
     EXIT_BUDGET,
+    EXIT_DEPENDENCY,
     EXIT_NETWORK,
     EXIT_POLICY,
     SubhueError,
@@ -66,6 +67,55 @@ __all__ = [
     "load_palette",
     "parse_timestamp_ms",
 ]
+
+
+_AUTH_ERROR_MARKERS = (
+    "api_key_invalid",
+    "api key not valid",
+    "api key expired",
+    "unauthenticated",
+    "permission_denied",
+)
+
+
+def raise_gemini_http_error(
+    resp: httpx.Response,
+    *,
+    provider: str = "gemini",
+    error_code: str = "GEMINI_ERROR",
+    prefix: str = "",
+) -> None:
+    """Raise a structured SubhueError for Gemini HTTP >= 400 responses.
+
+    Classifies invalid/revoked/unauthorized API keys as EXIT_DEPENDENCY so callers
+    fail fast without retrying.
+    """
+    status = resp.status_code
+    body_snippet = redact_text((resp.text or "")[:300])
+    lower = body_snippet.lower()
+    is_auth = status in {401, 403} or (status == 400 and any(m in lower for m in _AUTH_ERROR_MARKERS))
+    label = f"{prefix}: " if prefix else ""
+    if is_auth:
+        raise SubhueError(
+            "API_KEY_INVALID",
+            f"{label}Gemini API authentication failed (HTTP {status}): {body_snippet}",
+            exit_code=EXIT_DEPENDENCY,
+            hint="verify GEMINI_API_KEY in env / .env, or switch to another provider",
+            details={"provider": provider, "status_code": status, "env_var": "GEMINI_API_KEY"},
+        )
+    if status in {429, 500, 502, 503, 504}:
+        raise SubhueError(
+            "GEMINI_RETRYABLE",
+            f"{label}HTTP {status}",
+            exit_code=EXIT_NETWORK,
+            details={"provider": provider, "status_code": status},
+        )
+    raise SubhueError(
+        error_code,
+        f"{label}HTTP {status}: {body_snippet}",
+        exit_code=EXIT_NETWORK,
+        details={"provider": provider, "status_code": status},
+    )
 
 
 def _chunk_cache_key(ctx: ProviderContext, chunk: dict[str, Any], model: str, system_prompt: str) -> str:
@@ -150,7 +200,11 @@ class GeminiProvider(Provider):
             timeout=120.0,
         )
         upload_url = start.headers.get("x-goog-upload-url") or start.headers.get("X-Goog-Upload-URL")
-        if start.status_code >= 400 or not upload_url:
+        if start.status_code >= 400:
+            raise_gemini_http_error(
+                start, provider=self.name, error_code="GEMINI_UPLOAD_FAILED", prefix="upload start failed"
+            )
+        if not upload_url:
             raise SubhueError(
                 "GEMINI_UPLOAD_FAILED",
                 f"upload start failed ({start.status_code})",
@@ -169,11 +223,8 @@ class GeminiProvider(Provider):
                 timeout=300.0,
             )
         if finish.status_code >= 400:
-            raise SubhueError(
-                "GEMINI_UPLOAD_FAILED",
-                f"upload failed ({finish.status_code})",
-                exit_code=EXIT_NETWORK,
-                details={"body": redact_text(finish.text[:400])},
+            raise_gemini_http_error(
+                finish, provider=self.name, error_code="GEMINI_UPLOAD_FAILED", prefix="upload failed"
             )
         info = (finish.json() or {}).get("file") or {}
         name = info.get("name")
@@ -191,10 +242,8 @@ class GeminiProvider(Provider):
                 time.sleep(1.0)
                 poll = client.get(f"{API_BASE}/{name}", headers={"x-goog-api-key": key})
                 if poll.status_code >= 400:
-                    raise SubhueError(
-                        "GEMINI_UPLOAD_FAILED",
-                        f"upload status poll failed ({poll.status_code})",
-                        exit_code=EXIT_NETWORK,
+                    raise_gemini_http_error(
+                        poll, provider=self.name, error_code="GEMINI_UPLOAD_FAILED", prefix="upload status poll failed"
                     )
                 info = poll.json()
                 state = info.get("state", "ACTIVE")
@@ -382,18 +431,8 @@ class GeminiProvider(Provider):
                         json=body,
                         timeout=600.0,
                     )
-                    if resp.status_code in {429, 500, 502, 503, 504}:
-                        raise SubhueError(
-                            "GEMINI_RETRYABLE",
-                            f"HTTP {resp.status_code}",
-                            exit_code=EXIT_NETWORK,
-                        )
                     if resp.status_code >= 400:
-                        raise SubhueError(
-                            "GEMINI_ERROR",
-                            f"HTTP {resp.status_code}: {redact_text(resp.text[:300])}",
-                            exit_code=EXIT_NETWORK,
-                        )
+                        raise_gemini_http_error(resp, provider=self.name)
                     data = resp.json()
                     usage = data.get("usageMetadata", {})
                     tokens = int(usage.get("totalTokenCount", 0) or 0)
@@ -437,7 +476,7 @@ class GeminiProvider(Provider):
                     time.sleep(min(2**attempt, 8))
                 except SubhueError as exc:
                     last_error = exc
-                    if exc.exit_code in {EXIT_BUDGET, EXIT_POLICY}:
+                    if exc.exit_code in {EXIT_BUDGET, EXIT_POLICY, EXIT_DEPENDENCY}:
                         raise
                     if attempt >= max_retries:
                         raise
