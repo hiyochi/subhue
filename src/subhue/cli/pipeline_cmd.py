@@ -138,6 +138,7 @@ def _resolve_profile_cfg(
     *,
     offline: bool = False,
     language: str | None = None,
+    no_host_audio: bool = False,
 ) -> tuple[str, dict[str, Any], list[dict[str, str]]]:
     name, profile = resolve_profile(cfg, profile_arg)
     if not profile:
@@ -164,6 +165,7 @@ def _resolve_profile_cfg(
         offline=offline,
         explicit_provider=provider,
         language=language,
+        no_host_audio=no_host_audio,
     )
     if model:
         apply_explicit_model_override(profile, chosen, model)
@@ -231,6 +233,7 @@ def _impl_transcribe(
     auto_color: bool = False,
     diarize_model: str | None = None,
     cluster_method: str | None = None,
+    no_host_audio: bool = False,
 ) -> dict[str, Any]:
     ws = _workspace_for_transcribe(video, work_dir)
     cfg = load_config(project_dir())
@@ -265,6 +268,7 @@ def _impl_transcribe(
                 *(["--auto-color"] if auto_color else []),
                 *(["--diarize-model", diarize_model] if diarize_model else []),
                 *(["--cluster-method", cluster_method] if cluster_method else []),
+                *(["--no-host-audio"] if no_host_audio else []),
             ],
             workspace=ws,
             description=f"transcribe {ws.manifest.get('video', {}).get('name')}",
@@ -286,7 +290,13 @@ def _impl_transcribe(
             }
         )
     profile_name, profile, skipped_providers = _resolve_profile_cfg(
-        cfg, effective_profile_arg, provider, model, offline=offline, language=language
+        cfg,
+        effective_profile_arg,
+        provider,
+        model,
+        offline=offline,
+        language=language,
+        no_host_audio=no_host_audio,
     )
     use_center = _resolve_center_channel(media, profile, center_channel)
     prov_name = str(profile.get("provider") or "gemini")
@@ -1040,6 +1050,9 @@ def _build_transcribe_app() -> typer.Typer:
         cluster_method: str | None = typer.Option(
             None, "--cluster-method", help="ward | spectral | kmeans | agglomerative (defaults to ward)"
         ),
+        no_host_audio: bool = typer.Option(
+            False, "--no-host-audio", help="declare that the host agent lacks audio/video modality (skip host_agent)"
+        ),
     ) -> None:
         if ctx.invoked_subcommand is not None:
             return
@@ -1067,6 +1080,7 @@ def _build_transcribe_app() -> typer.Typer:
             auto_color,
             diarize_model,
             cluster_method,
+            no_host_audio,
         )
 
     make_transcribe_subcommands(sub, _resolve_profile_cfg)

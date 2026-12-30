@@ -27,6 +27,7 @@ DEFAULTS: dict[str, Any] = {
         "allow_noncommercial_models": True,
         "allow_incomplete_delivery": False,
         "allow_overwrite": False,
+        "host_agent_supports_audio": True,
         "auto_install_policy": "ask",
         "confirm_cloud_over_minutes": 10,
         "confirm_local_over_minutes": 30,
@@ -213,6 +214,18 @@ def is_unattended(cfg: dict[str, Any], *, cli_flag: bool = False) -> tuple[bool,
     if mode == "unattended":
         return True, "config"
     return False, "default"
+
+
+def host_agent_supports_audio(cfg: dict[str, Any], *, cli_no_host_audio: bool = False) -> bool:
+    """Return whether the current host agent can accept audio/video inputs for transcription."""
+    if cli_no_host_audio:
+        return False
+    env_raw = os.environ.get("SUBHUE_HOST_AGENT_SUPPORTS_AUDIO", "").strip().lower()
+    if env_raw in {"0", "false", "no", "off"}:
+        return False
+    if env_raw in {"1", "true", "yes", "on"}:
+        return True
+    return bool((cfg.get("policies") or {}).get("host_agent_supports_audio", True))
 
 
 def effective_auto_install_policy(cfg: dict[str, Any], *, unattended: bool) -> str:
@@ -406,6 +419,7 @@ def select_provider_from_chain(
     offline: bool = False,
     explicit_provider: str | None = None,
     language: str | None = None,
+    no_host_audio: bool = False,
 ) -> tuple[str, list[dict[str, str]]]:
     if explicit_provider:
         return explicit_provider, []
@@ -441,6 +455,9 @@ def select_provider_from_chain(
             if offline:
                 skipped.append({"provider": candidate, "reason": "offline_mode"})
                 continue
+            if not host_agent_supports_audio(cfg, cli_no_host_audio=no_host_audio):
+                skipped.append({"provider": candidate, "reason": "host_agent_no_audio"})
+                continue
             return candidate, skipped
         if candidate in LOCAL_PROVIDER_ENVS:
             if language and not provider_supports_language(candidate, language):
@@ -464,15 +481,32 @@ def select_provider_from_chain(
     if lang_skipped_locals:
         return lang_skipped_locals[0], skipped
     blocked_reasons = {s.get("reason") for s in skipped}
-    if offline or not allow_cloud or blocked_reasons & {"offline_mode", "cloud_upload_disabled"}:
-        # Never fall back to a provider that was skipped due to offline or cloud policy.
+    if offline or not allow_cloud or blocked_reasons & {"offline_mode", "cloud_upload_disabled", "host_agent_no_audio"}:
+        # Never fall back to a provider that was skipped due to offline, cloud policy, or missing audio modality.
         install_opts = [p for p in ("qwen3-asr", "faster-whisper", "funasr", "cohere-asr")]
+        has_no_host_audio = "host_agent_no_audio" in blocked_reasons
+        msg = (
+            "no eligible provider: host agent lacks audio modality and no cloud API key or local ASR is configured"
+            if has_no_host_audio
+            else "no eligible provider available under current offline/cloud policy"
+        )
+        hint = (
+            "install local ASR (`subhue env install align-qwen --cuda auto --async`), set a cloud API key "
+            "(GEMINI_API_KEY / DEEPGRAM_API_KEY / ASSEMBLYAI_API_KEY / MOSS_API_KEY), "
+            "or import existing text/transcript (`--skip-transcribe --ref` or `subhue import-transcript`)"
+            if has_no_host_audio
+            else "install a local ASR backend (e.g. `subhue env install align-qwen` or `local-asr`) or relax --offline / allow_cloud_upload"
+        )
         raise SubhueError(
             "NO_ELIGIBLE_PROVIDER",
-            "no eligible provider available under current offline/cloud policy",
+            msg,
             exit_code=EXIT_POLICY,
-            hint="install a local ASR backend (e.g. `subhue env install align-qwen` or `local-asr`) or relax --offline / allow_cloud_upload",
-            details={"skipped": skipped, "local_options": install_opts},
+            hint=hint,
+            details={
+                "skipped": skipped,
+                "local_options": install_opts,
+                "alternatives": ["install_local_asr", "provide_cloud_api_key", "import_transcript_or_ref"],
+            },
         )
     return chain[-1], skipped
 

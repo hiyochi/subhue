@@ -6,6 +6,7 @@ allow_policy_local_fallback = true # exit 25 策略拦截后是否允许切本�
 allow_noncommercial_models = true  # 商用交付可设为 false（避免 MMS_FA 等 CC BY-NC 4.0 权重）
 allow_incomplete_delivery = false  # 是否默认允许输出残缺的 translated_only 草稿
 allow_overwrite = false            # burn/mux 是否默认允许覆盖已有输出文件
+host_agent_supports_audio = true   # 宿主 Agent 仅支持文字+图片（无法听音频）时设为 false（或 SUBHUE_HOST_AGENT_SUPPORTS_AUDIO=0 / --no-host-audio）
 auto_install_policy = "ask"        # never | ask | light_only（unattended 下 ask 等同 never）
 # 以下 confirm_* 阈值在 interactive 模式下仅作提醒；在 unattended 或 `plan --check` 下超限会直接拦截
 confirm_cloud_over_minutes = 10

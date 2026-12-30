@@ -9,6 +9,8 @@ import typer
 
 from ..core.config import (
     CLOUD_PROVIDERS,
+    LOCAL_PROVIDER_ENVS,
+    _local_env_installed,
     build_cloud_asr_recommendations,
     configured_display_mode,
     configured_hdr_mode,
@@ -19,6 +21,7 @@ from ..core.config import (
     resolve_vocal_sep_stage,
 )
 from ..core.env_manager import models_status
+from ..core.local_select import local_provider_has_cached_model
 from ..core.workspace import Workspace
 from ..media.ffmpeg import probe_media, run_binary
 from ..postprocess.linter import compute_translation_coverage, lint_ir
@@ -194,6 +197,7 @@ def _impl_plan(
     fx_plan: str | None = None,
     check: bool = False,
     non_interactive: bool = False,
+    no_host_audio: bool = False,
 ) -> dict[str, Any]:
     cfg = load_config(project_dir())
     unattended, unattended_source = is_unattended(cfg, cli_flag=non_interactive)
@@ -207,7 +211,9 @@ def _impl_plan(
         if display_mode is not None
         else ("fx_plan" if fx_plan else ("config" if configured_display_mode(cfg) is not None else "default"))
     )
-    profile_name, profile, skipped = _resolve_profile_cfg(cfg, effective_profile_arg, provider, model, offline=offline)
+    profile_name, profile, skipped = _resolve_profile_cfg(
+        cfg, effective_profile_arg, provider, model, offline=offline, no_host_audio=no_host_audio
+    )
     chosen = str(profile.get("provider") or "")
     policies = cfg.get("policies", {})
     allow_cloud = bool(policies.get("allow_cloud_upload", True))
@@ -322,6 +328,30 @@ def _impl_plan(
                 "message": "host_agent requires the 3-step subcommands: prepare, ingest, assemble",
             }
         )
+    if chosen in LOCAL_PROVIDER_ENVS:
+        env_name = LOCAL_PROVIDER_ENVS[chosen]
+        if not _local_env_installed(cfg, chosen):
+            _add_gate(
+                "local_asr_ready",
+                "blocked" if enforce_gates else "confirm",
+                f"local ASR provider {chosen!r} requires environment {env_name!r}, which is not installed",
+                config_key="models.env_root",
+                fix=(
+                    f"run `subhue env install {env_name} --cuda auto --async`, provide a cloud API key, "
+                    "or use `--skip-transcribe --ref` / `subhue import-transcript`"
+                ),
+            )
+        elif not local_provider_has_cached_model(cfg, chosen, profile):
+            _add_gate(
+                "local_model_cached",
+                "blocked" if enforce_gates else "confirm",
+                f"local ASR provider {chosen!r} environment is installed, but no cached model weights were found",
+                config_key="models.cache_dir",
+                fix=(
+                    "download model weights with `subhue models pull <model>`, provide a cloud API key, "
+                    "or use `--skip-transcribe --ref` / `subhue import-transcript`"
+                ),
+            )
     duration_min = (media_summary.get("duration_ms") or 0) / 60_000.0 if media_summary else 0.0
     cloud_limit = float(policies.get("confirm_cloud_over_minutes", 10))
     local_limit = float(policies.get("confirm_local_over_minutes", 30))
@@ -637,9 +667,22 @@ def plan_cmd(
     fx_plan: str | None = typer.Option(None, "--fx-plan"),
     check: bool = typer.Option(False, "--check", help="enforce all policy gates and exit non-zero when blocked"),
     non_interactive: bool = typer.Option(False, "--non-interactive", help="evaluate gates using unattended mode rules"),
+    no_host_audio: bool = typer.Option(
+        False, "--no-host-audio", help="declare that the host agent lacks audio/video modality (skip host_agent)"
+    ),
 ) -> None:
     return guarded(_impl_plan)(
-        video, work_dir, profile_arg, provider, model, offline, display_mode, fx_plan, check, non_interactive
+        video,
+        work_dir,
+        profile_arg,
+        provider,
+        model,
+        offline,
+        display_mode,
+        fx_plan,
+        check,
+        non_interactive,
+        no_host_audio,
     )
 
 
