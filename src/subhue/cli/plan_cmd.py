@@ -284,7 +284,11 @@ def _impl_plan(
     display_mode_source = (
         "cli"
         if display_mode is not None
-        else ("fx_plan" if fx_plan_source != "default" else ("config" if configured_display_mode(cfg) is not None else "default"))
+        else (
+            "fx_plan"
+            if fx_plan_source != "default"
+            else ("config" if configured_display_mode(cfg) is not None else "default")
+        )
     )
     profile_name, profile, skipped = _resolve_profile_cfg(
         cfg,
@@ -857,9 +861,7 @@ def verify_cmd(
     strict: bool = typer.Option(
         False, "--strict", help="exit non-zero when delivery_status is blocked (needs_review stays exit 0)"
     ),
-    require_ready: bool = typer.Option(
-        False, "--require-ready", help="exit non-zero unless delivery_status is ready"
-    ),
+    require_ready: bool = typer.Option(False, "--require-ready", help="exit non-zero unless delivery_status is ready"),
 ) -> None:
     return guarded(_impl_verify)(video, work_dir, file, fx_plan, display_mode, strict, require_ready)
 

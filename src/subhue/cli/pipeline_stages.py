@@ -324,13 +324,19 @@ def impl_resegment(
                 from ..postprocess.layout import compute_dynamic_line_limits
                 from ..postprocess.resegment import _is_cjk_text
 
-                orig_units, _, _ = compute_dynamic_line_limits(ir, fx_plan=loaded_plan)
-                sample_text = " ".join(s.text for s in ir.segments[:10] if s.text.strip())
-                is_cjk = _is_cjk_text(sample_text, ir.source.primary_language)
-                # Rough unit->char conversion: CJK chars are ~1 unit, Latin avg ~0.5 unit.
-                derived = round(orig_units) if is_cjk else round(orig_units * 1.85)
-                effective_max_chars = max(16, min(32, derived)) if is_cjk else max(36, min(68, derived))
-                max_chars_source = f"fx_plan:{plan_src}"
+                dyn = compute_dynamic_line_limits(
+                    ir,
+                    aspect_profile=ir.media.aspect_profile,
+                    fx_plan=loaded_plan,
+                )
+                if dyn is not None:
+                    orig_units, _, _ = dyn
+                    sample_text = " ".join(s.text for s in ir.segments[:10] if s.text.strip())
+                    is_cjk = _is_cjk_text(sample_text, ir.source.primary_language)
+                    # Rough unit->char conversion: CJK chars are ~1 unit, Latin avg ~0.5 unit.
+                    derived = round(orig_units) if is_cjk else round(orig_units * 1.85)
+                    effective_max_chars = max(16, min(32, derived)) if is_cjk else max(36, min(68, derived))
+                    max_chars_source = f"fx_plan:{plan_src}"
         report = resegment_ir(
             ir,
             max_duration_ms=max_duration_ms,

@@ -244,7 +244,11 @@ def _impl_transcribe(
     run_name: str | None = None,
     compare: str | None = None,
 ) -> dict[str, Any]:
-    ws = _workspace_for_transcribe(video, work_dir, run_name=run_name) if run_name else _workspace_for_transcribe(video, work_dir)
+    ws = (
+        _workspace_for_transcribe(video, work_dir, run_name=run_name)
+        if run_name
+        else _workspace_for_transcribe(video, work_dir)
+    )
     cfg = load_config(project_dir())
     t0 = time.perf_counter()
     if compare:

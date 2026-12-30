@@ -588,7 +588,9 @@ def probe_cmd(
 ) -> None:
     target = video_opt or video
     if not target:
-        return guarded(lambda: (_ for _ in ()).throw(SubhueError("USAGE", "video path is required (positional or --for)")))()
+        return guarded(
+            lambda: (_ for _ in ()).throw(SubhueError("USAGE", "video path is required (positional or --for)"))
+        )()
     return guarded(_impl_probe)(target, run_name)
 
 

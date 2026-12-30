@@ -262,9 +262,7 @@ def _impl_export(
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
-    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
-        fx_plan, ws=ws, display_mode=display_mode, cfg=cfg
-    )
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(fx_plan, ws=ws, display_mode=display_mode, cfg=cfg)
     effective_allow_incomplete = allow_incomplete or bool(
         cfg.get("policies", {}).get("allow_incomplete_delivery", False)
     )
@@ -669,9 +667,7 @@ def _impl_preview_frame(
             "AUDIO_ONLY",
             "preview-frame requires a video stream; audio-only source needs a cover",
         )
-    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
-        fx_plan, ws=ws, display_mode=display_mode, cfg=cfg
-    )
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(fx_plan, ws=ws, display_mode=display_mode, cfg=cfg)
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir)
     record_fx_plan_usage(ws, "preview_frame", resolved_fx_plan, rendered_info["plan"])
     preview_res = run_preview_frame(
@@ -794,9 +790,7 @@ def _impl_burn(
             "audio-only source requires --cover IMAGE_PATH for burn",
             hint="provide a cover image or use `subhue mux`",
         )
-    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
-        fx_plan, ws=ws, display_mode=display_mode, cfg=cfg
-    )
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(fx_plan, ws=ws, display_mode=display_mode, cfg=cfg)
     effective_allow_incomplete = allow_incomplete or bool(
         cfg.get("policies", {}).get("allow_incomplete_delivery", False)
     )
@@ -911,9 +905,7 @@ def _impl_mux(
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
-    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
-        fx_plan, ws=ws, display_mode=display_mode, cfg=cfg
-    )
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(fx_plan, ws=ws, display_mode=display_mode, cfg=cfg)
     effective_allow_incomplete = allow_incomplete or bool(
         cfg.get("policies", {}).get("allow_incomplete_delivery", False)
     )
@@ -1530,7 +1522,11 @@ def fx_plan_accept_baseline_cmd(
         entry = record_fx_plan_usage(ws, "suggest_fx", resolved_path, plan)
         with ws.lock():
             ws.load_manifest()
-            ws.manifest["fx_plan_baseline"] = {**entry, "accepted_reason": reason, "accepted_via": "fx-plan accept-baseline"}
+            ws.manifest["fx_plan_baseline"] = {
+                **entry,
+                "accepted_reason": reason,
+                "accepted_via": "fx-plan accept-baseline",
+            }
             ws.manifest["fx_plan"] = {**entry, "accepted_reason": reason}
             ws.save_manifest()
         record_decision(ws, "fx_plan", "accept_baseline", {"path": resolved_path}, source="human", reason=reason)

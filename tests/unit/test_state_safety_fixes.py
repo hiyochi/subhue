@@ -252,7 +252,9 @@ def test_set_text_hyphenation_noop_and_empty_color_spans():
     # Exact no-op leaves state untouched.
     noop_ir, _ = apply_patch(
         ir,
-        PatchRequest(base_revision=0, mode="proofread", operations=[{"op": "set_text", "seg_id": "seg_0001", "text": seg.text}]),
+        PatchRequest(
+            base_revision=0, mode="proofread", operations=[{"op": "set_text", "seg_id": "seg_0001", "text": seg.text}]
+        ),
     )
     assert noop_ir.segments[0].ext.get("alignment_status") == "aligned"
     assert not noop_ir.segments[0].ext.get("color_spans_dirty")
@@ -357,7 +359,9 @@ def test_safe_zone_tolerance_and_accept_baseline_cli(tmp_path: Path, monkeypatch
         "07_formatted",
         _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Hello", translations={"zh-CN": "你好"})]),
     )
-    monkeypatch.setattr(io_cmd, "_check_plan_fonts", lambda *_a, **_kw: {"resolved": {}, "missing_fonts": [], "missing_glyphs": []})
+    monkeypatch.setattr(
+        io_cmd, "_check_plan_fonts", lambda *_a, **_kw: {"resolved": {}, "missing_fonts": [], "missing_glyphs": []}
+    )
     monkeypatch.setattr(io_cmd, "font_search_dirs", lambda *_a, **_kw: [])
     io_cmd._impl_suggest_fx(str(video), None, sample_frames=False)
     data = json.loads(ws.fx_plan_path.read_text(encoding="utf-8"))
