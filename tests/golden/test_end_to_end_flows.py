@@ -215,6 +215,7 @@ def test_e2e_host_agent_and_studio_mv_flows(tmp_path, monkeypatch, system_font):
             "--profile",
             "studio_mv",
             "--skip-transcribe",
+            "--overwrite",
             "--ref",
             str(ref_file),
         ],

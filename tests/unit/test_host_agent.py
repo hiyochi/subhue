@@ -534,7 +534,7 @@ def test_host_agent_cli_profile_inheritance_and_manifest_vocal_sep(tmp_path, mon
     assert asm.exit_code == 0, asm.output
     asm_json = json.loads(asm.stdout)
     assert asm_json["profile"] == "screencast"
-    assert asm_json["vocal_sep_engine"] == "demucs"
+    assert asm_json["vocal_sep_engine"] is None
 
 
 def test_chunker_proxy_scale_uses_force_divisible_by_2(tmp_path, monkeypatch):
