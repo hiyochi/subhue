@@ -159,7 +159,7 @@ def _impl_review_clips(
                 f"range {range_!r} is outside media duration ({duration_ms} ms)",
                 exit_code=EXIT_USAGE,
             )
-        overlap_items = [
+        overlap_items: list[dict[str, Any]] = [
             {
                 "seg_id": seg.id,
                 "start_ms": seg.start_ms,
@@ -175,7 +175,9 @@ def _impl_review_clips(
             for seg in ir.segments
             if seg.end_ms > start_clamped and seg.start_ms < end_clamped
         ]
-        windows = [{"start_ms": start_clamped, "end_ms": end_clamped, "items": overlap_items, "priority": 0}]
+        windows: list[dict[str, Any]] = [
+            {"start_ms": start_clamped, "end_ms": end_clamped, "items": overlap_items, "priority": 0}
+        ]
         total_candidates = 1
         truncated = False
     else:

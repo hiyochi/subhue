@@ -652,9 +652,7 @@ def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
     created_ts = _parse_iso_epoch(manifest.get("created_at"))
     updated_ts = _parse_iso_epoch(manifest.get("updated_at"))
     workflow_elapsed_ms = (
-        max(0, round((updated_ts - created_ts) * 1000))
-        if (created_ts is not None and updated_ts is not None)
-        else None
+        max(0, round((updated_ts - created_ts) * 1000)) if (created_ts is not None and updated_ts is not None) else None
     )
     events = list((manifest.get("metrics") or {}).get("events") or [])
     by_stage: dict[str, dict] = {}

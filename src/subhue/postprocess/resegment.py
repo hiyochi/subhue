@@ -676,6 +676,8 @@ def apply_agent_resegment(
                 raise SubhueError("PATCH_INVALID", f"invalid group '{label}' cursor: {val!r}")
             return pos_index[key]
 
+        if not isinstance(groups_spec, list):
+            raise SubhueError("PATCH_INVALID", "'groups' must be a list of {'from': [...], 'to': [...]} objects")
         last_end = -1
         built: list[Segment] = []
         for grp_idx, entry in enumerate(groups_spec):

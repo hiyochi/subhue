@@ -506,13 +506,16 @@ def _impl_transcribe(
     )
     has_long_seg = any((s.end_ms - s.start_ms) > 7000 for s in ir.segments if s.text.strip())
     single_long_seg = len([s for s in ir.segments if s.text.strip()]) == 1 and has_long_seg
-    needs_resegment_after = has_long_seg and (
-        not has_word_ts or output.provider in {"qwen3-asr", "funasr-nano"}
-    )
+    needs_resegment_after = has_long_seg and (not has_word_ts or output.provider in {"qwen3-asr", "funasr-nano"})
     raw_aligner = str(profile.get("aligner") or "").strip()
     if raw_aligner and raw_aligner != "auto":
         target_aligner = raw_aligner
-    elif output.provider == "moss" or profile_name in {"live_concert", "live_concert_local", "live_concert_agent", "studio_mv"}:
+    elif output.provider == "moss" or profile_name in {
+        "live_concert",
+        "live_concert_local",
+        "live_concert_agent",
+        "studio_mv",
+    }:
         target_aligner = "ctc"
     else:
         target_aligner = raw_aligner or "auto"
@@ -524,9 +527,7 @@ def _impl_transcribe(
             "single_long_segment_without_word_timestamps"
             if single_long_seg
             else (
-                "chunk_level_segments_without_word_timestamps"
-                if needs_resegment_after
-                else "missing_word_timestamps"
+                "chunk_level_segments_without_word_timestamps" if needs_resegment_after else "missing_word_timestamps"
             )
         )
         next_cmd_hint = (
@@ -540,9 +541,7 @@ def _impl_transcribe(
         )
         next_action: dict[str, Any] = {"command": "align", "args": align_args, "reason": reason}
     elif needs_resegment_after:
-        next_text = (
-            "run `subhue resegment` / `subhue reconcile --ref <file> --propose` before `subhue refine-timing`"
-        )
+        next_text = "run `subhue resegment` / `subhue reconcile --ref <file> --propose` before `subhue refine-timing`"
         next_action = {"command": "resegment", "args": {}, "reason": "long_segments_need_splitting"}
     else:
         next_text = (
