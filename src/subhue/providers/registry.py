@@ -41,6 +41,8 @@ class ProviderSpec:
     has_diarization: bool = False
     license: str | None = None
     best_for: str = ""
+    recipient: str | None = None
+    default_model: str | None = None
 
 
 PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
@@ -53,6 +55,7 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         has_diarization=True,
         license="commercial_api",
         best_for="multimodal video+audio (concerts, anime, variety, commentary, screencasts)",
+        recipient="Google Gemini API (cloud upload)",
     ),
     ProviderSpec(
         name="deepgram",
@@ -63,6 +66,7 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         has_diarization=True,
         license="commercial_api",
         best_for="fast audio-only ASR with word timestamps and diarization",
+        recipient="Deepgram API (cloud upload)",
     ),
     ProviderSpec(
         name="assemblyai",
@@ -73,6 +77,7 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         has_diarization=True,
         license="commercial_api",
         best_for="audio-only ASR with word timestamps and diarization",
+        recipient="AssemblyAI API (cloud upload)",
     ),
     ProviderSpec(
         name="moss",
@@ -83,6 +88,7 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         has_diarization=True,
         license="commercial_api_experimental",
         best_for="live singing/stage audio with keyterms (experimental third-party endpoint)",
+        recipient="MOSS API (cloud upload)",
     ),
     ProviderSpec(
         name="host_agent",
@@ -92,6 +98,7 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         has_diarization=True,
         license="host_session",
         best_for="no-API-key multimodal transcription via host agent (3-step protocol)",
+        recipient="Host Agent (local session / model provider)",
     ),
     ProviderSpec(
         name="qwen3-asr",
@@ -102,6 +109,7 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         profile_model_key="qwen_asr_model",
         license="Apache-2.0",
         best_for="general multilingual speech and singing (recommended local default)",
+        default_model="qwen3-asr-0.6b",
     ),
     ProviderSpec(
         name="faster-whisper",
@@ -113,6 +121,7 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         has_word_timestamps=True,
         license="MIT",
         best_for="native word timestamps and fast drafts (CUDA turbo / small)",
+        default_model="small",
     ),
     ProviderSpec(
         name="funasr",
@@ -123,6 +132,7 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         has_diarization=True,
         license="MIT",
         best_for="Mandarin speech with native cam++ diarization",
+        default_model="paraformer-zh",
     ),
     ProviderSpec(
         name="funasr-nano",
@@ -257,4 +267,23 @@ def provider_stability_map() -> dict[str, str]:
     for spec in PROVIDER_SPECS:
         for key in (spec.name, *spec.aliases):
             out[key] = spec.stability
+    return out
+
+
+def provider_recipients_map() -> dict[str, str]:
+    out: dict[str, str] = {}
+    for spec in PROVIDER_SPECS:
+        if spec.recipient:
+            for key in (spec.name, *spec.aliases):
+                out[key] = spec.recipient
+    return out
+
+
+def provider_default_models_map() -> dict[str, str]:
+    out: dict[str, str] = {}
+    for spec in PROVIDER_SPECS:
+        default_m = spec.default_model or (spec.model_keys[0] if spec.model_keys else None)
+        if default_m:
+            for key in (spec.name, *spec.aliases):
+                out[key] = default_m
     return out

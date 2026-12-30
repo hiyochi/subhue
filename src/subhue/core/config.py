@@ -658,9 +658,10 @@ def build_cloud_asr_recommendations(
 
     recs: list[dict[str, Any]] = []
     seen_providers: set[str] = set()
+    allowed_cloud = allowed_cloud_providers(cfg)
 
     def _add_gemini_rec(reason: str) -> None:
-        if "gemini" in seen_providers:
+        if "gemini" in seen_providers or (allowed_cloud is not None and "gemini" not in allowed_cloud):
             return
         seen_providers.add("gemini")
         msg = (
@@ -684,7 +685,7 @@ def build_cloud_asr_recommendations(
         )
 
     def _add_moss_rec(reason: str) -> None:
-        if "moss" in seen_providers:
+        if "moss" in seen_providers or (allowed_cloud is not None and "moss" not in allowed_cloud):
             return
         seen_providers.add("moss")
         recs.append(

@@ -12,9 +12,11 @@ from subhue.core.decision_matrix import build_decision_matrix
 from subhue.providers.registry import (
     PROVIDER_SPECS,
     get_provider_spec,
+    provider_default_models_map,
     provider_language_allowlist_map,
     provider_model_keys_map,
     provider_profile_model_key_map,
+    provider_recipients_map,
     provider_stability_map,
 )
 from subhue.schema.response import EXIT_POLICY, SubhueError
@@ -24,7 +26,11 @@ def test_registry_is_single_source_of_truth() -> None:
     assert local_select.PROVIDER_DEFAULT_MODEL_KEYS == provider_model_keys_map()
     assert local_select.PROVIDER_LANGUAGE_ALLOWLIST == provider_language_allowlist_map()
     assert local_select._PROVIDER_MODEL_PROFILE_KEYS == provider_profile_model_key_map()
+    assert local_select._PROVIDER_DEFAULT_MODELS == provider_default_models_map()
     assert plan_cmd.PROVIDER_TIERS == provider_stability_map()
+    assert plan_cmd.PROVIDER_RECIPIENTS == provider_recipients_map()
+    assert local_select._PROVIDER_DEFAULT_MODELS["faster-whisper"] == "small"
+    assert local_select._PROVIDER_DEFAULT_MODELS["qwen3-asr"] == "qwen3-asr-0.6b"
 
     moss_spec = get_provider_spec("moss")
     assert moss_spec is not None
@@ -108,3 +114,25 @@ def test_decision_matrix_marks_explicit_only_cloud_key(tmp_path: Path, monkeypat
     cloud_cands2 = {c["provider"]: c for c in matrix2["candidate_options"]["cloud"]}
     assert cloud_cands2["gemini"]["status"] == "blocked"
     assert cloud_cands2["gemini"]["reason"] == "not_in_allowed_cloud_providers"
+
+
+def test_cloud_recommendations_respect_allowlist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = copy.deepcopy(config_mod.DEFAULTS)
+    monkeypatch.setattr(config_mod, "get_secret", lambda *_a, **_kw: None)
+
+    cfg["policies"]["allowed_cloud_providers"] = ["deepgram"]
+    recs = config_mod.build_cloud_asr_recommendations(
+        cfg,
+        project_dir=tmp_path,
+        profile_name="live_concert",
+        skipped_providers=[{"provider": "gemini", "reason": "missing_GEMINI_API_KEY"}],
+    )
+    assert recs == []
+
+    cfg["policies"]["allowed_cloud_providers"] = ["moss"]
+    recs_moss = config_mod.build_cloud_asr_recommendations(
+        cfg,
+        project_dir=tmp_path,
+        profile_name="live_concert",
+    )
+    assert [r["provider"] for r in recs_moss] == ["moss"]

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from ..providers.registry import (
+    provider_default_models_map,
     provider_language_allowlist_map,
     provider_model_keys_map,
     provider_profile_model_key_map,
@@ -17,6 +19,7 @@ from .workers.common import _FASTER_WHISPER_REPOS, _FUNASR_HF_REPOS, _snapshot_c
 PROVIDER_DEFAULT_MODEL_KEYS: dict[str, tuple[str, ...]] = provider_model_keys_map()
 PROVIDER_LANGUAGE_ALLOWLIST: dict[str, frozenset[str]] = provider_language_allowlist_map()
 _PROVIDER_MODEL_PROFILE_KEYS: dict[str, str] = provider_profile_model_key_map()
+_PROVIDER_DEFAULT_MODELS: dict[str, str] = provider_default_models_map()
 
 _MIN_CUDA_VRAM_MIB_FOR_LARGE = 6000
 
@@ -66,6 +69,7 @@ def local_provider_has_cached_model(cfg: dict[str, Any], provider: str, profile:
     return any(is_model_cached(cfg, k) for k in keys)
 
 
+@lru_cache(maxsize=1)
 def detect_cuda_vram_mib() -> int | None:
     """Best-effort query of GPU0 VRAM in MiB via nvidia-smi."""
     smi = shutil.which("nvidia-smi")
@@ -175,18 +179,7 @@ def resolve_local_model_selection(
                 return {"provider": provider, "model": "cohere-transcribe-2.0-nano", "reason": "cached_fallback"}
             return {"provider": provider, "model": "cohere-transcribe-2.0", "reason": "provider_default"}
 
-    static_defaults = {
-        "qwen3-asr": "qwen3-asr-0.6b",
-        "faster-whisper": "small",
-        "whisper": "small",
-        "cohere-asr": "cohere-transcribe-2.0",
-        "funasr": "paraformer-zh",
-        "funasr-nano": "fun-asr-nano-2512",
-        "moss-local": "moss-transcribe-diarize",
-        "kanaria": "kanaria",
-        "haas-ja": "haas-ja-v1.5-int8",
-    }
-    if provider in static_defaults:
+    if provider in _PROVIDER_DEFAULT_MODELS:
         reason = "default_minimal" if provider in {"qwen3-asr", "faster-whisper", "whisper"} else "provider_default"
-        return {"provider": provider, "model": static_defaults[provider], "reason": reason}
+        return {"provider": provider, "model": _PROVIDER_DEFAULT_MODELS[provider], "reason": reason}
     return {"provider": provider, "model": "", "reason": "provider_default"}

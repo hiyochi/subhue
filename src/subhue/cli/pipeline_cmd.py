@@ -93,6 +93,18 @@ from .pipeline_stages import (
     workspace_for_transcribe as _workspace_for_transcribe,
 )
 
+_PROVIDER_FACTORIES = {
+    "gemini": GeminiProvider,
+    "qwen3-asr": QwenAsrProvider,
+    "faster-whisper": WhisperProvider,
+    "funasr": FunAsrProvider,
+    "funasr-nano": FunAsrNanoProvider,
+    "kanaria": KanariaProvider,
+    "haas-ja": HaasJaProvider,
+    "moss-local": MossLocalProvider,
+    "cohere-asr": CohereAsrProvider,
+}
+
 
 def _provider_for(name: str, cfg: dict[str, Any]):
     from ..providers.registry import all_provider_names, canonical_provider_name
@@ -104,24 +116,9 @@ def _provider_for(name: str, cfg: dict[str, Any]):
             "host_agent uses the three-step protocol: prepare, ingest, assemble",
             hint="run `subhue transcribe prepare --for <video> --provider host_agent`",
         )
-    if canonical == "gemini":
-        return GeminiProvider()
-    if canonical == "qwen3-asr":
-        return QwenAsrProvider()
-    if canonical == "faster-whisper":
-        return WhisperProvider()
-    if canonical == "funasr":
-        return FunAsrProvider()
-    if canonical == "funasr-nano":
-        return FunAsrNanoProvider()
-    if canonical == "kanaria":
-        return KanariaProvider()
-    if canonical == "haas-ja":
-        return HaasJaProvider()
-    if canonical == "moss-local":
-        return MossLocalProvider()
-    if canonical == "cohere-asr":
-        return CohereAsrProvider()
+    factory = _PROVIDER_FACTORIES.get(canonical)
+    if factory is not None:
+        return factory()
     if canonical in {"deepgram", "assemblyai", "moss"}:
         return CloudAsrProvider(canonical)
     raise SubhueError(
@@ -477,13 +474,9 @@ def _impl_transcribe(
         if fill_blocked_chunks:
             (ws.run_dir / "chunks" / "meta" / "gemini_state.json").unlink(missing_ok=True)
             (ws.run_dir / "chunks" / "gemini_state.json").unlink(missing_ok=True)
-    recipient_map = {
-        "gemini": "Google Gemini API (cloud upload)",
-        "deepgram": "Deepgram API (cloud upload)",
-        "assemblyai": "AssemblyAI API (cloud upload)",
-        "moss": "MOSS API (cloud upload)",
-        "host_agent": "Host Agent (local session / model provider)",
-    }
+    from ..providers.registry import provider_recipients_map
+
+    recipient_map = provider_recipients_map()
     data_policy = {
         "allow_cloud_upload": bool(cfg.get("policies", {}).get("allow_cloud_upload", True)),
         "offline": bool(offline),
@@ -642,6 +635,8 @@ def _impl_align(
     refine_timing: bool = False,
     aligner_model: str | None = None,
     resegment: bool = False,
+    decided_by: str | None = None,
+    decision_reason: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -667,6 +662,8 @@ def _impl_align(
                 *(["--resegment"] if resegment else []),
                 *(["--refine-timing"] if refine_timing else []),
                 *(["--aligner-model", aligner_model] if aligner_model else []),
+                *(["--decided-by", decided_by] if decided_by else []),
+                *(["--decision-reason", decision_reason] if decision_reason else []),
             ],
             workspace=ws,
             description=f"align {ws.manifest.get('video', {}).get('name')}",
@@ -795,12 +792,43 @@ def _impl_align(
     long_speech_count = sum(1 for d in speech_durations if d > 7000)
     needs_resegment = long_speech_count > 0 and (avg_speech_ms > 7000 or max_speech_ms > 10000)
 
+    align_chosen = str(report.get("aligner") or resolved_aligner)
+    align_default_source = "human" if explicit_aligner != "auto" else ("policy" if align_decisions else "default")
+    align_decided_by = normalize_decided_by(decided_by, fallback=align_default_source)
+    align_reason = str(
+        decision_reason or (align_decisions[0]["reason"] if align_decisions else f"aligner={align_chosen}")
+    ).strip()
+    align_license_map = {
+        "ctc": ("CC-BY-NC-4.0", False),
+        "qwen3": ("Apache-2.0", True),
+        "cohere": ("Apache-2.0", True),
+        "sofa": ("MIT", True),
+        "dtw": ("MIT", True),
+        "anchor": ("MIT", True),
+    }
+    lic_name, comm_ok = align_license_map.get(align_chosen, ("unknown", True))
+    align_decision_summary = {
+        "aligner": align_chosen,
+        "license": lic_name,
+        "commercial_ok": comm_ok,
+        "decided_by": align_decided_by,
+        "reason": align_reason,
+    }
+    record_decision(
+        ws,
+        "align",
+        "aligner_selection",
+        {"aligner": align_chosen, "license": lic_name, "commercial_ok": comm_ok},
+        source=align_decided_by,
+        reason=align_reason,
+    )
     align_result: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "base_stage": base_stage,
         "stage": "04_aligned",
         "aligner": report.get("aligner"),
+        "decision": align_decision_summary,
         "align_mode": manifest_align_mode,
         "aligned": report.get("aligned"),
         "interpolated": report.get("interpolated"),
@@ -892,6 +920,12 @@ def align_cmd(
     aligner_model: str | None = typer.Option(
         None, "--aligner-model", help="optional model override for cohere/anchor/dtw aligners"
     ),
+    decided_by: str | None = typer.Option(
+        None, "--decided-by", help="decision actor for manifest audit: human | agent | policy | default"
+    ),
+    decision_reason: str | None = typer.Option(
+        None, "--decision-reason", help="optional short reason recorded with the aligner selection decision"
+    ),
 ) -> None:
     return guarded(_impl_align)(
         video,
@@ -908,6 +942,8 @@ def align_cmd(
         refine_timing,
         aligner_model,
         resegment,
+        decided_by,
+        decision_reason,
     )
 
 
