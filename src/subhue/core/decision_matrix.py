@@ -100,7 +100,7 @@ def _evaluate_candidate(
         _local_env_installed,
         allowed_cloud_providers,
         get_secret,
-        host_agent_supports_audio,
+        host_agent_audio_capability,
     )
 
     spec = get_provider_spec(provider)
@@ -115,6 +115,7 @@ def _evaluate_candidate(
     reason: str | None = None
     default_model: str | None = None
     available_models: list[dict[str, Any]] = []
+    ha_source: str | None = None
 
     if tier == "cloud":
         if offline:
@@ -130,9 +131,10 @@ def _evaluate_candidate(
             elif not auto_selectable:
                 status, reason = "ready", "explicit_only"
     elif tier == "host_agent":
+        ha_supported, ha_source = host_agent_audio_capability(cfg, cli_no_host_audio=no_host_audio)
         if offline:
             status, reason = "blocked", "offline_mode"
-        elif not host_agent_supports_audio(cfg, cli_no_host_audio=no_host_audio):
+        elif not ha_supported:
             status, reason = "blocked", "host_agent_no_audio"
     else:
         available_models = _local_available_models(cfg, provider)
@@ -170,6 +172,8 @@ def _evaluate_candidate(
             entry["languages"] = sorted(lang_allow)
     elif tier == "host_agent":
         entry["requires_protocol"] = "prepare/ingest/assemble"
+        if ha_source is not None:
+            entry["capability_source"] = ha_source
     return entry
 
 
@@ -238,19 +242,20 @@ def build_decision_matrix(
             if recommended_provider and recommended_provider in auto_ready
             else (auto_ready[0] if auto_ready else (ready[0] if ready else (setup[0] if setup else None)))
         )
-        tier_options.append(
-            {
-                "tier": tier,
-                "status": tier_status,
-                "reason": tier_reason,
-                "privacy": _TIER_PRIVACY[tier],
-                "ready_providers": ready,
-                "auto_selectable_providers": auto_ready,
-                "setup_providers": setup,
-                "blocked_providers": blocked,
-                "recommended_provider": rec,
-            }
-        )
+        tier_entry: dict[str, Any] = {
+            "tier": tier,
+            "status": tier_status,
+            "reason": tier_reason,
+            "privacy": _TIER_PRIVACY[tier],
+            "ready_providers": ready,
+            "auto_selectable_providers": auto_ready,
+            "setup_providers": setup,
+            "blocked_providers": blocked,
+            "recommended_provider": rec,
+        }
+        if tier == "host_agent" and items and items[0].get("capability_source"):
+            tier_entry["capability_source"] = items[0]["capability_source"]
+        tier_options.append(tier_entry)
 
     return {
         "tier_options": tier_options,

@@ -207,6 +207,12 @@ def _format_doctor(data: dict[str, Any]) -> str:
         for rec in recs:
             env_var = rec.get("env_var") or rec.get("provider") or "tip"
             lines.append(f"    - {env_var}: {rec.get('message', '')}")
+    auth_notes = data.get("authorization_notes") or []
+    if auth_notes:
+        lines.append("  Notes:")
+        for note in auth_notes:
+            kind = note.get("kind") or "note"
+            lines.append(f"    - [{kind}] {note.get('message', '')}")
     return "\n".join(lines)
 
 
@@ -232,6 +238,8 @@ def _format_plan(data: dict[str, Any]) -> str:
             t_name = t.get("tier") or "?"
             t_status = t.get("status") or "?"
             t_reason = f":{t.get('reason')}" if t_status != "ready" and t.get("reason") else ""
+            if t_status == "ready" and t.get("capability_source") == "assumed":
+                t_reason = "(assumed)"
             tier_parts.append(f"{t_name}={t_status}{t_reason}")
         lines.append(f"  Tiers    {', '.join(tier_parts)}")
     cand_map = data.get("candidate_options") or {}
@@ -294,6 +302,12 @@ def _format_plan(data: dict[str, Any]) -> str:
         for rec in recs:
             env_var = rec.get("env_var") or rec.get("provider") or "tip"
             lines.append(f"    - {env_var}: {rec.get('message', '')}")
+    auth_notes = data.get("authorization_notes") or []
+    if auth_notes:
+        lines.append("  Notes:")
+        for note in auth_notes:
+            kind = note.get("kind") or "note"
+            lines.append(f"    - [{kind}] {note.get('message', '')}")
     return "\n".join(lines)
 
 

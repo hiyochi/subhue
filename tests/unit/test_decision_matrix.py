@@ -107,6 +107,8 @@ def test_build_decision_matrix_states_and_language_filter(tmp_path: Path, monkey
     assert tiers["cloud"]["status"] == "needs_setup"
     assert tiers["host_agent"]["status"] == "blocked"
     assert tiers["host_agent"]["reason"] == "host_agent_no_audio"
+    assert tiers["host_agent"]["capability_source"] == "cli"
+    assert matrix["candidate_options"]["host_agent"][0]["capability_source"] == "cli"
     assert tiers["local"]["status"] == "ready"
     assert tiers["local"]["recommended_provider"] == "qwen3-asr"
 

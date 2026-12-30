@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +16,7 @@ from ..core.config import (
     configured_display_mode,
     configured_hdr_mode,
     effective_auto_install_policy,
+    host_agent_audio_capability,
     is_unattended,
     load_config,
     resolve_align_mode,
@@ -629,16 +629,21 @@ def _impl_plan(
             "confirm_burn_over_minutes": policies.get("confirm_burn_over_minutes"),
         },
     }
-    if chosen == "host_agent" and not os.environ.get("SUBHUE_HOST_AGENT_SUPPORTS_AUDIO", "").strip():
-        auth_notes.append(
-            {
-                "kind": "host_agent_audio_assumed",
-                "message": (
-                    "host_agent was selected assuming the host supports audio input; "
-                    "for text/image-only agents, pass `--no-host-audio` or set SUBHUE_HOST_AGENT_SUPPORTS_AUDIO=0"
-                ),
-            }
-        )
+    ha_supported, ha_source = host_agent_audio_capability(cfg, cli_no_host_audio=no_host_audio)
+    if not offline and ha_supported and ha_source == "assumed":
+        if chosen == "host_agent":
+            msg = (
+                "host_agent was selected under the default assumption that the host supports raw audio tracks; "
+                "verify audio-track input (not just images or muted video frames), container support (.m4a/.mp4), "
+                "and sub-agent capability if delegating, or pass `--no-host-audio` / set "
+                "SUBHUE_HOST_AGENT_SUPPORTS_AUDIO=0 / policies.host_agent_supports_audio=false when unsure"
+            )
+        else:
+            msg = (
+                "host_agent is listed as ready under the default assumption that the host supports raw audio tracks; "
+                "verify audio-track support before selecting `--tier host_agent`, or pass `--no-host-audio` if unsure"
+            )
+        auth_notes.append({"kind": "host_agent_audio_assumed", "message": msg})
     if check and blockers:
         raise SubhueError(
             "UNATTENDED_GATE_BLOCKED",

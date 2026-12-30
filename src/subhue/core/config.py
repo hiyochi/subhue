@@ -237,16 +237,28 @@ def allowed_cloud_providers(cfg: dict[str, Any]) -> set[str] | None:
     return cleaned or None
 
 
-def host_agent_supports_audio(cfg: dict[str, Any], *, cli_no_host_audio: bool = False) -> bool:
-    """Return whether the current host agent can accept audio/video inputs for transcription."""
+def host_agent_audio_capability(cfg: dict[str, Any], *, cli_no_host_audio: bool = False) -> tuple[bool, str]:
+    """Return (supports_audio, source) for host_agent audio/video input capability.
+
+    `source` is one of: "cli", "env", "config", "assumed".
+    """
     if cli_no_host_audio:
-        return False
+        return False, "cli"
     env_raw = os.environ.get("SUBHUE_HOST_AGENT_SUPPORTS_AUDIO", "").strip().lower()
     if env_raw in {"0", "false", "no", "off"}:
-        return False
+        return False, "env"
     if env_raw in {"1", "true", "yes", "on"}:
-        return True
-    return bool((cfg.get("policies") or {}).get("host_agent_supports_audio", True))
+        return True, "env"
+    val = bool((cfg.get("policies") or {}).get("host_agent_supports_audio", True))
+    explicit = cfg.get("_explicit_policies")
+    if (isinstance(explicit, (list, tuple, set)) and "host_agent_supports_audio" in explicit) or not val:
+        return val, "config"
+    return True, "assumed"
+
+
+def host_agent_supports_audio(cfg: dict[str, Any], *, cli_no_host_audio: bool = False) -> bool:
+    """Return whether the current host agent can accept audio/video inputs for transcription."""
+    return host_agent_audio_capability(cfg, cli_no_host_audio=cli_no_host_audio)[0]
 
 
 def effective_auto_install_policy(cfg: dict[str, Any], *, unattended: bool) -> str:
@@ -324,10 +336,20 @@ def load_config(
 ) -> dict[str, Any]:
     root = project_root(str(project_dir) if project_dir else None)
     cfg = copy.deepcopy(DEFAULTS)
-    cfg = deep_merge(cfg, _read_toml(global_config_path()))
-    cfg = deep_merge(cfg, _read_toml(root / "config.toml"))
+    layers: list[dict[str, Any]] = [
+        _read_toml(global_config_path()),
+        _read_toml(root / "config.toml"),
+    ]
     if overrides:
-        cfg = deep_merge(cfg, overrides)
+        layers.append(overrides)
+    explicit_policies: set[str] = set()
+    for layer in layers:
+        policies_layer = layer.get("policies")
+        if isinstance(policies_layer, dict):
+            explicit_policies.update(str(k) for k in policies_layer)
+        cfg = deep_merge(cfg, layer)
+    if explicit_policies:
+        cfg["_explicit_policies"] = sorted(explicit_policies)
     return cfg
 
 
