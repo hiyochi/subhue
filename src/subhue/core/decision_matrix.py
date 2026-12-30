@@ -188,10 +188,14 @@ def build_decision_matrix(
     recommended_provider: str | None = None,
 ) -> dict[str, Any]:
     """Build two-layer ASR decision options: tier_options and candidate_options."""
+    from .config import cloud_provider_priority
+
     chain_raw = profile.get("provider_chain")
     chain = [canonical_provider_name(str(p)) for p in chain_raw if p] if isinstance(chain_raw, list) else []
     chain_set = set(chain)
     chain_rank = {name: idx for idx, name in enumerate(chain)}
+    spec_rank = {spec.name: idx for idx, spec in enumerate(PROVIDER_SPECS)}
+    cloud_prio_rank = {name: idx for idx, name in enumerate(cloud_provider_priority(cfg))}
 
     candidates_by_tier: dict[str, list[dict[str, Any]]] = {t: [] for t in VALID_TIERS}
     for spec in PROVIDER_SPECS:
@@ -212,8 +216,11 @@ def build_decision_matrix(
         candidates_by_tier[tier].sort(
             key=lambda c: (
                 status_rank.get(c["status"], 9),
+                0 if (tier == "cloud" and c["provider"] in cloud_prio_rank) else 1,
+                cloud_prio_rank.get(c["provider"], 999) if tier == "cloud" else 999,
                 0 if c["in_profile_chain"] else 1,
                 chain_rank.get(c["provider"], 999),
+                spec_rank.get(c["provider"], 999),
                 c["provider"],
             )
         )

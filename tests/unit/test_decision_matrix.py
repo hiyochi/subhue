@@ -213,3 +213,45 @@ def test_batch_manifest_forwards_tier_and_decision_fields(tmp_path: Path, monkey
     assert res["summary"]["ready"] == 1
     assert captured_plan["tier"] == "local"
     assert captured_plan["no_host_audio"] is True
+
+
+def test_cloud_provider_ordering_consistency_and_custom_priority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-test")
+    monkeypatch.setenv("ASSEMBLYAI_API_KEY", "aa-test")
+    monkeypatch.setenv("MOSS_API_KEY", "moss-test")
+    monkeypatch.setattr(config_mod, "global_config_path", lambda: tmp_path / "no-global.toml")
+
+    cfg = copy.deepcopy(config_mod.DEFAULTS)
+    _name, speech = config_mod.resolve_profile(cfg, "speech")
+
+    # Default ordering matches PROVIDER_SPECS registration order (deepgram before assemblyai), not alphabetical.
+    chosen, _ = config_mod.select_provider_from_chain(cfg, speech, project_dir=tmp_path, tier="cloud")
+    assert chosen == "deepgram"
+    matrix = build_decision_matrix(cfg, speech, project_dir=tmp_path)
+    cloud_tier = next(t for t in matrix["tier_options"] if t["tier"] == "cloud")
+    assert cloud_tier["recommended_provider"] == "deepgram"
+    ready_cloud = [
+        c["provider"] for c in matrix["candidate_options"]["cloud"] if c["status"] == "ready" and c["auto_selectable"]
+    ]
+    assert ready_cloud == ["deepgram", "assemblyai"]
+    moss_entry = next(c for c in matrix["candidate_options"]["cloud"] if c["provider"] == "moss")
+    assert moss_entry["reason"] == "explicit_only"
+    assert moss_entry["auto_selectable"] is False
+
+    # Custom policies.cloud_provider_priority reorders both selection and decision matrix without bypassing explicit_only.
+    cfg["policies"]["cloud_provider_priority"] = ["moss", "assemblyai", "deepgram"]
+    chosen_prio, skipped_prio = config_mod.select_provider_from_chain(cfg, speech, project_dir=tmp_path, tier="cloud")
+    assert chosen_prio == "assemblyai"
+    assert {"provider": "moss", "reason": "explicit_only"} in skipped_prio
+    matrix_prio = build_decision_matrix(cfg, speech, project_dir=tmp_path)
+    cloud_tier_prio = next(t for t in matrix_prio["tier_options"] if t["tier"] == "cloud")
+    assert cloud_tier_prio["recommended_provider"] == "assemblyai"
+    ready_cloud_prio = [
+        c["provider"]
+        for c in matrix_prio["candidate_options"]["cloud"]
+        if c["status"] == "ready" and c["auto_selectable"]
+    ]
+    assert ready_cloud_prio == ["assemblyai", "deepgram"]

@@ -23,6 +23,7 @@ DEFAULTS: dict[str, Any] = {
         "interaction_mode": "interactive",
         "allow_cloud_upload": True,
         "allowed_cloud_providers": [],
+        "cloud_provider_priority": [],
         "allow_keyterms_upload": True,
         "allow_policy_local_fallback": True,
         "allow_noncommercial_models": True,
@@ -235,6 +236,23 @@ def allowed_cloud_providers(cfg: dict[str, Any]) -> set[str] | None:
         return None
     cleaned = {canonical_provider_name(str(item).strip()) for item in raw if str(item).strip()}
     return cleaned or None
+
+
+def cloud_provider_priority(cfg: dict[str, Any]) -> list[str]:
+    """Return canonical user-configured priority order within the cloud tier."""
+    from ..providers.registry import canonical_provider_name
+
+    raw = (cfg.get("policies") or {}).get("cloud_provider_priority")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in raw:
+        name = canonical_provider_name(str(item).strip())
+        if name and name not in seen:
+            seen.add(name)
+            out.append(name)
+    return out
 
 
 def host_agent_audio_capability(cfg: dict[str, Any], *, cli_no_host_audio: bool = False) -> tuple[bool, str]:
@@ -536,6 +554,17 @@ def select_provider_from_chain(
         seen = {canonical_provider_name(p) for p in preferred}
         extras = [p for p in tier_providers(target_tier) if canonical_provider_name(p) not in seen]
         chain = [*preferred, *extras]
+        if target_tier == "cloud":
+            prio = cloud_provider_priority(cfg)
+            if prio:
+                prio_rank = {name: idx for idx, name in enumerate(prio)}
+                chain = sorted(
+                    chain,
+                    key=lambda p: (
+                        0 if canonical_provider_name(p) in prio_rank else 1,
+                        prio_rank.get(canonical_provider_name(p), 999),
+                    ),
+                )
     else:
         chain = orig_chain
     allow_cloud = bool(cfg.get("policies", {}).get("allow_cloud_upload", True))
