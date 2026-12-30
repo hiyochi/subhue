@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..providers.registry import PROVIDER_SPECS, canonical_provider_name
+from ..providers.registry import PROVIDER_SPECS, canonical_provider_name, get_provider_spec
 from ..schema.response import EXIT_USAGE, SubhueError
 from .local_select import (
     PROVIDER_DEFAULT_MODEL_KEYS,
@@ -22,87 +22,6 @@ _TIER_PRIVACY: dict[str, str] = {
     "cloud": "uploads_media",
     "host_agent": "host_session",
     "local": "local_only",
-}
-
-_PROVIDER_NOTES: dict[str, dict[str, Any]] = {
-    "gemini": {
-        "has_word_timestamps": False,
-        "has_diarization": True,
-        "license": "commercial_api",
-        "best_for": "multimodal video+audio (concerts, anime, variety, commentary, screencasts)",
-    },
-    "moss": {
-        "has_word_timestamps": False,
-        "has_diarization": True,
-        "license": "commercial_api_experimental",
-        "best_for": "live singing/stage audio with keyterms (experimental third-party endpoint)",
-    },
-    "deepgram": {
-        "has_word_timestamps": True,
-        "has_diarization": True,
-        "license": "commercial_api",
-        "best_for": "fast audio-only ASR with word timestamps and diarization",
-    },
-    "assemblyai": {
-        "has_word_timestamps": True,
-        "has_diarization": True,
-        "license": "commercial_api",
-        "best_for": "audio-only ASR with word timestamps and diarization",
-    },
-    "host_agent": {
-        "has_word_timestamps": False,
-        "has_diarization": True,
-        "license": "host_session",
-        "best_for": "no-API-key multimodal transcription via host agent (3-step protocol)",
-    },
-    "qwen3-asr": {
-        "has_word_timestamps": False,
-        "has_diarization": False,
-        "license": "Apache-2.0",
-        "best_for": "general multilingual speech and singing (recommended local default)",
-    },
-    "faster-whisper": {
-        "has_word_timestamps": True,
-        "has_diarization": False,
-        "license": "MIT",
-        "best_for": "native word timestamps and fast drafts (CUDA turbo / small)",
-    },
-    "cohere-asr": {
-        "has_word_timestamps": True,
-        "has_diarization": False,
-        "license": "Apache-2.0",
-        "best_for": "14-language commercial speech ASR with 10ms alignment",
-    },
-    "funasr": {
-        "has_word_timestamps": False,
-        "has_diarization": True,
-        "license": "MIT",
-        "best_for": "Mandarin speech with native cam++ diarization",
-    },
-    "funasr-nano": {
-        "has_word_timestamps": False,
-        "has_diarization": False,
-        "license": "Apache-2.0",
-        "best_for": "lightweight zh/en/ja multilingual speech",
-    },
-    "moss-local": {
-        "has_word_timestamps": False,
-        "has_diarization": True,
-        "license": "Apache-2.0",
-        "best_for": "offline end-to-end Mandarin ASR + speaker diarization (0.9B)",
-    },
-    "kanaria": {
-        "has_word_timestamps": True,
-        "has_diarization": False,
-        "license": "Apache-2.0",
-        "best_for": "ultra-fast CPU Japanese INT8 ONNX (~275 MB)",
-    },
-    "haas-ja": {
-        "has_word_timestamps": False,
-        "has_diarization": False,
-        "license": "Apache-2.0",
-        "best_for": "high-accuracy Japanese ONNX (733 MB)",
-    },
 }
 
 
@@ -179,14 +98,18 @@ def _evaluate_candidate(
         CLOUD_PROVIDERS,
         LOCAL_PROVIDER_ENVS,
         _local_env_installed,
+        allowed_cloud_providers,
         get_secret,
         host_agent_supports_audio,
     )
 
-    spec = next((s for s in PROVIDER_SPECS if s.name == provider), None)
+    spec = get_provider_spec(provider)
     tier = provider_tier_of(provider) or "local"
-    meta = _PROVIDER_NOTES.get(provider, {})
     allow_cloud = bool((cfg.get("policies") or {}).get("allow_cloud_upload", True))
+    allowed_cloud = allowed_cloud_providers(cfg)
+    in_chain = provider in (chain_set or set())
+    explicit_only = bool(spec.explicit_only if spec else False)
+    auto_selectable = not explicit_only or in_chain or (allowed_cloud is not None and provider in allowed_cloud)
 
     status = "ready"
     reason: str | None = None
@@ -198,10 +121,14 @@ def _evaluate_candidate(
             status, reason = "blocked", "offline_mode"
         elif not allow_cloud:
             status, reason = "blocked", "cloud_upload_disabled"
+        elif allowed_cloud is not None and provider not in allowed_cloud:
+            status, reason = "blocked", "not_in_allowed_cloud_providers"
         else:
             secret_name = CLOUD_PROVIDERS.get(provider)
             if secret_name and not get_secret(secret_name, project_dir):
                 status, reason = "needs_setup", f"missing_{secret_name}"
+            elif not auto_selectable:
+                status, reason = "ready", "explicit_only"
     elif tier == "host_agent":
         if offline:
             status, reason = "blocked", "offline_mode"
@@ -222,17 +149,19 @@ def _evaluate_candidate(
     entry: dict[str, Any] = {
         "provider": provider,
         "tier": tier,
+        "stability": spec.stability if spec else "experimental",
         "status": status,
         "reason": reason,
-        "in_profile_chain": provider in (chain_set or set()),
+        "auto_selectable": auto_selectable,
+        "in_profile_chain": in_chain,
         "default_model": default_model,
         "capabilities": {
             "multimodal": bool(spec.multimodal if spec else False),
-            "has_word_timestamps": bool(meta.get("has_word_timestamps", False)),
-            "has_diarization": bool(meta.get("has_diarization", False)),
+            "has_word_timestamps": bool(spec.has_word_timestamps if spec else False),
+            "has_diarization": bool(spec.has_diarization if spec else False),
         },
-        "license": meta.get("license"),
-        "best_for": meta.get("best_for", ""),
+        "license": spec.license if spec else None,
+        "best_for": spec.best_for if spec else "",
     }
     if tier == "local":
         entry["env"] = LOCAL_PROVIDER_ENVS.get(provider)
@@ -288,12 +217,16 @@ def build_decision_matrix(
     tier_options: list[dict[str, Any]] = []
     for tier in VALID_TIERS:
         items = candidates_by_tier[tier]
+        auto_ready = [c["provider"] for c in items if c["status"] == "ready" and c.get("auto_selectable", True)]
         ready = [c["provider"] for c in items if c["status"] == "ready"]
         setup = [c["provider"] for c in items if c["status"] == "needs_setup"]
         blocked = [c["provider"] for c in items if c["status"] == "blocked"]
-        if ready:
+        if auto_ready:
             tier_status = "ready"
             tier_reason = None
+        elif ready:
+            tier_status = "needs_setup"
+            tier_reason = "explicit_only"
         elif setup:
             tier_status = "needs_setup"
             tier_reason = next((c["reason"] for c in items if c["status"] == "needs_setup"), None)
@@ -302,8 +235,8 @@ def build_decision_matrix(
             tier_reason = next((c["reason"] for c in items if c["status"] == "blocked"), None)
         rec = (
             recommended_provider
-            if recommended_provider and recommended_provider in ready
-            else (ready[0] if ready else (setup[0] if setup else None))
+            if recommended_provider and recommended_provider in auto_ready
+            else (auto_ready[0] if auto_ready else (ready[0] if ready else (setup[0] if setup else None)))
         )
         tier_options.append(
             {
@@ -312,6 +245,7 @@ def build_decision_matrix(
                 "reason": tier_reason,
                 "privacy": _TIER_PRIVACY[tier],
                 "ready_providers": ready,
+                "auto_selectable_providers": auto_ready,
                 "setup_providers": setup,
                 "blocked_providers": blocked,
                 "recommended_provider": rec,

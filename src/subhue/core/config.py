@@ -22,6 +22,7 @@ DEFAULTS: dict[str, Any] = {
     "policies": {
         "interaction_mode": "interactive",
         "allow_cloud_upload": True,
+        "allowed_cloud_providers": [],
         "allow_keyterms_upload": True,
         "allow_policy_local_fallback": True,
         "allow_noncommercial_models": True,
@@ -223,6 +224,17 @@ def is_unattended(cfg: dict[str, Any], *, cli_flag: bool = False) -> tuple[bool,
     if mode == "unattended":
         return True, "config"
     return False, "default"
+
+
+def allowed_cloud_providers(cfg: dict[str, Any]) -> set[str] | None:
+    """Return canonical cloud provider allowlist, or None when unrestricted."""
+    from ..providers.registry import canonical_provider_name
+
+    raw = (cfg.get("policies") or {}).get("allowed_cloud_providers")
+    if not isinstance(raw, (list, tuple, set)) or not raw:
+        return None
+    cleaned = {canonical_provider_name(str(item).strip()) for item in raw if str(item).strip()}
+    return cleaned or None
 
 
 def host_agent_supports_audio(cfg: dict[str, Any], *, cli_no_host_audio: bool = False) -> bool:
@@ -473,6 +485,7 @@ def select_provider_from_chain(
     no_host_audio: bool = False,
     tier: str | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
+    from ..providers.registry import canonical_provider_name, get_provider_spec
     from .decision_matrix import normalize_tier, provider_tier_of, tier_providers
 
     target_tier = normalize_tier(tier)
@@ -489,16 +502,22 @@ def select_provider_from_chain(
         return explicit_provider, []
     chain_raw = profile.get("provider_chain")
     if isinstance(chain_raw, list) and chain_raw:
-        chain = [str(p) for p in chain_raw if p]
+        orig_chain = [str(p) for p in chain_raw if p]
     elif profile.get("provider"):
-        chain = [str(profile["provider"])]
+        orig_chain = [str(profile["provider"])]
     else:
-        chain = ["gemini"]
+        orig_chain = ["gemini"]
+    explicit_chain_set = {canonical_provider_name(p) for p in orig_chain}
     if target_tier is not None:
-        filtered = [p for p in chain if provider_tier_of(p) == target_tier]
-        # Prefer the profile's own priority order within the tier; if empty, allow canonical providers in that tier.
-        chain = filtered if filtered else tier_providers(target_tier)
+        # Always preserve profile order within the tier, then append remaining registered providers in that tier.
+        preferred = [p for p in orig_chain if provider_tier_of(p) == target_tier]
+        seen = {canonical_provider_name(p) for p in preferred}
+        extras = [p for p in tier_providers(target_tier) if canonical_provider_name(p) not in seen]
+        chain = [*preferred, *extras]
+    else:
+        chain = orig_chain
     allow_cloud = bool(cfg.get("policies", {}).get("allow_cloud_upload", True))
+    allowed_cloud = allowed_cloud_providers(cfg)
     skipped: list[dict[str, str]] = []
     eligible_locals: list[str] = []
     installed_uncached_locals: list[str] = []
@@ -507,12 +526,23 @@ def select_provider_from_chain(
     from .local_select import local_provider_has_cached_model, provider_supports_language
 
     for candidate in chain:
+        canonical = canonical_provider_name(candidate)
+        spec = get_provider_spec(canonical)
         if candidate in CLOUD_PROVIDERS:
             if offline:
                 skipped.append({"provider": candidate, "reason": "offline_mode"})
                 continue
             if not allow_cloud:
                 skipped.append({"provider": candidate, "reason": "cloud_upload_disabled"})
+                continue
+            if allowed_cloud is not None and canonical not in allowed_cloud:
+                skipped.append({"provider": candidate, "reason": "not_in_allowed_cloud_providers"})
+                continue
+            is_allowed_explicit = canonical in explicit_chain_set or (
+                allowed_cloud is not None and canonical in allowed_cloud
+            )
+            if spec and spec.explicit_only and not is_allowed_explicit:
+                skipped.append({"provider": candidate, "reason": "explicit_only"})
                 continue
             secret_name = CLOUD_PROVIDERS[candidate]
             if not get_secret(secret_name, project_dir):
@@ -556,20 +586,28 @@ def select_provider_from_chain(
         or blocked_reasons & {"offline_mode", "cloud_upload_disabled", "host_agent_no_audio"}
     ):
         # Never fall back to a provider that was skipped due to offline, cloud policy, or missing audio modality.
-        install_opts = [p for p in ("qwen3-asr", "faster-whisper", "funasr", "cohere-asr")]
+        install_opts = tier_providers("local")
         has_no_host_audio = "host_agent_no_audio" in blocked_reasons
+        explicit_only_skipped = [s["provider"] for s in skipped if s.get("reason") == "explicit_only"]
         msg = (
             "no eligible provider: host agent lacks audio modality and no cloud API key or local ASR is configured"
             if has_no_host_audio
             else "no eligible provider available under current offline/cloud policy"
         )
-        hint = (
-            "install local ASR (`subhue env install align-qwen --cuda auto --async`), set a cloud API key "
-            "(GEMINI_API_KEY / DEEPGRAM_API_KEY / ASSEMBLYAI_API_KEY / MOSS_API_KEY), "
-            "or import existing text/transcript (`--skip-transcribe --ref` or `subhue import-transcript`)"
-            if has_no_host_audio
-            else "install a local ASR backend (e.g. `subhue env install align-qwen` or `local-asr`) or relax --offline / allow_cloud_upload"
-        )
+        if explicit_only_skipped:
+            hint = (
+                f"explicit-only provider(s) available: {', '.join(explicit_only_skipped)} "
+                "(pass `--provider <name>` or add to `policies.allowed_cloud_providers`), "
+                "or install local ASR / set another cloud API key"
+            )
+        elif has_no_host_audio:
+            hint = (
+                "install local ASR (`subhue env install align-qwen --cuda auto --async`), set a cloud API key "
+                "(GEMINI_API_KEY / DEEPGRAM_API_KEY / ASSEMBLYAI_API_KEY / MOSS_API_KEY), "
+                "or import existing text/transcript (`--skip-transcribe --ref` or `subhue import-transcript`)"
+            )
+        else:
+            hint = "install a local ASR backend (e.g. `subhue env install align-qwen` or `local-asr`) or relax --offline / allow_cloud_upload"
         raise SubhueError(
             "NO_ELIGIBLE_PROVIDER",
             msg,

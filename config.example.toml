@@ -1,6 +1,7 @@
 [policies]
 interaction_mode = "interactive"   # interactive | unattended（也可通过 SUBHUE_NON_INTERACTIVE=1 或 --non-interactive 开启）
 allow_cloud_upload = true
+allowed_cloud_providers = []       # 留空 = 按默认自动策略（跳过 explicit_only 实验服务）；非空则仅允许列表内云服务（如 ["gemini", "deepgram", "moss"]）
 allow_keyterms_upload = true       # 云端 ASR 是否允许随请求上传 --keyterms 热词
 allow_policy_local_fallback = true # exit 25 策略拦截后是否允许切本地回退
 allow_noncommercial_models = true  # 商用交付可设为 false（避免 MMS_FA 等 CC BY-NC 4.0 权重）

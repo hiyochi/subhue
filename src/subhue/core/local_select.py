@@ -5,45 +5,18 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from ..providers.registry import (
+    provider_language_allowlist_map,
+    provider_model_keys_map,
+    provider_profile_model_key_map,
+)
 from .runner import MODEL_REGISTRY, model_cache_dir
 from .workers.common import _FASTER_WHISPER_REPOS, _FUNASR_HF_REPOS, _snapshot_complete
 
-# Canonical model keys in MODEL_REGISTRY per local provider (ordered for cache probing).
-PROVIDER_DEFAULT_MODEL_KEYS: dict[str, tuple[str, ...]] = {
-    "qwen3-asr": ("qwen3-asr-0.6b", "qwen3-asr-1.7b"),
-    "faster-whisper": ("faster-whisper-small", "faster-whisper-large-v3-turbo", "faster-whisper-large-v3"),
-    "whisper": ("faster-whisper-small", "faster-whisper-large-v3-turbo", "faster-whisper-large-v3"),
-    "funasr": ("funasr-paraformer-zh",),
-    "funasr-nano": ("fun-asr-nano-2512",),
-    "fun-asr-nano": ("fun-asr-nano-2512",),
-    "kanaria": ("kanaria",),
-    "haas-ja": ("haas-ja-v1.5-int8",),
-    "haas-ja-v1.5": ("haas-ja-v1.5-int8",),
-    "moss-local": ("moss-transcribe-diarize",),
-    "moss-transcribe-diarize": ("moss-transcribe-diarize",),
-    "cohere-asr": ("cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"),
-    "cohere": ("cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"),
-    "cohere-transcribe": ("cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"),
-}
-
-PROVIDER_LANGUAGE_ALLOWLIST: dict[str, frozenset[str]] = {
-    "kanaria": frozenset({"ja"}),
-    "haas-ja": frozenset({"ja"}),
-    "haas-ja-v1.5": frozenset({"ja"}),
-    "cohere-asr": frozenset({"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}),
-    "cohere": frozenset({"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}),
-    "cohere-transcribe": frozenset(
-        {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
-    ),
-}
-
-_PROVIDER_MODEL_PROFILE_KEYS: dict[str, str] = {
-    "qwen3-asr": "qwen_asr_model",
-    "cohere-asr": "cohere_asr_model",
-    "funasr-nano": "funasr_nano_model",
-    "moss-local": "moss_local_model",
-    "kanaria": "kanaria_model",
-}
+# Derived from PROVIDER_SPECS (single source of truth in providers/registry.py).
+PROVIDER_DEFAULT_MODEL_KEYS: dict[str, tuple[str, ...]] = provider_model_keys_map()
+PROVIDER_LANGUAGE_ALLOWLIST: dict[str, frozenset[str]] = provider_language_allowlist_map()
+_PROVIDER_MODEL_PROFILE_KEYS: dict[str, str] = provider_profile_model_key_map()
 
 _MIN_CUDA_VRAM_MIB_FOR_LARGE = 6000
 

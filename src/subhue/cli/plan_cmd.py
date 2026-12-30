@@ -27,6 +27,7 @@ from ..core.workspace import Workspace
 from ..media.ffmpeg import probe_media, run_binary
 from ..postprocess.linter import compute_translation_coverage, lint_ir
 from ..providers.qwen_asr import select_qwen_asr_model
+from ..providers.registry import provider_stability_map
 from ..schema.response import EXIT_POLICY, SubhueError
 from .common import (
     guarded,
@@ -39,24 +40,7 @@ from .common import (
 from .io_cmd import _probe_streams_summary
 from .pipeline_cmd import _resolve_profile_cfg
 
-PROVIDER_TIERS: dict[str, str] = {
-    "gemini": "stable",
-    "host_agent": "stable",
-    "qwen3-asr": "stable",
-    "faster-whisper": "stable",
-    "whisper": "stable",
-    "funasr": "beta",
-    "funasr-nano": "beta",
-    "cohere-asr": "beta",
-    "cohere": "beta",
-    "cohere-transcribe": "beta",
-    "deepgram": "beta",
-    "assemblyai": "beta",
-    "moss": "experimental",
-    "moss-local": "experimental",
-    "kanaria": "experimental",
-    "haas-ja": "experimental",
-}
+PROVIDER_TIERS: dict[str, str] = provider_stability_map()
 
 PROVIDER_RECIPIENTS: dict[str, str] = {
     "gemini": "Google Gemini API (cloud upload)",
