@@ -4,6 +4,25 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.16] - 2026-12-30
+
+### Added
+- 新增 **缓存与硬件感知的本地 ASR 选型**（`src/subhue/core/local_select.py`）：`select_provider_from_chain` 优先选用虚拟环境已装且权重已缓存的本地引擎，并支持按 `--language` 跳过语种不兼容候选；新增 `defaults.local_model_selection = "auto" | "minimal"`（CUDA ≥ 6 GB 显存且已缓存时自动升档 `qwen3-asr-1.7b` / `faster-whisper large-v3-turbo`）。
+- 新增 **`zh_meeting_local`**（`["moss-local", "funasr", "qwen3-asr"]`）与 **`ja_speech_local`**（`["haas-ja", "kanaria", "qwen3-asr"]`）两个内置本地预设 profile。
+- 新增可选本地推理配置（`[models]` 下 `device`、`compute_type`、`dtype`、`attn_implementation`、`batch_size`、`onnx_provider`、`worker_keepalive`）并透传至全部 7 个本地 ASR Provider 与 `whisper_dtw`。
+- 新增 `--serve` 行级 JSONL 常驻 worker 池复用模式（`models.worker_keepalive = true` 或 `SUBHUE_WORKER_KEEPALIVE=1` 开启）。
+- `subhue doctor` / `subhue env status` 新增 `cublas64_12.dll` / `cublas64_13.dll` / `cudnn64_9.dll` 快速检测与 `--probe-cuda` 实测选项；`subhue plan` 与 `transcribe` 输出 `selected_model` 与 `selection_reason`。
+- 补齐 `faster-whisper` 与 `funasr` 的 `--model` 合法性校验。
+
+### Changed
+- **`qwen3-asr` 分块转写批处理**：`_task_qwen_asr_chunks` 改为按 `batch_size`（CUDA 默认 `4`、CPU 默认 `1`）批量推理，遇 OOM/异常自动清显存并回退单条，保留塌缩检测与自适应切分重试。
+- `funasr` 显式传入 `device`；`kanaria`、`silero_vad`、`wespeaker` 接入统一 `_ort_providers` 辅助函数（默认保持 CPU）。
+
+### Fixed
+- 修复 `local-asr` 在 `cu13*` 环境下缺少 `cublas64_12.dll` 导致 `faster-whisper`（`ctranslate2`）无法加载 CUDA cuBLAS 的问题：`install_env` 自动补装 `nvidia-cublas-cu12`，`runner.py` / `worker.py` 自动注入 `nvidia/*/bin` 与 `torch/lib` DLL 搜索路径。
+- 修复 `defaults.qwen_asr_model` 优先级高于 CLI 显式 `--model` 的问题。
+- 修复 `--serve` 模式下 `_fail` 重复输出 JSON 行的问题。
+
 ## [0.1.15] - 2026-12-30
 
 ### Added
@@ -298,7 +317,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.15...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.16...HEAD
+[0.1.16]: https://github.com/hiyochi/subhue/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/hiyochi/subhue/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/hiyochi/subhue/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/hiyochi/subhue/compare/v0.1.12...v0.1.13
