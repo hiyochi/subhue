@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from ..providers.diarize import (
 )
 from ..schema.ir import ReconcileProposal, Speaker, SpeakerStyle
 from ..schema.response import SubhueError
-from .common import load_latest, project_dir, require_fresh, stale_summary, workspace_required
+from .common import load_latest, project_dir, record_stage_metric, require_fresh, stale_summary, workspace_required
 from .ir_builders import ensure_media
 
 
@@ -155,6 +156,7 @@ def impl_refine_timing(
     shots: bool = True,
     freeze: bool = True,
 ) -> dict[str, Any]:
+    t0 = time.perf_counter()
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     base_stage = None
@@ -200,6 +202,7 @@ def impl_refine_timing(
         ws.write_stage("05_timed", ir)
         ws.manifest["frozen"] = bool(freeze)
         ws.save_manifest()
+    record_stage_metric(ws, "refine-timing", duration_ms=round((time.perf_counter() - t0) * 1000))
     return {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -238,11 +241,50 @@ def impl_resegment(
     include_singing: bool = False,
     use_sbd: bool = False,
     sbd_model: str | None = None,
+    strategy: str = "auto",
+    prepare: bool = False,
+    apply_path: str | None = None,
 ) -> dict[str, Any]:
     from ..core.config import load_config
-    from ..postprocess.resegment import resegment_ir
+    from ..core.workspace import read_json
+    from ..postprocess.resegment import apply_agent_resegment, prepare_agent_resegment, resegment_ir
+
+    t0 = time.perf_counter()
+    chosen_strategy = strategy.strip().lower()
+    if chosen_strategy not in {"auto", "agent"}:
+        raise SubhueError(
+            "BAD_STRATEGY",
+            f"unsupported resegment strategy: {strategy!r}",
+            details={"options": ["auto", "agent"]},
+        )
+    if prepare and apply_path:
+        raise SubhueError("BAD_ARGS", "cannot pass both --prepare and --apply")
+    if chosen_strategy == "agent" and not prepare and not apply_path:
+        raise SubhueError("BAD_ARGS", "strategy 'agent' requires either --prepare or --apply <boundaries.json>")
 
     ws = workspace_required(video, work_dir)
+    base_stage = None
+    for candidate in ("04_aligned", "03_resolved", "02_proposed", "01_raw"):
+        if ws.has_stage(candidate):
+            base_stage = candidate
+            break
+    if base_stage is None:
+        raise SubhueError("STAGE_MISSING", "no stage found for resegment; run transcribe first")
+    require_fresh(ws, base_stage)
+    ir = ws.load_stage(base_stage)
+
+    if chosen_strategy == "agent" and prepare:
+        prep = prepare_agent_resegment(ir, include_singing=include_singing)
+        return {
+            "ok": True,
+            "workspace": str(ws.run_dir),
+            "base_stage": base_stage,
+            "strategy": "agent",
+            "mode": "prepare",
+            **prep,
+            "next": "choose semantic word boundaries and run `subhue resegment --strategy agent --apply boundaries.json`",
+        }
+
     run_manifest = ws.load_manifest()
     if run_manifest.get("frozen"):
         raise SubhueError(
@@ -253,31 +295,35 @@ def impl_resegment(
                 {"id": "unfreeze", "label": "unlock structure edits", "command": ["subhue", "unfreeze"]},
             ],
         )
-    base_stage = None
-    for candidate in ("04_aligned", "03_resolved", "02_proposed", "01_raw"):
-        if ws.has_stage(candidate):
-            base_stage = candidate
-            break
-    if base_stage is None:
-        raise SubhueError("STAGE_MISSING", "no stage found for resegment; run transcribe first")
-    require_fresh(ws, base_stage)
-    ir = ws.load_stage(base_stage)
-    cfg = load_config() if use_sbd else None
-    report = resegment_ir(
-        ir,
-        max_duration_ms=max_duration_ms,
-        pause_ms=pause_ms,
-        min_duration_ms=min_duration_ms,
-        max_chars=max_chars,
-        include_singing=include_singing,
-        use_sbd=use_sbd,
-        sbd_model=sbd_model,
-        cfg=cfg,
-    )
+
+    if chosen_strategy == "agent" and apply_path:
+        bpath = Path(apply_path).expanduser()
+        if not bpath.is_file():
+            raise SubhueError("FILE_NOT_FOUND", f"boundaries file not found: {bpath}")
+        report = apply_agent_resegment(ir, read_json(bpath), include_singing=include_singing)
+    else:
+        cfg = load_config() if use_sbd else None
+        report = resegment_ir(
+            ir,
+            max_duration_ms=max_duration_ms,
+            pause_ms=pause_ms,
+            min_duration_ms=min_duration_ms,
+            max_chars=max_chars,
+            include_singing=include_singing,
+            use_sbd=use_sbd,
+            sbd_model=sbd_model,
+            cfg=cfg,
+        )
     target_stage = "04_aligned" if base_stage == "04_aligned" else "03_resolved"
     with ws.lock():
         ws.load_manifest()
         ws.write_stage(target_stage, ir)
+    record_stage_metric(
+        ws,
+        "resegment",
+        duration_ms=round((time.perf_counter() - t0) * 1000),
+        extra={"strategy": chosen_strategy},
+    )
     next_cmd = (
         "run `subhue refine-timing`"
         if target_stage == "04_aligned"
@@ -304,6 +350,7 @@ def impl_format_layout(
     run_lint: bool = False,
     fx_plan: str | None = None,
 ) -> dict[str, Any]:
+    t0 = time.perf_counter()
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     candidates = ["06_translated", "05_timed", "04_aligned", "03_resolved", "02_proposed", "01_raw"]
@@ -334,6 +381,7 @@ def impl_format_layout(
     with ws.lock():
         ws.load_manifest()
         ws.write_stage("07_formatted", ir)
+    record_stage_metric(ws, "format-layout", duration_ms=round((time.perf_counter() - t0) * 1000))
     result: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),

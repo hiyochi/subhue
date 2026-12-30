@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import re
 from pathlib import Path
 from typing import Any
@@ -498,3 +499,245 @@ def resegment_ir(
         report["sbd_status"] = sbd_status
         report["sbd_splits"] = sbd_splits
     return report
+
+
+def prepare_agent_resegment(ir: TranscriptIR, *, include_singing: bool = False) -> dict[str, Any]:
+    """Return word-indexed segments so a host agent can choose semantic boundaries without timing math."""
+    items: list[dict[str, Any]] = []
+    for seg in ir.segments:
+        if not include_singing and seg.kind == "singing":
+            continue
+        items.append(
+            {
+                "seg_id": seg.id,
+                "start_ms": seg.start_ms,
+                "end_ms": seg.end_ms,
+                "duration_ms": max(0, seg.end_ms - seg.start_ms),
+                "kind": seg.kind,
+                "language": seg.language,
+                "text": seg.text,
+                "word_count": len(seg.words),
+                "words": [
+                    {"i": idx, "text": w.text, "start_ms": w.start_ms, "end_ms": w.end_ms}
+                    for idx, w in enumerate(seg.words)
+                ],
+            }
+        )
+    return {
+        "base_revision": ir.revision,
+        "segment_count": len(items),
+        "segments": items,
+        "schema_hint": (
+            'Provide either {"base_revision": N, "splits": [{"seg_id": "seg_0001", "split_before_words": [6]}]} '
+            'or {"base_revision": N, "groups": [{"from": ["seg_0014", 0], "to": ["seg_0015", 0]}]}'
+        ),
+    }
+
+
+def _join_word_group_text(seg_words: list[tuple[Segment, Any]], *, cjk: bool) -> str:
+    tokens = [str(w.text).strip() for _, w in seg_words if str(w.text).strip()]
+    return "".join(tokens) if cjk else " ".join(tokens)
+
+
+def apply_agent_resegment(
+    ir: TranscriptIR,
+    boundaries: dict[str, Any],
+    *,
+    include_singing: bool = False,
+) -> dict[str, Any]:
+    """Apply deterministic agent-chosen word-boundary splits or cross-segment regrouping."""
+    from ..schema.response import SubhueError
+
+    if not isinstance(boundaries, dict):
+        raise SubhueError("PATCH_INVALID", "boundaries JSON must be an object")
+    if "base_revision" in boundaries and boundaries["base_revision"] is not None:
+        base_rev = int(boundaries["base_revision"])
+        if base_rev != ir.revision:
+            raise SubhueError(
+                "REVISION_CONFLICT",
+                f"base_revision {base_rev} does not match current revision {ir.revision}",
+                details={"current_revision": ir.revision, "base_revision": base_rev},
+            )
+    splits_spec = boundaries.get("splits")
+    groups_spec = boundaries.get("groups")
+    if bool(splits_spec) == bool(groups_spec):
+        raise SubhueError(
+            "PATCH_INVALID",
+            "boundaries JSON must provide exactly one of non-empty 'splits' or 'groups'",
+        )
+
+    before_count = len(ir.segments)
+    existing_ids = {s.id for s in ir.segments}
+    new_segments: list[Segment] = []
+    changed_count = 0
+
+    if splits_spec:
+        split_map: dict[str, list[int]] = {}
+        for entry in splits_spec:
+            if not isinstance(entry, dict) or not entry.get("seg_id"):
+                raise SubhueError("PATCH_INVALID", "each split entry requires seg_id and split_before_words")
+            sid = str(entry["seg_id"])
+            raw_idxs = entry.get("split_before_words") or []
+            if not isinstance(raw_idxs, list):
+                raise SubhueError("PATCH_INVALID", f"split_before_words must be a list for {sid}")
+            split_map[sid] = sorted({int(x) for x in raw_idxs})
+
+        seg_ids_in_ir = {s.id for s in ir.segments}
+        for sid in split_map:
+            if sid not in seg_ids_in_ir:
+                raise SubhueError("SEGMENT_NOT_FOUND", f"segment not found: {sid}")
+
+        for seg in ir.segments:
+            cuts = split_map.get(seg.id)
+            if not cuts or (not include_singing and seg.kind == "singing"):
+                new_segments.append(seg)
+                continue
+            if not seg.words:
+                raise SubhueError("PATCH_INVALID", f"segment {seg.id} has no aligned words to split")
+            for idx in cuts:
+                if not (0 < idx < len(seg.words)):
+                    raise SubhueError(
+                        "PATCH_INVALID",
+                        f"split_before_words index {idx} out of range for {seg.id} ({len(seg.words)} words)",
+                    )
+            bounds = [0, *cuts, len(seg.words)]
+            word_groups = [seg.words[a:b] for a, b in itertools.pairwise(bounds)]
+            cjk = _is_cjk_text(seg.text, seg.language or ir.source.primary_language)
+            texts = _slice_text_by_words(seg.text, seg.words, word_groups)
+            if texts is None:
+                texts = [_join_words_fallback(g, cjk=cjk) for g in word_groups]
+            for part_idx, (grp, txt) in enumerate(zip(word_groups, texts, strict=True)):
+                start = min(w.start_ms for w in grp)
+                end = max(w.end_ms for w in grp)
+                if part_idx == 0:
+                    clone = seg.model_copy(deep=True)
+                    clone.text = txt
+                    clone.raw_text = txt
+                    clone.words = [w.model_copy(deep=True) for w in grp]
+                    clone.start_ms = start
+                    clone.end_ms = end
+                    clone.color_spans = []
+                    clone.layout.orig_breaks = []
+                    if clone.translations:
+                        clone.ext["translations_dirty"] = True
+                    clone.ext["resegmented"] = True
+                    clone.ext["resegment_strategy"] = "agent"
+                    new_segments.append(clone)
+                else:
+                    new_id = _new_segment_id(existing_ids, len(existing_ids) + 1)
+                    ext: dict[str, Any] = {
+                        "resegmented": True,
+                        "resegment_strategy": "agent",
+                        "alignment_status": seg.ext.get("alignment_status") or "aligned",
+                    }
+                    if seg.ext.get("aligner") is not None:
+                        ext["aligner"] = seg.ext["aligner"]
+                    new_segments.append(
+                        Segment(
+                            id=new_id,
+                            chapter_id=seg.chapter_id,
+                            start_ms=start,
+                            end_ms=end,
+                            text=txt,
+                            raw_text=txt,
+                            language=seg.language,
+                            kind=seg.kind,
+                            text_source=seg.text_source,
+                            speaker_ids=list(seg.speaker_ids),
+                            track=seg.track,
+                            words=[w.model_copy(deep=True) for w in grp],
+                            ext=ext,
+                        )
+                    )
+            changed_count += len(word_groups) - 1
+    else:
+        # Cross-segment word-cursor regrouping using inclusive [from, to] ranges.
+        stream: list[tuple[Segment, Any]] = []
+        pos_index: dict[tuple[str, int], int] = {}
+        untouched: list[Segment] = []
+        for seg in ir.segments:
+            if not include_singing and seg.kind == "singing":
+                untouched.append(seg)
+                continue
+            if not seg.words:
+                raise SubhueError(
+                    "PATCH_INVALID",
+                    f"agent regrouping requires aligned words on segment {seg.id}",
+                )
+            for w_idx, w in enumerate(seg.words):
+                pos_index[(seg.id, w_idx)] = len(stream)
+                stream.append((seg, w))
+
+        def _resolve_cursor(val: Any, label: str) -> int:
+            if not isinstance(val, (list, tuple)) or len(val) != 2:
+                raise SubhueError("PATCH_INVALID", f"group '{label}' must be [seg_id, word_index]")
+            key = (str(val[0]), int(val[1]))
+            if key not in pos_index:
+                raise SubhueError("PATCH_INVALID", f"invalid group '{label}' cursor: {val!r}")
+            return pos_index[key]
+
+        last_end = -1
+        built: list[Segment] = []
+        for grp_idx, entry in enumerate(groups_spec):
+            if not isinstance(entry, dict) or "from" not in entry or "to" not in entry:
+                raise SubhueError("PATCH_INVALID", f"group #{grp_idx} requires 'from' and 'to' cursors")
+            lo = _resolve_cursor(entry["from"], "from")
+            hi = _resolve_cursor(entry["to"], "to")
+            if hi < lo:
+                raise SubhueError("PATCH_INVALID", f"group #{grp_idx} has 'to' before 'from'")
+            if lo <= last_end:
+                raise SubhueError("PATCH_INVALID", f"group #{grp_idx} overlaps or precedes previous group")
+            last_end = hi
+            chunk = stream[lo : hi + 1]
+            anchor = chunk[0][0]
+            cjk = _is_cjk_text(anchor.text, anchor.language or ir.source.primary_language)
+            same_source = all(s.id == anchor.id for s, _ in chunk)
+            words_copy = [w.model_copy(deep=True) for _, w in chunk]
+            if same_source and len(words_copy) == len(anchor.words):
+                sliced = _slice_text_by_words(anchor.text, anchor.words, [words_copy])
+                txt = sliced[0] if sliced else _join_word_group_text(chunk, cjk=cjk)
+            else:
+                txt = _join_word_group_text(chunk, cjk=cjk)
+            start = min(w.start_ms for w in words_copy)
+            end = max(w.end_ms for w in words_copy)
+            speakers: list[str] = []
+            for s, _ in chunk:
+                for sid in s.speaker_ids:
+                    if sid not in speakers:
+                        speakers.append(sid)
+            seg_id = _new_segment_id(existing_ids, len(existing_ids) + 1)
+            existing_ids.add(seg_id)
+            ext = {
+                "resegmented": True,
+                "resegment_strategy": "agent",
+                "alignment_status": anchor.ext.get("alignment_status") or "aligned",
+            }
+            if anchor.ext.get("aligner") is not None:
+                ext["aligner"] = anchor.ext["aligner"]
+            built.append(
+                Segment(
+                    id=seg_id,
+                    chapter_id=anchor.chapter_id,
+                    start_ms=start,
+                    end_ms=end,
+                    text=txt,
+                    raw_text=txt,
+                    language=anchor.language,
+                    kind=anchor.kind,
+                    text_source=anchor.text_source,
+                    speaker_ids=speakers,
+                    track=anchor.track,
+                    words=words_copy,
+                    ext=ext,
+                )
+            )
+        new_segments = [*untouched, *built]
+        changed_count = max(0, len(built) - (before_count - len(untouched)))
+
+    ir.segments = sorted(new_segments, key=lambda s: (s.start_ms, s.track, s.id))
+    return {
+        "before_segments": before_count,
+        "after_segments": len(ir.segments),
+        "split_segments": changed_count,
+        "strategy": "agent",
+    }

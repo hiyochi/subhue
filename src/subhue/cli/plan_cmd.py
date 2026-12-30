@@ -195,6 +195,62 @@ def _build_model_guidance(
     return None
 
 
+def _build_short_video_guidance(
+    *,
+    profile_name: str,
+    media_summary: dict[str, Any] | None,
+    offline: bool,
+    no_host_audio: bool,
+    allow_cloud_upload: bool,
+) -> dict[str, Any] | None:
+    duration_ms = int(media_summary.get("duration_ms") or 0) if media_summary else 0
+    if duration_ms <= 0 or duration_ms > 60_000:
+        return None
+    visual_profiles = {"commentary", "short_clip", "variety_drama", "screencast"}
+    speech_profiles = {"speech", "podcast", "fast_draft"}
+    if offline or not allow_cloud_upload:
+        tier = "local"
+        modality = "audio"
+        reason = "offline or cloud upload disabled; use local ASR with optional review-clips --range spot-check"
+    elif no_host_audio:
+        tier = "local"
+        modality = "audio+keyframes"
+        reason = "host agent lacks audio input; use local ASR + targeted keyframe review with `review-clips --range`"
+    elif profile_name in visual_profiles:
+        tier = "host_agent"
+        modality = "audio+keyframes"
+        reason = (
+            f"short video ({duration_ms / 1000:.1f}s) with visual context ({profile_name}); "
+            "evaluate `host_agent` with `--modality audio+keyframes` for accurate proper-noun disambiguation"
+        )
+    elif profile_name in speech_profiles:
+        tier = "host_agent"
+        modality = "audio"
+        reason = (
+            f"short speech video ({duration_ms / 1000:.1f}s); "
+            "evaluate `host_agent` with `--modality audio` for low-token single-pass transcription"
+        )
+    else:
+        tier = "local"
+        modality = "audio+keyframes"
+        reason = (
+            f"short singing/mixed clip ({duration_ms / 1000:.1f}s); "
+            "prefer local/cloud ASR + forced alignment, then spot-check ambiguous ranges with `review-clips --range`"
+        )
+    return {
+        "is_short_video": True,
+        "duration_ms": duration_ms,
+        "profile": profile_name,
+        "recommended_tier": tier,
+        "recommended_modality": modality,
+        "reason": reason,
+        "hybrid_alternative": (
+            "run local ASR + align first, then export ambiguous windows with "
+            "`subhue review-clips --for <video> --range MM:SS-MM:SS --modality audio+keyframes --fps 3`"
+        ),
+    }
+
+
 def _impl_plan(
     video: str | None = None,
     work_dir: str | None = None,
@@ -533,6 +589,22 @@ def _impl_plan(
                 )
             }
             if chosen == "host_agent"
+            else {}
+        ),
+        **(
+            {
+                "short_video_guidance": svg,
+            }
+            if (
+                svg := _build_short_video_guidance(
+                    profile_name=profile_name,
+                    media_summary=media_summary,
+                    offline=offline,
+                    no_host_audio=no_host_audio,
+                    allow_cloud_upload=bool(policies.get("allow_cloud_upload", True)),
+                )
+            )
+            is not None
             else {}
         ),
         "cost_estimate": {"status": "unknown", "basis": "depends on provider billing and media length"},

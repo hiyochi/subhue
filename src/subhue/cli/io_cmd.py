@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,7 @@ from .common import (
     project_dir,
     record_decision,
     record_fx_plan_usage,
+    record_stage_metric,
     require_fresh,
     start_background,
     workspace_required,
@@ -254,6 +256,7 @@ def _impl_export(
     with_words: bool = True,
     compact_words: bool = False,
 ) -> dict[str, Any]:
+    t0 = time.perf_counter()
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
@@ -367,6 +370,7 @@ def _impl_export(
         "warnings": [*cov_warnings, *rendered_info["warnings"]],
     }
     record_fx_plan_usage(ws, "export", fx_plan, rendered_info["plan"])
+    record_stage_metric(ws, "export", duration_ms=round((time.perf_counter() - t0) * 1000), extra={"format": fmt})
     if editable_meta is not None:
         payload["editable_meta"] = editable_meta
     return payload
@@ -681,6 +685,7 @@ def _impl_burn(
     allow_incomplete: bool = False,
     overwrite: bool = False,
 ) -> dict[str, Any]:
+    t0_burn = time.perf_counter()
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     if async_:
@@ -834,6 +839,7 @@ def _impl_burn(
     for dec in auto_decisions:
         record_decision(ws, "burn", dec["kind"], dec["value"], source=dec["source"])
     record_fx_plan_usage(ws, "burn", fx_plan, rendered_info["plan"])
+    record_stage_metric(ws, "burn", duration_ms=round((time.perf_counter() - t0_burn) * 1000))
     warnings = [*cov_warnings, *rendered_info["warnings"]]
     if media.get("is_vfr") and not cfr:
         warnings.append("VFR source: fps passthrough enabled")
@@ -867,6 +873,7 @@ def _impl_mux(
     allow_incomplete: bool = False,
     overwrite: bool = False,
 ) -> dict[str, Any]:
+    t0_mux = time.perf_counter()
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
@@ -970,6 +977,7 @@ def _impl_mux(
     total_sub_count = sum(1 for s in out_tracks if s.get("codec_type") == "subtitle")
     os.replace(part, out_path)
     record_fx_plan_usage(ws, "mux", fx_plan, rendered_info["plan"])
+    record_stage_metric(ws, "mux", duration_ms=round((time.perf_counter() - t0_mux) * 1000))
     return {
         "ok": True,
         "workspace": str(ws.run_dir),

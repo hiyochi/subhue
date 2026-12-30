@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from subhue.cli import edit_cmd, io_cmd, pipeline_cmd, plan_cmd
 from subhue.core.workspace import Workspace
 from subhue.postprocess.linter import lint_ir
@@ -354,3 +356,157 @@ def test_fx_plan_safe_defaults():
     assert plan.glow_fx is False
     assert plan.translation_style.color_mode == "solid"
     assert plan.translation_style.fallback_color == "#FFFFFF"
+
+
+def test_agent_resegment_prepare_and_apply_splits_and_groups(tmp_path: Path, monkeypatch):
+    from subhue.cli.pipeline_stages import impl_resegment
+
+    ws = _create_ws(tmp_path)
+    s1 = Segment(
+        id="seg_0014",
+        start_ms=35360,
+        end_ms=38560,
+        text="once you've started",
+        language="en",
+        kind="speech",
+        words=[
+            Word(text="once", start_ms=35360, end_ms=35700),
+            Word(text="you've", start_ms=35700, end_ms=36100),
+            Word(text="started", start_ms=36100, end_ms=36600),
+        ],
+        ext={"alignment_status": "aligned", "aligner": "qwen3"},
+    )
+    s2 = Segment(
+        id="seg_0015",
+        start_ms=38560,
+        end_ms=41600,
+        text="playing? I think so",
+        language="en",
+        kind="speech",
+        words=[
+            Word(text="playing?", start_ms=38560, end_ms=39100),
+            Word(text="I", start_ms=39300, end_ms=39450),
+            Word(text="think", start_ms=39450, end_ms=39900),
+            Word(text="so", start_ms=39900, end_ms=40400),
+        ],
+        ext={"alignment_status": "aligned", "aligner": "qwen3"},
+    )
+    ws.write_stage("04_aligned", _make_ir([s1, s2], duration_ms=45_000))
+    monkeypatch.setattr("subhue.cli.pipeline_stages.workspace_required", lambda _v, _w: ws)
+
+    prep = impl_resegment(None, str(ws.run_dir), strategy="agent", prepare=True)
+    assert prep["mode"] == "prepare"
+    assert prep["segment_count"] == 2
+    assert prep["segments"][1]["words"][0] == {
+        "i": 0,
+        "text": "playing?",
+        "start_ms": 38560,
+        "end_ms": 39100,
+    }
+
+    # Cross-segment regrouping moves "playing?" back onto sentence 1 while preserving word timestamps.
+    bounds_groups = tmp_path / "groups.json"
+    bounds_groups.write_text(
+        json.dumps(
+            {
+                "base_revision": 0,
+                "groups": [
+                    {"from": ["seg_0014", 0], "to": ["seg_0015", 0]},
+                    {"from": ["seg_0015", 1], "to": ["seg_0015", 3]},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_groups = impl_resegment(None, str(ws.run_dir), strategy="agent", apply_path=str(bounds_groups))
+    assert res_groups["strategy"] == "agent"
+    assert res_groups["after_segments"] == 2
+    ir_after = ws.load_stage("04_aligned")
+    assert ir_after.segments[0].text == "once you've started playing?"
+    assert (ir_after.segments[0].start_ms, ir_after.segments[0].end_ms) == (35360, 39100)
+    assert ir_after.segments[1].text == "I think so"
+    assert (ir_after.segments[1].start_ms, ir_after.segments[1].end_ms) == (39300, 40400)
+    assert ir_after.segments[0].ext["alignment_status"] == "aligned"
+    assert ir_after.segments[0].ext["aligner"] == "qwen3"
+
+    # Per-segment splits mode splits a single cue deterministically.
+    seg_id = ir_after.segments[0].id
+    bounds_splits = tmp_path / "splits.json"
+    bounds_splits.write_text(
+        json.dumps({"base_revision": ir_after.revision, "splits": [{"seg_id": seg_id, "split_before_words": [2]}]}),
+        encoding="utf-8",
+    )
+    res_splits = impl_resegment(None, str(ws.run_dir), strategy="agent", apply_path=str(bounds_splits))
+    assert res_splits["after_segments"] == 3
+    assert ws.load_stage("04_aligned").segments[0].text == "once you've"
+    assert ws.load_stage("04_aligned").segments[1].text == "started playing?"
+
+
+def test_plan_short_video_guidance():
+    g_comm = plan_cmd._build_short_video_guidance(
+        profile_name="commentary",
+        media_summary={"duration_ms": 44_907},
+        offline=False,
+        no_host_audio=False,
+        allow_cloud_upload=True,
+    )
+    assert g_comm is not None
+    assert g_comm["recommended_tier"] == "host_agent"
+    assert g_comm["recommended_modality"] == "audio+keyframes"
+
+    g_speech = plan_cmd._build_short_video_guidance(
+        profile_name="speech",
+        media_summary={"duration_ms": 30_000},
+        offline=False,
+        no_host_audio=False,
+        allow_cloud_upload=True,
+    )
+    assert g_speech is not None
+    assert g_speech["recommended_tier"] == "host_agent"
+    assert g_speech["recommended_modality"] == "audio"
+
+    g_offline = plan_cmd._build_short_video_guidance(
+        profile_name="commentary",
+        media_summary={"duration_ms": 30_000},
+        offline=True,
+        no_host_audio=False,
+        allow_cloud_upload=True,
+    )
+    assert g_offline is not None
+    assert g_offline["recommended_tier"] == "local"
+
+    assert (
+        plan_cmd._build_short_video_guidance(
+            profile_name="commentary",
+            media_summary={"duration_ms": 180_000},
+            offline=False,
+            no_host_audio=False,
+            allow_cloud_upload=True,
+        )
+        is None
+    )
+
+
+def test_stats_command_aggregates_metrics_and_handles_legacy(tmp_path: Path, monkeypatch):
+    from subhue.cli.common import record_stage_metric
+    from subhue.cli.workspace_cmd import _impl_stats
+
+    ws = _create_ws(tmp_path)
+    monkeypatch.setattr("subhue.cli.common.workspace_required", lambda _v, _w: ws)
+
+    # Works cleanly on legacy workspace with no metrics recorded
+    empty_stats = _impl_stats(None, str(ws.run_dir))
+    assert empty_stats["ok"] is True
+    assert empty_stats["events_recorded"] == 0
+    assert empty_stats["cli_total_ms"] == 0
+    assert empty_stats["stages"] == {}
+
+    record_stage_metric(ws, "transcribe", duration_ms=15_000, media_duration_ms=45_000)
+    record_stage_metric(ws, "align", duration_ms=9_000, media_duration_ms=45_000)
+    record_stage_metric(ws, "resegment", duration_ms=250)
+    stats = _impl_stats(None, str(ws.run_dir))
+    assert stats["events_recorded"] == 3
+    assert stats["cli_total_ms"] == 24_250
+    assert stats["stages"]["transcribe"]["last_rtf"] == pytest.approx(0.3333, rel=1e-3)
+    assert stats["stages"]["align"]["count"] == 1
+    assert len(stats["inter_command_gaps_ms"]) == 2

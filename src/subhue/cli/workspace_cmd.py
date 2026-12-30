@@ -633,9 +633,91 @@ def gc_cmd(
     return guarded(_impl_gc)(dry_run, media_ttl_days, stems_ttl_days, max_cache_gb, include_remote)
 
 
+def _parse_iso_epoch(value: str | None) -> float | None:
+    if not value:
+        return None
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(str(value)).timestamp()
+    except ValueError:
+        return None
+
+
+def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
+    from .common import workspace_required
+
+    ws = workspace_required(video, work_dir)
+    manifest = ws.load_manifest()
+    created_ts = _parse_iso_epoch(manifest.get("created_at"))
+    updated_ts = _parse_iso_epoch(manifest.get("updated_at"))
+    workflow_elapsed_ms = (
+        max(0, round((updated_ts - created_ts) * 1000))
+        if (created_ts is not None and updated_ts is not None)
+        else None
+    )
+    events = list((manifest.get("metrics") or {}).get("events") or [])
+    by_stage: dict[str, dict] = {}
+    cli_total_ms = 0
+    inter_command_gaps_ms: list[dict] = []
+    prev_end_ts: float | None = None
+    prev_stage: str | None = None
+    for ev in events:
+        stage = str(ev.get("stage") or "unknown")
+        dur_ms = int(ev.get("duration_ms") or 0)
+        cli_total_ms += dur_ms
+        agg = by_stage.setdefault(stage, {"count": 0, "total_ms": 0, "last_ms": 0, "last_rtf": None})
+        agg["count"] += 1
+        agg["total_ms"] += dur_ms
+        agg["last_ms"] = dur_ms
+        if ev.get("rtf") is not None:
+            agg["last_rtf"] = ev["rtf"]
+        ev_end_ts = _parse_iso_epoch(ev.get("ts"))
+        if ev_end_ts is not None:
+            ev_start_ts = ev_end_ts - dur_ms / 1000.0
+            if prev_end_ts is not None and prev_stage is not None:
+                gap_ms = max(0, round((ev_start_ts - prev_end_ts) * 1000))
+                inter_command_gaps_ms.append({"from": prev_stage, "to": stage, "gap_ms": gap_ms})
+            prev_end_ts = ev_end_ts
+            prev_stage = stage
+    for agg in by_stage.values():
+        agg["avg_ms"] = round(agg["total_ms"] / agg["count"]) if agg["count"] else 0
+
+    patch_dir = ws.run_dir / "patches"
+    patch_files = sorted(patch_dir.glob("rev_*.json")) if patch_dir.is_dir() else []
+    patch_count = sum(1 for p in patch_files if not p.name.endswith(".before.json"))
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "profile": manifest.get("profile"),
+        "provider": manifest.get("provider"),
+        "media_duration_ms": (manifest.get("media") or {}).get("duration_ms"),
+        "revisions": manifest.get("current_revision", 0),
+        "patch_count": patch_count,
+        "frozen": bool(manifest.get("frozen", False)),
+        "created_at": manifest.get("created_at"),
+        "updated_at": manifest.get("updated_at"),
+        "workflow_elapsed_ms": workflow_elapsed_ms,
+        "cli_total_ms": cli_total_ms,
+        "events_recorded": len(events),
+        "stages": by_stage,
+        "inter_command_gaps_ms": inter_command_gaps_ms,
+        "fx_plan": manifest.get("fx_plan"),
+        "storage": ws.storage_breakdown(),
+    }
+
+
+def stats_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+) -> None:
+    return guarded(_impl_stats)(video, work_dir)
+
+
 def register(app: typer.Typer) -> None:
     app.command("probe")(probe_cmd)
     app.command("resume-brief")(resume_brief_cmd)
+    app.command("stats")(stats_cmd)
     app.command("status")(status_cmd)
     app.command("wait")(wait_cmd)
     app.command("cancel")(cancel_cmd)

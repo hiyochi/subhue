@@ -391,3 +391,36 @@ def record_fx_plan_usage(
         ws.manifest["fx_plan"] = entry
         ws.save_manifest()
     return entry
+
+
+def record_stage_metric(
+    ws: Workspace,
+    stage: str,
+    *,
+    duration_ms: int,
+    media_duration_ms: int | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Append a compact timing sample to manifest['metrics']['events'] for `subhue stats`."""
+    from ..core.workspace import now_iso
+
+    event: dict[str, Any] = {
+        "stage": stage,
+        "ts": now_iso(),
+        "duration_ms": max(0, int(duration_ms)),
+    }
+    if media_duration_ms and media_duration_ms > 0:
+        event["rtf"] = round(max(0, int(duration_ms)) / float(media_duration_ms), 4)
+    if extra:
+        event["extra"] = extra
+    with ws.lock():
+        ws.load_manifest()
+        metrics = dict(ws.manifest.get("metrics") or {})
+        events = list(metrics.get("events") or [])
+        events.append(event)
+        if len(events) > 200:
+            events = events[-200:]
+        metrics["events"] = events
+        ws.manifest["metrics"] = metrics
+        ws.save_manifest()
+    return event

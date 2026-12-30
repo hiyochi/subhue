@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,7 @@ from .common import (
     guarded,
     project_dir,
     record_decision,
+    record_stage_metric,
     require_fresh,
     start_background,
     workspace_required,
@@ -241,6 +243,7 @@ def _impl_transcribe(
 ) -> dict[str, Any]:
     ws = _workspace_for_transcribe(video, work_dir)
     cfg = load_config(project_dir())
+    t0 = time.perf_counter()
     if async_:
         return start_background(
             [
@@ -594,6 +597,13 @@ def _impl_transcribe(
         result_payload["auto_decisions"] = auto_decisions
     if keyterms_warnings:
         result_payload.setdefault("warnings", []).extend(keyterms_warnings)
+    record_stage_metric(
+        ws,
+        "transcribe",
+        duration_ms=round((time.perf_counter() - t0) * 1000),
+        media_duration_ms=int(media.get("duration_ms") or 0) or None,
+        extra={"provider": output.provider, "model": output.model},
+    )
     return result_payload
 
 
@@ -683,6 +693,7 @@ def _impl_align(
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
+    t0_align = time.perf_counter()
     if async_:
         return start_background(
             [
@@ -923,6 +934,13 @@ def _impl_align(
         record_decision(ws, "align", dec["kind"], dec["value"], source=dec["source"], reason=dec["reason"])
     if align_decisions:
         align_result["auto_decisions"] = align_decisions
+    record_stage_metric(
+        ws,
+        "align",
+        duration_ms=round((time.perf_counter() - t0_align) * 1000),
+        media_duration_ms=int((ws.manifest.get("media") or {}).get("duration_ms") or 0) or None,
+        extra={"aligner": align_chosen},
+    )
     if resegment:
         from .pipeline_stages import impl_resegment
 
@@ -1028,6 +1046,9 @@ def resegment_cmd(
         False, "--sbd/--no-sbd", help="optionally split overlong punctuation-sparse cues with an ONNX SBD model"
     ),
     sbd_model: str | None = typer.Option(None, "--sbd-model", help="path to optional ONNX sentence-boundary model"),
+    strategy: str = typer.Option("auto", "--strategy", help="auto | agent"),
+    prepare: bool = typer.Option(False, "--prepare", help="export word-indexed segments JSON for agent splitting"),
+    apply_path: str | None = typer.Option(None, "--apply", help="path to agent boundaries JSON"),
 ) -> None:
     from .pipeline_stages import impl_resegment
 
@@ -1041,6 +1062,9 @@ def resegment_cmd(
         include_singing,
         use_sbd,
         sbd_model,
+        strategy,
+        prepare,
+        apply_path,
     )
 
 
