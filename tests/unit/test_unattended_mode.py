@@ -88,13 +88,26 @@ def test_load_fx_plan_precedence(tmp_path):
     assert common.load_fx_plan(str(fx_path), display_mode="bilingual", cfg=cfg).display_mode == "bilingual"
 
 
+def _seed_fake_qwen_env(tmp_path: Path) -> tuple[Path, Path]:
+    envs = tmp_path / "envs"
+    py = envs / "align-qwen" / ("Scripts/python.exe" if cfg_mod.os.name == "nt" else "bin/python")
+    py.parent.mkdir(parents=True, exist_ok=True)
+    py.write_bytes(b"")
+    cache_dir = tmp_path / "cache"
+    snap = cache_dir / "models--Qwen--Qwen3-ASR-0.6B" / "snapshots" / "abc123"
+    snap.mkdir(parents=True, exist_ok=True)
+    (snap / "config.json").write_text("{}", encoding="utf-8")
+    return envs, cache_dir
+
+
 def test_plan_check_blocks_unattended_gates_and_passes_when_authorized(tmp_path, monkeypatch, sample_video):
     project = tmp_path / "proj"
     project.mkdir()
     monkeypatch.chdir(project)
     monkeypatch.setattr(cfg_mod, "get_secret", lambda _name, _dir=None: None)
+    envs, cache_dir = _seed_fake_qwen_env(tmp_path)
     (project / "config.toml").write_text(
-        """
+        f"""
 [policies]
 interaction_mode = "unattended"
 allow_noncommercial_models = false
@@ -103,6 +116,10 @@ confirm_cloud_over_minutes = 0.001
 [defaults]
 display_mode = "original_only"
 profile_fallback = "podcast"
+
+[models]
+env_root = "{envs.as_posix()}"
+cache_dir = "{cache_dir.as_posix()}"
 """.strip(),
         encoding="utf-8",
     )
@@ -150,7 +167,7 @@ profile_fallback = "podcast"
     assert any(b["gate"] == "hdr_mode" for b in exc_hdr.value.details["blockers"])
 
     (project / "config.toml").write_text(
-        """
+        f"""
 [policies]
 interaction_mode = "unattended"
 allow_noncommercial_models = false
@@ -160,6 +177,10 @@ display_mode = "original_only"
 
 [burn]
 hdr_mode = "tonemap"
+
+[models]
+env_root = "{envs.as_posix()}"
+cache_dir = "{cache_dir.as_posix()}"
 """.strip(),
         encoding="utf-8",
     )

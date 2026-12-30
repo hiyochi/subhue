@@ -33,15 +33,32 @@ def test_batch_input_validation(tmp_path, monkeypatch):
     assert exc_act.value.error_code == "BAD_BATCH_ACTION"
 
 
+def _seed_fake_qwen_env(tmp_path: Path) -> tuple[Path, Path]:
+    envs = tmp_path / "envs"
+    py = envs / "align-qwen" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    py.parent.mkdir(parents=True, exist_ok=True)
+    py.write_bytes(b"")
+    cache_dir = tmp_path / "cache"
+    snap = cache_dir / "models--Qwen--Qwen3-ASR-0.6B" / "snapshots" / "abc123"
+    snap.mkdir(parents=True, exist_ok=True)
+    (snap / "config.json").write_text("{}", encoding="utf-8")
+    return envs, cache_dir
+
+
 def test_batch_check_only_persists_report_and_blocks(tmp_path, monkeypatch, sample_video):
     project = tmp_path / "proj"
     project.mkdir()
     monkeypatch.chdir(project)
     monkeypatch.setattr(cfg_mod, "get_secret", lambda _name, _dir=None: None)
+    envs, cache_dir = _seed_fake_qwen_env(tmp_path)
     (project / "config.toml").write_text(
-        """
+        f"""
 [policies]
 allow_noncommercial_models = false
+
+[models]
+env_root = "{envs.as_posix()}"
+cache_dir = "{cache_dir.as_posix()}"
 """.strip(),
         encoding="utf-8",
     )
