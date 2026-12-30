@@ -4,6 +4,28 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.21] - 2026-12-30
+
+### Added
+- **ASR 误听检出与交叉复核**：
+  - `lint_ir` 新增 `LOW_CONFIDENCE` 告警（片段 `< 0.55` 或词级 `< 0.40`，仅对实际输出置信度的后端触发），并纳入 `_USER_REVIEW_CODES` 与 `review-clips` 高优先级排序。
+  - `evaluate_keyterms` 升级为字符 + 多语种音素（复用 `phonetic.py`）双通道近似匹配，支持 `match_type: "char" | "phonetic"` 及 `1..2` 词窗分合词捕获（如 `匹诺曹` ↔ `皮诺曹`、`Soulslike` ↔ `Souls like`）。
+  - `collect_review_items` 对连续英文专名枚举（≥ 3 项）与中文书名号/引号标题簇（≥ 2 项）额外产出 `proper_noun_check`（优先级 `3`）。
+  - `review-clips` 新增 `--cross-check <provider>` 与 `--cross-check-model <model>`：经托管 FFmpeg 导出干净 16 kHz 单声道 WAV 后调用 `subhue` worker 重转写，并输出忽略标点/大小写的词级 `disagreements` 与 `similarity`；同时新增纯关键帧复核模态 `--modality keyframes`。
+- `refine-timing` 在发生停顿切分时按时间顺序重编 `seg_0001..seg_NNNN`，并返回旧新映射 `id_map`。
+
+### Fixed
+- `set_text` 同步维护 `words`：词数不变时原位替换 `words[i].text` 并保留时间戳；词数变化时标记 `ext["words_dirty"] = True` 与 `ext["alignment_status"] = "stale"`，并在 patch summary 中显式提示。
+- 双语 `HIGH_CPS` 口径修正：`bilingual` / `translated_only` 模式下 `HIGH_CPS`（`warning`）改以目标译文 `tr_cps` 为准（同时记录 `orig_cps` / `tr_cps`），`bilingual` 模式下原声语速超限降级为 `info`（`ORIG_HIGH_CPS`）。
+- `verify.deliverable` 改为 `not blockers`，与 `--strict` 退出码 `0` 保持一致（无阻断的 `needs_review` 不再返回 `deliverable: false`）。
+- `plan` 的 `short_video_guidance` 在 `--no-host-audio` 时自动推荐 `keyframes`；顶层 `plan.modality` 随非多模态 provider 收窄为 `"audio"`。
+- `align` 显式传 `--aligner` 但未传 `--decided-by` 时默认记为 `"policy"`（不再硬编码 `"human"`）；`transcribe` 在 `vocal_sep: false` 时不再写入或回显 `vocal_sep_engine: "demucs"`。
+
+### Changed
+- 非歌唱项目（无 `singing` 段）不再将所有 `speech` 标为 `mc` 或生成全量 `mc_verify`，保留 `proper_noun_check`、`LOW_CONFIDENCE`、`HALLUCINATION` 等高信号审查项。
+- `resegment` 增加句末硬标点 1 词前瞻（避免甩出孤词尾巴）与从句引导词（`_CLAUSE_STARTERS`）回退切点。
+- 同步更新 `skill/SKILL.md` 与 `skill/references/*.md`（补充冻结后 `proofread` 修原文、`--cross-check`、`LOW_CONFIDENCE`、`ORIG_HIGH_CPS` 说明）。
+
 ## [0.1.20] - 2026-12-30
 
 ### Added
