@@ -43,15 +43,18 @@ jobs:
           python-version: "3.14"
 
       - name: Sync dependencies
+        id: sync
         run: uv sync --locked --dev
 
       - name: Lint with Ruff
         run: uv run --locked ruff check .
 
       - name: Check formatting with Ruff
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run --locked ruff format --check .
 
       - name: Type check with ty
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run --locked ty check
 
   test:

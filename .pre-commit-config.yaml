@@ -1,0 +1,50 @@
+default_install_hook_types: [pre-commit, pre-push]
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff check (staged)
+        entry: uv run --locked ruff check
+        language: system
+        types: [python]
+        stages: [pre-commit]
+
+      - id: ruff-format-check
+        name: Ruff format check (staged)
+        entry: uv run --locked ruff format --check
+        language: system
+        types: [python]
+        stages: [pre-commit]
+
+      - id: ty-check
+        name: ty type check
+        entry: uv run --locked ty check
+        language: system
+        types: [python]
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: ruff-check-all
+        name: Ruff check (all)
+        entry: uv run --locked ruff check .
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+
+      - id: ruff-format-check-all
+        name: Ruff format check (all)
+        entry: uv run --locked ruff format --check .
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+
+      - id: ty-check-all
+        name: ty type check (all)
+        entry: uv run --locked ty check
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

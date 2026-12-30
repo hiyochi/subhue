@@ -1,0 +1,22 @@
+#!/bin/sh
+set -u
+
+if command -v prek >/dev/null 2>&1; then
+  exec prek run --hook-stage pre-commit
+fi
+
+if command -v pre-commit >/dev/null 2>&1; then
+  exec pre-commit run --hook-stage pre-commit
+fi
+
+# Fallback when neither prek nor pre-commit is installed.
+staged_py="$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')"
+if [ -z "$staged_py" ]; then
+  exit 0
+fi
+
+status=0
+uv run --locked ruff check . || status=1
+uv run --locked ruff format --check . || status=1
+uv run --locked ty check || status=1
+exit "$status"
