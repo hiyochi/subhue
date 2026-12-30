@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+import pytest
+
+from subhue.cli import output, plan_cmd
+from subhue.core import config as config_mod
+from subhue.core.decision_matrix import (
+    build_decision_matrix,
+    normalize_decided_by,
+    normalize_tier,
+)
+from subhue.schema.response import EXIT_POLICY, EXIT_USAGE, SubhueError
+
+
+def _fake_envs(tmp_path: Path, *extras: str) -> Path:
+    envs = tmp_path / "envs"
+    for extra in extras:
+        py = envs / extra / ("Scripts/python.exe" if config_mod.os.name == "nt" else "bin/python")
+        py.parent.mkdir(parents=True, exist_ok=True)
+        py.write_bytes(b"")
+    return envs
+
+
+def _touch_cached_model(cache_dir: Path, repo_id: str) -> None:
+    snap = cache_dir / ("models--" + repo_id.replace("/", "--")) / "snapshots" / "abc123"
+    snap.mkdir(parents=True, exist_ok=True)
+    (snap / "config.json").write_text("{}", encoding="utf-8")
+
+
+def test_normalize_tier_and_decided_by() -> None:
+    assert normalize_tier(None) is None
+    assert normalize_tier("auto") is None
+    assert normalize_tier("cloud") == "cloud"
+    assert normalize_tier("host") == "host_agent"
+    assert normalize_tier("host-agent") == "host_agent"
+    assert normalize_tier("offline") == "local"
+    with pytest.raises(SubhueError) as exc:
+        normalize_tier("mars")
+    assert exc.value.error_code == "BAD_TIER"
+    assert exc.value.exit_code == EXIT_USAGE
+
+    assert normalize_decided_by(None, fallback="agent") == "agent"
+    assert normalize_decided_by("human") == "human"
+    with pytest.raises(SubhueError) as exc2:
+        normalize_decided_by("oracle")
+    assert exc2.value.error_code == "BAD_DECIDED_BY"
+
+
+def test_select_provider_respects_tier_and_mismatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("SUBHUE_HOST_AGENT_SUPPORTS_AUDIO", raising=False)
+    cfg = copy.deepcopy(config_mod.DEFAULTS)
+    cfg["models"]["env_root"] = str(_fake_envs(tmp_path, "align-qwen", "local-asr"))
+    cache_dir = tmp_path / "cache"
+    cfg["models"]["cache_dir"] = str(cache_dir)
+    _touch_cached_model(cache_dir, "Qwen/Qwen3-ASR-0.6B")
+
+    _name, concert = config_mod.resolve_profile(cfg, "live_concert")
+    chosen_local, _ = config_mod.select_provider_from_chain(cfg, concert, project_dir=tmp_path, tier="local")
+    assert chosen_local == "qwen3-asr"
+
+    chosen_host, _ = config_mod.select_provider_from_chain(cfg, concert, project_dir=tmp_path, tier="host_agent")
+    assert chosen_host == "host_agent"
+
+    # Profile with no cloud provider still allows explicit --tier cloud (fails cleanly without key).
+    monkeypatch.setattr(config_mod, "get_secret", lambda *_a, **_kw: None)
+    _name, agent_only = config_mod.resolve_profile(cfg, "live_concert_agent")
+    with pytest.raises(SubhueError) as exc_cloud:
+        config_mod.select_provider_from_chain(cfg, agent_only, project_dir=tmp_path, tier="cloud")
+    assert exc_cloud.value.error_code == "NO_ELIGIBLE_PROVIDER"
+    assert exc_cloud.value.exit_code == EXIT_POLICY
+
+    # Explicit provider + conflicting tier raises PROVIDER_TIER_MISMATCH.
+    with pytest.raises(SubhueError) as exc_mismatch:
+        config_mod.select_provider_from_chain(
+            cfg, concert, project_dir=tmp_path, tier="local", explicit_provider="gemini"
+        )
+    assert exc_mismatch.value.error_code == "PROVIDER_TIER_MISMATCH"
+
+
+def test_build_decision_matrix_states_and_language_filter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+    monkeypatch.delenv("ASSEMBLYAI_API_KEY", raising=False)
+    monkeypatch.delenv("MOSS_API_KEY", raising=False)
+    monkeypatch.setattr(config_mod, "global_config_path", lambda: tmp_path / "no-global.toml")
+    cfg = copy.deepcopy(config_mod.DEFAULTS)
+    cfg["models"]["env_root"] = str(_fake_envs(tmp_path, "align-qwen", "local-asr"))
+    cache_dir = tmp_path / "cache"
+    cfg["models"]["cache_dir"] = str(cache_dir)
+    _touch_cached_model(cache_dir, "Qwen/Qwen3-ASR-0.6B")
+    _touch_cached_model(cache_dir, "Parakeet-Inc/kanaria")
+
+    _name, profile = config_mod.resolve_profile(cfg, "speech")
+    matrix = build_decision_matrix(
+        cfg,
+        profile,
+        project_dir=tmp_path,
+        language="en",
+        no_host_audio=True,
+        recommended_provider="qwen3-asr",
+    )
+    tiers = {t["tier"]: t for t in matrix["tier_options"]}
+    assert tiers["cloud"]["status"] == "needs_setup"
+    assert tiers["host_agent"]["status"] == "blocked"
+    assert tiers["host_agent"]["reason"] == "host_agent_no_audio"
+    assert tiers["local"]["status"] == "ready"
+    assert tiers["local"]["recommended_provider"] == "qwen3-asr"
+
+    local_cands = {c["provider"]: c for c in matrix["candidate_options"]["local"]}
+    assert local_cands["qwen3-asr"]["status"] == "ready"
+    assert local_cands["kanaria"]["status"] == "blocked"
+    assert local_cands["kanaria"]["reason"] == "unsupported_language"
+
+    # Setting GEMINI_API_KEY turns cloud tier ready.
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    matrix2 = build_decision_matrix(cfg, profile, project_dir=tmp_path)
+    tiers2 = {t["tier"]: t for t in matrix2["tier_options"]}
+    assert tiers2["cloud"]["status"] == "ready"
+    assert "gemini" in tiers2["cloud"]["ready_providers"]
+
+
+def test_plan_and_human_output_include_decision_matrix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("SUBHUE_HOST_AGENT_SUPPORTS_AUDIO", raising=False)
+    cfg = copy.deepcopy(config_mod.DEFAULTS)
+    cfg["models"]["env_root"] = str(_fake_envs(tmp_path, "align-qwen", "local-asr"))
+    cache_dir = tmp_path / "cache"
+    cfg["models"]["cache_dir"] = str(cache_dir)
+    _touch_cached_model(cache_dir, "Qwen/Qwen3-ASR-0.6B")
+    _touch_cached_model(cache_dir, "Systran/faster-whisper-small")
+
+    monkeypatch.setattr(plan_cmd, "load_config", lambda *_a, **_kw: copy.deepcopy(cfg))
+    monkeypatch.setattr(plan_cmd, "project_dir", lambda: tmp_path)
+
+    res = plan_cmd._impl_plan(profile_arg="speech", offline=True)
+    assert res["tier"] == "local"
+    assert res["recommendation"]["provider"] == "qwen3-asr"
+    assert len(res["tier_options"]) == 3
+    assert "local" in res["candidate_options"]
+
+    rendered = output._format_plan(res)
+    assert "Tiers    cloud=blocked:offline_mode, host_agent=blocked:offline_mode, local=ready" in rendered
+    assert "Options  " in rendered
+    assert "qwen3-asr:" in rendered
+    assert "faster-whisper:" in rendered

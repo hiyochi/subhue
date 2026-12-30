@@ -15,6 +15,7 @@ from ..core.config import (
     resolve_vocal_sep_stage,
     select_provider_from_chain,
 )
+from ..core.decision_matrix import normalize_decided_by, provider_tier_of
 from ..core.local_select import (
     apply_explicit_model_override,
     is_valid_faster_whisper_model,
@@ -139,6 +140,7 @@ def _resolve_profile_cfg(
     offline: bool = False,
     language: str | None = None,
     no_host_audio: bool = False,
+    tier: str | None = None,
 ) -> tuple[str, dict[str, Any], list[dict[str, str]]]:
     name, profile = resolve_profile(cfg, profile_arg)
     if not profile:
@@ -166,6 +168,7 @@ def _resolve_profile_cfg(
         explicit_provider=provider,
         language=language,
         no_host_audio=no_host_audio,
+        tier=tier,
     )
     if model:
         apply_explicit_model_override(profile, chosen, model)
@@ -206,6 +209,7 @@ def _resolve_profile_cfg(
         else "explicit_provider"
     )
     profile["provider"] = chosen
+    profile["selected_tier"] = provider_tier_of(chosen) or "local"
     return name, profile, skipped
 
 
@@ -234,6 +238,9 @@ def _impl_transcribe(
     diarize_model: str | None = None,
     cluster_method: str | None = None,
     no_host_audio: bool = False,
+    tier: str | None = None,
+    decided_by: str | None = None,
+    decision_reason: str | None = None,
 ) -> dict[str, Any]:
     ws = _workspace_for_transcribe(video, work_dir)
     cfg = load_config(project_dir())
@@ -269,6 +276,9 @@ def _impl_transcribe(
                 *(["--diarize-model", diarize_model] if diarize_model else []),
                 *(["--cluster-method", cluster_method] if cluster_method else []),
                 *(["--no-host-audio"] if no_host_audio else []),
+                *(["--tier", tier] if tier else []),
+                *(["--decided-by", decided_by] if decided_by else []),
+                *(["--decision-reason", decision_reason] if decision_reason else []),
             ],
             workspace=ws,
             description=f"transcribe {ws.manifest.get('video', {}).get('name')}",
@@ -297,6 +307,7 @@ def _impl_transcribe(
         offline=offline,
         language=language,
         no_host_audio=no_host_audio,
+        tier=tier,
     )
     use_center = _resolve_center_channel(media, profile, center_channel)
     prov_name = str(profile.get("provider") or "gemini")
@@ -478,14 +489,34 @@ def _impl_transcribe(
         "will_upload_media": output.provider in CLOUD_PROVIDERS or output.provider == "host_agent",
         "recipient": recipient_map.get(output.provider, "local (no media upload)"),
     }
+    default_source = "human" if (provider or model or tier) else ("policy" if unattended else "default")
+    decided_by_val = normalize_decided_by(decided_by, fallback=default_source)
+    decision_reason_val = str(decision_reason or profile.get("selection_reason") or "").strip()
+    decision_summary = {
+        "tier": profile.get("selected_tier") or provider_tier_of(output.provider) or "local",
+        "provider": output.provider,
+        "model": output.model,
+        "decided_by": decided_by_val,
+        "reason": decision_reason_val,
+    }
+    record_decision(
+        ws,
+        "transcribe",
+        "asr_selection",
+        {"tier": decision_summary["tier"], "provider": output.provider, "model": output.model},
+        source=decided_by_val,
+        reason=decision_reason_val,
+    )
     result_payload: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "stage": "01_raw",
         "profile": profile_name,
+        "tier": decision_summary["tier"],
         "provider": output.provider,
         "model": output.model,
         "selection_reason": profile.get("selection_reason"),
+        "decision": decision_summary,
         "align_mode": align_mode,
         "vocal_sep_stage": sep_stage,
         "vocal_sep_engine": sep_engine,
@@ -1053,6 +1084,15 @@ def _build_transcribe_app() -> typer.Typer:
         no_host_audio: bool = typer.Option(
             False, "--no-host-audio", help="declare that the host agent lacks audio/video modality (skip host_agent)"
         ),
+        tier: str | None = typer.Option(
+            None, "--tier", help="constrain ASR selection to a tier: cloud | host_agent | local"
+        ),
+        decided_by: str | None = typer.Option(
+            None, "--decided-by", help="decision actor for manifest audit: human | agent | policy | default"
+        ),
+        decision_reason: str | None = typer.Option(
+            None, "--decision-reason", help="optional short reason recorded with the ASR selection decision"
+        ),
     ) -> None:
         if ctx.invoked_subcommand is not None:
             return
@@ -1081,6 +1121,9 @@ def _build_transcribe_app() -> typer.Typer:
             diarize_model,
             cluster_method,
             no_host_audio,
+            tier,
+            decided_by,
+            decision_reason,
         )
 
     make_transcribe_subcommands(sub, _resolve_profile_cfg)

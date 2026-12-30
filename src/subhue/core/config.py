@@ -420,8 +420,21 @@ def select_provider_from_chain(
     explicit_provider: str | None = None,
     language: str | None = None,
     no_host_audio: bool = False,
+    tier: str | None = None,
 ) -> tuple[str, list[dict[str, str]]]:
+    from .decision_matrix import normalize_tier, provider_tier_of, tier_providers
+
+    target_tier = normalize_tier(tier)
     if explicit_provider:
+        if target_tier is not None:
+            exp_tier = provider_tier_of(explicit_provider)
+            if exp_tier is not None and exp_tier != target_tier:
+                raise SubhueError(
+                    "PROVIDER_TIER_MISMATCH",
+                    f"--provider {explicit_provider!r} belongs to tier {exp_tier!r}, not {target_tier!r}",
+                    exit_code=EXIT_USAGE,
+                    hint="remove --tier or pick a provider in the requested tier",
+                )
         return explicit_provider, []
     chain_raw = profile.get("provider_chain")
     if isinstance(chain_raw, list) and chain_raw:
@@ -430,6 +443,10 @@ def select_provider_from_chain(
         chain = [str(profile["provider"])]
     else:
         chain = ["gemini"]
+    if target_tier is not None:
+        filtered = [p for p in chain if provider_tier_of(p) == target_tier]
+        # Prefer the profile's own priority order within the tier; if empty, allow canonical providers in that tier.
+        chain = filtered if filtered else tier_providers(target_tier)
     allow_cloud = bool(cfg.get("policies", {}).get("allow_cloud_upload", True))
     skipped: list[dict[str, str]] = []
     eligible_locals: list[str] = []
@@ -481,7 +498,12 @@ def select_provider_from_chain(
     if lang_skipped_locals:
         return lang_skipped_locals[0], skipped
     blocked_reasons = {s.get("reason") for s in skipped}
-    if offline or not allow_cloud or blocked_reasons & {"offline_mode", "cloud_upload_disabled", "host_agent_no_audio"}:
+    if (
+        offline
+        or not allow_cloud
+        or target_tier is not None
+        or blocked_reasons & {"offline_mode", "cloud_upload_disabled", "host_agent_no_audio"}
+    ):
         # Never fall back to a provider that was skipped due to offline, cloud policy, or missing audio modality.
         install_opts = [p for p in ("qwen3-asr", "faster-whisper", "funasr", "cohere-asr")]
         has_no_host_audio = "host_agent_no_audio" in blocked_reasons

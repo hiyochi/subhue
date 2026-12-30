@@ -20,6 +20,7 @@ from ..core.config import (
     resolve_align_mode,
     resolve_vocal_sep_stage,
 )
+from ..core.decision_matrix import build_decision_matrix, provider_tier_of
 from ..core.env_manager import models_status
 from ..core.local_select import local_provider_has_cached_model
 from ..core.workspace import Workspace
@@ -198,6 +199,8 @@ def _impl_plan(
     check: bool = False,
     non_interactive: bool = False,
     no_host_audio: bool = False,
+    tier: str | None = None,
+    language: str | None = None,
 ) -> dict[str, Any]:
     cfg = load_config(project_dir())
     unattended, unattended_source = is_unattended(cfg, cli_flag=non_interactive)
@@ -212,7 +215,14 @@ def _impl_plan(
         else ("fx_plan" if fx_plan else ("config" if configured_display_mode(cfg) is not None else "default"))
     )
     profile_name, profile, skipped = _resolve_profile_cfg(
-        cfg, effective_profile_arg, provider, model, offline=offline, no_host_audio=no_host_audio
+        cfg,
+        effective_profile_arg,
+        provider,
+        model,
+        offline=offline,
+        language=language,
+        no_host_audio=no_host_audio,
+        tier=tier,
     )
     chosen = str(profile.get("provider") or "")
     policies = cfg.get("policies", {})
@@ -417,16 +427,35 @@ def _impl_plan(
         config_key="policies.auto_install_policy",
     )
 
+    matrix = build_decision_matrix(
+        cfg,
+        profile,
+        project_dir=project_dir(),
+        offline=offline,
+        language=language,
+        no_host_audio=no_host_audio,
+        recommended_provider=chosen,
+    )
+    selected_tier = profile.get("selected_tier") or provider_tier_of(chosen) or "local"
     payload: dict[str, Any] = {
         "ok": True,
         "unattended": unattended,
         "unattended_source": unattended_source,
         "ready": len(blockers) == 0,
         "profile": profile_name,
+        "tier": selected_tier,
         "provider": chosen,
         "selected_model": profile.get("selected_model"),
         "selection_reason": profile.get("selection_reason"),
         "provider_tier": PROVIDER_TIERS.get(chosen, "experimental"),
+        "recommendation": {
+            "tier": selected_tier,
+            "provider": chosen,
+            "model": profile.get("selected_model"),
+            "reason": profile.get("selection_reason"),
+        },
+        "tier_options": matrix["tier_options"],
+        "candidate_options": matrix["candidate_options"],
         "skipped_providers": skipped,
         "modality": profile.get("modality", "audio"),
         "vocal_sep": bool(profile.get("vocal_sep")),
@@ -670,6 +699,12 @@ def plan_cmd(
     no_host_audio: bool = typer.Option(
         False, "--no-host-audio", help="declare that the host agent lacks audio/video modality (skip host_agent)"
     ),
+    tier: str | None = typer.Option(
+        None, "--tier", help="constrain ASR selection to a tier: cloud | host_agent | local"
+    ),
+    language: str | None = typer.Option(
+        None, "--language", help="optional source language hint for candidate filtering"
+    ),
 ) -> None:
     return guarded(_impl_plan)(
         video,
@@ -683,6 +718,8 @@ def plan_cmd(
         check,
         non_interactive,
         no_host_audio,
+        tier,
+        language,
     )
 
 

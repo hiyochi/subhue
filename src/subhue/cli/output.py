@@ -225,6 +225,26 @@ def _format_plan(data: dict[str, Any]) -> str:
         model_desc = selected_model or "default"
         reason_desc = f" ({selection_reason})" if selection_reason else ""
         lines.append(f"  Model    {model_desc}{reason_desc}")
+    tier_opts = data.get("tier_options") or []
+    if tier_opts:
+        tier_parts = []
+        for t in tier_opts:
+            t_name = t.get("tier") or "?"
+            t_status = t.get("status") or "?"
+            t_reason = f":{t.get('reason')}" if t_status != "ready" and t.get("reason") else ""
+            tier_parts.append(f"{t_name}={t_status}{t_reason}")
+        lines.append(f"  Tiers    {', '.join(tier_parts)}")
+    cand_map = data.get("candidate_options") or {}
+    if isinstance(cand_map, dict):
+        active_tier = data.get("tier") or ""
+        tier_items = cand_map.get(active_tier) or []
+        ready_items = [c for c in tier_items if c.get("status") == "ready"]
+        if len(ready_items) > 1:
+            opt_labels = [
+                f"{c.get('provider')}:{c.get('default_model')}" if c.get("default_model") else str(c.get("provider"))
+                for c in ready_items[:5]
+            ]
+            lines.append(f"  Options  {', '.join(opt_labels)}")
     dp = data.get("data_policy") or {}
     upload = "yes" if dp.get("will_upload_media") else "no"
     recipient = dp.get("recipient") or "local (no media upload)"
