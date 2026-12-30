@@ -254,6 +254,10 @@ def _impl_transcribe(
                 "01_raw not found; run `subhue transcribe` first before `--compare`",
             )
         provider = compare
+        if profile_arg == "auto" and ws.manifest.get("profile"):
+            profile_arg = str(ws.manifest["profile"])
+        if vocal_sep is None and not ws.manifest.get("vocal_sep_engine"):
+            vocal_sep = False
     if async_:
         return start_background(
             [
@@ -492,6 +496,9 @@ def _impl_transcribe(
         base_text = " ".join(s.text.strip() for s in base_ir.segments if s.text.strip())
         cmp_text = " ".join(s.text.strip() for s in cmp_ir.segments if s.text.strip())
         similarity = round(difflib.SequenceMatcher(None, base_text.lower(), cmp_text.lower()).ratio(), 4)
+        base_norm_text = " ".join("".join(ch.lower() for ch in t if ch.isalnum()) for t in base_text.split())
+        cmp_norm_text = " ".join("".join(ch.lower() for ch in t if ch.isalnum()) for t in cmp_text.split())
+        norm_similarity = round(difflib.SequenceMatcher(None, base_norm_text, cmp_norm_text).ratio(), 4)
         base_words = sum(len(s.words) for s in base_ir.segments)
         cmp_words = sum(len(s.words) for s in cmp_ir.segments)
         base_first = min((w.start_ms for s in base_ir.segments for w in s.words), default=None)
@@ -500,16 +507,24 @@ def _impl_transcribe(
         cmp_last = max((w.end_ms for s in cmp_ir.segments for w in s.words), default=None)
         base_toks = base_text.split()
         cmp_toks = cmp_text.split()
+        base_norms = ["".join(ch.lower() for ch in t if ch.isalnum()) for t in base_toks]
+        cmp_norms = ["".join(ch.lower() for ch in t if ch.isalnum()) for t in cmp_toks]
+        raw_diff_count = 0
         word_diffs: list[dict[str, Any]] = []
-        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
-            None, [t.lower() for t in base_toks], [t.lower() for t in cmp_toks]
-        ).get_opcodes():
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, base_norms, cmp_norms).get_opcodes():
             if tag != "equal":
+                raw_diff_count += 1
+                b_slice = " ".join(base_toks[i1:i2])
+                c_slice = " ".join(cmp_toks[j1:j2])
+                b_joined = "".join(base_norms[i1:i2])
+                c_joined = "".join(cmp_norms[j1:j2])
+                if b_joined == c_joined:
+                    continue
                 word_diffs.append(
                     {
                         "op": tag,
-                        "baseline": " ".join(base_toks[i1:i2]),
-                        "candidate": " ".join(cmp_toks[j1:j2]),
+                        "baseline": b_slice,
+                        "candidate": c_slice,
                     }
                 )
         return {
@@ -533,10 +548,12 @@ def _impl_transcribe(
                 "last_word_ms": cmp_last,
             },
             "text_similarity": similarity,
+            "normalized_similarity": norm_similarity,
             "timing_delta_ms": {
                 "first_word": (cmp_first - base_first) if (cmp_first is not None and base_first is not None) else None,
                 "last_word": (cmp_last - base_last) if (cmp_last is not None and base_last is not None) else None,
             },
+            "raw_diff_count": raw_diff_count,
             "diff_count": len(word_diffs),
             "diffs": word_diffs[:50],
             "next": "01_raw was NOT modified; pass `--overwrite` or `--run-name` if you want to keep the candidate",
@@ -1172,6 +1189,21 @@ def _impl_align(
         reseg_res = impl_resegment(video, str(ws.run_dir))
         align_result["resegment"] = reseg_res
         align_result["next"] = reseg_res["next"]
+        # Refresh segment_stats to reflect the resegmented 04_aligned stage.
+        reseg_ir = ws.load_stage("04_aligned")
+        r_durs = [max(0, s.end_ms - s.start_ms) for s in reseg_ir.segments if s.text.strip()]
+        r_speech = [max(0, s.end_ms - s.start_ms) for s in reseg_ir.segments if s.text.strip() and s.kind == "speech"]
+        r_avg_speech = round(sum(r_speech) / len(r_speech)) if r_speech else 0
+        r_max_speech = max(r_speech) if r_speech else 0
+        r_long = sum(1 for d in r_speech if d > 7000)
+        align_result["segment_stats"] = {
+            "count": len(r_durs),
+            "avg_segment_ms": round(sum(r_durs) / len(r_durs)) if r_durs else 0,
+            "max_segment_ms": max(r_durs) if r_durs else 0,
+            "avg_speech_ms": r_avg_speech,
+            "long_speech_count": r_long,
+            "needs_resegment": r_long > 0 and (r_avg_speech > 7000 or r_max_speech > 10000),
+        }
     if refine_timing:
         refine_res = _impl_refine_timing(video, str(ws.run_dir))
         align_result["refine_timing"] = refine_res
