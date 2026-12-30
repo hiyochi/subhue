@@ -172,12 +172,18 @@ def refine_timing(
     for seg in ir.segments:
         by_track.setdefault(seg.track, []).append(seg)
     trimmed = 0
+    collapsed_by_trim = 0
     for segs in by_track.values():
         segs.sort(key=lambda s: (s.start_ms, s.end_ms))
         for prev, cur in itertools.pairwise(segs):
             if prev.end_ms > cur.start_ms:
+                had_dur = prev.end_ms > prev.start_ms
                 prev.end_ms = max(prev.start_ms, cur.start_ms)
                 trimmed += 1
+                if had_dur and prev.end_ms <= prev.start_ms:
+                    prev.ext["alignment_status"] = "interpolated"
+                    prev.ext["align_note"] = "collapsed_span"
+                    collapsed_by_trim += 1
     for seg in ir.segments:
         _clamp_words(seg)
     id_map: dict[str, str] = {}
@@ -194,6 +200,7 @@ def refine_timing(
         "segments": len(ir.segments),
         "split_segments": splits,
         "trimmed_overlaps": trimmed,
+        "collapsed_by_trim": collapsed_by_trim,
         "cross_track_overlap": has_cross_overlap,
         "id_map": id_map,
         "frozen": True,

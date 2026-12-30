@@ -420,6 +420,32 @@ def lint_ir(
                     duration_ms=duration,
                 )
             )
+        if seg.kind == "speech" and seg.words and duration >= 3500:
+            longest_w = max(seg.words, key=lambda w: w.end_ms - w.start_ms)
+            longest_dur = longest_w.end_ms - longest_w.start_ms
+            if longest_dur >= 3000 and longest_dur / duration >= 0.65:
+                issues.append(
+                    _issue(
+                        "warning",
+                        "STRETCHED_WORD",
+                        f"word {longest_w.text!r} spans {longest_dur}ms ({longest_dur / duration:.0%} of {duration}ms segment); verify alignment",
+                        seg.id,
+                        word=longest_w.text,
+                        word_duration_ms=longest_dur,
+                        share=round(longest_dur / duration, 3),
+                    )
+                )
+            elif duration >= SPEECH_LONG_CUE_MS and len(seg.words) <= 4:
+                issues.append(
+                    _issue(
+                        "warning",
+                        "STRETCHED_WORD",
+                        f"segment spans {duration}ms with only {len(seg.words)} word(s) (large internal word gap); verify alignment",
+                        seg.id,
+                        word_count=len(seg.words),
+                        duration_ms=duration,
+                    )
+                )
         elif duration > 2500 and (chars / (duration / 1000)) < 1.2:
             issues.append(
                 _issue(

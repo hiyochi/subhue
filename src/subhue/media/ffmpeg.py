@@ -416,7 +416,18 @@ def extract_stereo_source(
     )
 
 
-def detect_shots(path: str | Path, cfg: dict[str, Any], threshold: float = 5.0) -> list[int]:
+def detect_shots(
+    path: str | Path,
+    cfg: dict[str, Any],
+    threshold: float = 5.0,
+    *,
+    scale_width: int = 320,
+) -> list[int]:
+    vf_parts: list[str] = []
+    if scale_width > 0:
+        vf_parts.append(f"scale={int(scale_width)}:-2")
+    vf_parts.append(f"scdet=threshold={threshold}")
+    vf_parts.append("metadata=print")
     proc = run_binary(
         cfg,
         "ffmpeg",
@@ -426,7 +437,7 @@ def detect_shots(path: str | Path, cfg: dict[str, Any], threshold: float = 5.0) 
             str(path),
             "-an",
             "-vf",
-            f"scdet=threshold={threshold},metadata=print",
+            ",".join(vf_parts),
             "-f",
             "null",
             "-",

@@ -12,8 +12,12 @@ from subhue.cli.plan_cmd import _impl_verify, _verify_artifact
 from subhue.core.workers.asr import _has_repetition_loop
 from subhue.core.workspace import Workspace
 from subhue.export.fx_suggest import _detect_script_lang
+from subhue.media.ffmpeg import detect_shots
 from subhue.postprocess.linter import lint_fx_plan, lint_ir
+from subhue.postprocess.resegment import resegment_ir
+from subhue.postprocess.timing import refine_timing
 from subhue.schema.fx_plan import FxPlan
+from subhue.schema.ir import Word
 from subhue.schema.patch import PatchRequest, apply_patch
 from subhue.schema.response import SubhueError
 
@@ -232,3 +236,97 @@ def test_refine_timing_reports_repeat_loop_and_zero_duration_warnings(tmp_path: 
     assert res["repeat_loop_count"] == 1
     assert any("repeat-loop" in w for w in res.get("warnings", []))
     assert any("zero-duration" in w for w in res.get("warnings", []))
+
+
+def test_resegment_repairs_or_marks_collapsed_zero_duration_clauses():
+    seg = make_segment(
+        "seg_0001",
+        0,
+        5000,
+        "Hello world. Too bad.",
+        words=[
+            Word(text="Hello", start_ms=0, end_ms=500),
+            Word(text="world.", start_ms=500, end_ms=1000),
+            Word(text="Too", start_ms=2000, end_ms=2000),
+            Word(text="bad.", start_ms=2000, end_ms=2000),
+        ],
+        ext={"alignment_status": "aligned", "aligner": "qwen3"},
+    )
+    ir = make_ir(segments=[seg])
+    rep = resegment_ir(ir)
+    assert rep.get("collapsed_repaired", 0) >= 1
+    second = next(s for s in ir.segments if "Too bad" in s.text)
+    assert second.end_ms > second.start_ms
+    assert second.ext.get("alignment_status") == "interpolated"
+    assert second.ext.get("align_note") == "collapsed_span"
+
+
+def test_refine_timing_marks_segments_collapsed_by_overlap_trim():
+    segs = [
+        make_segment("seg_0001", 1000, 1100, "Ah!"),
+        make_segment("seg_0002", 1000, 2000, "Wait"),
+    ]
+    ir = make_ir(segments=segs)
+    rep = refine_timing(ir, lock_singing=True)
+    assert rep["collapsed_by_trim"] == 1
+    first = next(s for s in ir.segments if s.id == "seg_0001")
+    assert first.end_ms == first.start_ms
+    assert first.ext.get("alignment_status") == "interpolated"
+    assert first.ext.get("align_note") == "collapsed_span"
+
+
+def test_lint_ir_detects_stretched_word_and_sparse_long_gap():
+    stretched = make_segment(
+        "seg_0001",
+        0,
+        10640,
+        "He takes this very",
+        words=[
+            Word(text="He", start_ms=0, end_ms=1440),
+            Word(text="takes", start_ms=1440, end_ms=1600),
+            Word(text="this", start_ms=1600, end_ms=1600),
+            Word(text="very", start_ms=1600, end_ms=10640),
+        ],
+    )
+    sparse = make_segment(
+        "seg_0002",
+        20000,
+        36380,
+        "Mhm. Yeah,",
+        words=[
+            Word(text="Mhm.", start_ms=20000, end_ms=20000),
+            Word(text="Yeah,", start_ms=36380, end_ms=36380),
+        ],
+    )
+    normal = make_segment(
+        "seg_0003",
+        40000,
+        43000,
+        "Normal speech line here",
+        words=[
+            Word(text="Normal", start_ms=40000, end_ms=40700),
+            Word(text="speech", start_ms=40700, end_ms=41400),
+            Word(text="line", start_ms=41400, end_ms=42100),
+            Word(text="here", start_ms=42100, end_ms=43000),
+        ],
+    )
+    res = lint_ir(make_ir(segments=[stretched, sparse, normal]))
+    stretched_ids = {i["seg_id"] for i in res["issues"] if i["code"] == "STRETCHED_WORD"}
+    assert stretched_ids == {"seg_0001", "seg_0002"}
+
+
+def test_detect_shots_downscales_before_scdet(monkeypatch):
+    captured: list[str] = []
+
+    class _Proc:
+        stderr = "lavfi.scd.time=1.25\nlavfi.scd.time=3.50\n"
+
+    def _fake_run(_cfg, _tool, args, timeout=0):
+        captured.extend(args)
+        return _Proc()
+
+    monkeypatch.setattr("subhue.media.ffmpeg.run_binary", _fake_run)
+    shots = detect_shots("dummy.mp4", {})
+    assert shots == [1250, 3500]
+    vf_idx = captured.index("-vf") + 1
+    assert captured[vf_idx].startswith("scale=320:-2,scdet=")

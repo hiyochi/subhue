@@ -585,6 +585,23 @@ def resegment_ir(
             split_count += len(parts) - 1
         new_segments.extend(parts)
     ir.segments = sorted(new_segments, key=lambda s: (s.start_ms, s.track, s.id))
+    collapsed_repaired = 0
+    if split_count > 0:
+        from ..align.helpers import repair_collapsed_segments
+
+        by_track: dict[int, list[Segment]] = {}
+        for seg in ir.segments:
+            by_track.setdefault(seg.track, []).append(seg)
+        media_dur = int(ir.media.duration_ms or 0)
+        for track_segs in by_track.values():
+            collapsed_indices = [
+                idx
+                for idx, seg in enumerate(track_segs)
+                if seg.kind in {"speech", "singing"} and seg.end_ms - seg.start_ms < 120
+            ]
+            if collapsed_indices:
+                repair_collapsed_segments(track_segs, collapsed_indices, media_duration_ms=media_dur)
+                collapsed_repaired += len(collapsed_indices)
     report: dict[str, Any] = {
         "before_segments": before_count,
         "after_segments": len(ir.segments),
@@ -592,6 +609,8 @@ def resegment_ir(
         "max_duration_ms": max_duration_ms,
         "pause_ms": pause_ms,
     }
+    if collapsed_repaired > 0:
+        report["collapsed_repaired"] = collapsed_repaired
     if use_sbd:
         report["sbd_status"] = sbd_status
         report["sbd_splits"] = sbd_splits
