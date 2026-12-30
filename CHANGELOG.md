@@ -4,6 +4,16 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.19] - 2026-12-30
+
+### Added
+- `subhue export` 新增 `--overwrite` 参数（并尊重 `policies.allow_overwrite`），最终交付字幕文件已存在且未传 `--overwrite` 时报错 `OUTPUT_EXISTS`。
+
+### Changed
+- 统一 `subhue export` 默认输出位置：非 `--editable` 的最终字幕导出（`ass` / `srt` / `vtt` / `all`）在未传 `--out` 时默认写入项目目录 `ws.project_dir`（与 `mux`、`burn` 一致；在视频目录运行即位于视频同目录，避免污染共享或只读源视频目录），过程与机器契约文件（`json` / `jsonl` 与 `--editable` 往返文件）仍保留在 `.subwork/runs/<run>/exports/`。
+- `skill/SKILL.md` 将 `.ass` 明确为交付门控默认字幕格式，要求 Agent 不主动提 `.srt` / `.vtt`（仅在用户明确需要纯文本字幕时提供），并明确最终产物与过程文件的默认存放位置。
+- 同步更新 `skill/references/translation-and-reconcile.md`（补齐 `UNBALANCED_QUOTES` 与 5 条 `FX_*` 提示码）、`README.md`（命令速查表补齐 `review-clips [--range]` 与 `resegment [--strategy auto|agent]`）与 `ROADMAP.md`（记录 `v0.1.18` 已落地项）。
+
 ## [0.1.18] - 2026-12-30
 
 ### Added
