@@ -4,6 +4,26 @@ All notable changes to `subhue` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.23] - 2026-12-31
+
+### Added
+- **专用音频转写后端 `gemini-transcribe` 与云端模型目录**：
+  - 在 `registry.py` 新增 `CLOUD_MODEL_SPECS` 目录，注册 `gemini-transcribe`（默认 `gemini-transcribe-1`，强制 `VERBATIM` 模式，支持词级时间戳、≤ 15 分钟分片说话人分离与最多 1,000 个 `customVocabulary` 热词），补全 `gemini` 默认模型（`gemini-helium`）与 `model_keys`，并拒绝已弃用的 Gemini 模型。
+  - 新增 `subhue models catalog [--tier cloud|local|all]`（含精简 `human` 排版 `_format_models_catalog` 与带日期的 `pricing_ref` 参考链接），并在 `subhue plan` 中透出云端 `available_models`。
+- **云端优先级与可选故障切换**：
+  - 新增 `policies.cloud_provider_priority`（不绕过 `explicit_only`），并统一 `decision_matrix` 与 `select_provider_from_chain` 按 `PROVIDER_SPECS` 注册顺序排序（`deepgram` 优先于 `assemblyai`）。
+  - 新增默认关闭的 `policies.allow_cloud_failover`，遇 `API_KEY_INVALID` 时跳过同 `env_var` 与 `explicit_only` 候选并按白名单切换。
+- **测试与维护**：
+  - 新增 `resegment` 双语 `fx_plan` 限宽与缺失尺寸测试；`pypinyin` 升级至 `0.56.0`，并在 `[tool.pytest.ini_options]` 精准过滤 `pypinyin.(pinyin_dict|phrases_dict)` 的 `codecs.open()` 上游弃用警告。
+
+### Fixed
+- 统一云端鉴权失败错误码：Deepgram、AssemblyAI、MOSS 与 Gemini 的 HTTP `401`/`403`（及 Gemini 无效 Key `400`）统一映射为不可重试的 `API_KEY_INVALID`（exit `10`），附带 `fallback_options` 并接入 `allow_cloud_failover`。
+- 修复 `gemini_transcribe` 中 CJK 词元与句尾标点间多余的 ASCII 空格。
+- 追踪 `host_agent` 音频能力来源（`capability_source`: `cli` / `env` / `config` / `assumed`），细化 `plan` 中 `host_agent_audio_assumed` 提示与 `human` 输出，并收紧 `SKILL.md` / `providers-and-profiles.md` 中的 `chunk 0` 快败探针、子代理音频权限核查与纯图片宿主回退指引。
+
+### Changed
+- 逐一审阅并精简修正全仓文档表述、缺失的版本对比链接与不一致处，扩充 `README.md` 的「核心特色」「典型场景与差异化优势」及已实现能力说明。
+
 ## [0.1.22] - 2026-12-31
 
 ### Added
@@ -430,7 +450,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.22...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.23...HEAD
+[0.1.23]: https://github.com/hiyochi/subhue/compare/v0.1.22...v0.1.23
 [0.1.22]: https://github.com/hiyochi/subhue/compare/v0.1.21...v0.1.22
 [0.1.21]: https://github.com/hiyochi/subhue/compare/v0.1.20...v0.1.21
 [0.1.20]: https://github.com/hiyochi/subhue/compare/v0.1.19...v0.1.20
