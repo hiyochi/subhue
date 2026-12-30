@@ -57,27 +57,27 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
 - **Unattended / non-interactive mode**: Activated only when the user explicitly requests unattended/batch execution, `SUBHUE_NON_INTERACTIVE=1` is set, or `policies.interaction_mode = "unattended"` in `config.toml`.
   - Run `subhue plan --for <video> --profile <profile> --check` first (or `subhue batch --manifest jobs.json --check-only` for queues): if any policy gate is blocked (exit `25`, `UNATTENDED_GATE_BLOCKED`), stop and report the exact `config_key` / `fix` entries rather than hanging for input.
   - Never wait at confirmation cards; follow `config.toml` pre-authorizations (`allow_cloud_upload`, `allow_keyterms_upload`, `allow_policy_local_fallback`, `allow_noncommercial_models`, `allow_incomplete_delivery`, `allow_overwrite`, `auto_install_policy`, `defaults.profile_fallback`, `defaults.display_mode`, `defaults.translation_language`, `defaults.style_preset`, `fonts.default_pack`, `fonts.install_system`, `burn.hdr_mode`, `burn.output_action`). In unattended mode, `auto_install_policy = "ask"` degrades to `"never"`, and `confirm_*_over_minutes` thresholds become hard blockers.
-  - Replace manual visual sign-off with strict telemetry gating: require `subhue lint --fx-plan fx_plan.json --strict`, `preview-frame` `telemetry_ok: true`, and `subhue verify --strict`. If telemetry fails, fall back once to a conservative style (disable glow/karaoke/gradients) and re-check; if it still fails, stop at `needs_review` instead of full-length burn. Surface all `auto_decisions` and `needs_user_review` items in the final report.
+  - Replace manual visual sign-off with strict telemetry gating: require `subhue lint --strict`, `preview-frame` `telemetry_ok: true`, and `subhue verify --strict` (all auto-load `<workspace>/fx_plan.json` when present). If telemetry fails, fall back once to a conservative style (disable glow/karaoke/gradients) and re-check; if it still fails, stop at `needs_review` instead of full-length burn. Surface all `auto_decisions` and `needs_user_review` items in the final report.
 
 ### 3. Never Touch `.subwork/` or Auto-Purge Caches
 - In `host_agent` mode, match `--modality` (`video` | `audio` | `audio+keyframes`) to host capability, prefer one stateless sub-agent per chunk, and **always** run `subhue transcribe ingest` before `assemble`.
-- Never hand-edit snapshots, manifests, or patch logs. Always pass `base_revision` from `view` inside `patch.json` (`mode` belongs inside `patch.json`, not as a CLI flag).
+- Never hand-edit snapshots, manifests, or patch logs inside `.subwork/` (`<run_dir>/fx_plan.json` is the one user/agent-editable per-video style config). Always pass `base_revision` from `view` inside `patch.json` (`mode` belongs inside `patch.json`, not as a CLI flag).
 - **Completion ≠ Cleanup**: never delete `.subwork/` or run `subhue cleanup --level media|stems|all` silently after delivery. After `verify`, report the workspace path and `storage` breakdown; only run default `subhue cleanup --level scratch [--include-remote]` unprompted (cleans `burn_stage*`, `*.part`, and tracked remote Gemini files while preserving IR, `patches/`, `chunks/meta/` JSON caches, and `stems/`). Before freeing `media` / `stems` / `all`, run `--dry-run`, show `would_free_bytes` and `preserved_capabilities`, and wait for user confirmation. Use `subhue gc --dry-run` for cross-run TTL/LRU reclamation.
 
 ### 4. Lyrics, Speaker Separation & Freeze Sequence
 - Reference lyrics **never** skip transcription (MC talk and ad-libs live only in audio).
-- **Fixed order**: `transcribe` (follow structured `next_action`, which routes align/resegment before freeze) → merge `cN_spk_M` via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` (pass `--resegment` for chunk-level or short single-utterance speech ASR, or run `resegment` afterward) → optional `resegment --strategy agent --prepare / --apply boundaries.json` or `proofread` patch (`split_before_word` preserves aligned word timestamps) → `refine-timing` (freezes `seg_id` and count; use `subhue unfreeze` only if restructuring is truly needed) → windowed `view --compact` + `patch` (`translate_only`) → `suggest-fx` (pass `--avoid-bottom <px>` when avoiding intermittent native/hardcoded bottom subtitles) → `format-layout --fx-plan fx_plan.json` → `lint --fx-plan --strict` → `preview-frame` → chosen delivery (`export` | `mux` | `burn`) → `verify` (and `subhue stats --for <video> --json` for timing/RTF/VRAM summary).
+- **Fixed order**: `transcribe` (follow structured `next_action`, which routes align/resegment before freeze) → merge `cN_spk_M` via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` (pass `--resegment` for chunk-level or short single-utterance speech ASR, or run `resegment` afterward) → optional `resegment --strategy agent --prepare / --apply boundaries.json` or `proofread` patch (`split_before_word` preserves aligned word timestamps) → `refine-timing` (freezes `seg_id` and count; use `subhue unfreeze` only if restructuring is truly needed) → windowed `view --compact` + `patch` (`translate_only`) → `suggest-fx` (writes `.subwork/runs/<run>/fx_plan.json` by default; pass `--avoid-bottom <px>` when avoiding intermittent native/hardcoded bottom subtitles) → `format-layout` → `lint --strict` → `preview-frame` → chosen delivery (`export` | `mux` | `burn`) → `verify` (and `subhue stats --for <video> --json` for timing/RTF/VRAM summary).
 - Never reorder, merge, or spoil translations across segments. **To fix a source mishearing after `refine-timing` freezes the run**, submit `set_text` (together with `set_translation` if needed) in `"mode": "proofread"`; `set_text` syncs `words` in place when token count matches, or flags `words_dirty` / `alignment_status: "stale"` when token count changes. **Never put two different speakers on one line**: split into separate segments first; for simultaneous speech, use `track: 0` (bottom) and `track: 1` (top `\an8`); `/` is last resort only.
 - Use `subhue shift --offset-ms <N> [--section MM:SS-MM:SS]` for constant global/section delays instead of per-line `set_timing`. Always run `align --aligner ctc` after `moss` (no word timestamps).
 
 ### 5. Declarative FX & Dual-Mode Acceptance
-- Never write `&HBBGGRR&`, `\clip`, `\1vc`/`\3vc`, or soft `\n` into IR or `fx_plan.json`. **Default style first — never hand-write `fx_plan.json` from scratch**: always start from `subhue suggest-fx --for <video> --out fx_plan.json` (save it in the project directory or `.subwork/runs/<run>/fx_plan.json`, not a disposable OS temp folder). When the user has not explicitly asked for style changes, keep `suggest-fx`'s generated fonts, punctuation cleanup (`strip_trailing_punct`, `replace_inner_cjk_punct`), margins, `safe_zones`, `font_size`, and fades intact.
+- Never write `&HBBGGRR&`, `\clip`, `\1vc`/`\3vc`, or soft `\n` into IR or `fx_plan.json`. **Default style first — never hand-write `fx_plan.json` from scratch**: always start from `subhue suggest-fx --for <video>`, which writes `.subwork/runs/<run>/fx_plan.json` by default (preventing multi-video collisions in the project directory). Downstream commands (`format-layout`, `lint`, `preview-frame`, `export`, `mux`, `burn`, `verify`) automatically load `<run_dir>/fx_plan.json` when `--fx-plan` is omitted (precedence: explicit `--fx-plan` > `<run_dir>/fx_plan.json` > default `FxPlan()`; inspect `fx_plan_source` in JSON responses and `fx_plan` in `resume-brief`). Pass `--out <path>` (e.g. `{video_stem}.fx.json`) only when you intentionally want a copy outside the workspace. When the user has not explicitly asked for style changes, keep `suggest-fx`'s generated fonts, punctuation cleanup (`strip_trailing_punct`, `replace_inner_cjk_punct`), margins, `safe_zones`, `font_size`, and fades intact.
 - **Strict HUD-avoidance & style-change gate**:
   - Do **not** shift subtitles upward (`margin_v` / `safe_zones.bottom` / `--avoid-bottom`) for speculative HUD overlap or transient health bars/UI; move them only when the user explicitly requests it or `preview-frame` confirms a hard text collision (e.g., native/hardcoded bottom subtitles).
   - Passing `lint --strict`, `preview-frame`, or `verify --strict` only confirms format and technical constraints — it does **not** authorize free aesthetic edits.
   - Whenever `FX_BASELINE_DRIFT` or `FX_ELEVATED_MARGIN` appears (or you edited any style field in `fx_plan.json`), justify each changed field in your final report with the matching user instruction or confirmed rendering defect; otherwise restore the `suggest-fx` default.
 - Multi-color spans render via `libass`-native per-grapheme Oklab gradients (`.ass` files include UTF-8 BOM). Full schema & FX options (`accent_font`, `accent_bold`, `karaoke_style`, `char_transition`, `sparkle_fx`, `hook_shape`, `colored_outline_mode`, `title_card`, `calls`, `segment_roles`) live in `references/fx-and-burn.md`.
-- **Preset & theme selection**: Run `subhue suggest-fx --for <video> --out fx_plan.json [--preset <name>] [--title ... --subtitle ...] [--display-mode ...] [--profile ...] [--font-style ...]`.
+- **Preset & theme selection**: Run `subhue suggest-fx --for <video> [--preset <name>] [--title ... --subtitle ...] [--display-mode ...] [--profile ...] [--font-style ...] [--out path]`.
   - Built-in presets (12): `anime`, `landscape`, `portrait`, `square`, `rounded_soft`, `rounded_rose`, `lyric_cinema`, `variety_pop`, `live_concert_amber`, `live_concert_starry`, `live_concert_kfx`, `live_concert_multi`.
   - `suggest-fx` auto-selects language-aware fonts (favoring rounded `WenYuan Rounded SC` by default; `screencast` uses `sans`), scales sizes by resolution, boosts `original_only`, balances mixed scripts, and emits `review_items` (`mc_verify` / `long_cue` / `vocalization`). Pass `--match-bilingual` for `fontTools` optical balancing.
   - On anime OP/EDs, vision agents can run `subhue sample-region --for <video> --at MM:SS --box x1,y1,x2,y2` on full-res Staff-table frames for `lyric_color` / `lyric_outline_color` and include that timestamp in `preview-frame --times`.
@@ -123,26 +123,26 @@ subhue refine-timing --for song.mp4
 subhue view  --for song.mp4 --compact --window 0:40 [--with-words]
 subhue patch --for song.mp4 --file tr_patch.json
 
-# 6. FX suggestion, pixel-aware layout & strict lint
-subhue suggest-fx    --for song.mp4 --out fx_plan.json [--title "Song Title" --subtitle "Artist"] [--preset my_theme] [--avoid-bottom 100]
-subhue format-layout --for song.mp4 --fx-plan fx_plan.json
+# 6. FX suggestion, pixel-aware layout & strict lint (auto-uses <workspace>/fx_plan.json)
+subhue suggest-fx    --for song.mp4 [--title "Song Title" --subtitle "Artist"] [--preset my_theme] [--avoid-bottom 100]
+subhue format-layout --for song.mp4
 subhue style list
-subhue style save    --name my_theme --from fx_plan.json --scope project|global
-subhue lint          --for song.mp4 --fx-plan fx_plan.json --strict
+subhue style save    --name my_theme --from .subwork/runs/<run>/fx_plan.json --scope project|global
+subhue lint          --for song.mp4 --strict
 
 # 7. Preview & deliver (run only the chosen target, not all three)
-subhue preview-frame --for song.mp4 --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
+subhue preview-frame --for song.mp4 --scale 720p --contact-sheet 2x2
 # 7a. Standalone subtitles or external renderer data contract (json/jsonl include words by default)
-subhue export        --for song.mp4 --format ass --fx-plan fx_plan.json [--out path] [--allow-incomplete]
+subhue export        --for song.mp4 --format ass [--out path] [--allow-incomplete]
 # subhue export      --for song.mp4 --format json|jsonl [--with-words/--no-with-words] [--compact-words] [--out path]
 # 7b. Lossless soft-sub MKV (recommended default)
-subhue mux           --for song.mp4 --fx-plan fx_plan.json [--overwrite]
+subhue mux           --for song.mp4 [--overwrite]
 # 7c. Hard-subbed video (burn gate + trial range first)
-subhue burn          --for song.mp4 --fx-plan fx_plan.json --range 00:40-00:55
-subhue burn          --for song.mp4 --fx-plan fx_plan.json --quality high --async
+subhue burn          --for song.mp4 --range 00:40-00:55
+subhue burn          --for song.mp4 --quality high --async
 subhue wait          --check
 # Verify the delivered artifact (and inspect workflow timing/RTF/VRAM with `subhue stats`)
-subhue verify        --for song.mp4 --file <output> --fx-plan fx_plan.json --strict
+subhue verify        --for song.mp4 --file <output> --strict
 subhue stats         --for song.mp4 --json
 ```
 

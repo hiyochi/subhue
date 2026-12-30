@@ -223,3 +223,88 @@ def test_relink_source_media_checks_fingerprint(tmp_path, monkeypatch):
     assert forced["ok"] is True
     assert forced["forced"] is True
     assert Path(ws.load_manifest()["video"]["path"]) == other.resolve()
+
+
+def test_workspace_fx_plan_isolation_and_autoload(tmp_path, monkeypatch):
+    from subhue.cli import edit_cmd, io_cmd, pipeline_stages, plan_cmd
+    from subhue.cli.common import load_fx_plan_with_source, resolve_fx_plan_path
+    from subhue.cli.workspace_cmd import _ws_brief
+    from subhue.schema.fx_plan import FxPlan
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    v1 = _fake_video(proj / "video_a.mp4", b"A")
+    v2 = _fake_video(proj / "video_b.mp4", b"B")
+    ws1 = Workspace.create(proj, v1)
+    ws2 = Workspace.create(proj, v2)
+    ws1.write_stage("06_translated", make_ir())
+    ws2.write_stage("06_translated", make_ir())
+    monkeypatch.chdir(proj)
+
+    # Default resolution falls back to FxPlan() before any workspace file exists.
+    assert resolve_fx_plan_path(None, ws=ws1) == (None, "default")
+    assert _ws_brief(ws1)["fx_plan"]["exists"] is False
+
+    # suggest-fx writes to each video's own <run_dir>/fx_plan.json without polluting cwd.
+    monkeypatch.setattr(
+        io_cmd,
+        "_check_plan_fonts",
+        lambda *_a, **_kw: {"resolved": {}, "missing_fonts": [], "missing_glyphs": []},
+    )
+    monkeypatch.setattr(io_cmd, "font_search_dirs", lambda *_a, **_kw: [])
+    res1 = io_cmd._impl_suggest_fx(str(v1), None, sample_frames=False, title="Video A")
+    res2 = io_cmd._impl_suggest_fx(str(v2), None, sample_frames=False, title="Video B")
+
+    assert res1["fx_plan_source"] == "workspace"
+    assert res2["fx_plan_source"] == "workspace"
+    assert Path(res1["output"]) == ws1.fx_plan_path
+    assert Path(res2["output"]) == ws2.fx_plan_path
+    assert ws1.fx_plan_path.is_file()
+    assert ws2.fx_plan_path.is_file()
+    assert not (proj / "fx_plan.json").exists()
+    assert json.loads(ws1.fx_plan_path.read_text(encoding="utf-8"))["title_card"]["title"] == "Video A"
+    assert json.loads(ws2.fx_plan_path.read_text(encoding="utf-8"))["title_card"]["title"] == "Video B"
+
+    # Precedence: explicit > workspace > default.
+    explicit = proj / "override.json"
+    explicit.write_text(FxPlan(display_mode="translated_only").model_dump_json(), encoding="utf-8")
+    _, ws_path, ws_src = load_fx_plan_with_source(None, ws=ws1)
+    assert ws_src == "workspace"
+    assert Path(ws_path) == ws1.fx_plan_path
+    exp_plan, exp_path, exp_src = load_fx_plan_with_source(str(explicit), ws=ws1)
+    assert exp_src == "explicit"
+    assert exp_path == str(explicit)
+    assert exp_plan.display_mode == "translated_only"
+
+    # resume-brief exposes workspace fx_plan metadata.
+    brief = _ws_brief(ws1)
+    assert brief["fx_plan"]["exists"] is True
+    assert Path(brief["fx_plan"]["path"]) == ws1.fx_plan_path
+
+    # fx_plan.json lives in L3 state, never scratch or disposable media caches.
+    assert ws1.fx_plan_path not in ws1.scratch_targets()
+    assert ws1.fx_plan_path not in ws1.media_cache_targets()
+    assert ws1.storage_breakdown()["state_bytes"] >= ws1.fx_plan_path.stat().st_size
+
+    # Downstream commands auto-load workspace fx_plan.json when --fx-plan is omitted.
+    fmt_res = pipeline_stages.impl_format_layout(str(v1), None)
+    assert fmt_res["fx_plan_source"] == "workspace"
+    assert Path(fmt_res["fx_plan"]) == ws1.fx_plan_path
+    assert fmt_res["limit_source"] == "fx_plan"
+
+    # Drift in workspace fx_plan.json is surfaced by lint and verify without passing --fx-plan.
+    drifted = json.loads(ws1.fx_plan_path.read_text(encoding="utf-8"))
+    drifted["orig_style"]["margin_v"] = 210
+    ws1.fx_plan_path.write_text(json.dumps(drifted), encoding="utf-8")
+
+    lint_res = edit_cmd._impl_lint(str(v1), None)
+    assert lint_res["fx_plan_source"] == "workspace"
+    assert any(i["code"] == "FX_BASELINE_DRIFT" for i in lint_res["issues"])
+
+    ver_res = plan_cmd._impl_verify(str(v1), None)
+    assert ver_res["fx_plan_source"] == "workspace"
+    assert any(i["code"] == "FX_BASELINE_DRIFT" for i in ver_res["review_items"])
+
+    exp_res = io_cmd._impl_export(str(v1), None, format="json")
+    assert exp_res["fx_plan_source"] == "workspace"
+    assert Path(exp_res["fx_plan"]) == ws1.fx_plan_path

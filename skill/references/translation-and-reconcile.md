@@ -90,9 +90,9 @@ The response includes current `revision`, up to 5 prior translated context lines
 
 ## Non-Destructive Layout & Lint
 
-`subhue format-layout --for <video> [--aspect landscape|portrait|square] [--fx-plan fx_plan.json] [--max-units <float>] [--orig-max-units <float>] [--tr-max-units <float>]` writes **only** `layout.orig_breaks` / `layout.tr_breaks`:
+`subhue format-layout --for <video> [--aspect landscape|portrait|square] [--fx-plan PATH] [--max-units <float>] [--orig-max-units <float>] [--tr-max-units <float>]` writes **only** `layout.orig_breaks` / `layout.tr_breaks`:
 - Base limits (`LINE_LIMITS` / `SPEECH_MAX_UNITS`): `24` / `12` / `15` for singing and `30` / `16` / `20` balanced two-line caps for long `speech` cues (`landscape` / `portrait` / `square`).
-- **Dynamic sizing**: scales from true aspect ratio when `display_width / display_height` deviates > 12% from the nominal ratio, or computes real per-line pixel budgets for `orig` and `tr` separately when `--fx-plan fx_plan.json` is supplied (using `safe_zones`, `margin_h`, `font_size`, and `spacing`).
+- **Dynamic sizing**: scales from true aspect ratio when `display_width / display_height` deviates > 12% from the nominal ratio, or computes real per-line pixel budgets for `orig` and `tr` separately when `--fx-plan` is supplied or `<workspace>/fx_plan.json` exists (using `safe_zones`, `margin_h`, `font_size`, and `spacing`).
 - Respects CJK kinsoku rules, avoids splitting Latin/katakana words or numbers, prioritizes comma/pause boundaries, absorbs flicker gaps < 200ms, and pads ultra-short cues to 600ms. It never alters `text` or `translations`.
 
 ## Timing Refinement SOP (Fast Singing / Live Choruses)
@@ -105,7 +105,7 @@ After `align`, run `subhue lint --for <video>` (or `subhue inspect --for <video>
 
 Cross-check suspect windows using `align --aligner ctc` (when `align-ctc` env is installed), short overlapping ASR slices, or 50ms vocal-stem RMS energy valleys. For a constant global or section-wide offset (e.g. re-encoded audio delay), prefer `subhue shift --for <video> --offset-ms <N> [--section MM:SS-MM:SS]` over per-line edits. For uncertain live MC, English hooks, or crowd calls, never trust raw ASR blindly—extract short audio clips (e.g., `ffmpeg -y -i <media> -ss <start> -to <end> -vn -c:a libmp3lame -q:a 4 <clip.mp3>`) into a scratch folder and verify directly by listening / multimodal audio inspection. Apply verified fixes through `subhue patch` (`"mode": "proofread"`, `"op": "set_timing"` with `start_ms` / `end_ms`) rather than editing stage JSON by hand, then re-run `format-layout` before `preview-frame` or `burn`.
 
-Run `subhue lint --for <video> --fx-plan fx_plan.json --strict` (or `--font <name>` when no plan file exists) to validate split `font` / `translation_font` / `accent_font` glyphs without false `MISSING_FONT` warnings, and drill in with `subhue inspect --for <video> --codes CODE1,CODE2 --limit 50`.
+Run `subhue lint --for <video> [--fx-plan PATH] --strict` (auto-loads `<workspace>/fx_plan.json` if present, or use `--font <name>` when no plan file exists) to validate split `font` / `translation_font` / `accent_font` glyphs without false `MISSING_FONT` warnings, and drill in with `subhue inspect --for <video> --codes CODE1,CODE2 --limit 50`.
 
 | Code | Severity | Meaning |
 | --- | --- | --- |

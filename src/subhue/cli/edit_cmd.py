@@ -490,14 +490,17 @@ def _impl_lint(
     target_language: str | None = None
     font_check = None
     loaded_plan = None
+    from .common import resolve_fx_plan_path
+
+    resolved_fx_plan, fx_plan_source = resolve_fx_plan_path(fx_plan, ws=ws)
     try:
-        if fx_plan or display_mode is not None:
+        if resolved_fx_plan or display_mode is not None:
             from .common import check_plan_fonts, load_fx_plan, plan_font_families
 
-            plan = load_fx_plan(fx_plan, display_mode=display_mode, cfg=cfg)
+            plan = load_fx_plan(resolved_fx_plan, display_mode=display_mode, cfg=cfg)
             effective_display_mode = plan.display_mode
             target_language = plan.translation_language
-            if fx_plan:
+            if resolved_fx_plan:
                 loaded_plan = plan
                 font_check = check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
             else:
@@ -533,6 +536,8 @@ def _impl_lint(
         "ok": result["ok"],
         "stage": stage,
         "revision": ir.revision,
+        "fx_plan": resolved_fx_plan,
+        "fx_plan_source": fx_plan_source,
         "counts": result["counts"],
         "issues": result["issues"],
         "coverage": result["coverage"],

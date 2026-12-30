@@ -364,11 +364,11 @@ def impl_format_layout(
     require_fresh(ws, base_stage)
     ir = ws.load_stage(base_stage)
     overrides = cfg.get("layout", {})
-    loaded_plan = None
-    if fx_plan:
-        from .common import load_fx_plan
+    from .common import load_fx_plan_with_source
 
-        loaded_plan = load_fx_plan(fx_plan)
+    loaded_plan, resolved_fx_plan, fx_plan_source = load_fx_plan_with_source(fx_plan, ws=ws)
+    if fx_plan_source == "default":
+        loaded_plan = None
     report = format_layout(
         ir,
         aspect_profile=aspect,
@@ -387,6 +387,8 @@ def impl_format_layout(
         "workspace": str(ws.run_dir),
         "base_stage": base_stage,
         "stage": "07_formatted",
+        "fx_plan": resolved_fx_plan,
+        "fx_plan_source": fx_plan_source,
         **report,
         "next": "run `subhue lint`, then `subhue preview-frame` and `subhue burn` / `subhue mux`",
     }

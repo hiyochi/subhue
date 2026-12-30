@@ -29,6 +29,7 @@ STAGE_ORDER = [
     "07_formatted",
 ]
 STAGE_FILES = {stage: f"{stage}.json" for stage in STAGE_ORDER}
+FX_PLAN_FILENAME = "fx_plan.json"
 
 
 def now_iso() -> str:
@@ -229,6 +230,10 @@ class Workspace:
     @property
     def media(self) -> dict[str, Any] | None:
         return self.load_manifest().get("media")
+
+    @property
+    def fx_plan_path(self) -> Path:
+        return self.run_dir / FX_PLAN_FILENAME
 
     def set_media(self, media: dict[str, Any]) -> None:
         with self.lock():

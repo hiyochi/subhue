@@ -183,17 +183,17 @@ subhue refine-timing --for ./song.mp4
 subhue view --for ./song.mp4 --compact --window 0:40
 subhue patch --for ./song.mp4 --file ./tr_patch.json
 
-# 6. 非破坏性折行、自动样式推荐（含 review_items 与可选标题卡）、分字段字体体检与预览遥测
+# 6. 非破坏性折行、自动样式推荐（默认写入 .subwork/runs/<run>/fx_plan.json，含 review_items 与可选标题卡）、分字段字体体检与预览遥测
 subhue format-layout --for ./song.mp4
-subhue suggest-fx --for ./song.mp4 --out ./fx_plan.json --title "Song Title" --subtitle "Artist"
-subhue lint --for ./song.mp4 --fx-plan ./fx_plan.json --strict
-subhue preview-frame --for ./song.mp4 --fx-plan ./fx_plan.json --scale 720p --contact-sheet 2x2
+subhue suggest-fx --for ./song.mp4 --title "Song Title" --subtitle "Artist"
+subhue lint --for ./song.mp4 --strict
+subhue preview-frame --for ./song.mp4 --scale 720p --contact-sheet 2x2
 
-# 7. 试烧验收 -> 全片烧录 / 无损 MKV 封装（试烧与正式输出默认路径分离，默认不覆盖已有文件）
-subhue burn --for ./song.mp4 --fx-plan ./fx_plan.json --range 00:40-00:55
-subhue burn --for ./song.mp4 --fx-plan ./fx_plan.json --quality high --async
+# 7. 试烧验收 -> 全片烧录 / 无损 MKV 封装（自动读取工作区内的 fx_plan.json；试烧与正式输出默认路径分离，默认不覆盖已有文件）
+subhue burn --for ./song.mp4 --range 00:40-00:55
+subhue burn --for ./song.mp4 --quality high --async
 subhue wait --check
-subhue mux --for ./song.mp4 --fx-plan ./fx_plan.json
+subhue mux --for ./song.mp4
 subhue verify --for ./song.mp4 --file ./song.subhue.mp4 --strict
 ```
 

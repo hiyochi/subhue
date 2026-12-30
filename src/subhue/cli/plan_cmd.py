@@ -32,7 +32,7 @@ from ..providers.registry import provider_recipients_map, provider_stability_map
 from ..schema.response import EXIT_POLICY, SubhueError
 from .common import (
     guarded,
-    load_fx_plan,
+    load_fx_plan_with_source,
     load_latest,
     project_dir,
     stale_summary,
@@ -273,11 +273,17 @@ def _impl_plan(
     profile_fallback = str((cfg.get("defaults") or {}).get("profile_fallback") or "").strip()
     if profile_arg == "auto" and unattended and profile_fallback:
         effective_profile_arg = profile_fallback
-    plan = load_fx_plan(fx_plan, display_mode=display_mode, cfg=cfg)
+    plan_ws: Workspace | None = None
+    if work_dir:
+        try:
+            plan_ws = Workspace.find(project_dir(), work_dir=work_dir)
+        except SubhueError:
+            plan_ws = None
+    plan, _, fx_plan_source = load_fx_plan_with_source(fx_plan, ws=plan_ws, display_mode=display_mode, cfg=cfg)
     display_mode_source = (
         "cli"
         if display_mode is not None
-        else ("fx_plan" if fx_plan else ("config" if configured_display_mode(cfg) is not None else "default"))
+        else ("fx_plan" if fx_plan_source != "default" else ("config" if configured_display_mode(cfg) is not None else "default"))
     )
     profile_name, profile, skipped = _resolve_profile_cfg(
         cfg,
@@ -704,7 +710,7 @@ def _impl_verify(
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
-    plan = load_fx_plan(fx_plan, display_mode=display_mode)
+    plan, resolved_fx_plan, fx_plan_source = load_fx_plan_with_source(fx_plan, ws=ws, display_mode=display_mode)
     stale_stages = stale_summary(ws)
     coverage = compute_translation_coverage(
         ir,
@@ -717,7 +723,7 @@ def _impl_verify(
         display_mode=plan.display_mode,
         target_language=plan.translation_language,
     )
-    if fx_plan:
+    if resolved_fx_plan:
         from ..postprocess.linter import lint_fx_plan
 
         fx_issues = lint_fx_plan(ir, plan, baseline=ws.manifest.get("fx_plan_baseline"))
@@ -762,6 +768,8 @@ def _impl_verify(
         "revision": ir.revision,
         "display_mode": plan.display_mode,
         "translation_language": plan.translation_language,
+        "fx_plan": resolved_fx_plan,
+        "fx_plan_source": fx_plan_source,
         "delivery_status": delivery_status,
         "deliverable": not blockers,
         "blockers": blockers,

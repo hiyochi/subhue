@@ -12,6 +12,7 @@ Every video gets its own directory under `<workspace_root>/runs/{safe_slug}_{fin
 05_timed.json     # refine-timing (sets manifest.frozen = true)
 06_translated.json# patch (mode: translate_only)
 07_formatted.json # format-layout
+fx_plan.json      # per-video FX config (written by suggest-fx; user/agent-editable, preserved in L3 state)
 manifest.json     # stage hashes, upstream_hash, revision, stale flags, frozen
 patches/          # rev_XXXX.json (audit log) + rev_XXXX.before.json (rollback state)
 stems/           # L2: vocals_stereo.wav shared across transcribe and align

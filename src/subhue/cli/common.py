@@ -214,9 +214,23 @@ def record_decision(
         ws.save_manifest()
 
 
-def load_fx_plan(
+def resolve_fx_plan_path(
     file: str | None,
     *,
+    ws: Workspace | None = None,
+) -> tuple[str | None, str]:
+    """Resolve an fx_plan path with precedence: explicit > workspace > default."""
+    if file:
+        return file, "explicit"
+    if ws is not None and ws.fx_plan_path.is_file():
+        return str(ws.fx_plan_path), "workspace"
+    return None, "default"
+
+
+def load_fx_plan_with_source(
+    file: str | None,
+    *,
+    ws: Workspace | None = None,
     display_mode: str | None = None,
     cfg: dict[str, Any] | None = None,
 ):
@@ -230,7 +244,8 @@ def load_fx_plan(
             f"unsupported display mode: {display_mode!r}",
             details={"options": sorted(VALID_DISPLAY_MODES)},
         )
-    if not file:
+    resolved_file, source = resolve_fx_plan_path(file, ws=ws)
+    if not resolved_file:
         plan = FxPlan()
         if cfg is not None:
             updates: dict[str, Any] = {}
@@ -243,7 +258,7 @@ def load_fx_plan(
             if updates:
                 plan = plan.model_copy(update=updates)
     else:
-        path = Path(file).expanduser()
+        path = Path(resolved_file).expanduser()
         if not path.is_file():
             raise SubhueError("FX_PLAN_NOT_FOUND", f"fx plan not found: {path}")
         try:
@@ -252,6 +267,17 @@ def load_fx_plan(
             raise SubhueError("FX_PLAN_INVALID", f"invalid fx plan: {exc}") from exc
     if display_mode is not None:
         plan = plan.model_copy(update={"display_mode": display_mode})
+    return plan, resolved_file, source
+
+
+def load_fx_plan(
+    file: str | None,
+    *,
+    ws: Workspace | None = None,
+    display_mode: str | None = None,
+    cfg: dict[str, Any] | None = None,
+):
+    plan, _, _ = load_fx_plan_with_source(file, ws=ws, display_mode=display_mode, cfg=cfg)
     return plan
 
 

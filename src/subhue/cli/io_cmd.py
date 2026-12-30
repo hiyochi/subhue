@@ -52,7 +52,7 @@ from .common import (
     workspace_required,
 )
 from .common import (
-    load_fx_plan as _load_plan,
+    load_fx_plan_with_source as _load_plan_with_source,
 )
 from .io_preview import run_preview_frame
 
@@ -262,7 +262,9 @@ def _impl_export(
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
-    plan = _load_plan(fx_plan, display_mode=display_mode, cfg=cfg)
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
+        fx_plan, ws=ws, display_mode=display_mode, cfg=cfg
+    )
     effective_allow_incomplete = allow_incomplete or bool(
         cfg.get("policies", {}).get("allow_incomplete_delivery", False)
     )
@@ -341,6 +343,8 @@ def _impl_export(
             "segments": len(seg_items),
             "with_words": with_words,
             "compact_words": compact_words if with_words else False,
+            "fx_plan": resolved_fx_plan,
+            "fx_plan_source": fx_plan_source,
             "coverage": coverage,
             "warnings": cov_warnings,
         }
@@ -378,6 +382,8 @@ def _impl_export(
         "files": files,
         "render_mode": rendered_info["plan"].render_mode,
         "editable": editable,
+        "fx_plan": resolved_fx_plan,
+        "fx_plan_source": fx_plan_source,
         "stats": rendered_info["rendered"]["stats"],
         "play_res": rendered_info["rendered"]["play_res"],
         "coverage": coverage,
@@ -385,7 +391,7 @@ def _impl_export(
         "degraded": rendered_info["degraded"],
         "warnings": [*cov_warnings, *rendered_info["warnings"]],
     }
-    record_fx_plan_usage(ws, "export", fx_plan, rendered_info["plan"])
+    record_fx_plan_usage(ws, "export", resolved_fx_plan, rendered_info["plan"])
     record_stage_metric(ws, "export", duration_ms=round((time.perf_counter() - t0) * 1000), extra={"format": fmt})
     if editable_meta is not None:
         payload["editable_meta"] = editable_meta
@@ -663,10 +669,12 @@ def _impl_preview_frame(
             "AUDIO_ONLY",
             "preview-frame requires a video stream; audio-only source needs a cover",
         )
-    plan = _load_plan(fx_plan, display_mode=display_mode, cfg=cfg)
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
+        fx_plan, ws=ws, display_mode=display_mode, cfg=cfg
+    )
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir)
-    record_fx_plan_usage(ws, "preview_frame", fx_plan, rendered_info["plan"])
-    return run_preview_frame(
+    record_fx_plan_usage(ws, "preview_frame", resolved_fx_plan, rendered_info["plan"])
+    preview_res = run_preview_frame(
         ws,
         cfg,
         stage,
@@ -679,6 +687,11 @@ def _impl_preview_frame(
         out=out,
         detect_safe_zones=detect_safe_zones,
     )
+    return {
+        **preview_res,
+        "fx_plan": resolved_fx_plan,
+        "fx_plan_source": fx_plan_source,
+    }
 
 
 def _impl_burn(
@@ -781,7 +794,9 @@ def _impl_burn(
             "audio-only source requires --cover IMAGE_PATH for burn",
             hint="provide a cover image or use `subhue mux`",
         )
-    plan = _load_plan(fx_plan, display_mode=display_mode, cfg=cfg)
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
+        fx_plan, ws=ws, display_mode=display_mode, cfg=cfg
+    )
     effective_allow_incomplete = allow_incomplete or bool(
         cfg.get("policies", {}).get("allow_incomplete_delivery", False)
     )
@@ -854,7 +869,7 @@ def _impl_burn(
     )
     for dec in auto_decisions:
         record_decision(ws, "burn", dec["kind"], dec["value"], source=dec["source"])
-    record_fx_plan_usage(ws, "burn", fx_plan, rendered_info["plan"])
+    record_fx_plan_usage(ws, "burn", resolved_fx_plan, rendered_info["plan"])
     record_stage_metric(ws, "burn", duration_ms=round((time.perf_counter() - t0_burn) * 1000))
     warnings = [*cov_warnings, *rendered_info["warnings"]]
     if media.get("is_vfr") and not cfr:
@@ -869,6 +884,8 @@ def _impl_burn(
         "workspace": str(ws.run_dir),
         "stage": stage,
         "is_trial_range": bool(range_ms),
+        "fx_plan": resolved_fx_plan,
+        "fx_plan_source": fx_plan_source,
         "coverage": coverage,
         "warnings": warnings,
         "hdr_reference_white_nits": cfg["burn"].get("hdr_reference_white_nits", 203) if preserve_hdr else None,
@@ -894,7 +911,9 @@ def _impl_mux(
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
-    plan = _load_plan(fx_plan, display_mode=display_mode, cfg=cfg)
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
+        fx_plan, ws=ws, display_mode=display_mode, cfg=cfg
+    )
     effective_allow_incomplete = allow_incomplete or bool(
         cfg.get("policies", {}).get("allow_incomplete_delivery", False)
     )
@@ -992,7 +1011,7 @@ def _impl_mux(
     out_tracks = _probe_streams_summary(part, cfg)
     total_sub_count = sum(1 for s in out_tracks if s.get("codec_type") == "subtitle")
     os.replace(part, out_path)
-    record_fx_plan_usage(ws, "mux", fx_plan, rendered_info["plan"])
+    record_fx_plan_usage(ws, "mux", resolved_fx_plan, rendered_info["plan"])
     record_stage_metric(ws, "mux", duration_ms=round((time.perf_counter() - t0_mux) * 1000))
     return {
         "ok": True,
@@ -1000,6 +1019,8 @@ def _impl_mux(
         "stage": stage,
         "output": str(out_path),
         "size_bytes": out_path.stat().st_size,
+        "fx_plan": resolved_fx_plan,
+        "fx_plan_source": fx_plan_source,
         "attachments": [str(a) for a, _ in attachments],
         "existing_subtitle_streams": existing_sub_count,
         "added_subtitle_streams": 1,
@@ -1305,12 +1326,11 @@ def _impl_suggest_fx(
                 pass
     if font_check.get("missing_fonts") or font_check.get("missing_glyphs"):
         warnings.append("recommended preset has missing fonts/glyphs; update font fields before burn")
-    out_path_str: str | None = None
-    if out:
-        out_path = Path(out).expanduser()
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        write_json_atomic(out_path, result["fx_plan"])
-        out_path_str = str(out_path)
+    out_path = Path(out).expanduser() if out else ws.fx_plan_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(out_path, result["fx_plan"])
+    out_path_str = str(out_path)
+    fx_plan_source = "explicit" if out else "workspace"
     record_fx_plan_usage(ws, "suggest_fx", out_path_str, plan)
     return {
         "ok": True,
@@ -1328,6 +1348,7 @@ def _impl_suggest_fx(
         "bilingual_match": bilingual_match,
         "font_check": font_check,
         "output": out_path_str,
+        "fx_plan_source": fx_plan_source,
         "fx_plan": result["fx_plan"],
         "warnings": warnings,
     }
@@ -1338,7 +1359,11 @@ def suggest_fx_cmd(
     work_dir: str | None = typer.Option(None, "-w"),
     sample_frames: bool = typer.Option(True, "--sample/--no-sample"),
     samples: int = typer.Option(6, "--samples", min=1, max=24),
-    out: str | None = typer.Option(None, "--out"),
+    out: str | None = typer.Option(
+        None,
+        "--out",
+        help="output path (defaults to <workspace>/fx_plan.json)",
+    ),
     title: str | None = typer.Option(None, "--title", help="optional song title for title_card"),
     subtitle: str = typer.Option("", "--subtitle", help="optional subtitle for title_card"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),

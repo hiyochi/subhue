@@ -77,6 +77,8 @@ def _ws_brief(ws: Workspace) -> dict:
     if not ws.has_stage("01_raw") and not ws.has_stage("05_timed"):
         missing_inputs.append("transcript (01_raw via transcribe or 05_timed via import-sub --init)")
     running_jobs = [j for j in jobs if j.get("status") == "running"]
+    ws_fx_plan = ws.fx_plan_path
+    fx_meta = manifest.get("fx_plan") if isinstance(manifest.get("fx_plan"), dict) else None
     return {
         "workspace": str(ws.run_dir),
         "video": manifest.get("video"),
@@ -92,6 +94,12 @@ def _ws_brief(ws: Workspace) -> dict:
         "total_count": total_count if total_count is not None else 0,
         "proposals": len(ir.reconcile_proposals) if ir else 0,
         "host_agent": host_agent_progress(ws.run_dir),
+        "fx_plan": {
+            "path": str(ws_fx_plan) if ws_fx_plan.is_file() else (fx_meta.get("path") if fx_meta else None),
+            "workspace_path": str(ws_fx_plan),
+            "exists": ws_fx_plan.is_file(),
+            "last_used": fx_meta,
+        },
         "stages": {
             stage: {
                 "exists": stage in stages and ws.has_stage(stage),

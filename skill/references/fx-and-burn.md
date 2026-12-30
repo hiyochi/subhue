@@ -2,13 +2,13 @@
 
 ## Declarative `fx_plan.json`
 
-Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. **Default style first — do not hand-write `fx_plan.json` from scratch**: always start from `subhue suggest-fx --for <video> --out fx_plan.json` (keeping the file in the project directory or `.subwork/runs/<run>/fx_plan.json` rather than an OS temp folder). When the user has not explicitly asked for style changes, preserve `suggest-fx`'s fonts, punctuation cleanup (`strip_trailing_punct`, `replace_inner_cjk_punct`), margins, `safe_zones`, `font_size`, and fades. Do **not** raise `margin_v` or `safe_zones.bottom` for speculative HUD overlap or transient UI elements; adjust them only for an explicit user request or a confirmed hard rendering collision (e.g., native/hardcoded bottom subtitles). `suggest-fx` records `manifest.fx_plan_baseline`; `lint --fx-plan` emits non-blocking `info` hints for `FX_SPEECH_GLOW`, `FX_TRANSLATION_COLOR`, `FX_TRANSLATION_MIRROR`, `FX_SYSTEM_DEFAULT_FONT`, and `FX_PUNCT_CLEANUP_OFF`, plus `warning` items for `FX_BASELINE_DRIFT` and `FX_ELEVATED_MARGIN` (also surfaced in `verify --fx-plan` `review_items`). Passing `--strict` confirms technical validity, not permission to restyle: cite the user request or observed rendering defect for every changed style field, or restore the default. Pick a starting preset via three-tier lookup (`./.subhue/styles/` project > `~/.config/subhue/styles/` global > built-in `templates/styles/`: `anime.json`, `landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`, `live_concert_kfx.json`, `rounded_soft.json`, `rounded_rose.json`, `lyric_cinema.json`, `variety_pop.json`), or generate a draft with `subhue suggest-fx --for <video> --out fx_plan.json [--title "Song Title" --subtitle "Artist"] [--preset <name>] [--display-mode <mode>] [--profile <profile>] [--font-style rounded|sans|serif|display]`:
+Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. **Default style first — do not hand-write `fx_plan.json` from scratch**: always start from `subhue suggest-fx --for <video>`, which writes `.subwork/runs/<run>/fx_plan.json` by default so multiple videos in the same directory never collide. Downstream commands (`format-layout`, `lint`, `preview-frame`, `export`, `mux`, `burn`, `verify`) automatically load `<run_dir>/fx_plan.json` when `--fx-plan` is omitted (precedence: explicit `--fx-plan` > `<run_dir>/fx_plan.json` > default `FxPlan()`, reported via `fx_plan_source`). Pass `--out <path>` (e.g. `{video_stem}.fx.json`) only when you want an external copy. `<run_dir>/fx_plan.json` is safe to edit in place (unlike `manifest.json`, IR snapshots, and `patches/`). When the user has not explicitly asked for style changes, preserve `suggest-fx`'s fonts, punctuation cleanup (`strip_trailing_punct`, `replace_inner_cjk_punct`), margins, `safe_zones`, `font_size`, and fades. Do **not** raise `margin_v` or `safe_zones.bottom` for speculative HUD overlap or transient UI elements; adjust them only for an explicit user request or a confirmed hard rendering collision (e.g., native/hardcoded bottom subtitles). `suggest-fx` records `manifest.fx_plan_baseline`; `lint` emits non-blocking `info` hints for `FX_SPEECH_GLOW`, `FX_TRANSLATION_COLOR`, `FX_TRANSLATION_MIRROR`, `FX_SYSTEM_DEFAULT_FONT`, and `FX_PUNCT_CLEANUP_OFF`, plus `warning` items for `FX_BASELINE_DRIFT` and `FX_ELEVATED_MARGIN` (also surfaced in `verify` `review_items`). Passing `--strict` confirms technical validity, not permission to restyle: cite the user request or observed rendering defect for every changed style field, or restore the default. Pick a starting preset via three-tier lookup (`./.subhue/styles/` project > `~/.config/subhue/styles/` global > built-in `templates/styles/`: `anime.json`, `landscape.json`, `portrait.json`, `square.json`, `live_concert_multi.json`, `live_concert_amber.json`, `live_concert_starry.json`, `live_concert_kfx.json`, `rounded_soft.json`, `rounded_rose.json`, `lyric_cinema.json`, `variety_pop.json`), or generate a draft with `subhue suggest-fx --for <video> [--title "Song Title" --subtitle "Artist"] [--preset <name>] [--display-mode <mode>] [--profile <profile>] [--font-style rounded|sans|serif|display] [--out path]`:
 - Samples keyframe hues (equal-weight chromatic pixel area) on landscape videos—including non-singing speech—to report `warm_ratio`, `cyan_ratio`, `starry_ratio`, `crimson_ratio`, `mean_v`, `stage_brightness`, and quantized `dominant_colors` (`#RRGGBB`), recommends `amber` / `starry` / `multi` for singing (or `landscape` when no `singing` segments exist), and adapts concert presets to stage brightness (`bright` bumps outline `+0.4`, `dark` caps `chorus_glow_blur` at `5.0`).
 - **Auto font & sizing**: selects language-aware fonts (`en`/`ja`/`zh`) favoring rounded candidates by default (`WenYuan Rounded SC` with sans fallback; `screencast` profile defaults to `sans`; configurable via `[fonts].preferred_style`, `[fonts.chains]`, `profile.font_candidates`, or `--font-style`), scales preset font sizes by target resolution, slightly boosts size in `original_only` mode, and balances mixed-script font sizes.
 - Auto-disables `karaoke` (recording the reason in `adjustments`) when > 25% of singing lines lack healthy word timing or on fast mixed-language singing.
 - Detects repeated `chorus` lines (bridging short 1–2 line gaps), labels `speech` as `mc`, filters `lalala` vocalizations, and conservatively flags a short ending climax line as `hook`.
 - Emits `review_items` (`mc_verify`, `long_cue` > 7s, `vocalization`) for targeted verification, and reports `adjustments` + `font_check` (pass `--no-sample` for IR-only mode).
-- Manage reusable themes with `subhue style list`, `subhue style save --name <name> --from fx_plan.json --scope project|global` (automatically strips per-video `title_card`, `calls`, and `segment_roles`), and `subhue style import-ass <file.ass> --name <name> [--style-name Default] [--scope project|global] [--dry-run]` (parses `PlayResY`, scales metrics to 1080p, converts `&HAABBGGRR` → `#RRGGBB`, and derives `top_track_scale` if a `*_up`/`Default_up` style exists).
+- Manage reusable themes with `subhue style list`, `subhue style save --name <name> --from .subwork/runs/<run>/fx_plan.json --scope project|global` (automatically strips per-video `title_card`, `calls`, and `segment_roles`), and `subhue style import-ass <file.ass> --name <name> [--style-name Default] [--scope project|global] [--dry-run]` (parses `PlayResY`, scales metrics to 1080p, converts `&HAABBGGRR` → `#RRGGBB`, and derives `top_track_scale` if a `*_up`/`Default_up` style exists).
 
 ### Preset & Stage FX Selection Guide
 - **Non-singing content**: choose by `aspect_profile` (`portrait` / `square` / `landscape`), keeping `tr_top`, `glow_fx: false`, `karaoke: false`, and solid white translations without speaker colors unless requested.
@@ -128,10 +128,10 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates. **Default style fi
 ## Preview & Telemetry Acceptance
 
 ```text
-subhue preview-frame --for <video> --fx-plan fx_plan.json --scale 720p --contact-sheet 2x2
+subhue preview-frame --for <video> --scale 720p --contact-sheet 2x2
 # or single frame / explicit timestamps:
-subhue preview-frame --for <video> --fx-plan fx_plan.json --at 00:45
-subhue preview-frame --for <video> --fx-plan fx_plan.json --times 00:10,00:45,01:20 --contact-sheet 3x1
+subhue preview-frame --for <video> --at 00:45
+subhue preview-frame --for <video> --times 00:10,00:45,01:20 --contact-sheet 3x1
 ```
 
 Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation`, `min_margin_px`, `font_fallback`, and bbox coordinates; top-level `telemetry_ok` summarizes pass/fail. Frames and `contact_sheet.png` are written under `.subwork/runs/<run>/preview/` unless `--out` is passed. If running ad-hoc `ffmpeg` frame checks outside `preview-frame`, always pass `-copyts -ss <T>` **before** `-i` so frame timestamps match the ASS timeline instead of resetting to `0:00`.
@@ -154,7 +154,7 @@ Flags: `--fx-plan`, `--quality archival|high|balanced|web`, `--hwaccel auto|cpu|
 ## Lossless Mux (`subhue mux`)
 
 ```text
-subhue mux --for <video> --fx-plan fx_plan.json [--editable] [--out out.mkv] [--allow-incomplete] [--overwrite]
+subhue mux --for <video> [--fx-plan PATH] [--editable] [--out out.mkv] [--allow-incomplete] [--overwrite]
 ```
 
 Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` collections while preserving `name` tables for `libass`), copies all existing video/audio/subtitle tracks verbatim (`-c copy`), and encodes & tags only the newly appended ASS subtitle track (`-c:s:<idx> ass`, reporting `existing_subtitle_streams`, `added_subtitle_streams`, `subtitle_streams`, and `tracks`). Without `--out`, writes `{stem}.{mode_tag}.r{rev:03d}.{fp6}.subhue.mkv` in the project directory. Existing outputs are protected (`OUTPUT_EXISTS` unless `--overwrite`).
@@ -179,7 +179,7 @@ subhue probe <video>
 subhue import-sub --for <video> --file existing.srt --init --language en
 
 # Round-trip editing in Aegisub:
-subhue export     --for <video> --format ass --fx-plan fx_plan.json --editable
+subhue export     --for <video> --format ass [--fx-plan PATH] --editable
 # edit in Aegisub, then preview diff & conflicts before applying:
 subhue import-sub --for <video> --file edited.ass --dry-run
 subhue import-sub --for <video> --file edited.ass [--base-revision N] [--allow-conflicts]
