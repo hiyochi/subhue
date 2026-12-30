@@ -265,6 +265,28 @@ def _count_meaningful_chars(text: str) -> int:
     return sum(1 for ch in text if ch.isalnum())
 
 
+def _has_repetition_loop(text: str) -> bool:
+    """Detect ASR repetition loops (repeated short n-grams or repeated sentence/phrase clauses)."""
+    import re
+
+    cleaned = " ".join((text or "").split())
+    if len(cleaned) < 12:
+        return False
+    # Character/CJK short-loop check (e.g. "ああああ" or "そうですね" x4).
+    if re.search(r"(.{2,8})\1{3,}", cleaned):
+        return True
+    # Word-phrase loop check (e.g. "Yeah, I'm starting to get jealous." x3+).
+    words = [re.sub(r"^[^\w]+|[^\w]+$", "", w.lower()) for w in cleaned.split()]
+    words = [w for w in words if w]
+    if len(words) >= 6:
+        for size in range(2, min(10, len(words) // 3) + 1):
+            for idx in range(len(words) - size * 3 + 1):
+                phrase = words[idx : idx + size]
+                if words[idx + size : idx + size * 2] == phrase and words[idx + size * 2 : idx + size * 3] == phrase:
+                    return True
+    return False
+
+
 def _is_collapsed_asr_chunk(
     data: Any,
     sr: int,
@@ -321,6 +343,7 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
     chunks: list[dict[str, Any]] = []
     retried_chunks: list[dict[str, Any]] = []
     collapsed_chunks: list[dict[str, Any]] = []
+    repeated_chunks: list[dict[str, Any]] = []
     warnings: list[str] = []
 
     context_text = str(payload.get("context") or "").strip()
@@ -358,7 +381,8 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
 
     def _process_result(s: int, e: int, text: str, depth: int = 0) -> None:
         collapsed, active_sec, n_chars = _is_collapsed_asr_chunk(data, int(sr), s, e, text)
-        if collapsed and (e - s) >= 10_000 and depth < 2:
+        repeated = _has_repetition_loop(text)
+        if (collapsed or repeated) and (e - s) >= 10_000 and depth < 2:
             mid = (s + e) // 2
             cut = _find_energy_valley_ms(data, int(sr), max(s + 4_000, mid - 3_000), min(e - 4_000, mid + 3_000), mid)
             if cut - s >= 4_000 and e - cut >= 4_000:
@@ -367,6 +391,7 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
                         "start_ms": s,
                         "end_ms": e,
                         "split_ms": cut,
+                        "reason": "repetition_loop" if repeated else "collapsed",
                         "prev_chars": n_chars,
                         "active_sec": round(active_sec, 1),
                     }
@@ -381,6 +406,9 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
             warnings.append(
                 f"qwen3-asr chunk {s}-{e}ms remained short ({n_chars} chars over {active_sec:.1f}s active audio)"
             )
+        if repeated:
+            repeated_chunks.append({"start_ms": s, "end_ms": e, "chars": n_chars, "text": text})
+            warnings.append(f"qwen3-asr chunk {s}-{e}ms contains repetition loop; inspect before refine-timing")
         chunks.append({"start_ms": s, "end_ms": e, "text": text})
 
     t_inf = time.perf_counter()
@@ -397,6 +425,7 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
         "batch_size": batch_size,
         "retried_chunks": retried_chunks,
         "collapsed_chunks": collapsed_chunks,
+        "repeated_chunks": repeated_chunks,
         "warnings": warnings,
         "worker_metrics": {"model_load_ms": model_load_ms, "inference_ms": inference_ms},
     }

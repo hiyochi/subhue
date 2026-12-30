@@ -560,22 +560,43 @@ def _normalize_lang_code(code: str | None) -> str | None:
     return None
 
 
-def _detect_script_lang(texts: list[str], language_hint: str | None = None) -> str:
-    joined = " ".join(t for t in texts if t)
-    if joined.strip():
-        kana = len(_KANA_RE.findall(joined))
-        han = len(_HAN_RE.findall(joined))
-        latin = len(_LATIN_RE.findall(joined))
-        if kana > 0 and (han + kana) > 0 and kana / (han + kana) >= 0.03:
-            return "ja"
-        if kana >= 2:
-            return "ja"
-        total = han + kana + latin
-        if total > 0:
-            if han / total >= 0.2:
-                return "zh"
-            if latin / total >= 0.5:
-                return "en"
+def _detect_script_lang(
+    texts: list[str],
+    language_hint: str | None = None,
+    *,
+    weights: list[float] | None = None,
+) -> str:
+    if weights is not None and len(weights) == len(texts):
+        kana = 0.0
+        han = 0.0
+        latin = 0.0
+        for text, raw_w in zip(texts, weights, strict=True):
+            if not text:
+                continue
+            w = max(0.0, float(raw_w))
+            if w <= 0.0:
+                continue
+            kana += len(_KANA_RE.findall(text)) * w
+            han += len(_HAN_RE.findall(text)) * w
+            latin += len(_LATIN_RE.findall(text)) * w
+    else:
+        joined = " ".join(t for t in texts if t)
+        kana = float(len(_KANA_RE.findall(joined))) if joined.strip() else 0.0
+        han = float(len(_HAN_RE.findall(joined))) if joined.strip() else 0.0
+        latin = float(len(_LATIN_RE.findall(joined))) if joined.strip() else 0.0
+    total = han + kana + latin
+    if total > 0:
+        cjk = han + kana
+        # Only classify as Japanese when CJK scripts make up a meaningful share overall,
+        # so English commentary quoting a few kana terms stays Latin-primary.
+        if cjk / total >= 0.20:
+            if kana > 0 and kana / cjk >= 0.03:
+                return "ja"
+            if kana >= 2:
+                return "ja"
+            return "zh"
+        if latin / total >= 0.50:
+            return "en"
     return _normalize_lang_code(language_hint) or "zh"
 
 
@@ -777,13 +798,24 @@ def build_fx_suggestion(
             plan_data["karaoke"] = False
             adjustments.append(k_reason)
 
+    orig_texts = [s.text for s in ir.segments]
+    orig_weights = [max(1.0, float(s.end_ms - s.start_ms)) for s in ir.segments]
     orig_lang = _detect_script_lang(
-        [s.text for s in ir.segments],
+        orig_texts,
         language_hint=next((s.language for s in ir.segments if s.language), None),
+        weights=orig_weights,
     )
     tr_key = str(plan_data.get("translation_language") or "zh-CN")
-    tr_texts = [s.translations.get(tr_key, "") for s in ir.segments if s.translations.get(tr_key)]
-    tr_lang = _detect_script_lang(tr_texts, language_hint=tr_key)
+    tr_items = [
+        (s.translations.get(tr_key, ""), max(1.0, float(s.end_ms - s.start_ms)))
+        for s in ir.segments
+        if s.translations.get(tr_key)
+    ]
+    tr_lang = _detect_script_lang(
+        [t for t, _ in tr_items],
+        language_hint=tr_key,
+        weights=[w for _, w in tr_items],
+    )
     fonts_cfg = cfg.get("fonts") or {}
     if font_style:
         style_category = font_style.strip().lower()

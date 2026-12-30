@@ -165,7 +165,7 @@ def _impl_view(
             "revision": ir.revision,
             "total_segments": total,
             "window": {"start": start, "end": end},
-            "glossary": load_glossary(ws.project_dir),
+            "glossary": load_glossary(ws.project_dir, ws=ws),
             "context": [{"id": s.id, "text": s.text, "translations": s.translations} for s in context_segs],
             "segments": [
                 {

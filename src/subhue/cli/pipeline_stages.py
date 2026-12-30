@@ -207,13 +207,40 @@ def impl_refine_timing(
         shots=shot_points,
         lock_singing=effective_lock_singing,
     )
+    zero_dur_ids = [s.id for s in ir.segments if s.end_ms <= s.start_ms and s.kind not in {"sound_event", "music"}]
+    repeat_loop_ids: list[str] = []
+    by_track_check: dict[int, list[Any]] = {}
+    for seg in ir.segments:
+        by_track_check.setdefault(seg.track, []).append(seg)
+    for segs in by_track_check.values():
+        segs.sort(key=lambda s: (s.start_ms, s.end_ms, s.id))
+        run_len = 0
+        prev_txt = None
+        for seg in segs:
+            txt = seg.text.strip()
+            if txt and txt == prev_txt:
+                run_len += 1
+            else:
+                run_len = 0
+                prev_txt = txt
+            if run_len >= 2:
+                repeat_loop_ids.append(seg.id)
+    preflight_warnings: list[str] = []
+    if repeat_loop_ids:
+        preflight_warnings.append(
+            f"{len(repeat_loop_ids)} repeat-loop segment(s) detected; inspect or delete via `proofread` `delete_segment`"
+        )
+    if zero_dur_ids:
+        preflight_warnings.append(
+            f"{len(zero_dur_ids)} zero-duration segment(s) detected (end_ms <= start_ms); repair timing or delete via `delete_segment`"
+        )
     with ws.lock():
         ws.load_manifest()
         ws.write_stage("05_timed", ir)
         ws.manifest["frozen"] = bool(freeze)
         ws.save_manifest()
     record_stage_metric(ws, "refine-timing", duration_ms=round((time.perf_counter() - t0) * 1000))
-    return {
+    payload: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "base_stage": base_stage,
@@ -221,8 +248,17 @@ def impl_refine_timing(
         "shot_cuts": len(shot_points),
         **report,
         "frozen": bool(freeze),
+        "zero_duration_count": len(zero_dur_ids),
+        "repeat_loop_count": len(repeat_loop_ids),
         "next": 'run `subhue view --compact` then `subhue patch --file <patch.json>` (with "mode": "translate_only", "base_revision": <rev>) (run `subhue unfreeze` if you still need structural edits)',
     }
+    if preflight_warnings:
+        payload["warnings"] = preflight_warnings
+        if zero_dur_ids:
+            payload["zero_duration_seg_ids"] = zero_dur_ids[:50]
+        if repeat_loop_ids:
+            payload["repeat_loop_seg_ids"] = repeat_loop_ids[:50]
+    return payload
 
 
 def impl_unfreeze(video: str | None, work_dir: str | None) -> dict[str, Any]:

@@ -192,6 +192,8 @@ class QwenAsrProvider(Provider):
             report["retried_chunks"] = result["retried_chunks"]
         if result.get("collapsed_chunks"):
             report["collapsed_chunks"] = result["collapsed_chunks"]
+        if result.get("repeated_chunks"):
+            report["repeated_chunks"] = result["repeated_chunks"]
         if isinstance(result.get("worker_metrics"), dict):
             report["worker_metrics"] = result["worker_metrics"]
         if warnings:

@@ -35,7 +35,13 @@ _RECONCILE_OPS = {
     "add_speaker",
     "set_layout",
 }
-_PROOFREAD_OPS = _RECONCILE_OPS | {"merge_speakers", "merge_segments", "split_segment", "set_timing"}
+_PROOFREAD_OPS = _RECONCILE_OPS | {
+    "merge_speakers",
+    "merge_segments",
+    "split_segment",
+    "delete_segment",
+    "set_timing",
+}
 
 
 class PatchOperation(BaseModel):
@@ -587,7 +593,13 @@ def apply_patch(
             if op.text is None:
                 raise SubhueError("PATCH_INVALID", "set_text requires text")
             old_text = seg.text
-            if op.text == old_text and op.color_spans is None and op.kind is None:
+            if (
+                op.text == old_text
+                and op.color_spans is None
+                and op.kind is None
+                and op.translation is None
+                and op.translation_color_spans is None
+            ):
                 summaries.append(f"set text no-op for {seg.id}")
                 continue
             seg.text = op.text
@@ -642,6 +654,25 @@ def apply_patch(
                 seg.ext["color_spans_dirty"] = False
             for lang, spans in seg.translation_color_spans.items():
                 _validate_spans(spans, seg.translations.get(lang, ""), seg.id)
+            tr_note: str | None = None
+            if op.translation is not None:
+                tr_lang = op.lang or "zh-CN"
+                seg.translations[tr_lang] = op.translation
+                tr_spans = op.translation_color_spans
+                if tr_spans is not None:
+                    _validate_spans(tr_spans, op.translation, seg.id)
+                    seg.translation_color_spans[tr_lang] = tr_spans
+                elif tr_lang in seg.translation_color_spans:
+                    _validate_spans(seg.translation_color_spans[tr_lang], op.translation, seg.id)
+                tr_note = f"translation[{tr_lang}]"
+            elif op.translation_color_spans is not None:
+                tr_lang = op.lang or "zh-CN"
+                _validate_spans(op.translation_color_spans, seg.translations.get(tr_lang, ""), seg.id)
+                if op.translation_color_spans:
+                    seg.translation_color_spans[tr_lang] = op.translation_color_spans
+                else:
+                    seg.translation_color_spans.pop(tr_lang, None)
+                tr_note = f"translation_color_spans[{tr_lang}]"
             if op.kind is not None:
                 if op.kind not in _VALID_KINDS:
                     raise SubhueError(
@@ -652,6 +683,8 @@ def apply_patch(
                 msg = f"set text and kind={op.kind} for {seg.id}"
             else:
                 msg = f"set text for {seg.id}"
+            if tr_note:
+                msg = f"{msg} + {tr_note}"
             summaries.append(f"{msg} ({word_sync_note})" if word_sync_note else msg)
         elif op.op == "set_kind":
             seg = _find_segment(new_ir, op.seg_id)
@@ -757,6 +790,23 @@ def apply_patch(
             summaries.append(_merge_segments(new_ir, op))
         elif op.op == "split_segment":
             summaries.append(_split_segment(new_ir, op, id_cursor))
+        elif op.op == "delete_segment":
+            raw_ids: list[str] = []
+            if op.seg_ids:
+                raw_ids.extend(op.seg_ids)
+            if op.seg_id:
+                raw_ids.append(op.seg_id)
+            unique_ids = list(dict.fromkeys(raw_ids))
+            if not unique_ids:
+                raise SubhueError("PATCH_INVALID", "delete_segment requires seg_id or seg_ids")
+            for sid in unique_ids:
+                _find_segment(new_ir, sid)
+            remove_set = set(unique_ids)
+            new_ir.segments = [s for s in new_ir.segments if s.id not in remove_set]
+            if len(unique_ids) == 1:
+                summaries.append(f"deleted segment {unique_ids[0]} (preserved remaining seg_ids)")
+            else:
+                summaries.append(f"deleted {len(unique_ids)} segments (preserved remaining seg_ids)")
         elif op.op == "set_timing":
             seg = _find_segment(new_ir, op.seg_id)
             if op.start_ms is None and op.end_ms is None:

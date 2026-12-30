@@ -53,6 +53,7 @@ from .common import (
     record_decision,
     record_stage_metric,
     require_fresh,
+    seed_workspace_glossary,
     start_background,
     workspace_required,
 )
@@ -757,6 +758,11 @@ def _impl_transcribe(
         "next": next_text,
         "next_action": next_action,
     }
+    if resolved_keyterms:
+        glossary_seeded = seed_workspace_glossary(ws, resolved_keyterms)
+        if glossary_seeded > 0:
+            result_payload["glossary_seeded"] = glossary_seeded
+            result_payload["glossary_path"] = str(ws.run_dir / "glossary.json")
     if isinstance(output.report, dict) and output.report.get("keyterms_ignored_reason"):
         result_payload["keyterms_ignored_reason"] = output.report["keyterms_ignored_reason"]
     if resolved_keyterms and not (isinstance(output.report, dict) and output.report.get("keyterms_ignored_reason")):

@@ -256,13 +256,20 @@ def _impl_export(
     with_words: bool = True,
     compact_words: bool = False,
     overwrite: bool = False,
+    bilingual_order: str | None = None,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
-    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(fx_plan, ws=ws, display_mode=display_mode, cfg=cfg)
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
+        fx_plan,
+        ws=ws,
+        display_mode=display_mode,
+        bilingual_order=bilingual_order,
+        cfg=cfg,
+    )
     effective_allow_incomplete = allow_incomplete or bool(
         cfg.get("policies", {}).get("allow_incomplete_delivery", False)
     )
@@ -657,6 +664,7 @@ def _impl_preview_frame(
     out: str | None = None,
     detect_safe_zones: bool | None = None,
     display_mode: str | None = None,
+    bilingual_order: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -667,7 +675,13 @@ def _impl_preview_frame(
             "AUDIO_ONLY",
             "preview-frame requires a video stream; audio-only source needs a cover",
         )
-    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(fx_plan, ws=ws, display_mode=display_mode, cfg=cfg)
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
+        fx_plan,
+        ws=ws,
+        display_mode=display_mode,
+        bilingual_order=bilingual_order,
+        cfg=cfg,
+    )
     rendered_info = _render_with_font_check(ir, plan, cfg, ws.project_dir)
     record_fx_plan_usage(ws, "preview_frame", resolved_fx_plan, rendered_info["plan"])
     preview_res = run_preview_frame(
@@ -709,6 +723,7 @@ def _impl_burn(
     display_mode: str | None = None,
     allow_incomplete: bool = False,
     overwrite: bool = False,
+    bilingual_order: str | None = None,
 ) -> dict[str, Any]:
     t0_burn = time.perf_counter()
     ws = workspace_required(video, work_dir)
@@ -723,6 +738,8 @@ def _impl_burn(
             args += ["--fx-plan", fx_plan]
         if display_mode:
             args += ["--display-mode", display_mode]
+        if bilingual_order:
+            args += ["--bilingual-order", bilingual_order]
         if quality:
             args += ["--quality", quality]
         if hwaccel:
@@ -790,7 +807,13 @@ def _impl_burn(
             "audio-only source requires --cover IMAGE_PATH for burn",
             hint="provide a cover image or use `subhue mux`",
         )
-    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(fx_plan, ws=ws, display_mode=display_mode, cfg=cfg)
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
+        fx_plan,
+        ws=ws,
+        display_mode=display_mode,
+        bilingual_order=bilingual_order,
+        cfg=cfg,
+    )
     effective_allow_incomplete = allow_incomplete or bool(
         cfg.get("policies", {}).get("allow_incomplete_delivery", False)
     )
@@ -899,13 +922,20 @@ def _impl_mux(
     display_mode: str | None = None,
     allow_incomplete: bool = False,
     overwrite: bool = False,
+    bilingual_order: str | None = None,
 ) -> dict[str, Any]:
     t0_mux = time.perf_counter()
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
-    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(fx_plan, ws=ws, display_mode=display_mode, cfg=cfg)
+    plan, resolved_fx_plan, fx_plan_source = _load_plan_with_source(
+        fx_plan,
+        ws=ws,
+        display_mode=display_mode,
+        bilingual_order=bilingual_order,
+        cfg=cfg,
+    )
     effective_allow_incomplete = allow_incomplete or bool(
         cfg.get("policies", {}).get("allow_incomplete_delivery", False)
     )
@@ -1046,6 +1076,7 @@ def export_cmd(
         help="encode words as [text, start_ms, end_ms] tuples in json/jsonl exports",
     ),
     overwrite: bool = typer.Option(False, "--overwrite", help="overwrite existing exported subtitle file(s)"),
+    bilingual_order: str | None = typer.Option(None, "--bilingual-order", help="orig_top | tr_top"),
 ) -> None:
     return guarded(_impl_export)(
         video,
@@ -1059,6 +1090,7 @@ def export_cmd(
         with_words,
         compact_words,
         overwrite,
+        bilingual_order,
     )
 
 
@@ -1110,9 +1142,20 @@ def preview_frame_cmd(
     out: str | None = typer.Option(None, "--out"),
     detect_safe_zones: bool | None = typer.Option(None, "--detect-safe-zones/--no-detect-safe-zones"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
+    bilingual_order: str | None = typer.Option(None, "--bilingual-order", help="orig_top | tr_top"),
 ) -> None:
     return guarded(_impl_preview_frame)(
-        video, work_dir, fx_plan, at, times, scale, contact_sheet, out, detect_safe_zones, display_mode
+        video,
+        work_dir,
+        fx_plan,
+        at,
+        times,
+        scale,
+        contact_sheet,
+        out,
+        detect_safe_zones,
+        display_mode,
+        bilingual_order,
     )
 
 
@@ -1137,6 +1180,7 @@ def burn_cmd(
         False, "--allow-incomplete", help="allow burning translated_only drafts with missing translations"
     ),
     overwrite: bool = typer.Option(False, "--overwrite", help="allow overwriting an existing output file"),
+    bilingual_order: str | None = typer.Option(None, "--bilingual-order", help="orig_top | tr_top"),
 ) -> None:
     return guarded(_impl_burn)(
         video,
@@ -1157,6 +1201,7 @@ def burn_cmd(
         display_mode,
         allow_incomplete,
         overwrite,
+        bilingual_order,
     )
 
 
@@ -1171,8 +1216,11 @@ def mux_cmd(
         False, "--allow-incomplete", help="allow muxing translated_only drafts with missing translations"
     ),
     overwrite: bool = typer.Option(False, "--overwrite", help="allow overwriting an existing output file"),
+    bilingual_order: str | None = typer.Option(None, "--bilingual-order", help="orig_top | tr_top"),
 ) -> None:
-    return guarded(_impl_mux)(video, work_dir, fx_plan, editable, out, display_mode, allow_incomplete, overwrite)
+    return guarded(_impl_mux)(
+        video, work_dir, fx_plan, editable, out, display_mode, allow_incomplete, overwrite, bilingual_order
+    )
 
 
 def _impl_suggest_fx(
@@ -1190,6 +1238,7 @@ def _impl_suggest_fx(
     profile: str | None = None,
     font_style: str | None = None,
     avoid_bottom: int | None = None,
+    bilingual_order: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     proj = project_dir()
@@ -1223,6 +1272,21 @@ def _impl_suggest_fx(
                 details={"options": sorted(VALID_DISPLAY_MODES)},
             )
         result["fx_plan"]["display_mode"] = display_mode
+    if bilingual_order is not None:
+        from .common import VALID_BILINGUAL_ORDERS
+
+        if bilingual_order not in VALID_BILINGUAL_ORDERS:
+            raise SubhueError(
+                "BAD_BILINGUAL_ORDER",
+                f"unsupported bilingual order: {bilingual_order!r}",
+                details={"options": sorted(VALID_BILINGUAL_ORDERS)},
+            )
+        old_order = result["fx_plan"].get("bilingual_order")
+        result["fx_plan"]["bilingual_order"] = bilingual_order
+        if old_order != bilingual_order:
+            result["adjustments"].append(
+                f"set bilingual_order {old_order!r} -> {bilingual_order!r} (--bilingual-order)"
+            )
     if avoid_bottom is not None:
         safe_zones = dict(result["fx_plan"].get("safe_zones") or {})
         old_bottom = int(safe_zones.get("bottom") or 0)
@@ -1376,6 +1440,11 @@ def suggest_fx_cmd(
         min=0,
         help="minimum safe_zones.bottom in pixels to avoid native/hardcoded bottom subtitles",
     ),
+    bilingual_order: str | None = typer.Option(
+        None,
+        "--bilingual-order",
+        help="override subtitle stacking order: orig_top | tr_top",
+    ),
 ) -> None:
     return guarded(_impl_suggest_fx)(
         video,
@@ -1392,6 +1461,7 @@ def suggest_fx_cmd(
         profile,
         font_style,
         avoid_bottom,
+        bilingual_order,
     )
 
 

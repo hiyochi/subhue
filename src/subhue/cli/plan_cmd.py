@@ -655,6 +655,33 @@ def _impl_plan(
     return payload
 
 
+def _parse_ass_time_ms(value: str) -> int | None:
+    parts = value.strip().split(":")
+    if len(parts) != 3:
+        return None
+    try:
+        hours = int(parts[0])
+        minutes = int(parts[1])
+        sec_str = parts[2]
+        if "." in sec_str:
+            secs_s, frac_s = sec_str.split(".", 1)
+            secs = int(secs_s)
+            ms = round(float(f"0.{frac_s}") * 1000)
+        else:
+            secs = int(sec_str)
+            ms = 0
+        return (hours * 3600 + minutes * 60 + secs) * 1000 + ms
+    except ValueError:
+        return None
+
+
+def _strip_ass_tags(text: str) -> str:
+    import re
+
+    cleaned = re.sub(r"\{[^}]*\}", "", text)
+    return cleaned.replace("\\N", " ").replace("\\n", " ").strip()
+
+
 def _verify_artifact(path: Path, cfg: dict[str, Any], expected_segments: int) -> tuple[dict[str, Any], list[str]]:
     blockers: list[str] = []
     if not path.is_file():
@@ -667,11 +694,50 @@ def _verify_artifact(path: Path, cfg: dict[str, Any], expected_segments: int) ->
     suffix = path.suffix.lower()
     if suffix in {".ass", ".ssa"}:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
-        dialogue_count = sum(1 for line in text.splitlines() if line.startswith("Dialogue: "))
+        dialogue_count = 0
+        zero_duration_events = 0
+        repeat_loop_events = 0
+        last_key: tuple[int | None, int | None, str, str] | None = None
+        last_layer: str | None = None
+        repeat_runs: dict[str, int] = {}
+        last_text_by_style: dict[str, str] = {}
+        for line in text.splitlines():
+            if not line.startswith("Dialogue: "):
+                continue
+            dialogue_count += 1
+            fields = line[len("Dialogue: ") :].split(",", 9)
+            if len(fields) < 10:
+                continue
+            layer = fields[0].strip()
+            start_ms = _parse_ass_time_ms(fields[1])
+            end_ms = _parse_ass_time_ms(fields[2])
+            if start_ms is not None and end_ms is not None and end_ms <= start_ms:
+                zero_duration_events += 1
+            style = fields[3].strip()
+            plain = _strip_ass_tags(fields[9])
+            if not plain:
+                continue
+            key = (start_ms, end_ms, style, plain)
+            # Skip multi-layer FX duplicates (e.g. glow + fill on different layers at the same span).
+            if key == last_key and layer != last_layer:
+                continue
+            if last_text_by_style.get(style) == plain:
+                repeat_runs[style] = repeat_runs.get(style, 0) + 1
+            else:
+                repeat_runs[style] = 0
+                last_text_by_style[style] = plain
+            if repeat_runs[style] >= 2:
+                repeat_loop_events += 1
+            last_key = key
+            last_layer = layer
         info["format"] = suffix.lstrip(".")
         info["dialogue_events"] = dialogue_count
+        info["zero_duration_events"] = zero_duration_events
+        info["repeat_loop_events"] = repeat_loop_events
         if expected_segments > 0 and dialogue_count == 0:
             blockers.append(f"ASS file contains 0 Dialogue events (expected >= 1 for {expected_segments} segments)")
+        if zero_duration_events > 0:
+            blockers.append(f"ASS file contains {zero_duration_events} zero-duration Dialogue event(s) (end <= start)")
         return info, blockers
     if suffix in {".srt", ".vtt"}:
         info["format"] = suffix.lstrip(".")
@@ -727,11 +793,17 @@ def _impl_verify(
     display_mode: str | None = None,
     strict: bool = False,
     require_ready: bool = False,
+    bilingual_order: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
-    plan, resolved_fx_plan, fx_plan_source = load_fx_plan_with_source(fx_plan, ws=ws, display_mode=display_mode)
+    plan, resolved_fx_plan, fx_plan_source = load_fx_plan_with_source(
+        fx_plan,
+        ws=ws,
+        display_mode=display_mode,
+        bilingual_order=bilingual_order,
+    )
     stale_stages = stale_summary(ws)
     coverage = compute_translation_coverage(
         ir,
@@ -747,7 +819,17 @@ def _impl_verify(
     if resolved_fx_plan:
         from ..postprocess.linter import lint_fx_plan
 
-        fx_issues = lint_fx_plan(ir, plan, baseline=ws.manifest.get("fx_plan_baseline"))
+        ignore_fields: set[str] = set()
+        if display_mode is not None:
+            ignore_fields.add("display_mode")
+        if bilingual_order is not None:
+            ignore_fields.add("bilingual_order")
+        fx_issues = lint_fx_plan(
+            ir,
+            plan,
+            baseline=ws.manifest.get("fx_plan_baseline"),
+            ignore_fields=ignore_fields or None,
+        )
         if fx_issues:
             lint["issues"].extend(fx_issues)
             for item in fx_issues:
@@ -863,12 +945,15 @@ def verify_cmd(
     ),
     fx_plan: str | None = typer.Option(None, "--fx-plan"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
+    bilingual_order: str | None = typer.Option(
+        None, "--bilingual-order", help="orig_top | tr_top (CLI override ignored for FX_BASELINE_DRIFT)"
+    ),
     strict: bool = typer.Option(
         False, "--strict", help="exit non-zero when delivery_status is blocked (needs_review stays exit 0)"
     ),
     require_ready: bool = typer.Option(False, "--require-ready", help="exit non-zero unless delivery_status is ready"),
 ) -> None:
-    return guarded(_impl_verify)(video, work_dir, file, fx_plan, display_mode, strict, require_ready)
+    return guarded(_impl_verify)(video, work_dir, file, fx_plan, display_mode, strict, require_ready, bilingual_order)
 
 
 def register(app: typer.Typer) -> None:

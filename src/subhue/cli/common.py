@@ -158,17 +158,50 @@ def load_latest(ws: Workspace, candidates: list[str] | None = None) -> tuple[str
     return stage, ws.load_stage(stage)
 
 
-def load_glossary(project: Path) -> dict[str, Any]:
-    path = project / "glossary.json"
-    if not path.is_file():
-        return {}
+def load_glossary(project: Path, *, ws: Workspace | None = None) -> dict[str, Any]:
     from ..core.workspace import read_json
 
-    try:
-        data = read_json(path)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    merged: dict[str, Any] = {}
+    candidates: list[Path] = []
+    if ws is not None:
+        candidates.append(ws.run_dir / "glossary.json")
+    candidates.append(project / "glossary.json")
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            data = read_json(path)
+            if isinstance(data, dict):
+                merged.update(data)
+        except Exception:
+            continue
+    return merged
+
+
+def seed_workspace_glossary(ws: Workspace, keyterms: list[str]) -> int:
+    """Seed workspace-level glossary.json with missing keyterms (empty target values)."""
+    from ..core.workspace import read_json, write_json_atomic
+
+    cleaned = [t.strip() for t in keyterms if isinstance(t, str) and t.strip()]
+    if not cleaned:
+        return 0
+    path = ws.run_dir / "glossary.json"
+    existing: dict[str, Any] = {}
+    if path.is_file():
+        try:
+            raw = read_json(path)
+            if isinstance(raw, dict):
+                existing = dict(raw)
+        except Exception:
+            existing = {}
+    added = 0
+    for term in cleaned:
+        if term not in existing:
+            existing[term] = ""
+            added += 1
+    if added > 0:
+        write_json_atomic(path, existing)
+    return added
 
 
 def ensure_cfg() -> dict[str, Any]:
@@ -181,6 +214,7 @@ def stale_summary(ws: Workspace) -> list[str]:
 
 
 VALID_DISPLAY_MODES = {"bilingual", "original_only", "translated_only"}
+VALID_BILINGUAL_ORDERS = {"orig_top", "tr_top"}
 
 
 def record_decision(
@@ -232,6 +266,7 @@ def load_fx_plan_with_source(
     *,
     ws: Workspace | None = None,
     display_mode: str | None = None,
+    bilingual_order: str | None = None,
     cfg: dict[str, Any] | None = None,
 ):
     from ..core.config import configured_display_mode
@@ -243,6 +278,12 @@ def load_fx_plan_with_source(
             "BAD_DISPLAY_MODE",
             f"unsupported display mode: {display_mode!r}",
             details={"options": sorted(VALID_DISPLAY_MODES)},
+        )
+    if bilingual_order is not None and bilingual_order not in VALID_BILINGUAL_ORDERS:
+        raise SubhueError(
+            "BAD_BILINGUAL_ORDER",
+            f"unsupported bilingual order: {bilingual_order!r}",
+            details={"options": sorted(VALID_BILINGUAL_ORDERS)},
         )
     resolved_file, source = resolve_fx_plan_path(file, ws=ws)
     if not resolved_file:
@@ -265,8 +306,13 @@ def load_fx_plan_with_source(
             plan = FxPlan.model_validate(read_json(path))
         except Exception as exc:
             raise SubhueError("FX_PLAN_INVALID", f"invalid fx plan: {exc}") from exc
+    overrides: dict[str, Any] = {}
     if display_mode is not None:
-        plan = plan.model_copy(update={"display_mode": display_mode})
+        overrides["display_mode"] = display_mode
+    if bilingual_order is not None:
+        overrides["bilingual_order"] = bilingual_order
+    if overrides:
+        plan = plan.model_copy(update=overrides)
     return plan, resolved_file, source
 
 
@@ -275,9 +321,16 @@ def load_fx_plan(
     *,
     ws: Workspace | None = None,
     display_mode: str | None = None,
+    bilingual_order: str | None = None,
     cfg: dict[str, Any] | None = None,
 ):
-    plan, _, _ = load_fx_plan_with_source(file, ws=ws, display_mode=display_mode, cfg=cfg)
+    plan, _, _ = load_fx_plan_with_source(
+        file,
+        ws=ws,
+        display_mode=display_mode,
+        bilingual_order=bilingual_order,
+        cfg=cfg,
+    )
     return plan
 
 

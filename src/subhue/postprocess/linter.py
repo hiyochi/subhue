@@ -79,6 +79,7 @@ def lint_fx_plan(
     plan: Any,
     *,
     baseline: dict[str, Any] | None = None,
+    ignore_fields: set[str] | frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Emit style advisories for risky overrides, elevated margins, or drift from suggest-fx baseline."""
     issues: list[dict[str, Any]] = []
@@ -137,9 +138,10 @@ def lint_fx_plan(
     current_summary = _fx_summary_for_diff(plan)
 
     if baseline_summary:
+        ignored = ignore_fields or frozenset()
         diffs: list[dict[str, Any]] = []
         for field, base_val in baseline_summary.items():
-            if field not in current_summary:
+            if field in ignored or field not in current_summary:
                 continue
             cur_val = current_summary[field]
             if not _fx_values_equal(field, base_val, cur_val):
@@ -270,7 +272,18 @@ def lint_ir(
                 )
                 break
         duration = seg.end_ms - seg.start_ms
-        if duration < FLICKER_MS:
+        if duration <= 0:
+            if not _is_delivery_excluded(seg):
+                issues.append(
+                    _issue(
+                        "error",
+                        "ZERO_DURATION",
+                        f"segment has non-positive duration ({duration}ms); invisible in ASS output",
+                        seg.id,
+                        duration_ms=duration,
+                    )
+                )
+        elif duration < FLICKER_MS:
             issues.append(
                 _issue("warning", "FLICKER", f"segment too short ({duration}ms)", seg.id, duration_ms=duration)
             )
