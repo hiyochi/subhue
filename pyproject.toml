@@ -89,6 +89,9 @@ subhue = ["data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = [
+    'ignore:codecs\.open\(\) is deprecated:DeprecationWarning:pypinyin\.(pinyin_dict|phrases_dict)',
+]
 
 [tool.ruff]
 target-version = "py311"
