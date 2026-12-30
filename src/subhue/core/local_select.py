@@ -32,7 +32,9 @@ PROVIDER_LANGUAGE_ALLOWLIST: dict[str, frozenset[str]] = {
     "haas-ja-v1.5": frozenset({"ja"}),
     "cohere-asr": frozenset({"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}),
     "cohere": frozenset({"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}),
-    "cohere-transcribe": frozenset({"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}),
+    "cohere-transcribe": frozenset(
+        {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
+    ),
 }
 
 _PROVIDER_MODEL_PROFILE_KEYS: dict[str, str] = {
@@ -133,9 +135,7 @@ def is_valid_faster_whisper_model(value: str) -> bool:
         return False
     low = raw.lower()
     return (
-        low in _FASTER_WHISPER_REPOS
-        or low.startswith(("systran/", "mobiuslabsgmbh/", "openai/"))
-        or Path(raw).exists()
+        low in _FASTER_WHISPER_REPOS or low.startswith(("systran/", "mobiuslabsgmbh/", "openai/")) or Path(raw).exists()
     )
 
 

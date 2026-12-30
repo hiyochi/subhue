@@ -29,7 +29,9 @@ def _register_cuda_dll_dirs() -> None:
                     pass
                 added_path.append(str(d))
     if added_path:
-        os.environ["PATH"] = os.pathsep.join([*added_path, existing_path]) if existing_path else os.pathsep.join(added_path)
+        os.environ["PATH"] = (
+            os.pathsep.join([*added_path, existing_path]) if existing_path else os.pathsep.join(added_path)
+        )
 
 
 _register_cuda_dll_dirs()

@@ -312,17 +312,19 @@ def _run_worker_keepalive(
             )
             _WORKER_POOL[key] = proc
 
-    assert proc.stdin is not None and proc.stdout is not None
+    stdin = proc.stdin
+    stdout = proc.stdout
+    assert stdin is not None and stdout is not None
     req_line = (json.dumps({"task": task, "payload": payload}, ensure_ascii=False) + "\n").encode("utf-8")
     result_holder: dict[str, Any] = {}
     error_holder: list[BaseException] = []
 
     def _exchange() -> None:
         try:
-            proc.stdin.write(req_line)  # type: ignore[union-attr]
-            proc.stdin.flush()  # type: ignore[union-attr]
+            stdin.write(req_line)
+            stdin.flush()
             while True:
-                line = proc.stdout.readline()  # type: ignore[union-attr]
+                line = stdout.readline()
                 if not line:
                     result_holder["eof"] = True
                     return

@@ -28,9 +28,7 @@ def test_install_env_local_asr_cu13_adds_cublas_cu12(tmp_path: Path, monkeypatch
 
     cmds: list[list[str]] = []
     monkeypatch.setattr(env_manager.shutil, "which", lambda name: "uv" if name == "uv" else None)
-    monkeypatch.setattr(
-        env_manager, "detect_gpu", lambda: {"kind": "cuda", "cuda_version": "13.5", "mps": False}
-    )
+    monkeypatch.setattr(env_manager, "detect_gpu", lambda: {"kind": "cuda", "cuda_version": "13.5", "mps": False})
     monkeypatch.setattr(env_manager, "_run", lambda cmd, **_kw: cmds.append(list(cmd)))
 
     res = env_manager.install_env(cfg, "local-asr", cuda="auto")
@@ -128,18 +126,18 @@ def test_qwen_asr_chunks_batches_and_falls_back(tmp_path: Path, monkeypatch: pyt
                 return [SimpleNamespace(text=f"seg_{i}") for i in range(len(audio))]
             return [SimpleNamespace(text="single")]
 
-    fake_np = types.ModuleType("numpy")
-    fake_np.mean = lambda arr, axis=None: arr  # type: ignore[attr-defined]
-    fake_np.asarray = lambda arr, dtype=None: arr  # type: ignore[attr-defined]
-    fake_np.sqrt = lambda arr: arr  # type: ignore[attr-defined]
-    fake_qwen_mod = types.ModuleType("qwen_asr")
-    fake_qwen_mod.Qwen3ASRModel = SimpleNamespace(from_pretrained=lambda *_a, **_kw: FakeModel())  # type: ignore[attr-defined]
-    fake_sf = types.ModuleType("soundfile")
-    fake_sf.read = lambda *_a, **_kw: ([0.0] * (16000 * 30), 16000)  # type: ignore[attr-defined]
-    fake_torch = types.ModuleType("torch")
-    fake_torch.bfloat16 = "bf16"  # type: ignore[attr-defined]
-    fake_torch.float32 = "fp32"  # type: ignore[attr-defined]
-    fake_torch.cuda = SimpleNamespace(is_available=lambda: True, empty_cache=lambda: None)  # type: ignore[attr-defined]
+    fake_np: Any = types.ModuleType("numpy")
+    fake_np.mean = lambda arr, axis=None: arr
+    fake_np.asarray = lambda arr, dtype=None: arr
+    fake_np.sqrt = lambda arr: arr
+    fake_qwen_mod: Any = types.ModuleType("qwen_asr")
+    fake_qwen_mod.Qwen3ASRModel = SimpleNamespace(from_pretrained=lambda *_a, **_kw: FakeModel())
+    fake_sf: Any = types.ModuleType("soundfile")
+    fake_sf.read = lambda *_a, **_kw: ([0.0] * (16000 * 30), 16000)
+    fake_torch: Any = types.ModuleType("torch")
+    fake_torch.bfloat16 = "bf16"
+    fake_torch.float32 = "fp32"
+    fake_torch.cuda = SimpleNamespace(is_available=lambda: True, empty_cache=lambda: None)
 
     monkeypatch.setitem(sys.modules, "numpy", fake_np)
     monkeypatch.setitem(sys.modules, "qwen_asr", fake_qwen_mod)
@@ -150,9 +148,7 @@ def test_qwen_asr_chunks_batches_and_falls_back(tmp_path: Path, monkeypatch: pyt
         asr_worker, "_plan_energy_valley_spans", lambda *_a, **_kw: [(0, 10_000), (10_000, 20_000), (20_000, 30_000)]
     )
 
-    res = asr_worker._task_qwen_asr_chunks(
-        {"audio_path": str(tmp_path / "a.wav"), "chunk_ms": 10_000, "batch_size": 2}
-    )
+    res = asr_worker._task_qwen_asr_chunks({"audio_path": str(tmp_path / "a.wav"), "chunk_ms": 10_000, "batch_size": 2})
     assert res["batch_size"] == 2
     assert len(res["chunks"]) == 3
     assert isinstance(calls[0], list) and len(calls[0]) == 2
@@ -177,10 +173,10 @@ def test_funasr_explicitly_passes_device(tmp_path: Path, monkeypatch: pytest.Mon
         def generate(self, **_kwargs: Any) -> list[dict[str, str]]:
             return [{"text": "你好"}]
 
-    fake_funasr = types.ModuleType("funasr")
-    fake_funasr.AutoModel = FakeAutoModel  # type: ignore[attr-defined]
-    fake_torch = types.ModuleType("torch")
-    fake_torch.cuda = SimpleNamespace(is_available=lambda: True)  # type: ignore[attr-defined]
+    fake_funasr: Any = types.ModuleType("funasr")
+    fake_funasr.AutoModel = FakeAutoModel
+    fake_torch: Any = types.ModuleType("torch")
+    fake_torch.cuda = SimpleNamespace(is_available=lambda: True)
 
     monkeypatch.setitem(sys.modules, "funasr", fake_funasr)
     monkeypatch.setitem(sys.modules, "torch", fake_torch)

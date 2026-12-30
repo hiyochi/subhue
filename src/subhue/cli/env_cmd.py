@@ -586,7 +586,9 @@ def _impl_install_skill(
 
 @env_app.command("status")
 def env_status_cmd(
-    probe_cuda: bool = typer.Option(False, "--probe-cuda", help="run real PyTorch/CT2/ORT CUDA probes inside installed venvs"),
+    probe_cuda: bool = typer.Option(
+        False, "--probe-cuda", help="run real PyTorch/CT2/ORT CUDA probes inside installed venvs"
+    ),
 ) -> None:
     return guarded(_impl_env_status)(probe_cuda)
 
@@ -619,7 +621,9 @@ def models_pull_cmd(
 
 
 def doctor_cmd(
-    probe_cuda: bool = typer.Option(False, "--probe-cuda", help="run real PyTorch/CT2/ORT CUDA probes inside installed venvs"),
+    probe_cuda: bool = typer.Option(
+        False, "--probe-cuda", help="run real PyTorch/CT2/ORT CUDA probes inside installed venvs"
+    ),
 ) -> None:
     return guarded(_impl_doctor)(probe_cuda)
 

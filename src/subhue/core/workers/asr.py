@@ -513,7 +513,9 @@ def _load_moss_local_bundle(
         load_kwargs: dict[str, Any] = {"dtype": dtype, "local_files_only": True}
         if attn_implementation:
             load_kwargs["attn_implementation"] = attn_implementation
-        model = MossTranscribeDiarizeForConditionalGeneration.from_pretrained(model_path, **load_kwargs).to(device).eval()
+        model = (
+            MossTranscribeDiarizeForConditionalGeneration.from_pretrained(model_path, **load_kwargs).to(device).eval()
+        )
         return processor, model
 
     raw_cfg.pop("adaptor_input_dim", None)
