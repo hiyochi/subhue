@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, ClassVar
 
-from ..core.runner import env_python, model_cache_dir
+from ..core.runner import env_python, model_cache_dir, worker_env_vars
 from ..core.workers.common import _snapshot_complete
 from ..schema.response import EXIT_DEPENDENCY, SubhueError
 from .base import (
@@ -104,10 +104,15 @@ class HaasJaProvider(Provider):
             "--chunk-seconds",
             str(chunk_seconds),
         ]
+        models_cfg = ctx.cfg.get("models") if isinstance(ctx.cfg, dict) else {}
+        onnx_prov = (
+            str(ctx.profile.get("onnx_provider") or (models_cfg or {}).get("onnx_provider") or "").strip().lower()
+        )
+        if onnx_prov in {"cpu", "cuda", "auto"}:
+            cmd.extend(["--provider", onnx_prov])
         for term in keyterms:
             cmd.extend(["--word", term])
-        env = os.environ.copy()
-        env["PYTHONIOENCODING"] = "utf-8"
+        env = worker_env_vars(ctx.cfg, "local-asr", python)
         proc = subprocess.run(
             cmd,
             cwd=str(runner_dir),

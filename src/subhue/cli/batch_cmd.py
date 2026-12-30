@@ -206,8 +206,14 @@ def _impl_batch(
                 continue
 
             eff_profile = str(job.get("profile") or profile_arg or defaults.get("profile") or "auto")
+            eff_tier = job.get("tier") or defaults.get("tier")
             eff_provider = job.get("provider") or defaults.get("provider")
             eff_model = job.get("model") or defaults.get("model")
+            eff_no_host_audio = bool(
+                job.get("no_host_audio") if "no_host_audio" in job else defaults.get("no_host_audio", False)
+            )
+            eff_decided_by = job.get("decided_by") or defaults.get("decided_by")
+            eff_decision_reason = job.get("decision_reason") or defaults.get("decision_reason")
             eff_offline = bool(job.get("offline") if "offline" in job else (offline or defaults.get("offline", False)))
             eff_display_mode = (
                 job.get("display_mode") or display_mode or defaults.get("display_mode") or configured_display_mode(cfg)
@@ -252,7 +258,11 @@ def _impl_batch(
                     fx_plan=eff_fx_plan,
                     check=True,
                     non_interactive=True,
+                    no_host_audio=eff_no_host_audio,
+                    tier=eff_tier,
+                    language=eff_language,
                 )
+                entry["tier"] = plan_res.get("tier")
                 entry["provider"] = plan_res["provider"]
                 entry["display_mode"] = plan_res["display_mode"]
                 if check_only:
@@ -283,6 +293,10 @@ def _impl_batch(
                         ref=eff_ref,
                         ref_format=eff_ref_format,
                         keyterms=eff_keyterms,
+                        no_host_audio=eff_no_host_audio,
+                        tier=eff_tier,
+                        decided_by=eff_decided_by,
+                        decision_reason=eff_decision_reason,
                     )
                     work_dir = tr_res["workspace"]
                     entry["workspace"] = work_dir

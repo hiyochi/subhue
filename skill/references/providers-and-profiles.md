@@ -20,8 +20,22 @@ Profiles support `extends` inheritance and an ordered `provider_chain` fallback 
 | `podcast` | `extends = speech` | `audio` | off | `direct` / `qwen3` | Back-compatible alias for `speech` |
 | `live_concert_agent` | `extends = live_concert` (`host_agent`) | `video` | `auto` | `auto` / `ctc` | `chunk_minutes = 4`, `max_chunk_mb = 12` |
 | `live_concert_local` | `extends = live_concert` (`qwen3-asr → faster-whisper`) | `audio` | `pre_transcribe` | `auto` / `ctc` | Offline / `allow_cloud_upload = false` |
+| `zh_meeting_local` | `moss-local → funasr → qwen3-asr` | `audio` | off | `direct` / `qwen3` | Offline Mandarin meetings / interviews with diarization |
+| `ja_speech_local` | `haas-ja → kanaria → qwen3-asr` | `audio` | off | `direct` / `qwen3` | Offline Japanese dialogue / speech |
 
 `--profile auto` resolves to `live_concert` (or `live_concert_local` when `allow_cloud_upload = false`), which enables Demucs vocal separation; for plain audio-only speech or podcasts, pass `--profile speech` (alias `podcast`), or for visual commentary / video essays / talks pass `--profile commentary` / `short_clip` / `variety_drama` / `screencast` (or `--no-vocal-sep`) explicitly.
+### Two-Layer ASR & Aligner Decision Controls
+- `subhue plan --for <video> --profile <profile> [--tier cloud|host_agent|local] [--language <code>] [--no-host-audio]` returns:
+  - `tier_options` (`cloud`, `host_agent`, `local` with `status`, `reason`, `privacy`, `ready_providers`, `setup_providers`, `blocked_providers`, `recommended_provider`).
+  - `candidate_options` (per-tier list of all providers with `status`, `reason`, `in_profile_chain`, `default_model`, `available_models` cache flags, `capabilities`, `license`, and `best_for`).
+  - `aligner_options` (`ctc`, `qwen3`, `cohere`, `sofa`, `dtw`, `anchor` with `status`, `reason`, `frame_ms`, `license`, `commercial_ok`, and `languages`).
+  - `recommendation` (`{tier, provider, model, reason}`) plus `local_asr_ready` / `local_model_cached` preflight gates when a local backend lacks its env or weights.
+- **Host audio modality**: when the host agent only supports text + images (no audio), pass `--no-host-audio` (or set `SUBHUE_HOST_AGENT_SUPPORTS_AUDIO=0` / `policies.host_agent_supports_audio = false`). `host_agent` is skipped with `host_agent_no_audio`; if no other backend is eligible, `NO_ELIGIBLE_PROVIDER` (exit `25`) lists `alternatives` (`install_local_asr`, `provide_cloud_api_key`, `import_transcript_or_ref`).
+- **Decision audit**: `subhue transcribe` accepts `--tier`, `--decided-by human|agent|policy|default`, and `--decision-reason "<text>"` and records `asr_selection` inside `manifest.json` `decisions`. `subhue batch` manifests support the same per-job / `defaults` keys (`tier`, `no_host_audio`, `decided_by`, `decision_reason`).
+- **Local model selection & CUDA tuning**:
+  - `defaults.local_model_selection = "auto" | "minimal"` (`auto` upgrades cached `qwen3-asr-1.7b` / `faster-whisper large-v3-turbo` on CUDA >= 6 GB VRAM; CLI `--model` always overrides `defaults.qwen_asr_model`).
+  - `[models]` optional runtime keys: `device`, `compute_type`, `dtype`, `attn_implementation`, `batch_size` (`qwen3-asr` chunk batching, CUDA default `4` with OOM fallback), `onnx_provider` (`cpu` default; forwarded to `kanaria`, `silero_vad`, and `haas-ja`), and `worker_keepalive` (opt-in JSONL `--serve` worker reuse, or `SUBHUE_WORKER_KEEPALIVE=1`).
+  - On `cu13*` environments, `subhue env install local-asr` automatically installs `nvidia-cublas-cu12` so `faster-whisper` (`ctranslate2`) loads `cublas64_12.dll`; `subhue doctor --probe-cuda` / `subhue env status --probe-cuda` run real PyTorch/CT2/ORT CUDA checks.
 Only `gemini` appears in the built-in `provider_chain` defaults; `moss`, `deepgram`, and `assemblyai` remain explicit-only (pass `--provider <name>` or add them to a custom `config.toml` profile). When `allow_cloud_upload = true` and not `--offline`, `subhue doctor` and `subhue plan` emit restrained `recommendations` when `GEMINI_API_KEY` is skipped or optional `MOSS_API_KEY` applies on singing profiles (`live_concert*` / `studio_mv`).
 `vocal_sep_stage = "auto"` runs vocal separation before `transcribe` when a local ASR is selected (reusing `stems/` in `align`), or defers to `align` when a cloud/multimodal provider is selected.
 `align_mode = "auto"` selects `anchor` for multimodal (`gemini`/`host_agent`) and `direct` otherwise.

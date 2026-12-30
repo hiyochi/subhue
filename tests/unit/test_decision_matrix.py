@@ -147,3 +147,67 @@ def test_plan_and_human_output_include_decision_matrix(tmp_path: Path, monkeypat
     assert "Options  " in rendered
     assert "qwen3-asr:" in rendered
     assert "faster-whisper:" in rendered
+    assert "aligner_options" in res
+    assert "Aligners " in rendered
+
+
+def test_build_aligner_options_noncommercial_and_language(tmp_path: Path) -> None:
+    from subhue.core.decision_matrix import build_aligner_options
+
+    cfg = copy.deepcopy(config_mod.DEFAULTS)
+    cfg["models"]["env_root"] = str(_fake_envs(tmp_path, "align-qwen", "align-ctc", "local-asr"))
+    cache_dir = tmp_path / "cache"
+    cfg["models"]["cache_dir"] = str(cache_dir)
+    _touch_cached_model(cache_dir, "Qwen/Qwen3-ForcedAligner-0.6B")
+    _touch_cached_model(cache_dir, "CohereLabs/cohere-transcribe-2.0")
+
+    opts = {o["aligner"]: o for o in build_aligner_options(cfg, language="vi", recommended_aligner="cohere")}
+    assert opts["cohere"]["status"] == "ready"
+    assert opts["cohere"]["recommended"] is True
+    assert opts["qwen3"]["status"] == "blocked"
+    assert opts["qwen3"]["reason"] == "unsupported_language"
+    assert opts["ctc"]["status"] == "ready"
+    assert opts["ctc"]["commercial_ok"] is False
+
+    cfg["policies"]["allow_noncommercial_models"] = False
+    opts2 = {o["aligner"]: o for o in build_aligner_options(cfg)}
+    assert opts2["ctc"]["status"] == "blocked"
+    assert opts2["ctc"]["reason"] == "noncommercial_blocked"
+    assert opts2["sofa"]["status"] == "needs_setup"
+    assert opts2["sofa"]["reason"] == "missing_sofa_config"
+
+
+def test_batch_manifest_forwards_tier_and_decision_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from subhue.cli import batch_cmd
+
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"VID")
+    manifest = tmp_path / "jobs.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "defaults": {
+                    "tier": "local",
+                    "no_host_audio": True,
+                    "decided_by": "agent",
+                    "decision_reason": "test",
+                },
+                "jobs": [{"video": str(video)}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    captured_plan: dict[str, object] = {}
+
+    def fake_plan(**kwargs: object) -> dict[str, object]:
+        captured_plan.update(kwargs)
+        return {"provider": "qwen3-asr", "tier": "local", "display_mode": "original_only"}
+
+    monkeypatch.setattr(batch_cmd.plan_cmd, "_impl_plan", fake_plan)
+    monkeypatch.setattr(batch_cmd, "project_dir", lambda: tmp_path)
+    res = batch_cmd._impl_batch(manifest=str(manifest), check_only=True)
+    assert res["summary"]["ready"] == 1
+    assert captured_plan["tier"] == "local"
+    assert captured_plan["no_host_audio"] is True

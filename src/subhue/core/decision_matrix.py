@@ -322,3 +322,125 @@ def build_decision_matrix(
         "tier_options": tier_options,
         "candidate_options": candidates_by_tier,
     }
+
+
+_ALIGNER_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "aligner": "ctc",
+        "env": "align-ctc",
+        "frame_ms": 20,
+        "license": "CC-BY-NC-4.0",
+        "commercial_ok": False,
+        "best_for": "live singing, MV, and word/karaoke timestamps across scripts (via phonetic_tokens)",
+    },
+    {
+        "aligner": "qwen3",
+        "env": "align-qwen",
+        "model_key": "qwen3-aligner",
+        "frame_ms": None,
+        "license": "Apache-2.0",
+        "commercial_ok": True,
+        "languages": ("ar", "de", "en", "es", "fr", "ja", "ko", "pt", "ru", "yue", "zh"),
+        "best_for": "commercial speech forced alignment (11 languages) and reference anchor chunking",
+    },
+    {
+        "aligner": "cohere",
+        "env": "local-asr",
+        "model_key": "cohere-transcribe-2.0",
+        "frame_ms": 10,
+        "license": "Apache-2.0",
+        "commercial_ok": True,
+        "languages": ("ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"),
+        "best_for": "commercial 10ms encoder forced alignment (14 languages)",
+    },
+    {
+        "aligner": "sofa",
+        "env": None,
+        "frame_ms": None,
+        "license": "MIT",
+        "commercial_ok": True,
+        "best_for": "commercial singing-oriented forced alignment (external SOFA repo/model required)",
+    },
+    {
+        "aligner": "dtw",
+        "env": None,
+        "frame_ms": None,
+        "license": "MIT",
+        "commercial_ok": True,
+        "best_for": "Whisper cross-attention DTW (local-asr) with pure-Python anchor DTW fallback",
+    },
+    {
+        "aligner": "anchor",
+        "env": None,
+        "frame_ms": None,
+        "license": "MIT",
+        "commercial_ok": True,
+        "best_for": "align coarse multimodal segments (gemini/host_agent) via local Whisper anchors + DTW",
+    },
+)
+
+
+def _env_is_installed(cfg: dict[str, Any], env_name: str) -> bool:
+    import os
+
+    from .config import expand_path
+
+    root = expand_path(cfg["models"]["env_root"]) / env_name
+    py = root / "Scripts" / "python.exe" if os.name == "nt" else root / "bin" / "python"
+    return py.is_file()
+
+
+def build_aligner_options(
+    cfg: dict[str, Any],
+    *,
+    language: str | None = None,
+    recommended_aligner: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build decision options for forced alignment engines (readiness, license, precision, languages)."""
+    import os
+
+    allow_noncommercial = bool((cfg.get("policies") or {}).get("allow_noncommercial_models", True))
+    base_lang = str(language or "").strip().lower().replace("_", "-").split("-")[0] or None
+    if base_lang == "auto":
+        base_lang = None
+
+    options: list[dict[str, Any]] = []
+    for spec in _ALIGNER_SPECS:
+        name = spec["aligner"]
+        status = "ready"
+        reason: str | None = None
+        langs = spec.get("languages")
+        if not spec["commercial_ok"] and not allow_noncommercial:
+            status, reason = "blocked", "noncommercial_blocked"
+        elif base_lang and langs and base_lang not in langs:
+            status, reason = "blocked", "unsupported_language"
+        elif name == "sofa":
+            models_cfg = cfg.get("models") if isinstance(cfg, dict) else {}
+            sofa_dir = str((models_cfg or {}).get("sofa_dir") or os.environ.get("SUBHUE_SOFA_DIR") or "").strip()
+            sofa_model = str((models_cfg or {}).get("sofa_model") or os.environ.get("SUBHUE_SOFA_MODEL") or "").strip()
+            if not sofa_dir or not sofa_model:
+                status, reason = "needs_setup", "missing_sofa_config"
+        elif spec.get("env"):
+            if not _env_is_installed(cfg, str(spec["env"])):
+                status, reason = "needs_setup", "env_not_installed"
+            elif spec.get("model_key") and not is_model_cached(cfg, str(spec["model_key"])):
+                status, reason = "needs_setup", "model_not_cached"
+
+        entry: dict[str, Any] = {
+            "aligner": name,
+            "status": status,
+            "reason": reason,
+            "recommended": recommended_aligner == name,
+            "env": spec.get("env"),
+            "frame_ms": spec.get("frame_ms"),
+            "license": spec["license"],
+            "commercial_ok": spec["commercial_ok"],
+            "best_for": spec["best_for"],
+        }
+        if langs:
+            entry["languages"] = list(langs)
+        options.append(entry)
+
+    status_rank = {"ready": 0, "needs_setup": 1, "blocked": 2}
+    options.sort(key=lambda o: (status_rank.get(o["status"], 9), 0 if o["recommended"] else 1, o["aligner"]))
+    return options

@@ -254,6 +254,11 @@ def _format_plan(data: dict[str, Any]) -> str:
     lines.append(
         f"  Align    mode={align_mode}  aligner={aligner}  vocal_sep={bool(data.get('vocal_sep'))} ({data.get('vocal_sep_stage')})"
     )
+    aligner_opts = data.get("aligner_options") or []
+    if aligner_opts:
+        ready_aligners = [a.get("aligner") for a in aligner_opts if a.get("status") == "ready"]
+        if ready_aligners:
+            lines.append(f"  Aligners {', '.join(str(x) for x in ready_aligners)}")
     skipped = data.get("skipped_providers") or []
     if skipped:
         parts = [f"{s.get('provider')} ({s.get('reason')})" for s in skipped]

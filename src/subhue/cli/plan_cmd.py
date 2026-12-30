@@ -20,7 +20,7 @@ from ..core.config import (
     resolve_align_mode,
     resolve_vocal_sep_stage,
 )
-from ..core.decision_matrix import build_decision_matrix, provider_tier_of
+from ..core.decision_matrix import build_aligner_options, build_decision_matrix, provider_tier_of
 from ..core.env_manager import models_status
 from ..core.local_select import local_provider_has_cached_model
 from ..core.workspace import Workspace
@@ -436,6 +436,10 @@ def _impl_plan(
         no_host_audio=no_host_audio,
         recommended_provider=chosen,
     )
+    rec_aligner = (
+        ("ctc" if profile_name in {"live_concert", "studio_mv"} else "qwen3") if aligner == "auto" else aligner
+    )
+    aligner_options = build_aligner_options(cfg, language=language, recommended_aligner=rec_aligner)
     selected_tier = profile.get("selected_tier") or provider_tier_of(chosen) or "local"
     payload: dict[str, Any] = {
         "ok": True,
@@ -456,6 +460,7 @@ def _impl_plan(
         },
         "tier_options": matrix["tier_options"],
         "candidate_options": matrix["candidate_options"],
+        "aligner_options": aligner_options,
         "skipped_providers": skipped,
         "modality": profile.get("modality", "audio"),
         "vocal_sep": bool(profile.get("vocal_sep")),
