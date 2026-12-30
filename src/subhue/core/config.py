@@ -787,11 +787,11 @@ def build_cloud_asr_recommendations(
                 "env_var": "MOSS_API_KEY",
                 "reason": reason,
                 "message": (
-                    "Optional: set MOSS_API_KEY and pass `--provider moss` for live/singing transcription "
-                    "with speaker diarization (follow with `align --aligner ctc`; third-party API api.mosi.cn)."
+                    'Optional: set MOSS_API_KEY and pass `--provider moss` (or add "moss" to '
+                    "`policies.allowed_cloud_providers`) for live/singing transcription with speaker diarization "
+                    "(follow with `align --aligner ctc`; third-party API api.mosi.cn)."
                 ),
                 "benefit": "strong live singing recall and built-in speaker diarization without local GPU",
-                "experimental": True,
             }
         )
 

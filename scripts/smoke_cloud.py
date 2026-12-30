@@ -22,6 +22,7 @@ KEYS = {
     "gemini": "GEMINI_API_KEY",
     "deepgram": "DEEPGRAM_API_KEY",
     "assemblyai": "ASSEMBLYAI_API_KEY",
+    "moss": "MOSS_API_KEY",
 }
 
 

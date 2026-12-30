@@ -115,19 +115,44 @@
 
 ## 云端冒烟检查
 
-先检查项目是否配置了三个服务的凭据。命令只输出配置状态，不发请求或显示密钥。
+先检查项目是否配置了四个云端服务（`gemini`、`deepgram`、`assemblyai`、`moss`）的凭据。命令只输出配置状态，不发请求或显示密钥。
 
 ```bash
 uv run python scripts/smoke_cloud.py
 ```
 
-配置凭据后，给脚本一段明确获准发送到所选服务、最长 30 秒、大小不超过 10 MiB 的语音。可重复传入 `--provider` 选择服务，省略时检查三家。
+配置凭据后，给脚本一段明确获准发送到所选服务、最长 30 秒、大小不超过 10 MiB 的语音。可重复传入 `--provider` 选择服务，省略时检查四家。
 
 ```bash
 uv run python scripts/smoke_cloud.py --provider gemini --language en --allow-upload approved.wav
+uv run python scripts/smoke_cloud.py --provider moss --language en --allow-upload approved.wav
 ```
 
-检查会验证服务返回有时间戳的转录。Gemini 还要求续跑返回相同段落且不发出网络请求，并查询已上传资源是否已删除。脚本不会主动触发策略拦截。输出保留临时工作区路径以便排查失败或清理资源。本次环境缺少三家的凭据，未执行真实请求。
+检查会验证服务返回有时间戳的转录。Gemini 还要求续跑返回相同段落且不发出网络请求，并查询已上传资源是否已删除。脚本不会主动触发策略拦截。输出保留临时工作区路径以便排查失败或清理资源。
+
+- **2026-12-31 实测记录（`Qwen3-TTS-12Hz-1.7B-CustomVoice` 多语种夹具，5 条共 `1.27 MB`）**：
+  - `moss`（`moss-transcribe-diarize-pro`，`api.mosi.cn`）：全部 5 条通过（共 `28s`、计费 `50s`）。`en_smoke`（`S01`，`110–6080 ms`）逐词精确命中 `subhue` / `MOSS`；`zh_smoke`（`S01`，`0–7440 ms`）精确命中 `subhue` / `MOSS`；`ja_smoke`（`S01`，`120–6090 ms`）逐字精确；`en_diarize` 准确分离 `S01` / `S02`（`4` 段）并命中 `Subhue` / `MOSS`；`zh_diarize` 准确分离 `S01` / `S02`（`2` 段），命中 `SUBHUE`（`MOSS` 误识为 `HAUZ`）。`moss` 已升为 `beta`（保留 `explicit_only = true`）。
+  - `moss-local`（`OpenMOSS-Team/MOSS-Transcribe-Diarize`，0.9B）：`en_smoke`（`spk_1`，`80–5210 ms`）准确识别 `sub hue` / `moss`；`zh_diarize` 准确分离 `spk_1` / `spk_2`（中文句中英文专名 `subhue` / `MOSS` 未传热词时误识为 `SapiHill` / `耗子`）。`moss-local` 已升为 `beta`。
+  - `gemini`、`deepgram`、`assemblyai`：当前环境缺少对应凭据，未执行真实请求。
+
+### 多语种 TTS 测试夹具（不入 Git）
+
+仓库仅保留纯文本台词清单 [fixtures_manifest.json](../scripts/fixtures_manifest.json) 与两个独立脚本，不提交任何二进制音频到 Git：
+
+- **本地生成并打包（独立 `qwen3-tts` 环境，不污染 `subhue` 依赖）**：
+
+```bash
+<qwen3-tts-venv>/python scripts/gen_tts_fixtures.py --pack
+```
+
+默认输出到 `~/.cache/subhue/fixtures/`，同时生成 `manifest.generated.json`（含模型名、许可证、`sha256`、时长与每轮说话人区间）和 `subhue-tts-fixtures-v1.tar.gz`（含 `.sha256`）。可将压缩包上传为 GitHub Release Asset。
+
+- **他人克隆后拉取或校验缓存（纯标准库，零额外依赖）**：
+
+```bash
+uv run python scripts/fetch_fixtures.py --url <release-asset-url> --sha256 <expected-sha256>
+uv run python scripts/fetch_fixtures.py --verify-only
+```
 
 ---
 

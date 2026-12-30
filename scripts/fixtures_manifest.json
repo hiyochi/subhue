@@ -1,0 +1,99 @@
+{
+  "version": "1.0.0",
+  "archive_name": "subhue-tts-fixtures-v1.tar.gz",
+  "model": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+  "license": "Apache-2.0",
+  "sample_rate": 16000,
+  "channels": 1,
+  "fixtures": [
+    {
+      "id": "en_smoke",
+      "file": "en_smoke.wav",
+      "language": "en",
+      "tts_language": "English",
+      "keyterms": ["subhue", "MOSS"],
+      "turns": [
+        {
+          "speaker": "Ryan",
+          "speaker_label": "spk_0",
+          "text": "Hello, this is a subhue cloud smoke test for MOSS transcription and speaker diarization.",
+          "instruct": "Speak clearly at a natural conversational pace."
+        }
+      ]
+    },
+    {
+      "id": "zh_smoke",
+      "file": "zh_smoke.wav",
+      "language": "zh",
+      "tts_language": "Chinese",
+      "keyterms": ["subhue", "MOSS"],
+      "turns": [
+        {
+          "speaker": "Vivian",
+          "speaker_label": "spk_0",
+          "text": "你好，这是 subhue 的中文语音测试，用来验证 MOSS 的转写准确度和热词效果。",
+          "instruct": "吐字清晰，语速自然平和。"
+        }
+      ]
+    },
+    {
+      "id": "ja_smoke",
+      "file": "ja_smoke.wav",
+      "language": "ja",
+      "tts_language": "Japanese",
+      "keyterms": [],
+      "turns": [
+        {
+          "speaker": "Ono_Anna",
+          "speaker_label": "spk_0",
+          "text": "こんにちは、これは日本語の音声認識テストです。字幕のタイミングを確認しています。",
+          "instruct": "はっきりとした自然な話し方で。"
+        }
+      ]
+    },
+    {
+      "id": "en_diarize",
+      "file": "en_diarize.wav",
+      "language": "en",
+      "tts_language": "English",
+      "keyterms": ["subhue", "MOSS"],
+      "silence_gap_ms": 600,
+      "turns": [
+        {
+          "speaker": "Ryan",
+          "speaker_label": "spk_0",
+          "text": "Welcome back everyone. Today we are testing multi-speaker diarization in subhue.",
+          "instruct": "Calm podcast host tone."
+        },
+        {
+          "speaker": "Serena",
+          "speaker_label": "spk_1",
+          "text": "Thanks for having me. Let's compare how MOSS separates our voices on clean speech.",
+          "instruct": "Warm, clear conversational tone."
+        }
+      ]
+    },
+    {
+      "id": "zh_diarize",
+      "file": "zh_diarize.wav",
+      "language": "zh",
+      "tts_language": "Chinese",
+      "keyterms": ["subhue", "MOSS"],
+      "silence_gap_ms": 600,
+      "turns": [
+        {
+          "speaker": "Serena",
+          "speaker_label": "spk_0",
+          "text": "大家好，我们今天用 subhue 测试一下双人对话的说话人分离效果。",
+          "instruct": "自然温和的主持人语气。"
+        },
+        {
+          "speaker": "Uncle_Fu",
+          "speaker_label": "spk_1",
+          "text": "没问题，我们可以看看 MOSS 能不能准确区分我们两个人的声音和时间戳。",
+          "instruct": "沉稳清晰，语速适中。"
+        }
+      ]
+    }
+  ]
+}

@@ -35,7 +35,10 @@ def test_registry_is_single_source_of_truth() -> None:
     moss_spec = get_provider_spec("moss")
     assert moss_spec is not None
     assert moss_spec.explicit_only is True
-    assert moss_spec.stability == "experimental"
+    assert moss_spec.stability == "beta"
+    moss_local_spec = get_provider_spec("moss-local")
+    assert moss_local_spec is not None
+    assert moss_local_spec.stability == "beta"
     assert all(s.stability in {"stable", "beta", "experimental"} for s in PROVIDER_SPECS)
 
 

@@ -14,12 +14,13 @@ from subhue.schema.response import SubhueError
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "smoke_cloud.py"
 
 
-def test_cloud_smoke_without_upload_checks_credentials_only(monkeypatch, capsys):
+@pytest.mark.parametrize("provider", ["gemini", "moss"])
+def test_cloud_smoke_without_upload_checks_credentials_only(monkeypatch, capsys, provider):
     entry = runpy.run_path(str(SCRIPT))
-    monkeypatch.setattr("sys.argv", [str(SCRIPT), "--provider", "gemini"])
+    monkeypatch.setattr("sys.argv", [str(SCRIPT), "--provider", provider])
     monkeypatch.setitem(entry["main"].__globals__, "get_secret", lambda *_: "fixture-key")
     assert entry["main"]() == 0
-    assert capsys.readouterr().out.strip() == '{"credentials_configured": {"gemini": true}}'
+    assert capsys.readouterr().out.strip() == f'{{"credentials_configured": {{"{provider}": true}}}}'
 
 
 @pytest.mark.parametrize("resume_sends_request, status", [(False, 404), (True, 404), (False, 200)])
