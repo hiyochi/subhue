@@ -617,18 +617,27 @@ def resegment_ir(
     return report
 
 
-def prepare_agent_resegment(ir: TranscriptIR, *, include_singing: bool = False) -> dict[str, Any]:
+def prepare_agent_resegment(
+    ir: TranscriptIR,
+    *,
+    include_singing: bool = False,
+    only_long: bool = False,
+    long_ms: int = 7000,
+) -> dict[str, Any]:
     """Return word-indexed segments so a host agent can choose semantic boundaries without timing math."""
     items: list[dict[str, Any]] = []
     for seg in ir.segments:
         if not include_singing and seg.kind == "singing":
+            continue
+        dur = max(0, seg.end_ms - seg.start_ms)
+        if only_long and dur <= long_ms:
             continue
         items.append(
             {
                 "seg_id": seg.id,
                 "start_ms": seg.start_ms,
                 "end_ms": seg.end_ms,
-                "duration_ms": max(0, seg.end_ms - seg.start_ms),
+                "duration_ms": dur,
                 "kind": seg.kind,
                 "language": seg.language,
                 "text": seg.text,
@@ -639,7 +648,7 @@ def prepare_agent_resegment(ir: TranscriptIR, *, include_singing: bool = False) 
                 ],
             }
         )
-    return {
+    out: dict[str, Any] = {
         "base_revision": ir.revision,
         "segment_count": len(items),
         "segments": items,
@@ -648,6 +657,10 @@ def prepare_agent_resegment(ir: TranscriptIR, *, include_singing: bool = False) 
             'or {"base_revision": N, "groups": [{"from": ["seg_0014", 0], "to": ["seg_0015", 0]}]}'
         ),
     }
+    if only_long:
+        out["only_long"] = True
+        out["long_ms"] = long_ms
+    return out
 
 
 def _join_word_group_text(seg_words: list[tuple[Segment, Any]], *, cjk: bool) -> str:

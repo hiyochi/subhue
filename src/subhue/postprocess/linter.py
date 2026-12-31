@@ -35,6 +35,24 @@ _BALANCED_QUOTE_PAIRS = (("“", "”"), ("‘", "’"), ("《", "》"), ("「",
 _SYSTEM_DEFAULT_FONTS = frozenset({"segoe ui", "microsoft yahei", "microsoft yahei ui", "simsun", "simhei", "arial"})
 
 
+def has_repetition_loop(text: str) -> bool:
+    """Detect repeated short character runs or 3+ consecutive repeated word phrases."""
+    cleaned = " ".join((text or "").split())
+    if len(cleaned) < 12:
+        return False
+    if re.search(r"(.{2,8})\1{3,}", cleaned):
+        return True
+    words = [re.sub(r"^[^\w]+|[^\w]+$", "", w.lower()) for w in cleaned.split()]
+    words = [w for w in words if w]
+    if len(words) >= 6:
+        for size in range(2, min(10, len(words) // 3) + 1):
+            for idx in range(len(words) - size * 3 + 1):
+                phrase = words[idx : idx + size]
+                if words[idx + size : idx + size * 2] == phrase and words[idx + size * 2 : idx + size * 3] == phrase:
+                    return True
+    return False
+
+
 def _find_unbalanced_quotes(text: str) -> list[str]:
     bad: list[str] = []
     for open_ch, close_ch in _BALANCED_QUOTE_PAIRS:
@@ -383,6 +401,21 @@ def lint_ir(
                         seg.id,
                         lang=tr_lang,
                         pairs=tr_unbalanced,
+                    )
+                )
+            if (
+                tr_val
+                and not _is_delivery_excluded(seg)
+                and tr_val.strip() == seg.text.strip()
+                and sum(1 for ch in seg.text if ch.isalnum()) >= 2
+            ):
+                issues.append(
+                    _issue(
+                        "info",
+                        "TRANSLATION_EQUALS_SOURCE",
+                        f"translation [{tr_lang}] matches source text verbatim; confirm intentional",
+                        seg.id,
+                        lang=tr_lang,
                     )
                 )
         if seg.ext.get("color_spans_dirty") and (seg.color_spans or any(seg.translation_color_spans.values())):

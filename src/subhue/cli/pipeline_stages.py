@@ -291,6 +291,7 @@ def impl_resegment(
     prepare: bool = False,
     apply_path: str | None = None,
     fx_plan: str | None = None,
+    only_long: bool = False,
 ) -> dict[str, Any]:
     from ..core.config import load_config
     from ..core.workspace import read_json
@@ -321,7 +322,7 @@ def impl_resegment(
     ir = ws.load_stage(base_stage)
 
     if chosen_strategy == "agent" and prepare:
-        prep = prepare_agent_resegment(ir, include_singing=include_singing)
+        prep = prepare_agent_resegment(ir, include_singing=include_singing, only_long=only_long)
         return {
             "ok": True,
             "workspace": str(ws.run_dir),

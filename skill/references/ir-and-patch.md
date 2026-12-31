@@ -14,7 +14,8 @@ Every video gets its own directory under `<workspace_root>/runs/{safe_slug}_{fin
 07_formatted.json # format-layout
 fx_plan.json      # per-video FX config (written by suggest-fx; user/agent-editable, preserved in L3 state)
 manifest.json     # stage hashes, upstream_hash, revision, stale flags, frozen
-patches/          # rev_XXXX.json (audit log) + rev_XXXX.before.json (rollback state)
+patches/          # rev_XXXX.json (audit log) + rev_XXXX.before.json.gz (gzip rollback state; legacy .json still read)
+glossary.json     # optional workspace-level glossary seeded from transcribe --keyterms (project-root glossary.json takes precedence)
 stems/           # L2: vocals_stereo.wav shared across transcribe and align
 chunks/meta/      # L2: reusable JSON caches (index.json, gemini_state.json, host_agent plan/ingested drafts)
 chunks/media/     # L1: disposable proxy/audio slices and keyframe sheets
@@ -55,8 +56,9 @@ burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
   "operations": [
     {"op": "adopt_proposal", "proposal_id": "prop_012", "fields": ["text", "color_spans", "translation"]},
     {"op": "reject_proposal", "proposal_id": "prop_013"},
-    {"op": "set_text", "seg_id": "seg_0015", "text": "corrected lyric", "kind": "singing", "color_spans": []},
+    {"op": "set_text", "seg_id": "seg_0015", "text": "corrected lyric", "kind": "singing", "lang": "zh-CN", "translation": "optional inline translation", "color_spans": []},
     {"op": "set_timing", "seg_id": "seg_0015", "start_ms": 12000, "end_ms": 15800},
+    {"op": "delete_segment", "seg_ids": ["seg_0384", "seg_0385"]},
     {"op": "set_color_spans", "seg_id": "seg_0015", "color_spans": [{"start_grapheme": 0, "end_grapheme": 4, "colors": ["#FFEE22"]}]},
     {"op": "set_speaker_ids", "seg_id": "seg_0015", "speaker_ids": ["spk_0", "spk_1"]},
     {"op": "set_translation", "seg_id": "seg_0015", "lang": "zh-CN", "text": "译文", "translation_color_spans": []},
@@ -72,7 +74,7 @@ burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
 ```
 
 - **`split_segment` timing priority**: (1) `split_before_word` or word-boundary-aligned `split_grapheme`/`parts` preserves `words`, exact `start_ms`/`end_ms`, and `alignment_status`; (2) explicit `start_ms`/`end_ms` in `parts` marks `coarse` + `align_note="manual_timing"`; (3) fallback grapheme-proportional estimate marks `coarse`. Set `preserve_alignment: false` only to force proportional splitting.
-- **Agent-guided semantic resegmentation**: run `subhue resegment --for <video> --strategy agent --prepare` to get word-indexed cues, decide semantic boundaries via either `{"base_revision": N, "splits": [{"seg_id": "seg_0001", "split_before_words": [6]}]}` or cross-segment `{"base_revision": N, "groups": [{"from": ["seg_0014", 0], "to": ["seg_0015", 0]}]}`, and apply deterministically with `subhue resegment --for <video> --strategy agent --apply boundaries.json` (preserves word timestamps and alignment metadata).
+- **Agent-guided semantic resegmentation**: run `subhue resegment --for <video> --strategy agent --prepare [--only-long]` to get word-indexed cues (pass `--only-long` to inspect only segments > 7s), decide semantic boundaries via either `{"base_revision": N, "splits": [{"seg_id": "seg_0001", "split_before_words": [6]}]}` or cross-segment `{"base_revision": N, "groups": [{"from": ["seg_0014", 0], "to": ["seg_0015", 0]}]}`, and apply deterministically with `subhue resegment --for <video> --strategy agent --apply boundaries.json` (preserves word timestamps and alignment metadata).
 
 ### Mode Permissions
 
@@ -80,12 +82,12 @@ burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
 | --- | --- | --- |
 | `reconcile_resolve` | `adopt_proposal`, `reject_proposal`, `set_text`, `set_color_spans`, `set_translation`, `set_translation_color_spans`, `set_speaker_ids`, `rename_speaker`, `add_speaker` | Runs on `02_proposed` → `03_resolved` |
 | `translate_only` | `set_translation`, `set_translation_color_spans`, `rename_speaker` | Locked (`05_timed` / `06_translated` → `06_translated`) |
-| `proofread` | All ops above plus `merge_speakers`, `merge_segments`, `split_segment`, `set_timing` | Reads/writes latest fresh stage (`04_aligned` → `04_aligned`, `05_timed`/`06_translated` → `06_translated`, earlier → `03_resolved`); `merge_segments` / `split_segment` blocked once `manifest.frozen = true` (`set_timing` stays allowed for audited manual nudges) |
+| `proofread` | All ops above plus `merge_speakers`, `merge_segments`, `split_segment`, `delete_segment`, `set_timing` | Reads/writes latest fresh stage (`04_aligned` → `04_aligned`, `05_timed`/`06_translated` → `06_translated`, earlier → `03_resolved`); `merge_segments` / `split_segment` blocked once `manifest.frozen = true`, while `delete_segment` (no ID renumbering) and `set_timing` stay allowed |
 
 ### Optimistic Locking, Adoption & Rollback
 
 - **Always dry-run first**: `subhue patch --for <video> --file patch.json --dry-run`.
-- **`set_text` safety**: identical text edits are clean no-ops; edits that only change punctuation, casing, or hyphenation/spacing (`Souls like` → `Souls-like`) remap existing `words` timestamps in place without marking alignment stale. Empty `color_spans` are never flagged `COLOR_SPANS_DIRTY` by `set_text`, `merge_segments`, `split_segment`, or `lint`. When `proofread` leaves stale alignments, `patch` returns `next_action` pointing to `align --scoped --only-stale`.
+- **`set_text` safety**: identical text edits are clean no-ops unless inline `translation` / `translation_color_spans` is also supplied; edits that only change punctuation, casing, or hyphenation/spacing (`Souls like` → `Souls-like`) remap existing `words` timestamps in place without marking alignment stale. Empty `color_spans` are never flagged `COLOR_SPANS_DIRTY` by `set_text`, `merge_segments`, `split_segment`, or `lint`. When `proofread` leaves stale alignments, `patch` returns `next_action` pointing to `align --scoped --only-stale`.
 - `base_revision` must match the latest `revision` returned by `view`. On `REVISION_CONFLICT` (exit 2), re-read via `view` and rebuild—never force overwrite.
 - **1:N adoption** splits the source segment into proposed lines with non-overlapping placeholder times proportional to grapheme length and sets `alignment_status = "coarse"`.
 - **N:1 adoption** merges fragments across the combined time span. Always follow with `align` to refine word boundaries.

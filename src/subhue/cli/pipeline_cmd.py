@@ -788,6 +788,13 @@ def _impl_transcribe(
         )
     if keyterms_warnings:
         result_payload.setdefault("warnings", []).extend(keyterms_warnings)
+    if isinstance(output.report, dict) and output.report.get("repeated_chunks"):
+        rep_chunks = output.report["repeated_chunks"]
+        result_payload.setdefault("warnings", []).append(
+            f"{len(rep_chunks)} chunk(s) still contain ASR repetition loops; inspect 01_raw before running `align`/`resegment` "
+            "(or clean them with `proofread` `delete_segment`)"
+        )
+        result_payload["repeated_chunks"] = rep_chunks
     transcribe_extra: dict[str, Any] = {"provider": output.provider, "model": output.model}
     if isinstance(output.report, dict) and isinstance(output.report.get("worker_metrics"), dict):
         transcribe_extra.update(output.report["worker_metrics"])
@@ -1238,6 +1245,14 @@ def _impl_align(
         )
     if warnings:
         align_result["warnings"] = warnings
+    from ..postprocess.linter import has_repetition_loop
+
+    loop_seg_ids = [s.id for s in ir.segments if has_repetition_loop(s.text)]
+    if loop_seg_ids:
+        align_result.setdefault("warnings", []).append(
+            f"{len(loop_seg_ids)} input segment(s) contain repetition loops (e.g. {', '.join(loop_seg_ids[:5])}); "
+            "review or delete before `refine-timing` to avoid collapsed duplicates"
+        )
     for dec in align_decisions:
         record_decision(ws, "align", dec["kind"], dec["value"], source=dec["source"], reason=dec["reason"])
     if align_decisions:
@@ -1390,6 +1405,11 @@ def resegment_cmd(
     prepare: bool = typer.Option(False, "--prepare", help="export word-indexed segments JSON for agent splitting"),
     apply_path: str | None = typer.Option(None, "--apply", help="path to agent boundaries JSON"),
     fx_plan: str | None = typer.Option(None, "--fx-plan", help="optional fx_plan.json for bilingual max_chars budget"),
+    only_long: bool = typer.Option(
+        False,
+        "--only-long",
+        help="with --strategy agent --prepare, emit only speech/singing segments longer than 7s",
+    ),
 ) -> None:
     from .pipeline_stages import impl_resegment
 
@@ -1407,6 +1427,7 @@ def resegment_cmd(
         prepare,
         apply_path,
         fx_plan,
+        only_long,
     )
 
 

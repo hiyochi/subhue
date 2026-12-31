@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -49,6 +50,30 @@ def select_qwen_asr_model(profile: dict[str, Any]) -> str:
     raw_model = profile.get("model")
     from_model = resolve_qwen_asr_model(str(raw_model) if isinstance(raw_model, str) else None)
     return from_model or DEFAULT_QWEN_ASR_MODEL
+
+
+def suggest_primary_language(texts: list[str]) -> str | None:
+    """Suggest an ISO language code from script counts when one script dominates (>=80%)."""
+    joined = " ".join(t for t in texts if t)
+    if not joined.strip():
+        return None
+    kana = len(re.findall(r"[\u3040-\u30ff]", joined))
+    han = len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]", joined))
+    hangul = len(re.findall(r"[\uac00-\ud7af]", joined))
+    latin = len(re.findall(r"[A-Za-z]", joined))
+    total = kana + han + hangul + latin
+    if total < 20:
+        return None
+    if latin / total >= 0.80:
+        return "en"
+    if hangul / total >= 0.80:
+        return "ko"
+    cjk = kana + han
+    if cjk / total >= 0.80:
+        if kana >= 2 and kana / cjk >= 0.03:
+            return "ja"
+        return "zh"
+    return None
 
 
 class QwenAsrProvider(Provider):
@@ -176,10 +201,18 @@ class QwenAsrProvider(Provider):
             if isinstance(chunk, dict)
         ]
         warnings = list(result.get("warnings") or [])
+        suggested_language: str | None = None
         if not ctx.extra.get("language"):
-            warnings.append(
-                "long-audio qwen3-asr ran without explicit --language; pass --language <code> to avoid cross-language drift"
-            )
+            suggested_language = suggest_primary_language([s.text for s in segments if s.text])
+            if suggested_language:
+                warnings.append(
+                    f"long-audio qwen3-asr ran without explicit --language; dominant script looks like "
+                    f"{suggested_language!r} (pass `--language {suggested_language}` to reduce cross-language drift)"
+                )
+            else:
+                warnings.append(
+                    "long-audio qwen3-asr ran without explicit --language; pass --language <code> to avoid cross-language drift"
+                )
         report: dict[str, Any] = {
             "chunks": len(chunks),
             "chunk_ms": chunk_ms,
@@ -188,6 +221,8 @@ class QwenAsrProvider(Provider):
             "chunk_strategy": result.get("chunk_strategy") or "fixed",
             "keyterms_applied": len(keyterms or []),
         }
+        if suggested_language:
+            report["suggested_language"] = suggested_language
         if result.get("retried_chunks"):
             report["retried_chunks"] = result["retried_chunks"]
         if result.get("collapsed_chunks"):

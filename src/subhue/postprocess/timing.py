@@ -131,6 +131,39 @@ def _vad_closure(seg: Segment, intervals: list[tuple[int, int]], tolerance: int 
     _clamp_words(seg)
 
 
+def _trim_stretched_words(
+    seg: Segment,
+    intervals: list[tuple[int, int]],
+    *,
+    tail_pad_ms: int = 80,
+) -> bool:
+    """Pull back anomalously stretched speech word tails using VAD speech intervals."""
+    if seg.kind != "speech" or not seg.words or not intervals:
+        return False
+    seg_dur = seg.end_ms - seg.start_ms
+    if seg_dur < 3500:
+        return False
+    longest_w = max(seg.words, key=lambda w: w.end_ms - w.start_ms)
+    w_dur = longest_w.end_ms - longest_w.start_ms
+    if w_dur < 3000 or w_dur / seg_dur < 0.65:
+        return False
+    if longest_w is not seg.words[-1]:
+        return False
+    # Find the first VAD interval overlapping the stretched word start window.
+    overlapping = [(s, e) for s, e in intervals if e > longest_w.start_ms and s < longest_w.end_ms]
+    if not overlapping:
+        return False
+    first_s, first_e = min(overlapping, key=lambda pair: pair[0])
+    target_end = min(longest_w.end_ms, max(longest_w.start_ms + 120, first_e + tail_pad_ms))
+    if first_s <= longest_w.start_ms + 500 and longest_w.end_ms - target_end >= 1000:
+        longest_w.end_ms = target_end
+        seg.end_ms = max(seg.start_ms + 120, max(w.end_ms for w in seg.words))
+        seg.ext["stretched_word_trimmed"] = True
+        _clamp_words(seg)
+        return True
+    return False
+
+
 def refine_timing(
     ir: TranscriptIR,
     *,
@@ -153,12 +186,15 @@ def refine_timing(
             new_segments.append(seg)
     ir.segments = sorted(new_segments, key=lambda s: (s.start_ms, s.track, s.id))
     shot_points = shots or []
+    stretched_words_trimmed = 0
     for seg in ir.segments:
         if "orig_start_ms" not in seg.ext:
             seg.ext["orig_start_ms"] = seg.start_ms
             seg.ext["orig_end_ms"] = seg.end_ms
         if not (lock_singing and seg.kind == "singing"):
             if speech_intervals:
+                if _trim_stretched_words(seg, speech_intervals):
+                    stretched_words_trimmed += 1
                 _vad_closure(seg, speech_intervals)
             if shot_points:
                 new_start = _snap_boundary(seg.start_ms, shot_points, shot_tolerance_ms)
@@ -201,6 +237,7 @@ def refine_timing(
         "split_segments": splits,
         "trimmed_overlaps": trimmed,
         "collapsed_by_trim": collapsed_by_trim,
+        "stretched_words_trimmed": stretched_words_trimmed,
         "cross_track_overlap": has_cross_overlap,
         "id_map": id_map,
         "frozen": True,

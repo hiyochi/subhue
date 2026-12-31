@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -94,6 +95,22 @@ def read_json(path: Path) -> Any:
 def _max_seg_num(ir: TranscriptIR) -> int:
     nums = [int(m.group(1)) for s in ir.segments if (m := re.match(r"seg_(\d+)$", s.id))]
     return max(nums, default=0)
+
+
+def _write_gzip_json_atomic(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    compressed = gzip.compress(payload, compresslevel=6)
+    tmp = path.with_suffix(path.suffix + f".{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    tmp.write_bytes(compressed)
+    os.replace(tmp, path)
+
+
+def read_snapshot_json(path: Path) -> Any:
+    """Read a JSON or gzip-compressed JSON snapshot."""
+    if path.suffix == ".gz":
+        return json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
+    return read_json(path)
 
 
 class Workspace:
@@ -412,6 +429,14 @@ class Workspace:
                 revs.append(int(m.group(1)))
         return sorted(revs)
 
+    def find_before_snapshot(self, rev: int) -> Path | None:
+        pdir = self.patches_dir()
+        for name in (f"rev_{rev:04d}.before.json.gz", f"rev_{rev:04d}.before.json"):
+            cand = pdir / name
+            if cand.is_file():
+                return cand
+        return None
+
     def record_patch(
         self,
         rev: int,
@@ -422,9 +447,8 @@ class Workspace:
         target_stage: str,
     ) -> Path:
         pdir = self.patches_dir()
-        before_path = pdir / f"rev_{rev:04d}.before.json"
-        if not before_path.exists():
-            write_json_atomic(before_path, before_ir.model_dump(mode="json"))
+        if self.find_before_snapshot(rev) is None:
+            _write_gzip_json_atomic(pdir / f"rev_{rev:04d}.before.json.gz", before_ir.model_dump(mode="json"))
         log = {
             "rev": rev,
             "created_at": now_iso(),
@@ -445,19 +469,15 @@ class Workspace:
         revs = self.list_patch_revs()
         if not revs:
             raise SubhueError("NO_PATCHES", "no patch history to rollback")
-        if (
-            to_rev not in revs
-            and to_rev not in {0}
-            and not (self.patches_dir() / f"rev_{to_rev + 1:04d}.before.json").is_file()
-        ):
+        candidate = self.find_before_snapshot(to_rev + 1)
+        if to_rev not in revs and to_rev not in {0} and candidate is None:
             raise SubhueError(
                 "REVISION_NOT_FOUND",
                 f"cannot rollback to rev {to_rev}; available revs: {revs}",
             )
         pdir = self.patches_dir()
-        candidate = pdir / f"rev_{to_rev + 1:04d}.before.json"
-        if candidate.is_file():
-            raw = read_json(candidate)
+        if candidate is not None:
+            raw = read_snapshot_json(candidate)
         else:
             current = self.load_stage(target_stage)
             if current.revision != to_rev:
@@ -469,8 +489,8 @@ class Workspace:
         ir = migrate_ir(raw)
         ir.revision = to_rev
         keep = {r for r in revs if r <= to_rev}
-        for f in pdir.glob("rev_*.json"):
-            m = re.match(r"rev_(\d+)\.(before\.)?json$", f.name)
+        for f in pdir.iterdir():
+            m = re.match(r"rev_(\d+)\.(before\.)?json(\.gz)?$", f.name)
             if not m:
                 continue
             num = int(m.group(1))

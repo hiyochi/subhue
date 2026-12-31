@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from conftest import make_ir, make_segment
+
+from subhue.cli.edit_cmd import _impl_inspect, _impl_view, _state_at_rev
+from subhue.core.workspace import Workspace, read_snapshot_json
+from subhue.postprocess.linter import has_repetition_loop, lint_ir
+from subhue.postprocess.resegment import prepare_agent_resegment
+from subhue.postprocess.timing import refine_timing
+from subhue.providers.qwen_asr import suggest_primary_language
+from subhue.schema.ir import Word
+from subhue.schema.patch import PatchRequest
+
+
+def test_patch_before_snapshot_gzip_and_legacy_rollback(tmp_path: Path):
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"fake")
+    ws = Workspace.create(tmp_path, video, run_name="gz_run")
+    ir0 = make_ir(segments=[make_segment("seg_0001", 0, 1000, "Hello")])
+    ir1 = ir0.model_copy(deep=True)
+    ir1.revision = 1
+    ir1.segments[0].translations["zh-CN"] = "你好"
+    ws.write_stage("06_translated", ir1)
+    ws.record_patch(
+        1, {"base_revision": 0, "mode": "translate_only", "operations": []}, ir0, ir1, target_stage="06_translated"
+    )
+
+    gz_path = ws.patches_dir() / "rev_0001.before.json.gz"
+    assert gz_path.is_file()
+    assert not (ws.patches_dir() / "rev_0001.before.json").exists()
+    assert read_snapshot_json(gz_path)["revision"] == 0
+
+    state0 = _state_at_rev(ws, 0)
+    assert state0.revision == 0
+    assert state0.segments[0].translations == {}
+
+    restored = ws.rollback("06_translated", 0)
+    assert restored.revision == 0
+    assert not gz_path.exists()
+
+
+def test_suggest_primary_language_and_repetition_loop():
+    assert suggest_primary_language(["Hey everyone welcome back to the reaction video today"]) == "en"
+    assert suggest_primary_language(["Hey everyone welcome back to the reaction video", "はい"]) == "en"
+    assert suggest_primary_language(["こんにちは世界、今日はとてもいい天気ですね"]) == "ja"
+    assert suggest_primary_language(["你好世界，今天天气真好，我们一起来聊聊这部有趣的动画吧"]) == "zh"
+    assert suggest_primary_language(["안녕하세요 여러분 오늘도 반갑습니다 정말 좋습니다"]) == "ko"
+    assert suggest_primary_language(["hi"]) is None
+
+    assert has_repetition_loop(
+        "Yeah I'm starting to get jealous. Yeah I'm starting to get jealous. Yeah I'm starting to get jealous."
+    )
+    assert has_repetition_loop("そうですねそうですねそうですねそうですね")
+    assert not has_repetition_loop("Normal English commentary sentence without any loop.")
+
+
+def test_lint_ir_flags_translation_equals_source():
+    segs = [
+        make_segment("seg_0001", 0, 2000, "千早。太一。", translations={"zh-CN": "千早。太一。"}),
+        make_segment("seg_0002", 2000, 4000, "Hello", translations={"zh-CN": "你好"}),
+        make_segment("seg_0003", 4000, 6000, "Music", kind="music", translations={"zh-CN": "Music"}),
+    ]
+    res = lint_ir(make_ir(segments=segs))
+    eq_ids = [i["seg_id"] for i in res["issues"] if i["code"] == "TRANSLATION_EQUALS_SOURCE"]
+    assert eq_ids == ["seg_0001"]
+
+
+def test_view_compact_untranslated_only_and_unclosed_quote_context(tmp_path: Path, monkeypatch):
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"fake")
+    ws = Workspace.create(tmp_path, video, run_name="view_run")
+    segs = [
+        make_segment("seg_0001", 0, 1000, "She said", translations={"zh-CN": "她说：『哦，"}),
+        make_segment("seg_0002", 1000, 2000, "yeah", translations={}),
+        make_segment("seg_0003", 2000, 3000, "okay", translations={}),
+        make_segment("seg_0004", 3000, 4000, "next", translations={}),
+        make_segment("seg_0005", 4000, 5000, "sfx", kind="sound_event", translations={}),
+    ]
+    ws.write_stage("06_translated", make_ir(segments=segs))
+    monkeypatch.chdir(tmp_path)
+
+    res = _impl_view(
+        video=None,
+        work_dir=str(ws.run_dir),
+        compact=True,
+        untranslated_only=True,
+        limit=2,
+        context=1,
+        lang="zh-CN",
+    )
+    assert [s["id"] for s in res["segments"]] == ["seg_0002", "seg_0003"]
+    assert res["total_untranslated"] == 3
+    assert res["remaining_untranslated"] == 1
+    assert res["unclosed_quotes_in_context"] == ["『』"]
+    assert res["context"][0]["translations"]["zh-CN"] == "她说：『哦，"
+
+
+def test_inspect_emit_patch_and_keyterms_suspects(tmp_path: Path, monkeypatch):
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"fake")
+    ws = Workspace.create(tmp_path, video, run_name="insp_run")
+    segs = [
+        make_segment("seg_0001", 0, 1000, "Loop"),
+        make_segment("seg_0002", 1000, 2000, "Loop"),
+        make_segment("seg_0003", 2000, 3000, "Loop"),
+        make_segment("seg_0004", 3000, 4000, "Normal", ext={"alignment_status": "stale"}),
+    ]
+    ws.write_stage("04_aligned", make_ir(segments=segs))
+    ws.load_manifest()
+    ws.manifest["transcribe_report"] = {
+        "keyterms_suspects": [{"term": "Chihaya Ayase", "candidate": "Chihaya has", "seg_id": "seg_0004"}]
+    }
+    ws.save_manifest()
+    monkeypatch.chdir(tmp_path)
+
+    draft_path = tmp_path / "draft_fix.json"
+    res = _impl_inspect(video=None, work_dir=str(ws.run_dir), emit_patch=str(draft_path))
+    assert res["keyterms_suspects"][0]["term"] == "Chihaya Ayase"
+    assert res["emitted_patch"]["delete_segment_ids"] == ["seg_0003"]
+    assert res["emitted_patch"]["stale_alignment_seg_ids"] == ["seg_0004"]
+    loaded = PatchRequest.model_validate(json.loads(draft_path.read_text(encoding="utf-8")))
+    assert loaded.mode == "proofread"
+    assert loaded.operations[0].op == "delete_segment"
+    assert loaded.operations[0].seg_ids == ["seg_0003"]
+
+
+def test_refine_timing_trims_stretched_word_with_vad():
+    seg = make_segment(
+        "seg_0001",
+        0,
+        10640,
+        "He takes this very",
+        words=[
+            Word(text="He", start_ms=0, end_ms=1440),
+            Word(text="takes", start_ms=1440, end_ms=1600),
+            Word(text="this", start_ms=1600, end_ms=1600),
+            Word(text="very", start_ms=1600, end_ms=10640),
+        ],
+    )
+    ir = make_ir(segments=[seg])
+    rep = refine_timing(ir, speech_intervals=[(0, 2200)], lock_singing=True)
+    assert rep["stretched_words_trimmed"] == 1
+    assert ir.segments[0].end_ms == 2200
+    assert ir.segments[0].words[-1].end_ms == 2200
+    assert ir.segments[0].ext.get("stretched_word_trimmed") is True
+
+
+def test_prepare_agent_resegment_only_long():
+    ir = make_ir(
+        segments=[
+            make_segment("seg_0001", 0, 2500, "Short"),
+            make_segment("seg_0002", 3000, 12000, "Very long segment"),
+        ]
+    )
+    prep = prepare_agent_resegment(ir, only_long=True, long_ms=7000)
+    assert prep["segment_count"] == 1
+    assert prep["segments"][0]["seg_id"] == "seg_0002"
+    assert prep["only_long"] is True

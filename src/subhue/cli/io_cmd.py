@@ -406,22 +406,26 @@ def _impl_export(
 def _load_base_ir_snapshot(ws, base_rev: int | None):
     if base_rev is None:
         return None
-    from ..core.workspace import STAGE_ORDER, read_json
+    from ..core.workspace import STAGE_ORDER, read_snapshot_json
     from ..schema.ir import migrate_ir
 
     patches_dir = ws.patches_dir()
-    candidate = patches_dir / f"rev_{base_rev + 1:04d}.before.json"
-    if candidate.is_file():
+    candidate = ws.find_before_snapshot(base_rev + 1)
+    if candidate is not None:
         try:
-            loaded = migrate_ir(read_json(candidate))
+            loaded = migrate_ir(read_snapshot_json(candidate))
             if loaded.revision == base_rev:
                 return loaded
         except Exception:
             pass
     if patches_dir.is_dir():
-        for before_file in sorted(patches_dir.glob("rev_*.before.json"), reverse=True):
+        before_files = sorted(
+            [*patches_dir.glob("rev_*.before.json.gz"), *patches_dir.glob("rev_*.before.json")],
+            reverse=True,
+        )
+        for before_file in before_files:
             try:
-                raw = read_json(before_file)
+                raw = read_snapshot_json(before_file)
                 if raw.get("revision") == base_rev:
                     return migrate_ir(raw)
             except Exception:

@@ -329,12 +329,18 @@ def run_preview_frame(
         try:
             from ..media.safe_zone import detect_safe_zones as run_safe_zone_detect
 
-            result["safe_zone_recommendation"] = run_safe_zone_detect(
+            sz_rec = run_safe_zone_detect(
                 src,
                 ir.media.model_dump(),
                 cfg,
                 ws.run_dir,
             )
+            result["safe_zone_recommendation"] = sz_rec
+            suggested_bottom = int((sz_rec or {}).get("suggested_bottom") or (sz_rec or {}).get("bottom") or 0)
+            if suggested_bottom > int(plan.safe_zones.bottom or 0):
+                result.setdefault("warnings", []).append(
+                    f"detected possible bottom text/occlusion; consider `subhue suggest-fx --avoid-bottom {suggested_bottom}`"
+                )
         except Exception as exc:
             result.setdefault("warnings", []).append(f"safe_zone_detect skipped: {exc}")
     return result

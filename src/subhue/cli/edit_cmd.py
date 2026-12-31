@@ -6,7 +6,7 @@ from typing import Any
 import typer
 
 from ..core.config import load_config
-from ..core.workspace import STAGE_ORDER, Workspace, read_json
+from ..core.workspace import STAGE_ORDER, Workspace, read_json, read_snapshot_json, write_json_atomic
 from ..export.fonts import check_fonts, font_search_dirs
 from ..postprocess.linter import lint_ir
 from ..schema.ir import TranscriptIR, migrate_ir
@@ -94,6 +94,8 @@ def _impl_view(
     lang: str = "zh-CN",
     with_words: bool = False,
     stage: str | None = None,
+    untranslated_only: bool = False,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     if stage is not None:
@@ -147,9 +149,41 @@ def _impl_view(
     total = len(ir.segments)
     start, end = _parse_window(window, total)
     if compact:
-        context_segs = ir.segments[max(0, start - context) : start]
-        window_segs = ir.segments[start:end]
-        lookahead_segs = ir.segments[end : min(total, end + 3)]
+        if untranslated_only:
+            from ..postprocess.linter import _is_delivery_excluded
+
+            untr_indices = [
+                idx
+                for idx, s in enumerate(ir.segments)
+                if s.text.strip() and not _is_delivery_excluded(s) and not (s.translations.get(lang) or "").strip()
+            ]
+            total_untranslated = len(untr_indices)
+            if limit is not None and limit > 0:
+                selected_indices = untr_indices[:limit]
+            else:
+                selected_indices = untr_indices[start:end] if window else untr_indices
+            window_segs = [ir.segments[idx] for idx in selected_indices]
+            first_idx = selected_indices[0] if selected_indices else total
+            last_idx = selected_indices[-1] + 1 if selected_indices else total
+            context_segs = ir.segments[max(0, first_idx - context) : first_idx]
+            lookahead_segs = ir.segments[last_idx : min(total, last_idx + 3)]
+            remaining_untranslated = max(0, total_untranslated - len(selected_indices))
+        else:
+            total_untranslated = None
+            remaining_untranslated = None
+            context_segs = ir.segments[max(0, start - context) : start]
+            raw_window = ir.segments[start:end]
+            if limit is not None and limit > 0:
+                window_segs = raw_window[:limit]
+                lookahead_segs = ir.segments[start + len(window_segs) : min(total, start + len(window_segs) + 3)]
+            else:
+                window_segs = raw_window
+                lookahead_segs = ir.segments[end : min(total, end + 3)]
+        unclosed_quotes: list[str] = []
+        for open_ch, close_ch in (("“", "”"), ("‘", "’"), ("《", "》"), ("「", "」"), ("『", "』")):
+            joined_ctx = "".join(s.translations.get(lang, "") for s in context_segs)
+            if joined_ctx.count(open_ch) > joined_ctx.count(close_ch):
+                unclosed_quotes.append(f"{open_ch}{close_ch}")
         next_hint = (
             'apply `subhue patch --file <patch.json>` with {"mode": "translate_only", "base_revision": '
             + str(ir.revision)
@@ -159,7 +193,7 @@ def _impl_view(
             next_hint = "run `subhue refine-timing` (or `subhue unfreeze` later if structure changes are needed) before translating"
         elif stage in {"01_raw", "02_proposed", "03_resolved"}:
             next_hint = "optionally run `subhue reconcile` / `subhue align` / `subhue refine-timing` before translating"
-        return {
+        compact_payload: dict[str, Any] = {
             "ok": True,
             "stage": stage,
             "revision": ir.revision,
@@ -191,6 +225,13 @@ def _impl_view(
             "target_language": lang,
             "next": next_hint,
         }
+        if untranslated_only:
+            compact_payload["untranslated_only"] = True
+            compact_payload["total_untranslated"] = total_untranslated
+            compact_payload["remaining_untranslated"] = remaining_untranslated
+        if unclosed_quotes:
+            compact_payload["unclosed_quotes_in_context"] = unclosed_quotes
+        return compact_payload
     start, end = _parse_window(window, total)
     return {
         "ok": True,
@@ -214,6 +255,8 @@ def _fmt_ms_tc(ms: int) -> str:
 _USER_REVIEW_CODES = {
     "HALLUCINATION",
     "REPEAT_LOOP",
+    "ZERO_DURATION",
+    "STRETCHED_WORD",
     "ALIGN_COLLAPSED",
     "ALIGN_LONG_CUE",
     "ALIGNMENT_STALE",
@@ -226,6 +269,7 @@ def _impl_inspect(
     work_dir: str | None,
     codes: str | None = None,
     limit: int = 50,
+    emit_patch: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     stage, ir = load_latest(ws)
@@ -263,7 +307,8 @@ def _impl_inspect(
                 "issues": seg_issues,
             }
         )
-    return {
+    suspects = list((ws.manifest.get("transcribe_report") or {}).get("keyterms_suspects") or [])
+    resp: dict[str, Any] = {
         "ok": True,
         "stage": stage,
         "revision": ir.revision,
@@ -273,6 +318,36 @@ def _impl_inspect(
         "user_review_count": sum(1 for item in items if item["needs_user_review"]),
         "items": items,
     }
+    if suspects:
+        resp["keyterms_suspects"] = suspects
+    if emit_patch:
+        repeat_del_ids = sorted(
+            {i["seg_id"] for i in result["issues"] if i["code"] == "REPEAT_LOOP" and i.get("seg_id")}
+        )
+        ops: list[dict[str, Any]] = []
+        if repeat_del_ids:
+            ops.append({"op": "delete_segment", "seg_ids": repeat_del_ids})
+        draft = {
+            "base_revision": ir.revision,
+            "mode": "proofread",
+            "operations": ops,
+        }
+        out_path = Path(emit_patch).expanduser()
+        write_json_atomic(out_path, draft)
+        stale_ids = sorted(
+            {i["seg_id"] for i in result["issues"] if i["code"] == "ALIGNMENT_STALE" and i.get("seg_id")}
+        )
+        resp["emitted_patch"] = {
+            "path": str(out_path),
+            "operations": len(ops),
+            "delete_segment_ids": repeat_del_ids,
+            "stale_alignment_seg_ids": stale_ids,
+            "hint": (
+                "review before running `subhue patch --file <path>`"
+                + ("; then run `subhue align --scoped --only-stale`" if stale_ids else "")
+            ),
+        }
+    return resp
 
 
 def _impl_patch(
@@ -413,9 +488,9 @@ def _impl_rollback(video: str | None, work_dir: str | None, to_rev: int) -> dict
 
 
 def _state_at_rev(ws: Workspace, rev: int) -> TranscriptIR:
-    candidate = ws.patches_dir() / f"rev_{rev + 1:04d}.before.json"
-    if candidate.is_file():
-        return migrate_ir(read_json(candidate))
+    candidate = ws.find_before_snapshot(rev + 1)
+    if candidate is not None:
+        return migrate_ir(read_snapshot_json(candidate))
     for stage in reversed(STAGE_ORDER):
         if ws.has_stage(stage):
             ir = ws.load_stage(stage)
@@ -610,8 +685,31 @@ def view_cmd(
         help="include aligned word timestamps (dict objects by default, or compact [text, start_ms, end_ms] with --compact)",
     ),
     stage: str | None = typer.Option(None, "--stage", help="explicit stage snapshot to view (e.g. 07_formatted)"),
+    untranslated_only: bool = typer.Option(
+        False,
+        "--untranslated-only",
+        help="with --compact, return only segments missing translations for --lang",
+    ),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        min=1,
+        help="with --compact, cap the number of returned segments (useful with --untranslated-only)",
+    ),
 ) -> None:
-    return guarded(_impl_view)(video, work_dir, with_ref, compact, window, context, lang, with_words, stage)
+    return guarded(_impl_view)(
+        video,
+        work_dir,
+        with_ref,
+        compact,
+        window,
+        context,
+        lang,
+        with_words,
+        stage,
+        untranslated_only,
+        limit,
+    )
 
 
 def inspect_cmd(
@@ -619,8 +717,13 @@ def inspect_cmd(
     work_dir: str | None = typer.Option(None, "-w"),
     codes: str | None = typer.Option(None, "--codes"),
     limit: int = typer.Option(50, "--limit"),
+    emit_patch: str | None = typer.Option(
+        None,
+        "--emit-patch",
+        help="write a draft proofread patch JSON for mechanical REPEAT_LOOP deletions",
+    ),
 ) -> None:
-    return guarded(_impl_inspect)(video, work_dir, codes, limit)
+    return guarded(_impl_inspect)(video, work_dir, codes, limit, emit_patch)
 
 
 def patch_cmd(

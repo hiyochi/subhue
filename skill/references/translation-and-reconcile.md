@@ -53,10 +53,10 @@ Skip this step when the inferred `display_mode` is `original_only` (e.g., user w
 Fetch 30–50 segments per batch:
 
 ```text
-subhue view --for <video> --compact --window 0:40 --context 5 --lang zh-CN
+subhue view --for <video> --compact --untranslated-only --limit 40 --context 5 --lang zh-CN
 ```
 
-The response includes current `revision`, up to 5 prior translated context lines, 3 original lookahead lines, and `glossary.json`.
+The response includes current `revision`, up to 5 prior translated context lines (plus `unclosed_quotes_in_context` when quotes like `『` remain open across the batch boundary), 3 original lookahead lines, `total_untranslated` / `remaining_untranslated`, and merged `glossary.json` (workspace-level seeded from `transcribe --keyterms` + project-root overrides). You can still pass `--window START:END` explicitly.
 
 - Use lookahead for pronouns/register only—**never** output translations for lookahead segments.
 - Produce exactly one `translations[lang]` entry per `seg_id`. Do not reorder or merge across segments; handle inverted word order via forward-flowing phrasing and anaphora.
@@ -105,17 +105,20 @@ After `align`, run `subhue lint --for <video>` (or `subhue inspect --for <video>
 
 Cross-check suspect windows using `align --aligner ctc` (when `align-ctc` env is installed), short overlapping ASR slices, or 50ms vocal-stem RMS energy valleys. For a constant global or section-wide offset (e.g. re-encoded audio delay), prefer `subhue shift --for <video> --offset-ms <N> [--section MM:SS-MM:SS]` over per-line edits. For uncertain live MC, English hooks, or crowd calls, never trust raw ASR blindly—use `subhue review-clips --for <video> --range <start>-<end> --modality audio` (or `audio+keyframes` / `--cross-check`) to export compact verification clips and inspect them directly. Apply verified fixes through `subhue patch` (`"mode": "proofread"`, `"op": "set_timing"` with `start_ms` / `end_ms`) rather than editing stage JSON by hand, then re-run `format-layout` before `preview-frame` or `burn`.
 
-Run `subhue lint --for <video> [--fx-plan PATH] --strict [--fail-on-warning]` (auto-loads `<workspace>/fx_plan.json` if present, or use `--font <name>` when no plan file exists; `--strict` fails on errors/stale snapshots, add `--fail-on-warning` to also fail on warnings) to validate split `font` / `translation_font` / `accent_font` glyphs without false `MISSING_FONT` warnings, and drill in with `subhue inspect --for <video> --codes CODE1,CODE2 --limit 50`.
+Run `subhue lint --for <video> [--fx-plan PATH] --strict [--fail-on-warning]` (auto-loads `<workspace>/fx_plan.json` if present, or use `--font <name>` when no plan file exists; `--strict` fails on errors/stale snapshots, add `--fail-on-warning` to also fail on warnings) to validate split `font` / `translation_font` / `accent_font` glyphs without false `MISSING_FONT` warnings, and drill in with `subhue inspect --for <video> --codes CODE1,CODE2 --limit 50 [--emit-patch draft.json]` (also surfaces `keyterms_suspects` from `transcribe_report`).
 
 | Code | Severity | Meaning |
 | --- | --- | --- |
 | `EMPTY_TEXT` | error | Blank segment text |
+| `ZERO_DURATION` | error | Non-positive segment duration (`end_ms <= start_ms`, invisible in ASS) |
 | `COLOR_SPAN_OUT_OF_RANGE` / `TRANSLATION_COLOR_SPAN_OUT_OF_RANGE` | error | Span exceeds grapheme length |
 | `SAME_TRACK_OVERLAP` | error | Overlapping cues on the same `track` |
 | `HALLUCINATION` / `REPEAT_LOOP` | warning | Likely ASR silence boilerplate or repetition loop |
+| `STRETCHED_WORD` | warning | Speech word spanning ≥ 3s (≥ 65% of segment) or sparse ≥ 7s segment with ≤ 4 words |
 | `LOW_CONFIDENCE` | warning | Segment confidence `< 0.55` or word confidence `< 0.40` (when emitted by providers like `faster-whisper`, `deepgram`, `assemblyai`); verify with `review-clips` |
 | `FLICKER` / `HIGH_CPS` | warning | Very short cue or reading speed over threshold |
 | `MISSING_TRANSLATION` | warning | Missing target translation entry |
+| `TRANSLATION_EQUALS_SOURCE` | info | Target translation matches source verbatim (confirm intentional) |
 | `COLOR_SPANS_DIRTY` / `ALIGNMENT_STALE` | warning | Needs re-coloring or re-alignment (common after `import-sub`) |
 | `STALE_STAGE` | warning | Downstream snapshot older than upstream |
 | `MISSING_FONT` / `FONT_FALLBACK` | warning | Configured font or glyphs missing |
