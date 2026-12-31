@@ -870,6 +870,7 @@ def _impl_verify(
         "stage": stage,
         "revision": ir.revision,
         "display_mode": plan.display_mode,
+        "bilingual_order": plan.bilingual_order,
         "translation_language": plan.translation_language,
         "fx_plan": resolved_fx_plan,
         "fx_plan_source": fx_plan_source,
@@ -946,7 +947,9 @@ def verify_cmd(
     fx_plan: str | None = typer.Option(None, "--fx-plan"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
     bilingual_order: str | None = typer.Option(
-        None, "--bilingual-order", help="orig_top | tr_top (CLI override ignored for FX_BASELINE_DRIFT)"
+        None,
+        "--bilingual-order",
+        help="tr_top (translation above source) | orig_top (source above translation); CLI override ignored for FX_BASELINE_DRIFT",
     ),
     strict: bool = typer.Option(
         False, "--strict", help="exit non-zero when delivery_status is blocked (needs_review stays exit 0)"

@@ -36,7 +36,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates.
 {
   "version": "1.0.0",
   "display_mode": "bilingual",
-  "bilingual_order": "orig_top",
+  "bilingual_order": "tr_top",
   "render_mode": "char",
   "clip_steps": 20,
   "font": "Source Han Sans JP",
@@ -88,7 +88,7 @@ Never emit raw ASS `&HBBGGRR&` colors or `\clip` coordinates.
 ```
 
 ### Rendering Rules
-- **Display mode & order**: `display_mode` (`bilingual` | `translated_only` | `original_only`), `bilingual_order` (`orig_top` default for live concerts/MVs | `tr_top` for Chinese-primary dialogue/essays/anime; overridable per CLI call via `--bilingual-order orig_top|tr_top` on `suggest-fx`, `export`, `preview-frame`, `burn`, `mux`, and `verify`), and `singing_layout` (`inherit` default | `split_orig_top` puts `singing` original lyrics at top `\an8` and translation at bottom `\an2` | `split_tr_top` inverse; `anime.json` sets `tr_top` + `split_orig_top`, automatically avoiding overlapping top `CALL` badges and bottom dialogue).
+- **Display mode & order**: `display_mode` (`bilingual` | `translated_only` | `original_only`), `bilingual_order` (`tr_top` default for non-singing/Chinese-primary dialogue, essays, and anime — "中英双语" means **translation above source** | `orig_top` for live concerts/MVs only; **do NOT pass `--bilingual-order` unless the user explicitly requests a specific vertical stacking order**, since `suggest-fx` picks the right default per preset), and `singing_layout` (`inherit` default | `split_orig_top` puts `singing` original lyrics at top `\an8` and translation at bottom `\an2` | `split_tr_top` inverse; `anime.json` sets `tr_top` + `split_orig_top`, automatically avoiding overlapping top `CALL` badges and bottom dialogue).
 - **External subtitle naming**: standalone `export` (`ass`/`srt`/`vtt`/`all`, non-`--editable`, without `--out`) always writes `{video_stem}.{tag}.{ext}` using compact fansub suffixes—even for single-variant exports: `sc`/`tc` (`translated_only`), `jpsc`/`jptc`/`ensc`/`entc` or `{orig}-{tr}` (`bilingual`), and `jp`/`en`/etc. (`original_only`). Always keep the full `{video_stem}` prefix for player auto-loading; use ISO codes via `--out "{video_stem}.zh-CN.ass"` only when targeting Plex/Jellyfin/Emby. (`json`/`jsonl` and `--editable` round-trips stay `{video_stem}.{ext}` inside the run dir.)
 - **Render-time punctuation cleanup**: `strip_trailing_punct` (strips trailing `，、。；：,.;:` while preserving `？?！!…`) and `replace_inner_cjk_punct` (replaces inner CJK `，、；` pauses with a single space while preserving English inner commas). Both keep IR untouched and are bypassed on `--editable` exports for safe Aegisub round-trips.
 - **Oklab gradients**: multi-color spans interpolate in Oklab (no muddy gray midpoints).
@@ -140,9 +140,9 @@ subhue preview-frame --for <video> --at 00:45
 subhue preview-frame --for <video> --times 00:10,00:45,01:20 --contact-sheet 3x1
 ```
 
-Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation` (includes a small `safe_zone_tolerance_px` anti-aliasing/descender margin: 2–3 px depending on scale), `min_margin_px`, `font_fallback`, and bbox coordinates; top-level `telemetry_ok` summarizes pass/fail. Frames and `contact_sheet.png` are written under `.subwork/runs/<run>/preview/` unless `--out` is passed. If running ad-hoc `ffmpeg` frame checks outside `preview-frame`, always pass `-copyts -ss <T>` **before** `-i` so frame timestamps match the ASS timeline instead of resetting to `0:00`.
-- **Vision agent**: inspect `contact_sheet` directly for legibility, color contrast, and collisions.
-- **Text-only agent**: confirm `telemetry_ok: true` first, then send the `contact_sheet` path to the user for quick visual sign-off before burning.
+Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation` (includes a small `safe_zone_tolerance_px` anti-aliasing/descender margin: 2–3 px depending on scale), `min_margin_px`, `font_fallback`, `bilingual_order`, `visual_order` (e.g. `["translation", "orig"]` vs `["orig", "translation"]`), and bbox coordinates; top-level `telemetry_ok` summarizes pass/fail alongside `bilingual_order` and `visual_order`. Frames and `contact_sheet.png` are written under `.subwork/runs/<run>/preview/` unless `--out` is passed. If running ad-hoc `ffmpeg` frame checks outside `preview-frame`, always pass `-copyts -ss <T>` **before** `-i` so frame timestamps match the ASS timeline instead of resetting to `0:00`.
+- **Vision agent**: inspect `contact_sheet` directly for legibility, color contrast, collisions, **and top-to-bottom language stacking order** (`visual_order` matches user intent).
+- **Text-only agent**: confirm `telemetry_ok: true` and verify `bilingual_order` / `visual_order` match user intent first, then send the `contact_sheet` path to the user for quick visual sign-off before burning.
 
 ## Burn (`subhue burn`)
 

@@ -411,3 +411,45 @@ def test_view_compact_includes_duration_and_cps(tmp_path: Path, monkeypatch: pyt
     assert seg["duration_ms"] == 2000
     assert seg["orig_cps"] == 5.5
     assert seg["tr_cps"] == 2.0
+
+
+def test_lint_fx_plan_warns_info_on_non_singing_orig_top_zh() -> None:
+    from subhue.postprocess.linter import lint_fx_plan
+    from subhue.schema.fx_plan import FxPlan
+
+    ir = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Hello world", translations={"zh-CN": "你好"})])
+    plan = FxPlan(display_mode="bilingual", bilingual_order="orig_top", translation_language="zh-CN")
+    issues = lint_fx_plan(ir, plan)
+    assert any(i["code"] == "FX_ORIG_TOP_NON_SINGING" and i["severity"] == "info" for i in issues)
+
+    plan_tr = FxPlan(display_mode="bilingual", bilingual_order="tr_top", translation_language="zh-CN")
+    issues_tr = lint_fx_plan(ir, plan_tr)
+    assert not any(i["code"] == "FX_ORIG_TOP_NON_SINGING" for i in issues_tr)
+
+
+def test_suggest_fx_warns_when_overriding_bilingual_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from subhue.cli.io_cmd import _impl_suggest_fx
+
+    monkeypatch.chdir(tmp_path)
+    video = tmp_path / "essay.webm"
+    video.write_bytes(b"fake video bytes")
+    ws = Workspace.create(tmp_path, video)
+    ir = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Hello world", translations={"zh-CN": "你好"})])
+    ws.write_stage("06_translated", ir)
+
+    res = _impl_suggest_fx(str(video), None, sample_frames=False, bilingual_order="orig_top")
+    assert res["fx_plan"]["bilingual_order"] == "orig_top"
+    assert any("overriding preset default bilingual_order" in w and "ABOVE translation" in w for w in res["warnings"])
+
+
+def test_verify_echoes_bilingual_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from subhue.cli.plan_cmd import _impl_verify
+
+    monkeypatch.chdir(tmp_path)
+    video = tmp_path / "essay.webm"
+    video.write_bytes(b"fake video bytes")
+    ws = Workspace.create(tmp_path, video)
+    ir = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Hello world", translations={"zh-CN": "你好"})])
+    ws.write_stage("06_translated", ir)
+    res = _impl_verify(str(video), None, bilingual_order="tr_top")
+    assert res["bilingual_order"] == "tr_top"

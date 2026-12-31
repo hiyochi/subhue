@@ -104,6 +104,19 @@ def lint_fx_plan(
     has_singing = any(s.kind == "singing" for s in ir.segments)
     tr_style = getattr(plan, "translation_style", None)
     if not has_singing:
+        tr_lang_cfg = str(getattr(plan, "translation_language", "") or "").strip().lower()
+        if (
+            getattr(plan, "display_mode", None) == "bilingual"
+            and getattr(plan, "bilingual_order", None) == "orig_top"
+            and tr_lang_cfg.startswith("zh")
+        ):
+            issues.append(
+                _issue(
+                    "info",
+                    "FX_ORIG_TOP_NON_SINGING",
+                    "non-singing Chinese bilingual project uses bilingual_order='orig_top' (source ABOVE translation); confirm intentional or switch to 'tr_top'",
+                )
+            )
         if getattr(plan, "glow_fx", False):
             issues.append(
                 _issue(

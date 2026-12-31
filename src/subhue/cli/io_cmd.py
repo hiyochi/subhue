@@ -436,6 +436,8 @@ def _impl_export(
         "workspace": str(ws.run_dir),
         "stage": stage,
         "files": files,
+        "display_mode": rendered_info["plan"].display_mode,
+        "bilingual_order": rendered_info["plan"].bilingual_order,
         "render_mode": rendered_info["plan"].render_mode,
         "editable": editable,
         "fx_plan": resolved_fx_plan,
@@ -1203,7 +1205,11 @@ def export_cmd(
         help="encode words as [text, start_ms, end_ms] tuples in json/jsonl exports",
     ),
     overwrite: bool = typer.Option(False, "--overwrite", help="overwrite existing exported subtitle file(s)"),
-    bilingual_order: str | None = typer.Option(None, "--bilingual-order", help="orig_top | tr_top"),
+    bilingual_order: str | None = typer.Option(
+        None,
+        "--bilingual-order",
+        help="tr_top (translation above source; default for non-singing/Chinese-primary) | orig_top (source above translation; typical for concerts/MVs)",
+    ),
 ) -> None:
     return guarded(_impl_export)(
         video,
@@ -1269,7 +1275,11 @@ def preview_frame_cmd(
     out: str | None = typer.Option(None, "--out"),
     detect_safe_zones: bool | None = typer.Option(None, "--detect-safe-zones/--no-detect-safe-zones"),
     display_mode: str | None = typer.Option(None, "--display-mode", help="bilingual | original_only | translated_only"),
-    bilingual_order: str | None = typer.Option(None, "--bilingual-order", help="orig_top | tr_top"),
+    bilingual_order: str | None = typer.Option(
+        None,
+        "--bilingual-order",
+        help="tr_top (translation above source; default for non-singing/Chinese-primary) | orig_top (source above translation; typical for concerts/MVs)",
+    ),
 ) -> None:
     return guarded(_impl_preview_frame)(
         video,
@@ -1307,7 +1317,11 @@ def burn_cmd(
         False, "--allow-incomplete", help="allow burning translated_only drafts with missing translations"
     ),
     overwrite: bool = typer.Option(False, "--overwrite", help="allow overwriting an existing output file"),
-    bilingual_order: str | None = typer.Option(None, "--bilingual-order", help="orig_top | tr_top"),
+    bilingual_order: str | None = typer.Option(
+        None,
+        "--bilingual-order",
+        help="tr_top (translation above source; default for non-singing/Chinese-primary) | orig_top (source above translation; typical for concerts/MVs)",
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="estimate bitrate/size and validate without burning"),
     codec: str | None = typer.Option(
         None, "--codec", help="target video codec: auto | h264 | hevc | av1 (auto prefers hevc for hevc/av1/1440p+)"
@@ -1361,7 +1375,11 @@ def mux_cmd(
         False, "--allow-incomplete", help="allow muxing translated_only drafts with missing translations"
     ),
     overwrite: bool = typer.Option(False, "--overwrite", help="allow overwriting an existing output file"),
-    bilingual_order: str | None = typer.Option(None, "--bilingual-order", help="orig_top | tr_top"),
+    bilingual_order: str | None = typer.Option(
+        None,
+        "--bilingual-order",
+        help="tr_top (translation above source; default for non-singing/Chinese-primary) | orig_top (source above translation; typical for concerts/MVs)",
+    ),
 ) -> None:
     return guarded(_impl_mux)(
         video, work_dir, fx_plan, editable, out, display_mode, allow_incomplete, overwrite, bilingual_order
@@ -1431,6 +1449,15 @@ def _impl_suggest_fx(
         if old_order != bilingual_order:
             result["adjustments"].append(
                 f"set bilingual_order {old_order!r} -> {bilingual_order!r} (--bilingual-order)"
+            )
+            order_desc = (
+                "source text will appear ABOVE translation"
+                if bilingual_order == "orig_top"
+                else "translation will appear ABOVE source text"
+            )
+            result["warnings"].append(
+                f"overriding preset default bilingual_order {old_order!r} -> {bilingual_order!r}: {order_desc}; "
+                "omit --bilingual-order unless the user explicitly requested this vertical order"
             )
     if avoid_bottom is not None:
         safe_zones = dict(result["fx_plan"].get("safe_zones") or {})
@@ -1588,7 +1615,7 @@ def suggest_fx_cmd(
     bilingual_order: str | None = typer.Option(
         None,
         "--bilingual-order",
-        help="override subtitle stacking order: orig_top | tr_top",
+        help="override stacking order: tr_top (translation above source; default for non-singing) | orig_top (source above translation; concerts/MVs)",
     ),
 ) -> None:
     return guarded(_impl_suggest_fx)(

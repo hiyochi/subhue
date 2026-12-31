@@ -242,6 +242,17 @@ def run_preview_frame(
         telemetry["font_fallback"] = bool(
             rendered_info["font_check"].get("missing_fonts") or rendered_info["font_check"].get("missing_glyphs")
         )
+        visual_order = (
+            ["translation", "orig"]
+            if plan.display_mode == "bilingual" and plan.bilingual_order == "tr_top"
+            else (
+                ["orig", "translation"]
+                if plan.display_mode == "bilingual"
+                else (["translation"] if plan.display_mode == "translated_only" else ["orig"])
+            )
+        )
+        telemetry["bilingual_order"] = plan.bilingual_order
+        telemetry["visual_order"] = visual_order
         frames.append(
             {
                 "at_ms": at_ms,
@@ -252,10 +263,22 @@ def run_preview_frame(
         )
         cell_images.append((with_png, at_ms, seg.id if seg else None))
 
+    top_visual_order = (
+        ["translation", "orig"]
+        if plan.display_mode == "bilingual" and plan.bilingual_order == "tr_top"
+        else (
+            ["orig", "translation"]
+            if plan.display_mode == "bilingual"
+            else (["translation"] if plan.display_mode == "translated_only" else ["orig"])
+        )
+    )
     result: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "stage": stage,
+        "display_mode": plan.display_mode,
+        "bilingual_order": plan.bilingual_order,
+        "visual_order": top_visual_order,
         "play_res": rendered["play_res"],
         "frames": frames,
         "font_check": rendered_info["font_check"],
