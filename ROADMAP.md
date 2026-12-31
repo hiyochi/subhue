@@ -32,7 +32,7 @@
 | **声学对齐** | `ctc`（`torchaudio` `MMS_FA`，20 ms） | ✅ 真片和多语种录音 | 日语访谈 71/72（8.11 s）。另有 8 种语言的 FLEURS 短样本对齐记录。**权重协议为 `CC-BY-NC 4.0`（非商用）** |
 | **声学对齐** | `qwen3`（`Qwen3-ForcedAligner-0.6B`，80 ms） | ✅ 真片实测 | `Apache-2.0`；有时序段落默认窗口 `15 s`（160 s 日语访谈 `64/72`），`reference` 占位歌词保留 `120 s` |
 | **声学对齐** | `cohere`（`cohere-transcribe-2.0`，10 ms） | ✅ 真片实测 | `Apache-2.0`，30 s 窗实测 160 s 日语访谈 `70/72`（`0` 未对齐）、`Bench-S` BS-RoFormer 干声 `18/18`（`100%`） |
-| **声学对齐** | `sofa`（`qiuqiao/SOFA`，歌声专用） | 🟡 单测覆盖 | `MIT`，可选外部 ONNX / PyTorch 推理（`SUBHUE_SOFA_DIR` + `SUBHUE_SOFA_MODEL`），内置纯 Python TextGrid / HTK 解析 |
+| **声学对齐** | `sofa`（`qiuqiao/SOFA`，歌声专用） | 🟡 单测覆盖 | 源码 `MIT`（权重协议以所选模型为准），可选外部 ONNX / PyTorch 推理（`SUBHUE_SOFA_DIR` + `SUBHUE_SOFA_MODEL`），内置纯 Python TextGrid / HTK 解析 |
 | **声学对齐** | `anchor` / `dtw` | 🟡 Mock / 合成端到端 | 已支持 `faster-whisper` teacher-forced Cross-Attention DTW，退化或不可用时回退锚点 DTW 与 Silero/RMS VAD 补时插值；真实 GPU 端到端实测待补 |
 | **人声分离** | `demucs`（`htdemucs`） | ✅ 真片实测 | 默认引擎，速度快约 1.8× |
 | **人声分离** | `audio-separator`（`UVR-MDX-NET-Voc_FT.onnx` / RoFormer） | ✅ 真片实测 | `bs-roformer` `Bench-S` 干声 `RMS=0.1315/Peak=0.8625`，CTC `18/18 aligned` |
@@ -56,7 +56,7 @@
 - 部分系统默认 CJK 字体（如 Windows `msyh.ttc`）缺少 `♪` 等符号字形，交付前建议配合 `subhue lint --fx-plan --strict` 检查并提供完整字形字体。
 - 长歌 Live 个别拖音/互动句在自动 CTC 对齐后仍可能出现 `ALIGN_LONG_CUE`，可通过 `subhue patch`（`set_timing`）按需精修。
 - 本地纯声纹分离（`campplus` / `wespeaker-resnet293`）不支持重叠说话分离；需要重叠分离时可选 `--diarize-model nemotron-3-diarization`，或使用 `gemini` / `host_agent` 多模态角色锚定。
-- `torchaudio.pipelines.MMS_FA` 默认权重遵循 `CC-BY-NC 4.0`（非商用）；商用场景请改用 `qwen3`、`cohere` 或 `sofa` 对齐器。
+- `torchaudio.pipelines.MMS_FA` 默认权重遵循 `CC-BY-NC 4.0`（非商用）；商用场景请改用 `qwen3`、`cohere`，或自备商用许可权重的 `sofa` 对齐器（`qiuqiao/SOFA` 源码为 `MIT`，社区预训练权重协议以具体模型为准）。
 - `resegment --sbd` 目前仅提供可选 ONNX 钩子与契约，未内置或托管默认 SBD 模型权重（缺模型时自动跳过并记录 `sbd_status = "skipped_no_model"`）。
 - `FireRedASR2-AED`（Apache-2.0，中文与方言专精）暂未内置，因其需独立仓库依赖且无原生 `transformers` 模型类；后续如需要可作为可选外部适配器接入并复用 `energy_valley` ≤60 s 切分。
 
@@ -78,5 +78,6 @@
 - [ ] **极简 Key 池轮转**：仅在出现免费层多 Key 并发或 `429` 限流需求时，在 `config.get_secret` 外增加 `*_KEYS` / 逗号分隔轮转并同步接入日志脱敏。
 - [ ] **新云端 ASR 适配器**：仅在现有云端回归完成且确有独有需求（如 `ElevenLabs Scribe`、`MAI-Transcribe-2.5`）时，复用 `src/subhue/providers/cloud_asr.py` 扩展并登记至 `providers/registry.py`。
 - [ ] **外部中文/方言适配器**：按需评估 `FireRedASR2-AED` 可选外部适配器接入。
+- [ ] **SOFA 歌声对齐托管按需安装**：待真实干声素材完成端到端实测通过后，评估将轻量 ONNX 推理前处理集成或独立为托管 `align-sofa` venv，并选取授权明确、带 SHA-256 校验及配套词典的分语言模型接入 `subhue models pull`（替代手动 `git clone qiuqiao/SOFA` 与配置 `SUBHUE_SOFA_DIR` / `SUBHUE_SOFA_MODEL`），同时在 `decision_matrix` 与 `plan` 中按权重实际协议而非仅源码 `MIT` 做商用提示。
 - [ ] **后端支持等级公布**：结合实测结果在文档中维护稳定/测试中/实验性分级、授权限制与返工成本记录。
 - [ ] **大模块按职责拆分（中期维护）**：[src/subhue/cli/pipeline_cmd.py](./src/subhue/cli/pipeline_cmd.py)（`1950` 行）、[src/subhue/cli/io_cmd.py](./src/subhue/cli/io_cmd.py)（`1817` 行）与 [src/subhue/postprocess/resegment.py](./src/subhue/postprocess/resegment.py)（`1298` 行）体积已偏大，后续迭代可顺手按子命令/职责（如 `transcribe`、`align`、`export`）拆分以降低维护成本。
