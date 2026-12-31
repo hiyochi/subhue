@@ -332,11 +332,8 @@ def _impl_export(
     elif fmt in {"ass", "srt", "vtt", "all"} and not editable:
         out_dir = ws.project_dir
         out_dir.mkdir(parents=True, exist_ok=True)
-        if display_mode is not None:
-            tag = _subtitle_lang_tag(plan.display_mode, ir, plan.translation_language)
-            targets = {f: out_dir / f"{video_stem}.{tag}.{f}" for f in formats}
-        else:
-            targets = {f: out_dir / f"{video_stem}.{f}" for f in formats}
+        tag = _subtitle_lang_tag(plan.display_mode, ir, plan.translation_language)
+        targets = {f: out_dir / f"{video_stem}.{tag}.{f}" for f in formats}
     else:
         out_dir = ws.run_dir / "exports"
         out_dir.mkdir(parents=True, exist_ok=True)

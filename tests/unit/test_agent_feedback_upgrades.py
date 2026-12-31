@@ -709,7 +709,7 @@ def test_export_default_path_next_to_video_and_overwrite_guard(tmp_path: Path, m
     monkeypatch.setattr(io_cmd, "workspace_required", lambda _v, _w: ws)
 
     res = io_cmd._impl_export(str(video), None, format="ass")
-    expected = proj_dir / "essay.ass"
+    expected = proj_dir / "essay.ensc.ass"
     assert Path(res["files"]["ass"]) == expected
     assert expected.is_file()
 

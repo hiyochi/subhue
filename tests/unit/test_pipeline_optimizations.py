@@ -263,10 +263,13 @@ def test_subtitle_lang_tag_and_export_default_naming(tmp_path: Path, monkeypatch
     monkeypatch.chdir(tmp_path)
 
     r_default = _impl_export(None, str(ws.run_dir), format="srt")
-    assert Path(r_default["files"]["srt"]).name == "Show Ep1 [abc123].srt"
+    assert Path(r_default["files"]["srt"]).name == "Show Ep1 [abc123].ensc.srt"
 
-    r_bi = _impl_export(None, str(ws.run_dir), format="srt", display_mode="bilingual")
+    r_bi = _impl_export(None, str(ws.run_dir), format="srt", display_mode="bilingual", overwrite=True)
     assert Path(r_bi["files"]["srt"]).name == "Show Ep1 [abc123].ensc.srt"
 
     r_sc = _impl_export(None, str(ws.run_dir), format="srt", display_mode="translated_only")
     assert Path(r_sc["files"]["srt"]).name == "Show Ep1 [abc123].sc.srt"
+
+    r_orig = _impl_export(None, str(ws.run_dir), format="srt", display_mode="original_only")
+    assert Path(r_orig["files"]["srt"]).name == "Show Ep1 [abc123].en.srt"
