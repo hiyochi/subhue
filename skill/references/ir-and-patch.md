@@ -58,6 +58,8 @@ burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
     {"op": "reject_proposal", "proposal_id": "prop_013"},
     {"op": "set_text", "seg_id": "seg_0015", "text": "corrected lyric", "kind": "singing", "lang": "zh-CN", "translation": "optional inline translation", "color_spans": []},
     {"op": "set_timing", "seg_id": "seg_0015", "start_ms": 12000, "end_ms": 15800},
+    {"op": "accept_review", "seg_id": "seg_0483", "codes": ["SPEECH_LONG_CUE", "STRETCHED_WORD"], "reason": "verified comedic pause"},
+    {"op": "clear_review", "seg_id": "seg_0483"},
     {"op": "delete_segment", "seg_ids": ["seg_0384", "seg_0385"]},
     {"op": "set_color_spans", "seg_id": "seg_0015", "color_spans": [{"start_grapheme": 0, "end_grapheme": 4, "colors": ["#FFEE22"]}]},
     {"op": "set_speaker_ids", "seg_id": "seg_0015", "speaker_ids": ["spk_0", "spk_1"]},
@@ -74,7 +76,7 @@ burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
 ```
 
 - **`split_segment` timing priority**: (1) `split_before_word` or word-boundary-aligned `split_grapheme`/`parts` preserves `words`, exact `start_ms`/`end_ms`, and `alignment_status`; (2) explicit `start_ms`/`end_ms` in `parts` marks `coarse` + `align_note="manual_timing"`; (3) fallback grapheme-proportional estimate marks `coarse`. Set `preserve_alignment: false` only to force proportional splitting.
-- **Agent-guided semantic resegmentation**: run `subhue resegment --for <video> --strategy agent --prepare [--only-long]` to get word-indexed cues (pass `--only-long` to inspect only segments > 7s), decide semantic boundaries via either `{"base_revision": N, "splits": [{"seg_id": "seg_0001", "split_before_words": [6]}]}` or cross-segment `{"base_revision": N, "groups": [{"from": ["seg_0014", 0], "to": ["seg_0015", 0]}]}`, and apply deterministically with `subhue resegment --for <video> --strategy agent --apply boundaries.json` (preserves word timestamps and alignment metadata).
+- **Agent-guided semantic resegmentation**: run `subhue resegment --for <video> --strategy agent --prepare [--only-long]` to get word-indexed cues (pass `--only-long` to inspect only segments > 7s), decide semantic boundaries via either `{"base_revision": N, "splits": [{"seg_id": "seg_0001", "split_before_words": [6]}]}` or cross-segment `{"base_revision": N, "groups": [{"from": ["seg_0014", 0], "to": ["seg_0015", 0]}]}` (enforces full contiguous coverage across `[0, total_words)` to prevent dropped words), preview full cue timing with `--dry-run` (`cues_preview`), and apply deterministically with `subhue resegment --for <video> --strategy agent --apply boundaries.json`. Auto-mode supports `--style commentary` (`pause_ms=700, max_duration_ms=7500, merge_short=True`), `--merge-short/--no-merge-short`, and `--from-aligned` / `--reset` to retry from the saved pre-resegment `04_aligned` backup without re-running `align --force`. Agent-grouped and `manual_timing` cues are protected from pause splitting in `refine-timing` unless `--resplit` is passed.
 
 ### Mode Permissions
 
@@ -82,7 +84,7 @@ burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
 | --- | --- | --- |
 | `reconcile_resolve` | `adopt_proposal`, `reject_proposal`, `set_text`, `set_color_spans`, `set_translation`, `set_translation_color_spans`, `set_speaker_ids`, `rename_speaker`, `add_speaker` | Runs on `02_proposed` → `03_resolved` |
 | `translate_only` | `set_translation`, `set_translation_color_spans`, `rename_speaker` | Locked (`05_timed` / `06_translated` → `06_translated`) |
-| `proofread` | All ops above plus `merge_speakers`, `merge_segments`, `split_segment`, `delete_segment`, `set_timing` | Reads/writes latest fresh stage (`04_aligned` → `04_aligned`, `05_timed`/`06_translated` → `06_translated`, earlier → `03_resolved`); `merge_segments` / `split_segment` blocked once `manifest.frozen = true`, while `delete_segment` (no ID renumbering) and `set_timing` stay allowed |
+| `proofread` | All ops above plus `merge_speakers`, `merge_segments`, `split_segment`, `delete_segment`, `set_timing`, `accept_review`, `clear_review` | Reads/writes latest fresh stage (`04_aligned` → `04_aligned`, `05_timed`/`06_translated` → `06_translated`, earlier → `03_resolved`); `merge_segments` / `split_segment` blocked once `manifest.frozen = true`, while `delete_segment` (no ID renumbering), `set_timing`, and review waivers stay allowed |
 
 ### Optimistic Locking, Adoption & Rollback
 
@@ -91,7 +93,7 @@ burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
 - `base_revision` must match the latest `revision` returned by `view`. On `REVISION_CONFLICT` (exit 2), re-read via `view` and rebuild—never force overwrite.
 - **1:N adoption** splits the source segment into proposed lines with non-overlapping placeholder times proportional to grapheme length and sets `alignment_status = "coarse"`.
 - **N:1 adoption** merges fragments across the combined time span. Always follow with `align` to refine word boundaries.
-- **Undo**: `subhue rollback --for <video> --to-rev N` restores `rev_(N+1).before.json` losslessly. Inspect changes between revisions or stages with `subhue diff --for <video> [--rev-a A --rev-b B | --stage S]`.
+- **Undo**: `subhue rollback --for <video> --to-rev N` restores `rev_(N+1).before.json` losslessly and reports `note` clarifying the affected stage and stale downstream state. Inspect changes between revisions or stages with `subhue diff --for <video> [--rev-a A --rev-b B | --stage S]`.
 - **Unfreeze structure**: `subhue unfreeze --for <video>` clears `manifest.frozen` when structural `merge_segments` / `split_segment` edits are intentionally needed after `refine-timing` (downstream stages must be re-run afterward).
 - **Bulk timestamp shift**: `subhue shift --for <video> --offset-ms <N> [--section MM:SS-MM:SS]` shifts all cues (or cues inside a section) by a constant non-zero millisecond offset without manually patching each segment.
 

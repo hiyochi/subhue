@@ -83,7 +83,7 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
   - On anime OP/EDs, vision agents can run `subhue sample-region --for <video> --at MM:SS --box x1,y1,x2,y2` on full-res Staff-table frames for `lyric_color` / `lyric_outline_color` and include that timestamp in `preview-frame --times`.
 - **Aesthetic defaults**: Keep `speech`/`mc` clean (no glow, no karaoke, no `focus`/`wipe`, no speaker colors unless requested); reserve selective FX/gradients/karaoke for `singing` (`chorus`/`hook`). Keep `karaoke: false` when word timings are unhealthy/missing, for fast mixed-language MVs, or after manual `set_timing` nudges.
 - **QA & delivery safety**:
-  - Don't blindly trust `aligned: N/N`—during proofreading, scan proper-noun enumerations and domain-incongruent terms (e.g., an unrelated title or name inside a series list), check vocal stems near chunk seams, and verify ambiguous MC/English hooks/calls/proper nouns with `subhue review-clips --for <video> [--modality audio|audio+keyframes|keyframes] [--codes proper_noun_check,LOW_CONFIDENCE] [--cross-check faster-whisper]` (use `--modality keyframes` on image-only hosts; exports compact flagged clips and word-level diffs via `subhue`'s managed workers instead of re-reading the full video or calling Whisper directly). Flag `overlapping_tracks: true` cues and recommend `--editable` Aegisub review when vocals overlap.
+  - Don't blindly trust `aligned: N/N`—during proofreading, scan proper-noun enumerations and domain-incongruent terms (e.g., an unrelated title or name inside a series list), check vocal stems near chunk seams, and verify ambiguous MC/English hooks/calls/proper nouns or embedded foreign clips with `subhue review-clips --for <video> [--modality audio|audio+keyframes|keyframes] [--non-primary-script] [--codes proper_noun_check,LOW_CONFIDENCE] [--cross-check faster-whisper]` (use `--modality keyframes` on image-only hosts; exports compact flagged clips and word-level diffs via `subhue`'s managed workers instead of re-reading the full video or calling Whisper directly). Flag `overlapping_tracks: true` cues and recommend `--editable` Aegisub review when vocals overlap.
   - Run `subhue preview-frame --contact-sheet 2x2` before burning. Vision agents inspect the image (including top-to-bottom language stacking order vs user request); **text-only agents** require `telemetry_ok: true` (`overflow_lines: false`, `safe_zone_violation: false`, `missing_frames: 0`), confirm `bilingual_order` / `visual_order` matches user intent, and send the sheet path for user sign-off.
   - `translated_only` blocks missing translations (`INCOMPLETE_TRANSLATION`; `--allow-incomplete` for drafts only). Final standalone subtitle exports (`export --format ass|srt|vtt|all` without `--editable` or `--out`) always write `{video_stem}.{tag}.{ext}` in the project directory (same as `mux`/`burn`, and next to the source video when run from the video folder) using compact fansub suffixes—even for single-variant exports (`{video_stem}.ensc.ass`, `{video_stem}.jpsc.ass`, `{video_stem}.sc.ass`, `{video_stem}.tc.ass`, `{video_stem}.en.ass`, `{video_stem}.jp.ass`). **Always preserve the full `{video_stem}` including `[video_id]`** so `mpv`/`PotPlayer`/`VLC`/`Infuse` auto-load them. Only when the user explicitly targets Plex/Jellyfin/Emby scraping, pass `--out "{video_stem}.zh-CN.ass"` (ISO language codes). Working files (`preview/`, `review_clips/`, `json`/`jsonl`, and `--editable` round-trips) stay inside `.subwork/runs/<run>/` as `{video_stem}.{ext}`. Formal `burn` writes `{video_stem}.{tag}.{ext}`, trial `burn --range` writes `{video_stem}.preview.{rtag}.{tag}.{ext}`, and `mux` writes `{video_stem}.{tag}.mux.mkv`; `export`/`burn`/`mux` require `--overwrite` to replace existing deliverable outputs (`OUTPUT_EXISTS`).
   - Finish with `subhue verify --for <video> --file <artifact> --display-mode <mode> [--bilingual-order orig_top|tr_top] --strict` (CLI overrides do not trigger `FX_BASELINE_DRIFT`; `.ass` verification checks zero-duration and repeat-loop events; blocks `blocked`; add `--require-ready` to also fail on `needs_review`; `lint --strict` fails on errors including `ZERO_DURATION` or stale snapshots, add `--fail-on-warning` for warnings) and report `delivery_status` + `inspect` review items (`proofread_queue` consolidates `keyterms_suspects`, `keyterms_echoes`, `glossary_variant_hits`, and `LOW_CONFIDENCE` cues with neighboring context; supports `--emit-patch <out.json>` for draft `REPEAT_LOOP` cleanup). Use `subhue wait --job <id> --check` for async jobs.
@@ -115,15 +115,15 @@ subhue patch     --for song.mp4 --file resolve_patch.json --dry-run
 subhue patch     --for song.mp4 --file resolve_patch.json
 
 # 4. Align & freeze structure (--center-channel for 5.1/7.1; --vocal-sep-engine demucs|audio-separator)
-subhue align         --for song.mp4 --aligner auto [--resegment]
-# optional before freeze: subhue resegment --for song.mp4 [--dry-run] | subhue resegment --for song.mp4 --strategy agent --prepare --only-long | subhue unfreeze --for song.mp4
-subhue refine-timing --for song.mp4 [--preserve-cues] [--pause-ms 300] [--async]
+subhue align         --for song.mp4 --aligner auto [--resegment] [--auto-retry-anomalies]
+# optional before freeze: subhue resegment --for song.mp4 [--style commentary] [--merge-short] [--from-aligned] [--dry-run] | subhue resegment --for song.mp4 --strategy agent --prepare [--only-long] | subhue unfreeze --for song.mp4
+subhue refine-timing --for song.mp4 [--preserve-cues] [--resplit] [--pause-ms 300] [--async]
 
 # 5. Translate 1:1 in 30–50 segment windows (or batch TSV/JSONL via `translate export/import`)
 subhue view  --for song.mp4 --compact --untranslated-only --limit 40 [--with-words]
 subhue patch --for song.mp4 --file tr_patch.json [--rebase]
 # subhue translate export --for song.mp4 -o tr.tsv [--lang zh-CN]
-# subhue translate import --for song.mp4 --file tr.tsv [--auto-split-punct]
+# subhue translate import --for song.mp4 --file tr.tsv [--auto-split-punct] [--ignore-source-mismatch]
 
 # 6. FX suggestion, pixel-aware layout & strict lint (auto-uses <workspace>/fx_plan.json)
 subhue suggest-fx    --for song.mp4 [--title "Song Title" --subtitle "Artist"] [--preset my_theme] [--bilingual-order orig_top|tr_top] [--avoid-bottom 100]
@@ -135,7 +135,7 @@ subhue lint          --for song.mp4 --strict
 # 7. Preview & deliver (run only the chosen target, not all three)
 subhue preview-frame --for song.mp4 --scale 720p --contact-sheet 2x2
 # 7a. Standalone subtitles or external renderer data contract (json/jsonl include words by default)
-subhue export        --for song.mp4 --format ass [--out path] [--allow-incomplete]
+subhue export        --for song.mp4 --format ass [--out path] [--plain-name] [--allow-incomplete]
 # subhue export      --for song.mp4 --format json|jsonl [--with-words/--no-with-words] [--compact-words] [--out path]
 # 7b. Lossless soft-sub MKV (recommended default)
 subhue mux           --for song.mp4 [--overwrite]

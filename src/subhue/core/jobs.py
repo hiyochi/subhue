@@ -201,6 +201,7 @@ def start_async(
         "finished_at": None,
         "log_path": str(log_path),
         "last_phase": "spawning",
+        "python_executable": sys.executable,
         "result": None,
     }
     path = job_path(root, job_id)

@@ -79,3 +79,4 @@
 - [ ] **新云端 ASR 适配器**：仅在现有云端回归完成且确有独有需求（如 `ElevenLabs Scribe`、`MAI-Transcribe-2.5`）时，复用 `src/subhue/providers/cloud_asr.py` 扩展并登记至 `providers/registry.py`。
 - [ ] **外部中文/方言适配器**：按需评估 `FireRedASR2-AED` 可选外部适配器接入。
 - [ ] **后端支持等级公布**：结合实测结果在文档中维护稳定/测试中/实验性分级、授权限制与返工成本记录。
+- [ ] **大模块按职责拆分（中期维护）**：[src/subhue/cli/pipeline_cmd.py](./src/subhue/cli/pipeline_cmd.py)（`1950` 行）、[src/subhue/cli/io_cmd.py](./src/subhue/cli/io_cmd.py)（`1817` 行）与 [src/subhue/postprocess/resegment.py](./src/subhue/postprocess/resegment.py)（`1298` 行）体积已偏大，后续迭代可顺手按子命令/职责（如 `transcribe`、`align`、`export`）拆分以降低维护成本。

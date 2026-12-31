@@ -196,3 +196,22 @@ def test_export_plain_name_omits_fansub_suffix(tmp_path: Path, monkeypatch: pyte
 
 def test_local_asr_env_pins_pyav_below_19() -> None:
     assert "av<19" in ENV_GROUPS["local-asr"]["packages"]
+
+
+def test_normalize_compare_text_handles_numbers_and_contractions() -> None:
+    from subhue.cli.pipeline_cmd import _normalize_compare_text
+
+    assert _normalize_compare_text("Over 1,600 games, don't stop!") == "over 1600 games do not stop"
+    assert _normalize_compare_text("It's gonna be two days.") == "it is going to be 2 days"
+
+
+def test_start_async_records_python_executable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from subhue.core.jobs import start_async
+
+    class _DummyProc:
+        pid = 54321
+
+    monkeypatch.setattr("subhue.core.jobs.subprocess.Popen", lambda *_a, **_kw: _DummyProc())
+    job = start_async(tmp_path, ["version"])
+    assert job["python_executable"]
+    assert job["last_phase"] == "spawning"

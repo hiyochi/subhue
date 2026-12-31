@@ -113,6 +113,83 @@ _PROVIDER_FACTORIES = {
 }
 
 
+_COMPARE_CONTRACTIONS: dict[str, str] = {
+    "don't": "do not",
+    "doesn't": "does not",
+    "didn't": "did not",
+    "can't": "can not",
+    "cannot": "can not",
+    "won't": "will not",
+    "isn't": "is not",
+    "aren't": "are not",
+    "wasn't": "was not",
+    "weren't": "were not",
+    "i'm": "i am",
+    "you're": "you are",
+    "we're": "we are",
+    "they're": "they are",
+    "it's": "it is",
+    "that's": "that is",
+    "there's": "there is",
+    "gonna": "going to",
+    "wanna": "want to",
+    "gotta": "got to",
+    "kinda": "kind of",
+}
+_COMPARE_NUM_WORDS: dict[str, str] = {
+    "zero": "0",
+    "one": "1",
+    "two": "2",
+    "three": "3",
+    "four": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8",
+    "nine": "9",
+    "ten": "10",
+    "eleven": "11",
+    "twelve": "12",
+    "thirteen": "13",
+    "fourteen": "14",
+    "fifteen": "15",
+    "sixteen": "16",
+    "seventeen": "17",
+    "eighteen": "18",
+    "nineteen": "19",
+    "twenty": "20",
+    "thirty": "30",
+    "forty": "40",
+    "fifty": "50",
+    "sixty": "60",
+    "seventy": "70",
+    "eighty": "80",
+    "ninety": "90",
+}
+
+
+def _normalize_compare_text(text: str) -> str:
+    """Normalize punctuation, thousands commas, contractions, and simple number words for ASR comparison."""
+    import re
+
+    s = (text or "").lower().replace("’", "'")
+    s = re.sub(r"(?<=\d),(?=\d{3}\b)", "", s)
+    raw_toks = s.split()
+    out: list[str] = []
+    for tok in raw_toks:
+        clean = tok.strip('.,!?;:"()[]{}—–-')
+        if not clean:
+            continue
+        if clean in _COMPARE_CONTRACTIONS:
+            out.extend(_COMPARE_CONTRACTIONS[clean].split())
+            continue
+        alnum = "".join(ch for ch in clean if ch.isalnum())
+        if not alnum:
+            continue
+        out.append(_COMPARE_NUM_WORDS.get(alnum, alnum))
+    return " ".join(out)
+
+
 def _provider_for(name: str, cfg: dict[str, Any]):
     from ..providers.registry import all_provider_names, canonical_provider_name
 
@@ -558,8 +635,8 @@ def _impl_transcribe(
         base_text = " ".join(s.text.strip() for s in base_ir.segments if s.text.strip())
         cmp_text = " ".join(s.text.strip() for s in cmp_ir.segments if s.text.strip())
         similarity = round(difflib.SequenceMatcher(None, base_text.lower(), cmp_text.lower()).ratio(), 4)
-        base_norm_text = " ".join("".join(ch.lower() for ch in t if ch.isalnum()) for t in base_text.split())
-        cmp_norm_text = " ".join("".join(ch.lower() for ch in t if ch.isalnum()) for t in cmp_text.split())
+        base_norm_text = _normalize_compare_text(base_text)
+        cmp_norm_text = _normalize_compare_text(cmp_text)
         norm_similarity = round(difflib.SequenceMatcher(None, base_norm_text, cmp_norm_text).ratio(), 4)
         base_words = sum(len(s.words) for s in base_ir.segments)
         cmp_words = sum(len(s.words) for s in cmp_ir.segments)

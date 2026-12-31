@@ -114,7 +114,11 @@ Run `subhue lint --for <video> [--fx-plan PATH] --strict [--fail-on-warning]` (a
 | `COLOR_SPAN_OUT_OF_RANGE` / `TRANSLATION_COLOR_SPAN_OUT_OF_RANGE` | error | Span exceeds grapheme length |
 | `SAME_TRACK_OVERLAP` | error | Overlapping cues on the same `track` |
 | `HALLUCINATION` / `REPEAT_LOOP` | warning | Likely ASR silence boilerplate or repetition loop |
-| `STRETCHED_WORD` | warning | Speech word spanning ≥ 3s (≥ 65% of segment) or sparse ≥ 7s segment with ≤ 4 words |
+| `STRETCHED_WORD` | warning | Speech word spanning ≥ 3s (≥ 65% of segment) or sparse ≥ 7s segment with ≤ 4 words (includes `suggested_command`) |
+| `INTERNAL_WORD_GAP` | warning | Adjacent words inside a speech cue separated by ≥ 2000ms (check audio or re-align) |
+| `TIMING_SQUEEZE` | warning | Short cue (`< 1200ms`, `orig_cps >= 35`) squeezed directly adjacent to a `STRETCHED_WORD` / `ALIGN_COLLAPSED` cue |
+| `GLOSSARY_TERM_LEAK` | info | Chinese translation retains untranslated Latin token matching a seeded `glossary.json` / keyterm root |
+| `SPLIT_TR_IMBALANCE` | info | Long cue (`>= 4s`) with short translation (`<= 4` chars) followed immediately by `< 1.2s` cue at `tr_cps > 10` |
 | `LOW_CONFIDENCE` | warning | Segment confidence `< 0.55` or word confidence `< 0.40` (when emitted by providers like `faster-whisper`, `deepgram`, `assemblyai`); verify with `review-clips` |
 | `FLICKER` / `HIGH_CPS` | warning | Very short cue or reading speed over threshold |
 | `MISSING_TRANSLATION` | warning | Missing target translation entry |
@@ -127,3 +131,4 @@ Run `subhue lint --for <video> [--fx-plan PATH] --strict [--fail-on-warning]` (a
 | `ORIG_HIGH_CPS` | info | In `bilingual` mode, source audio speech rate exceeds the threshold while `HIGH_CPS` checks the target translation |
 | `FX_SPEECH_GLOW` / `FX_TRANSLATION_COLOR` / `FX_TRANSLATION_MIRROR` / `FX_SYSTEM_DEFAULT_FONT` / `FX_PUNCT_CLEANUP_OFF` | info | Advisory `lint --fx-plan` checks when an `fx_plan.json` deviates from safe speech presets (common when manually edited) |
 | `FX_BASELINE_DRIFT` / `FX_ELEVATED_MARGIN` | warning | Style fields drifted from `manifest.fx_plan_baseline` (written by `suggest-fx`) or subtitle margins are unusually high; also surfaced in `verify --fx-plan` `review_items` — justify with user request or confirmed rendering defect, or restore defaults |
+| `FX_ORIG_TOP_NON_SINGING` | info | Non-singing Chinese bilingual project uses `bilingual_order='orig_top'` (source above translation); confirm intentional or switch to `tr_top` |
