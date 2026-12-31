@@ -235,8 +235,8 @@ subhue verify --for ./song.mp4 --file ./song.subhue.mp4 --strict
 `transcribe --ref` 中的 `--ref` 仅用于 ASR 提示/热词偏置（不会把文本强锁为歌词；本地 `qwen3-asr` 等引擎已默认不再从 `--ref` 自动注入全量热词，以免在片头/片尾纯器乐段产生回显幻觉）。对于已知完整歌词的 MV 或手写/自生成 `.ass`，直接走轻量路径：
 
 ```bash
-# A. 已知完整歌词（歌词优先对齐 + 自动跳过静音片头/片尾 + 能量 QA）
-subhue align-lyrics --for ./mv.webm --ref ./lyrics.txt --language ja --energy-report
+# A. 已知完整歌词（歌词优先对齐 + 自动跳过静音片头/片尾 + 能量 QA；可选 --scan-unmatched auto 扫描未收录口白/ad-lib 候选）
+subhue align-lyrics --for ./mv.webm --ref ./lyrics.txt --language ja --energy-report --scan-unmatched auto
 subhue export --for ./mv.webm --format json --out ./lyrics_timed.json
 
 # B. 自带/外部 .ass（免 .subwork 工作区，直接字体预检、结构校验、抽帧预览、烧录）

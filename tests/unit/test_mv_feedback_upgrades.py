@@ -13,8 +13,11 @@ from subhue.align.energy_qa import (
     analyze_energy_qa,
     compare_aligner_boundaries,
     compute_rms_envelope,
+    filter_regions_with_vad,
     find_active_vocal_regions,
     find_unmatched_vocal_regions,
+    is_likely_asr_hallucination,
+    slice_wav_range,
     snap_segments_to_energy,
 )
 from subhue.cli import env_cmd, pipeline_cmd, plan_cmd
@@ -361,3 +364,121 @@ def test_plan_and_doctor_brief_and_help_examples(tmp_path: Path, monkeypatch):
     assert "align-lyrics" in rv.output
     assert "preview-ass" in rv.output
     assert "check-ass" in rv.output
+
+
+def test_slice_vad_filter_and_hallucination_guard(tmp_path: Path):
+    wav = tmp_path / "full.wav"
+    _write_tone_wav(wav, [(1000, 2000), (3500, 4500)], duration_ms=6000)
+
+    clip = tmp_path / "clip.wav"
+    s_ms, e_ms = slice_wav_range(wav, clip, 3500, 4500, pad_ms=250)
+    assert s_ms == 3250
+    assert e_ms == 4750
+    assert clip.is_file()
+    with wave.open(str(clip), "rb") as wf:
+        dur_ms = round(wf.getnframes() / wf.getframerate() * 1000)
+    assert 1480 <= dur_ms <= 1520
+
+    raw_regions = [
+        {"start_ms": 1000, "end_ms": 2000, "duration_ms": 1000},
+        {"start_ms": 3500, "end_ms": 4500, "duration_ms": 1000},
+    ]
+    kept, rejected = filter_regions_with_vad(raw_regions, [(3400, 4600)], min_overlap_ms=200)
+    assert len(kept) == 1 and kept[0]["start_ms"] == 3500
+    assert len(rejected) == 1 and rejected[0]["start_ms"] == 1000
+
+    assert is_likely_asr_hallucination("ご視聴ありがとうございました") is True
+    assert is_likely_asr_hallucination("Thanks for watching!") is True
+    assert is_likely_asr_hallucination("ああああああ") is True
+    assert is_likely_asr_hallucination("!!!") is True
+    assert is_likely_asr_hallucination("Are you ready?") is False
+    assert is_likely_asr_hallucination("いくよ！") is False
+
+
+def test_align_lyrics_scan_unmatched_proposes_without_mutating_ir(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    video = tmp_path / "mv.webm"
+    video.write_bytes(b"fake")
+    wav = tmp_path / "vocals.wav"
+    # Lyric at 1000-2500ms; instrumental leak at 3500-4300ms (rejected by Silero VAD); real ad-lib at 5000-6000ms.
+    _write_tone_wav(wav, [(1000, 2500), (3500, 4300), (5000, 6000)], duration_ms=7000)
+
+    ref = tmp_path / "lyrics.txt"
+    ref.write_text("一二三四\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_ensure_media",
+        lambda _ws, _cfg: {
+            "file_name": "mv.webm",
+            "duration_ms": 7000,
+            "coded_width": 1920,
+            "coded_height": 1080,
+            "display_width": 1920,
+            "display_height": 1080,
+            "aspect_profile": "landscape",
+            "has_video": True,
+            "audio_channels": 2,
+        },
+    )
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_prepare_align_audio",
+        lambda _ws, _m, _c, **_kw: {"wav": wav, "intervals": [(1000, 2500), (5000, 6000)], "stems": None},
+    )
+    monkeypatch.setattr(
+        "subhue.media.chunker.detect_speech_intervals_silero",
+        lambda _wav, _cfg: [(950, 2550), (4950, 6050)],
+    )
+
+    def fake_run_alignment(ir, _cfg, **_kw):
+        ir.segments[0].start_ms = 1000
+        ir.segments[0].end_ms = 2500
+        ir.segments[0].words = [Word(text=ir.segments[0].text, start_ms=1000, end_ms=2500)]
+        ir.segments[0].ext["alignment_status"] = "aligned"
+        return {"aligner": "qwen3", "aligned": 1, "interpolated": 0}
+
+    monkeypatch.setattr(pipeline_cmd, "run_alignment", fake_run_alignment)
+
+    seen_contexts: list[dict[str, Any]] = []
+
+    class FakeScanProvider:
+        capabilities: ClassVar[dict[str, bool]] = {"has_word_timestamps": False}
+
+        def transcribe(self, ctx):
+            seen_contexts.append({"keyterms": ctx.extra.get("keyterms"), "audio": ctx.extra.get("audio_path_override")})
+            return ProviderOutput(
+                provider="qwen3-asr",
+                model="test",
+                modality="audio",
+                segments=[
+                    ProviderSegment(start_ms=250, end_ms=1100, text="Are you ready?"),
+                    ProviderSegment(start_ms=1100, end_ms=1250, text="ご視聴ありがとうございました"),
+                ],
+            )
+
+    monkeypatch.setattr(pipeline_cmd, "_provider_for", lambda _name, _cfg: FakeScanProvider())
+
+    res = pipeline_cmd._impl_align_lyrics(
+        str(video),
+        None,
+        ref=str(ref),
+        language="ja",
+        scan_unmatched="qwen3-asr",
+    )
+    # Only the official lyric line lives in 04_aligned; ad-lib candidates are never silently inserted.
+    assert res["segments"] == 1
+    scan = res["unmatched_scan"]
+    assert scan["vad_filter"] == "silero"
+    assert scan["regions_vad_rejected"] == 1
+    assert scan["regions_scanned"] == 1
+    assert scan["keyterms_injected"] == 0
+    assert seen_contexts and seen_contexts[0]["keyterms"] is None
+    assert len(scan["dropped_hallucinations"]) == 1
+    assert len(scan["candidates"]) == 1
+    cand = scan["candidates"][0]
+    assert cand["text"] == "Are you ready?"
+    assert cand["suggested_kind"] == "speech"
+    assert cand["suggested_track"] == 0
+    assert 4950 <= cand["start_ms"] <= 5100
+    assert Path(scan["output_path"]).is_file()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import array
 import math
+import re
 import sys
 import wave
 from pathlib import Path
@@ -12,6 +13,81 @@ from typing import Any
 from ..schema.ir import Segment, grapheme_len
 
 _SPARK_CHARS = " .:-=+*#%@"
+_HALLUCINATION_RE = re.compile(
+    r"(ご視聴ありがとう|チャンネル登録|高評価|字幕制作|作詞・作曲|編曲|"
+    r"请不吝点赞|谢谢观看|感谢观看|下集更精彩|字幕由.{0,10}(制作|提供|翻译)|"
+    r"thanks?\s+for\s+watching|thank\s+you\s+for\s+watching|subtitles?\s+by|amara\.org)",
+    re.IGNORECASE,
+)
+
+
+def is_likely_asr_hallucination(text: str) -> bool:
+    """Return True for common outro/credits/noise ASR hallucinations or empty punctuation."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return True
+    if not any(ch.isalnum() for ch in cleaned):
+        return True
+    if _HALLUCINATION_RE.search(cleaned):
+        return True
+    # Detect obvious short repetition loops (e.g. 'あああああ' or 'hey hey hey hey').
+    compact = re.sub(r"\s+", "", cleaned)
+    return bool(len(compact) >= 6 and re.search(r"(.{1,4})\1{3,}", compact))
+
+
+def slice_wav_range(
+    src_wav: str | Path,
+    dst_wav: str | Path,
+    start_ms: int,
+    end_ms: int,
+    *,
+    pad_ms: int = 250,
+) -> tuple[int, int]:
+    """Slice a PCM WAV segment with padding using stdlib wave; returns actual (clip_start_ms, clip_end_ms)."""
+    src = Path(src_wav)
+    dst = Path(dst_wav)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(src), "rb") as wf:
+        params = wf.getparams()
+        rate = params.framerate
+        nframes = params.nframes
+        duration_ms = round(nframes / rate * 1000) if rate > 0 else 0
+        clip_start_ms = max(0, int(start_ms) - max(0, pad_ms))
+        clip_end_ms = min(duration_ms, int(end_ms) + max(0, pad_ms))
+        start_f = max(0, min(nframes, int(rate * clip_start_ms / 1000)))
+        end_f = max(start_f, min(nframes, int(rate * clip_end_ms / 1000)))
+        wf.setpos(start_f)
+        data = wf.readframes(end_f - start_f)
+    with wave.open(str(dst), "wb") as out_wf:
+        out_wf.setparams(params)
+        out_wf.writeframes(data)
+    return clip_start_ms, clip_end_ms
+
+
+def filter_regions_with_vad(
+    regions: list[dict[str, Any]],
+    vad_intervals: list[tuple[int, int]],
+    *,
+    min_overlap_ms: int = 200,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split unmatched vocal energy regions into VAD-confirmed candidates and likely instrumental leaks."""
+    kept: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    for reg in regions:
+        r_start = int(reg.get("start_ms") or 0)
+        r_end = int(reg.get("end_ms") or 0)
+        overlap = 0
+        for v_start, v_end in vad_intervals:
+            lo = max(r_start, int(v_start))
+            hi = min(r_end, int(v_end))
+            if hi > lo:
+                overlap += hi - lo
+        enriched = {**reg, "vad_overlap_ms": overlap, "vad_passed": overlap >= min_overlap_ms}
+        if overlap >= min_overlap_ms:
+            kept.append(enriched)
+        else:
+            rejected.append(enriched)
+    return kept, rejected
 
 
 def _is_non_vocal_kind(seg: Segment) -> bool:

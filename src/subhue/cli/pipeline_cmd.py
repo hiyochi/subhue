@@ -2134,6 +2134,189 @@ def _distribute_segments_over_regions(
         seg.end_ms = max(seg.start_ms + 1, e_ms)
 
 
+def _resolve_scan_unmatched_provider(
+    cfg: dict[str, Any],
+    requested: str,
+) -> str | None:
+    """Resolve --scan-unmatched provider name; 'auto' picks the best ready local ASR backend."""
+    raw = requested.strip().lower()
+    if not raw or raw in {"none", "off", "false"}:
+        return None
+    if raw != "auto":
+        return raw
+    from ..core.config import LOCAL_PROVIDER_ENVS, _local_env_installed
+    from ..core.local_select import local_provider_has_cached_model
+
+    for cand in ("qwen3-asr", "faster-whisper", "funasr-nano", "cohere-asr", "funasr", "kanaria", "haas-ja"):
+        if (
+            cand in LOCAL_PROVIDER_ENVS
+            and _local_env_installed(cfg, cand)
+            and local_provider_has_cached_model(cfg, cand, {})
+        ):
+            return cand
+    return None
+
+
+def _scan_unmatched_vocal_regions(
+    *,
+    ws: Workspace,
+    cfg: dict[str, Any],
+    media: dict[str, Any],
+    wav_path: Path,
+    lyric_segments: list[Any],
+    raw_regions: list[dict[str, Any]],
+    requested_provider: str,
+    language: str | None = None,
+    pad_ms: int = 250,
+    min_ms: int = 500,
+) -> dict[str, Any]:
+    """Slice unmatched vocal regions, optionally filter via Silero VAD, and run keyterm-free local ASR proposals."""
+    from ..align.energy_qa import filter_regions_with_vad, is_likely_asr_hallucination, slice_wav_range
+    from ..core.workspace import write_json_atomic
+    from ..media.chunker import detect_speech_intervals_silero
+
+    if requested_provider.strip().lower() in CLOUD_PROVIDERS and not bool(
+        cfg.get("policies", {}).get("allow_cloud_upload", True)
+    ):
+        raise SubhueError(
+            "CLOUD_UPLOAD_DISABLED",
+            f"--scan-unmatched {requested_provider!r} requires cloud upload, which is disabled",
+            exit_code=EXIT_POLICY,
+            hint="use a local provider (e.g. qwen3-asr, faster-whisper) or enable policies.allow_cloud_upload",
+        )
+
+    chosen = _resolve_scan_unmatched_provider(cfg, requested_provider)
+    if not chosen:
+        return {
+            "enabled": True,
+            "provider": None,
+            "vad_filter": "skipped",
+            "regions_total": len(raw_regions),
+            "regions_scanned": 0,
+            "candidates": [],
+            "dropped_hallucinations": [],
+            "warnings": [
+                "no ready local ASR backend found for `--scan-unmatched auto`; install/pull one or specify --scan-unmatched <provider>"
+            ],
+        }
+
+    if chosen in CLOUD_PROVIDERS and not bool(cfg.get("policies", {}).get("allow_cloud_upload", True)):
+        raise SubhueError(
+            "CLOUD_UPLOAD_DISABLED",
+            f"--scan-unmatched {chosen!r} requires cloud upload, which is disabled",
+            exit_code=EXIT_POLICY,
+        )
+
+    eligible = [r for r in raw_regions if int(r.get("duration_ms") or 0) >= min_ms]
+    if not eligible:
+        return {
+            "enabled": True,
+            "provider": chosen,
+            "vad_filter": "skipped",
+            "regions_total": len(raw_regions),
+            "regions_scanned": 0,
+            "candidates": [],
+            "dropped_hallucinations": [],
+            "warnings": [],
+        }
+
+    silero_intervals = detect_speech_intervals_silero(wav_path, cfg)
+    if silero_intervals:
+        to_scan, vad_rejected = filter_regions_with_vad(
+            eligible, silero_intervals, min_overlap_ms=min(200, min_ms // 2)
+        )
+        vad_mode = "silero"
+    else:
+        to_scan = [{**r, "vad_overlap_ms": None, "vad_passed": None} for r in eligible]
+        vad_rejected = []
+        vad_mode = "skipped_unavailable"
+
+    clips_dir = ws.run_dir / "unmatched_clips"
+    prov = _provider_for(chosen, cfg)
+    candidates: list[dict[str, Any]] = []
+    dropped: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    for idx, reg in enumerate(to_scan, start=1):
+        r_start = int(reg.get("start_ms") or 0)
+        r_end = int(reg.get("end_ms") or 0)
+        clip_wav = clips_dir / f"unmatched_{idx:02d}_{r_start}_{r_end}.wav"
+        clip_start_ms, clip_end_ms = slice_wav_range(wav_path, clip_wav, r_start, r_end, pad_ms=pad_ms)
+        clip_dur = max(1, clip_end_ms - clip_start_ms)
+        ctx = ProviderContext(
+            cfg=cfg,
+            profile={"provider": chosen, "vocal_sep": False},
+            workspace_dir=ws.run_dir,
+            media_path=clip_wav,
+            media={**media, "duration_ms": clip_dur, "audio_start_offset_ms": 0},
+            profile_name="unmatched_scan",
+            project_dir=ws.project_dir,
+            # Explicitly omit keyterms to prevent lyrics prompt-echo hallucinations on short clips.
+            extra={"language": language, "audio_path_override": str(clip_wav), "center_channel": False},
+        )
+        try:
+            out = prov.transcribe(ctx)
+        except Exception as exc:
+            warnings.append(f"unmatched clip {r_start}-{r_end}ms scan failed ({type(exc).__name__}): {exc}")
+            continue
+        for seg in out.segments:
+            txt = (seg.text or "").strip()
+            s_ms = clip_start_ms + max(0, int(seg.start_ms))
+            e_ms = min(clip_end_ms, clip_start_ms + max(0, int(seg.end_ms)))
+            if e_ms <= s_ms:
+                e_ms = min(clip_end_ms, s_ms + 200)
+            if is_likely_asr_hallucination(txt):
+                dropped.append(
+                    {
+                        "start_ms": s_ms,
+                        "end_ms": e_ms,
+                        "text": txt,
+                        "clip_path": str(clip_wav),
+                        "reason": "hallucination_or_noise_filter",
+                    }
+                )
+                continue
+            overlaps_lyric = any(
+                min(e_ms, ls.end_ms) > max(s_ms, ls.start_ms)
+                for ls in lyric_segments
+                if getattr(ls, "text", "").strip()
+            )
+            candidates.append(
+                {
+                    "id": f"unm_{len(candidates) + 1:03d}",
+                    "start_ms": s_ms,
+                    "end_ms": e_ms,
+                    "duration_ms": max(0, e_ms - s_ms),
+                    "text": txt,
+                    "provider": chosen,
+                    "clip_path": str(clip_wav),
+                    "vad_overlap_ms": reg.get("vad_overlap_ms"),
+                    "suggested_kind": "speech",
+                    "suggested_track": 1 if overlaps_lyric else 0,
+                    "overlaps_lyrics": overlaps_lyric,
+                }
+            )
+
+    out_path = ws.run_dir / "unmatched_candidates.json"
+    scan_doc: dict[str, Any] = {
+        "enabled": True,
+        "provider": chosen,
+        "keyterms_injected": 0,
+        "vad_filter": vad_mode,
+        "regions_total": len(raw_regions),
+        "regions_eligible": len(eligible),
+        "regions_vad_rejected": len(vad_rejected),
+        "regions_scanned": len(to_scan),
+        "candidates": candidates,
+        "vad_rejected_regions": vad_rejected,
+        "dropped_hallucinations": dropped,
+        "output_path": str(out_path),
+        "warnings": warnings,
+    }
+    write_json_atomic(out_path, scan_doc)
+    return scan_doc
+
+
 def _impl_align_lyrics(
     video: str | None,
     work_dir: str | None,
@@ -2148,6 +2331,9 @@ def _impl_align_lyrics(
     energy_snap: bool = True,
     energy_report: bool = False,
     detect_adlibs: bool = False,
+    scan_unmatched: str | None = None,
+    scan_pad_ms: int = 250,
+    scan_min_ms: int = 500,
     refine_timing: bool = False,
     degrade: bool = False,
     overwrite: bool = False,
@@ -2182,6 +2368,9 @@ def _impl_align_lyrics(
                 *(["--energy-snap"] if energy_snap else ["--no-energy-snap"]),
                 *(["--energy-report"] if energy_report else []),
                 *(["--detect-adlibs"] if detect_adlibs else []),
+                *(["--scan-unmatched", scan_unmatched] if scan_unmatched else []),
+                *(["--scan-pad-ms", str(scan_pad_ms)] if scan_unmatched else []),
+                *(["--scan-min-ms", str(scan_min_ms)] if scan_unmatched else []),
                 *(["--refine-timing"] if refine_timing else []),
                 *(["--degrade"] if degrade else []),
                 *(["--overwrite"] if overwrite else []),
@@ -2270,12 +2459,26 @@ def _impl_align_lyrics(
         snap_report = snap_segments_to_energy(ir.segments, envelope)
 
     energy_qa: dict[str, Any] | None = None
+    unmatched_scan: dict[str, Any] | None = None
     if wav_path is not None and wav_path.is_file():
         energy_qa = analyze_energy_qa(
             ir.segments,
             wav_path,
             include_timeline=energy_report,
         )
+        if scan_unmatched:
+            unmatched_scan = _scan_unmatched_vocal_regions(
+                ws=ws,
+                cfg=cfg,
+                media=media,
+                wav_path=wav_path,
+                lyric_segments=ir.segments,
+                raw_regions=list(energy_qa.get("unmatched_vocal_regions") or []),
+                requested_provider=scan_unmatched,
+                language=language,
+                pad_ms=scan_pad_ms,
+                min_ms=scan_min_ms,
+            )
 
     backup_path: str | None = None
     with ws.lock():
@@ -2296,9 +2499,20 @@ def _impl_align_lyrics(
             "ref_format": ref_format,
             "active_regions": len(active_regions),
         }
+        if unmatched_scan and unmatched_scan.get("output_path"):
+            ws.manifest["unmatched_candidates_path"] = unmatched_scan["output_path"]
         ws.save_manifest()
 
     warnings = list(ref_warnings) + list(align_report.get("warnings") or [])
+    if unmatched_scan:
+        warnings.extend(unmatched_scan.get("warnings") or [])
+        n_cands = len(unmatched_scan.get("candidates") or [])
+        if n_cands > 0:
+            warnings.append(
+                f"{n_cands} unmatched speech/ad-lib candidate(s) found and saved to "
+                f"{unmatched_scan.get('output_path')} (NOT auto-inserted into 04_aligned); "
+                "review and add confirmed lines via `proofread` patch"
+            )
     if energy_qa:
         for iss in energy_qa.get("issues") or []:
             if iss.get("code") in {"ZERO_DURATION_WORD", "COMPRESSED_SEGMENT", "TAIL_TRUNCATED", "START_IN_SILENCE"}:
@@ -2334,6 +2548,7 @@ def _impl_align_lyrics(
         "skipped_outro_ms": energy_qa.get("trailing_silence_ms") if energy_qa else 0,
         **({"energy_snap": snap_report} if snap_report is not None else {}),
         **({"energy_qa": energy_qa} if energy_qa is not None else {}),
+        **({"unmatched_scan": unmatched_scan} if unmatched_scan is not None else {}),
         **({"backup": backup_path} if backup_path else {}),
         "next": "review `energy_qa` warnings, then run `subhue refine-timing` or export timing with `subhue export --format json`",
     }
@@ -2364,6 +2579,15 @@ def align_lyrics_cmd(
     detect_adlibs: bool = typer.Option(
         False, "--detect-adlibs", help="highlight active vocal regions outside reference lyrics"
     ),
+    scan_unmatched: str | None = typer.Option(
+        None,
+        "--scan-unmatched",
+        help="slice unmatched vocal regions, filter via Silero VAD, and propose ad-libs with keyterm-free ASR (auto | qwen3-asr | faster-whisper | ...)",
+    ),
+    scan_pad_ms: int = typer.Option(250, "--scan-pad-ms", min=0, help="padding added around each unmatched clip (ms)"),
+    scan_min_ms: int = typer.Option(
+        500, "--scan-min-ms", min=100, help="minimum unmatched region duration to scan (ms)"
+    ),
     refine_timing: bool = typer.Option(False, "--refine-timing", help="chain `refine-timing` after alignment"),
     degrade: bool = typer.Option(False, "--degrade", help="fall back to VAD interpolation if aligner env is missing"),
     overwrite: bool = typer.Option(False, "--overwrite", help="replace existing 04_aligned (with backup)"),
@@ -2383,6 +2607,9 @@ def align_lyrics_cmd(
         energy_snap,
         energy_report,
         detect_adlibs,
+        scan_unmatched,
+        scan_pad_ms,
+        scan_min_ms,
         refine_timing,
         degrade,
         overwrite,
