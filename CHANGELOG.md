@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.27] - 2026-12-31
+
+### Added
+- **对比视图、复核历史与标点预设**：
+  - `view` 新增 `--with-compare`，可将已保存的 `compare/*.json` 候选 ASR 并排叠显并标注 `diff_kind`；`transcribe --compare` 新增时间窗级 `baseline`/`candidate`/`final` 差异、专有名词变体分离与 `window_diffs_truncated` 标记。
+  - `review-clips --cross-check` 支持多后端交叉复核；`review-clips --range` 在 `manifest` 历史中保留历次运行记录，并在交叉复核漏掉多数词时标记 `possible_drop`。
+  - `FxPlan` 新增 `punctuation` 预设（`clean` / `preserve_commas` / `preserve_all`）与 `suggest-fx --punctuation`；非歌唱 `commentary`/`speech`/`podcast` 场景默认使用 `preserve_commas`。
+  - `resegment`（`agent` 模式）的 `schema_hint` 明确 `to` 闭区间语义并附 3 组示例，`dry-run` 预览补充首尾词与 `global_word_range`；`commentary` 风格启用短分句语义合并。
+  - `view` 高亮显示时序异常（`>8s` 句、`>=3s` 词、`>=2s` 句内空隙）；`verify` 的 `qa_summary` 排除 `accept_review` 豁免项（单列至 `waived_count`/`waived_by_code`/`waived_seg_ids`），与 `lint` 对齐 `tr_high_cps_count` 并附 `issue_seg_ids`。
+  - 同步更新 `skill/` 文档（区分本地/离线快速路径与云端上传门控），并在 [ROADMAP.md](./ROADMAP.md) 明确 `sofa` 源码 `MIT` 与权重协议的区别及后续托管按需安装计划。
+
+### Fixed
+- **对齐边界、VAD 缓存共享与脏状态收敛**：
+  - 扩展 `trim_stretched_speech_word` 至句首拉长词、`>=2s` 非语音边缘以及句内 `>=1.5s` VAD 静音空隙（并标记 `interior_gap_detected`）。
+  - `_prepare_align_audio` 与 `refine-timing` 共享复用并写入 `chunks/meta/refine_cache.json` 中的 VAD 区间缓存。
+  - 统一 `patch` 与局部 `align` 的对齐脏状态判定（`is_segment_alignment_dirty`），返回 `realigned`/`interpolated`/`skipped` 与 `align_status_summary`；`patch` 根据最终 IR 收敛 `dirty_segments`，避免 `set_text` 后接 `set_timing` 误报过期。
+- **工作区归属、断行布局与复核编号**：
+  - `Workspace.find` 通过 `-w` 打开其他目录下的 `.subwork/runs/<run>` 时正确将 `project_dir` 绑定至归属目录。
+  - `layout` 在 `SENTENCE_BREAK` 中补充 ASCII 句号，避免拆分双破折号或带括号标题，并惩罚双行均衡折行中的孤立冠词/代词。
+  - 连续执行 `review-clips --range` 时延续 `clip_NNN` 编号以避免覆盖冲突；`GLOSSARY_TERM_LEAK` 仅检查译文非空词条，且 `verify` 将标点开关透传至 `lint_ir`。
+
 ## [0.1.26] - 2026-12-31
 
 ### Added
