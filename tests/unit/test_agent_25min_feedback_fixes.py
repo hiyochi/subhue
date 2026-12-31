@@ -508,3 +508,47 @@ def test_burn_codec_calibration_maxrate_and_probe_bitrate(tmp_path: Path):
     )
     assert est["source_ratio"] is not None and est["source_ratio"] >= 1.8
     assert est.get("warnings")
+
+
+def test_inspect_proofread_queue_and_translate_split_review(tmp_path: Path, monkeypatch):
+    video, ws = _init_ws(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    segs = [
+        Segment(id="seg_0001", start_ms=0, end_ms=1000, text="Intro line"),
+        Segment(id="seg_0002", start_ms=1000, end_ms=2000, text="Then Kaim spoke up.", confidence=0.35),
+        Segment(id="seg_0003", start_ms=2000, end_ms=3000, text="Outro line"),
+    ]
+    ws.write_stage("05_timed", _make_ir(segs, revision=1))
+    ws.manifest["transcribe_report"] = {
+        "keyterms_suspects": [{"term": "Kain", "candidate": "Kaim", "score": 75.0, "seg_id": "seg_0002"}],
+    }
+    ws.save_manifest()
+    (tmp_path / "glossary.json").write_text(
+        '{"Kain": {"translation": "凯恩", "variants": ["Kaim"]}}',
+        encoding="utf-8",
+    )
+    insp = edit_cmd._impl_inspect(str(video), None)
+    assert len(insp["proofread_queue"]) == 1
+    pq = insp["proofread_queue"][0]
+    assert pq["seg_id"] == "seg_0002"
+    assert pq["prev_text"] == "Intro line"
+    assert pq["next_text"] == "Outro line"
+    assert set(pq["reasons"]) >= {"keyterm_suspect", "glossary_variant", "low_confidence"}
+
+    # translate import split migration emits split_review_items and optional punct pre-split.
+    ws.manifest["refine_split_lineage"] = [
+        {"parent_id": "old_0001", "children": [{"seg_id": "seg_0001"}, {"seg_id": "seg_0002"}]}
+    ]
+    ws.save_manifest()
+    tr_file = tmp_path / "split.tsv"
+    tr_file.write_text(
+        "seg_id\tstart_ms\tend_ms\tsource\ttranslation\nold_0001\t0\t2000\tcombined\t第一句，第二句\n",
+        encoding="utf-8",
+    )
+    imp = translate_cmd._impl_translate_import(str(video), None, str(tr_file), lang="zh-CN", auto_split_punct=True)
+    assert imp["split_review_items"][0]["mode"] == "punct_presplit"
+    after = ws.load_stage("06_translated")
+    assert after.segments[0].translations["zh-CN"] == "第一句，"
+    assert after.segments[1].translations["zh-CN"] == "第二句"
+    assert after.segments[0].ext["translations_dirty"] is True
+    assert after.segments[1].ext["translations_dirty"] is True

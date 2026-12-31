@@ -162,6 +162,18 @@ def _read_translation_rows(path: Path, resolved_fmt: str) -> list[dict[str, Any]
     return rows
 
 
+def _split_translation_by_punct(text: str, count: int) -> list[str] | None:
+    """Split a translation into `count` natural clauses only when punctuation matches exactly."""
+    import re
+
+    if count < 2 or not text.strip():
+        return None
+    parts = [p.strip() for p in re.split(r"(?<=[，、。；！？,;!?])\s*", text.strip()) if p.strip()]
+    if len(parts) == count:
+        return parts
+    return None
+
+
 def _impl_translate_import(
     video: str | None,
     work_dir: str | None,
@@ -171,6 +183,7 @@ def _impl_translate_import(
     dry_run: bool = False,
     skip_empty: bool = True,
     migrate_splits: bool = True,
+    auto_split_punct: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     in_path = Path(file).expanduser()
@@ -195,10 +208,15 @@ def _impl_translate_import(
             if cids:
                 children_by_parent[str(entry["parent_id"])] = cids
 
-    def _build_ops(ir_seg_ids: set[str]) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]]]:
+    def _build_ops(
+        ir_segments: list[Any],
+    ) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]], list[dict[str, Any]]]:
+        seg_map = {s.id: s for s in ir_segments}
+        ir_seg_ids = set(seg_map)
         ops: list[dict[str, Any]] = []
         missing: list[str] = []
         migrated: list[dict[str, Any]] = []
+        split_review_items: list[dict[str, Any]] = []
         for row in rows:
             sid = row["seg_id"]
             tr = row["translation"]
@@ -209,17 +227,34 @@ def _impl_translate_import(
             elif migrate_splits and sid in children_by_parent:
                 child_ids = [cid for cid in children_by_parent[sid] if cid in ir_seg_ids]
                 if child_ids:
-                    ops.append({"op": "set_translation", "seg_id": child_ids[0], "lang": lang, "text": tr})
-                    migrated.append({"parent_id": sid, "child_ids": child_ids, "assigned_to": child_ids[0]})
+                    punct_parts = _split_translation_by_punct(tr, len(child_ids)) if auto_split_punct else None
+                    if punct_parts is not None:
+                        for cid, part_tr in zip(child_ids, punct_parts, strict=True):
+                            ops.append({"op": "set_translation", "seg_id": cid, "lang": lang, "text": part_tr})
+                        mode_used = "punct_presplit"
+                    else:
+                        ops.append({"op": "set_translation", "seg_id": child_ids[0], "lang": lang, "text": tr})
+                        mode_used = "attached_to_first"
+                    migrated.append(
+                        {"parent_id": sid, "child_ids": child_ids, "assigned_to": child_ids[0], "mode": mode_used}
+                    )
+                    split_review_items.append(
+                        {
+                            "parent_id": sid,
+                            "original_translation": tr,
+                            "mode": mode_used,
+                            "children": [{"seg_id": cid, "text": seg_map[cid].text} for cid in child_ids],
+                        }
+                    )
                 else:
                     missing.append(sid)
             else:
                 missing.append(sid)
-        return ops, missing, migrated
+        return ops, missing, migrated, split_review_items
 
     if dry_run:
         ir = ws.load_stage(base_stage)
-        ops, missing, migrated = _build_ops({s.id for s in ir.segments})
+        ops, missing, migrated, split_review_items = _build_ops(ir.segments)
         if missing:
             raise SubhueError(
                 "SEGMENT_NOT_FOUND",
@@ -241,12 +276,13 @@ def _impl_translate_import(
         }
         if migrated:
             out["migrated_splits"] = migrated
+            out["split_review_items"] = split_review_items
         return out
 
     with ws.lock():
         ws.load_manifest()
         ir = ws.load_stage(base_stage)
-        ops, missing, migrated = _build_ops({s.id for s in ir.segments})
+        ops, missing, migrated, split_review_items = _build_ops(ir.segments)
         if missing:
             raise SubhueError(
                 "SEGMENT_NOT_FOUND",
@@ -256,6 +292,12 @@ def _impl_translate_import(
         raw_req = {"base_revision": ir.revision, "mode": "translate_only", "operations": ops}
         req = PatchRequest.model_validate(raw_req)
         new_ir, summary = apply_patch(ir, req, structure_frozen=bool(ws.manifest.get("frozen")))
+        if migrated:
+            for item in migrated:
+                targets_dirty = set(item["child_ids"])
+                for seg in new_ir.segments:
+                    if seg.id in targets_dirty:
+                        seg.ext["translations_dirty"] = True
         rev = len(ws.list_patch_revs()) + 1
         ws.record_patch(rev, raw_req, ir, new_ir, target_stage=target_stage)
         ws.write_stage(target_stage, new_ir)
@@ -273,8 +315,9 @@ def _impl_translate_import(
     }
     if migrated:
         resp["migrated_splits"] = migrated
+        resp["split_review_items"] = split_review_items
         resp["warnings"] = [
-            f"{len(migrated)} split parent translation(s) were attached to their first child segment; review child segments to distribute text if needed"
+            f"{len(migrated)} split parent translation(s) need review across child segments; inspect `split_review_items` and patch as needed"
         ]
     return resp
 
@@ -306,7 +349,14 @@ def register(app: typer.Typer) -> None:
         migrate_splits: bool = typer.Option(
             True, "--migrate-splits/--no-migrate-splits", help="map split parent IDs to children using refine lineage"
         ),
+        auto_split_punct: bool = typer.Option(
+            False,
+            "--auto-split-punct",
+            help="when split child count matches punctuation clauses, pre-fill children and mark translations_dirty",
+        ),
     ) -> None:
-        return guarded(_impl_translate_import)(video, work_dir, file, lang, fmt, dry_run, skip_empty, migrate_splits)
+        return guarded(_impl_translate_import)(
+            video, work_dir, file, lang, fmt, dry_run, skip_empty, migrate_splits, auto_split_punct
+        )
 
     app.add_typer(sub, name="translate")

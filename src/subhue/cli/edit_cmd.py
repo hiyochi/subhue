@@ -354,6 +354,52 @@ def _impl_inspect(
         resp["keyterms_echoes"] = echoes
     if variant_hits:
         resp["glossary_variant_hits"] = variant_hits
+
+    # Compact spotlight queue for host-agent proofreading (only flagged high-value segments).
+    spotlight: dict[str, dict[str, Any]] = {}
+
+    def _add_spotlight(sid: str, reason: str, detail: Any = None) -> None:
+        idx = seg_index.get(sid)
+        if idx is None:
+            return
+        seg = ir.segments[idx]
+        entry = spotlight.get(sid)
+        if entry is None:
+            prev_txt = ir.segments[idx - 1].text if idx > 0 else None
+            next_txt = ir.segments[idx + 1].text if idx + 1 < len(ir.segments) else None
+            entry: dict[str, Any] = {
+                "seg_id": sid,
+                "timecode": f"{_fmt_ms_tc(seg.start_ms)}–{_fmt_ms_tc(seg.end_ms)}",
+                "text": seg.text,
+                "prev_text": prev_txt,
+                "next_text": next_txt,
+                "reasons": [],
+            }
+            spotlight[sid] = entry
+        reasons_list: list[str] = entry["reasons"]
+        if reason not in reasons_list:
+            reasons_list.append(reason)
+        if detail is not None:
+            details_list: list[Any] = entry.setdefault("details", [])
+            details_list.append(detail)
+
+    for item in suspects:
+        if isinstance(item, dict) and item.get("seg_id"):
+            _add_spotlight(str(item["seg_id"]), "keyterm_suspect", item)
+    for item in echoes:
+        if isinstance(item, dict) and item.get("seg_id"):
+            _add_spotlight(str(item["seg_id"]), "keyterm_echo", item)
+    for item in variant_hits:
+        if isinstance(item, dict) and item.get("seg_id"):
+            _add_spotlight(str(item["seg_id"]), "glossary_variant", item)
+    for issue in issues:
+        if issue.get("code") == "LOW_CONFIDENCE" and issue.get("seg_id"):
+            _add_spotlight(
+                str(issue["seg_id"]), "low_confidence", issue.get("low_confidence_words") or issue.get("message")
+            )
+    if spotlight:
+        ordered_ids = sorted(spotlight, key=lambda sid: seg_index.get(sid, 0))
+        resp["proofread_queue"] = [spotlight[sid] for sid in ordered_ids[:limit]]
     if emit_patch:
         repeat_del_ids = sorted(
             {i["seg_id"] for i in result["issues"] if i["code"] == "REPEAT_LOOP" and i.get("seg_id")}

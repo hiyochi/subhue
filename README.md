@@ -268,10 +268,10 @@ subhue transcribe assemble --for ./song.mp4
 | 类别 | 命令 |
 | --- | --- |
 | 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|catalog\|pull`、`fonts list\|status\|pull\|install-system\|remove`、`install-skill`、`update-skill` |
-| 工作区与运维 | `probe`、`plan`、`batch`、`resume-brief`、`stats`、`status`、`wait [--check]`、`cancel`、`relink`、`cleanup [--level scratch\|media\|stems\|all] [--dry-run] [--include-remote]`、`gc [--dry-run]` |
-| 流水线 | `transcribe [prepare\|ingest\|assemble] [--overwrite\|--run-name\|--compare]`、`diarize`、`reconcile`、`resegment [--strategy auto\|agent] [--only-long]`、`align [--scoped\|--only-stale\|--seg-ids\|--force]`、`refine-timing`、`unfreeze`、`format-layout`、`shift` |
-| 交互与体检 | `view [--stage] [--untranslated-only --limit N]`、`inspect [--emit-patch]`、`review-clips [--range]`、`patch --file <path\|->`、`rollback`、`diff`、`lint [--fail-on-warning]`、`verify [--bilingual-order] [--require-ready]` |
-| 交付 | `style list\|save\|import-ass`、`fx-plan accept-baseline`、`suggest-fx [--bilingual-order]`、`sample-region`、`export [--bilingual-order] [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`import-transcript [--dry-run\|--overwrite]`、`preview-frame [--bilingual-order]`、`burn [--bilingual-order] [--overwrite]`、`mux [--bilingual-order] [--overwrite]` |
+| 工作区与运维 | `probe`、`plan`、`batch`、`resume-brief`、`stats`、`status`、`wait [--check]`、`cancel`、`relink`、`cleanup [--level scratch\|media\|stems\|all] [--dry-run] [--include-remote] [--include-previews]`、`gc [--dry-run]` |
+| 流水线 | `transcribe [prepare\|ingest\|assemble] [--overwrite\|--run-name\|--compare]`、`diarize`、`reconcile`、`resegment [--strategy auto\|agent] [--only-long] [--dry-run]`、`align [--scoped\|--only-stale\|--seg-ids\|--stage\|--allow-invalidate-downstream\|--force]`、`refine-timing [--preserve-cues\|--pause-ms\|--async]`、`unfreeze`、`format-layout`、`shift` |
+| 交互与体检 | `view [--stage] [--untranslated-only --limit N]`、`inspect [--emit-patch]`、`review-clips [--range]`、`translate export\|import [--auto-split-punct]`、`patch --file <path\|-> [--rebase]`、`rollback`、`diff`、`lint [--fail-on-warning]`、`verify [--bilingual-order] [--require-ready]` |
+| 交付 | `style list\|save\|import-ass`、`fx-plan accept-baseline`、`suggest-fx [--bilingual-order]`、`sample-region`、`export [--bilingual-order] [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`import-transcript [--dry-run\|--overwrite]`、`preview-frame [--bilingual-order]`、`burn [--codec auto\|h264\|hevc\|av1] [--crf N] [--maxrate] [--dry-run] [--bilingual-order] [--overwrite]`、`mux [--bilingual-order] [--overwrite]` |
 
 | 退出码 | 含义 | 处理建议 |
 | --- | --- | --- |
