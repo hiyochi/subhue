@@ -77,11 +77,75 @@ def _segment_timing_anomalies(seg) -> list[str]:
     return flags
 
 
-def _seg_payload(seg, *, include_words: bool = False) -> dict[str, Any]:
+def _load_compare_candidates(ws: Workspace) -> list[tuple[str, list[Any]]]:
+    """Load saved compare/*.json candidate IR segments sorted by provider name."""
+    compare_dir = ws.run_dir / "compare"
+    if not compare_dir.is_dir():
+        return []
+    out: list[tuple[str, list[Any]]] = []
+    for path in sorted(compare_dir.glob("*.json")):
+        try:
+            raw = read_json(path)
+            cand_ir = TranscriptIR.model_validate(raw)
+        except Exception:
+            continue
+        prov_name = str(cand_ir.source.provider or path.stem)
+        segs = [s for s in cand_ir.segments if s.text.strip()]
+        out.append((prov_name, segs))
+    return out
+
+
+def _segment_compare_map(seg: Any, candidates: list[tuple[str, list[Any]]]) -> dict[str, dict[str, Any]]:
+    """Build per-provider overlapping candidate comparison entry for one segment."""
+    import difflib
+
+    from .pipeline_cmd import _is_proper_noun_variant, _normalize_compare_text
+
+    b_norm = _normalize_compare_text(seg.text)
+    b_joined = "".join(ch for ch in b_norm if ch.isalnum())
+    b_toks = seg.text.split()
+    b_n = ["".join(ch.lower() for ch in t if ch.isalnum()) for t in b_toks]
+    out: dict[str, dict[str, Any]] = {}
+    for prov_name, csegs in candidates:
+        overlapping = [c for c in csegs if min(seg.end_ms, c.end_ms) > max(seg.start_ms, c.start_ms)]
+        if not overlapping:
+            overlapping = [c for c in csegs if c.end_ms >= seg.start_ms - 500 and c.start_ms <= seg.end_ms + 500]
+        cand_text = " ".join(c.text.strip() for c in overlapping if c.text.strip())
+        c_norm = _normalize_compare_text(cand_text)
+        if b_norm == c_norm:
+            diff_kind = "equal"
+        else:
+            c_joined = "".join(ch for ch in c_norm if ch.isalnum())
+            if b_joined == c_joined:
+                diff_kind = "formatting"
+            else:
+                c_toks = cand_text.split()
+                c_n = ["".join(ch.lower() for ch in t if ch.isalnum()) for t in c_toks]
+                op_pairs = [
+                    (" ".join(b_toks[i1:i2]), " ".join(c_toks[j1:j2]))
+                    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, b_n, c_n).get_opcodes()
+                    if tag != "equal" and b_n[i1:i2] != c_n[j1:j2]
+                ]
+                if op_pairs and all(_is_proper_noun_variant(bl, cl) for bl, cl in op_pairs):
+                    diff_kind = "proper_noun_variant"
+                else:
+                    diff_kind = "content"
+        out[prov_name] = {"text": cand_text, "diff_kind": diff_kind}
+    return out
+
+
+def _seg_payload(
+    seg,
+    *,
+    include_words: bool = False,
+    compare_candidates: list[tuple[str, list[Any]]] | None = None,
+) -> dict[str, Any]:
     data = seg.model_dump(mode="json", exclude={"words"} if not include_words else None)
     anomalies = _segment_timing_anomalies(seg)
     if anomalies:
         data["timing_anomalies"] = anomalies
+    if compare_candidates:
+        data["compare"] = _segment_compare_map(seg, compare_candidates)
     if include_words:
         data["words"] = [w.model_dump(mode="json") for w in seg.words]
     return data
@@ -117,6 +181,7 @@ def _impl_view(
     stage: str | None = None,
     untranslated_only: bool = False,
     limit: int | None = None,
+    with_compare: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     if stage is not None:
@@ -169,6 +234,7 @@ def _impl_view(
         }
     total = len(ir.segments)
     start, end = _parse_window(window, total)
+    compare_candidates = _load_compare_candidates(ws) if with_compare else []
     if compact:
         if untranslated_only:
             from ..postprocess.linter import _is_delivery_excluded
@@ -273,6 +339,7 @@ def _impl_view(
                     "translation_color_spans": {
                         k: [c.model_dump() for c in v] for k, v in s.translation_color_spans.items()
                     },
+                    **({"compare": _segment_compare_map(s, compare_candidates)} if compare_candidates else {}),
                     **({"words": [[w.text, w.start_ms, w.end_ms] for w in s.words]} if with_words else {}),
                 }
                 for s in window_segs
@@ -292,9 +359,11 @@ def _impl_view(
         anomaly_seg_ids = [s.id for s in window_segs if _segment_timing_anomalies(s)]
         if anomaly_seg_ids:
             compact_payload["timing_anomaly_seg_ids"] = anomaly_seg_ids
+        if with_compare:
+            compact_payload["compare_providers"] = [name for name, _ in compare_candidates]
         return compact_payload
     start, end = _parse_window(window, total)
-    return {
+    full_payload: dict[str, Any] = {
         "ok": True,
         "stage": stage,
         "revision": ir.revision,
@@ -302,8 +371,14 @@ def _impl_view(
         "media": ir.media.model_dump(mode="json"),
         "source": ir.source.model_dump(mode="json"),
         "speakers": {k: v.model_dump(mode="json") for k, v in ir.speakers.items()},
-        "segments": [_seg_payload(s, include_words=with_words) for s in ir.segments[start:end]],
+        "segments": [
+            _seg_payload(s, include_words=with_words, compare_candidates=compare_candidates or None)
+            for s in ir.segments[start:end]
+        ],
     }
+    if with_compare:
+        full_payload["compare_providers"] = [name for name, _ in compare_candidates]
+    return full_payload
 
 
 def _fmt_ms_tc(ms: int) -> str:
@@ -998,6 +1073,11 @@ def view_cmd(
         min=1,
         help="with --compact, cap the number of returned segments (useful with --untranslated-only)",
     ),
+    with_compare: bool = typer.Option(
+        False,
+        "--with-compare",
+        help="overlay saved compare/*.json ASR candidates side-by-side per segment",
+    ),
 ) -> None:
     return guarded(_impl_view)(
         video,
@@ -1011,6 +1091,7 @@ def view_cmd(
         stage,
         untranslated_only,
         limit,
+        with_compare,
     )
 
 

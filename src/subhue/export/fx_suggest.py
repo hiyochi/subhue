@@ -815,6 +815,19 @@ def build_fx_suggestion(
             plan_data["karaoke"] = False
             adjustments.append(k_reason)
 
+    if (
+        not preset
+        and not has_singing
+        and (profile or "").strip().lower() in {"commentary", "speech", "podcast"}
+        and plan_data.get("punctuation") is None
+    ):
+        plan_data["punctuation"] = "preserve_commas"
+        plan_data["strip_trailing_punct"] = True
+        plan_data["replace_inner_cjk_punct"] = False
+        adjustments.append(
+            f"profile {profile!r} conversational default: preserved inline Chinese commas (punctuation='preserve_commas')"
+        )
+
     orig_texts = [s.text for s in ir.segments]
     orig_weights = [max(1.0, float(s.end_ms - s.start_ms)) for s in ir.segments]
     orig_lang = _detect_script_lang(

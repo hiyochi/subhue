@@ -549,24 +549,63 @@ def trim_stretched_speech_word(
     changed = False
 
     longest_w = max(ordered_words, key=lambda w: w.end_ms - w.start_ms)
+    longest_idx = ordered_words.index(longest_w)
     w_dur = longest_w.end_ms - longest_w.start_ms
-    if w_dur >= 3000 and w_dur / seg_dur >= 0.65:
+    if w_dur >= 3000 and w_dur / seg_dur >= 0.55:
         overlapping = [(s, e) for s, e in speech_intervals if e > longest_w.start_ms and s < longest_w.end_ms]
         if overlapping:
-            if longest_w is ordered_words[-1]:
+            if longest_w is ordered_words[-1] and w_dur / seg_dur >= 0.65:
                 first_s, first_e = min(overlapping, key=lambda pair: pair[0])
                 target_end = min(longest_w.end_ms, max(longest_w.start_ms + 120, first_e + tail_pad_ms))
                 if first_s <= longest_w.start_ms + 500 and longest_w.end_ms - target_end >= 1000:
                     longest_w.end_ms = target_end
                     seg.end_ms = max(seg.start_ms + 120, max(w.end_ms for w in ordered_words))
                     changed = True
-            elif longest_w is ordered_words[0]:
+            elif longest_w is ordered_words[0] and w_dur / seg_dur >= 0.65:
                 last_s, last_e = max(overlapping, key=lambda pair: pair[1])
                 target_start = max(longest_w.start_ms, min(longest_w.end_ms - 120, last_s - lead_pad_ms))
                 if last_e >= longest_w.end_ms - 500 and target_start - longest_w.start_ms >= 1000:
                     longest_w.start_ms = target_start
                     seg.start_ms = min(seg.end_ms - 120, min(w.start_ms for w in ordered_words))
                     changed = True
+            elif 0 < longest_idx < len(ordered_words) - 1:
+                clipped_ov = sorted(
+                    (max(s, longest_w.start_ms), min(e, longest_w.end_ms))
+                    for s, e in overlapping
+                    if min(e, longest_w.end_ms) > max(s, longest_w.start_ms)
+                )
+                first_s = clipped_ov[0][0]
+                last_e = clipped_ov[-1][1]
+                has_big_edge_gap = (first_s - longest_w.start_ms >= 1500) or (longest_w.end_ms - last_e >= 1500)
+                has_interior_gap = any(
+                    clipped_ov[i + 1][0] - clipped_ov[i][1] >= 1500 for i in range(len(clipped_ov) - 1)
+                )
+                if has_interior_gap:
+                    best_island = max(clipped_ov, key=lambda pair: pair[1] - pair[0])
+                    new_ws = max(longest_w.start_ms, best_island[0] - lead_pad_ms)
+                    new_we = min(longest_w.end_ms, best_island[1] + tail_pad_ms)
+                    if new_we - new_ws >= 120 and (
+                        new_ws > longest_w.start_ms + 500 or new_we < longest_w.end_ms - 500
+                    ):
+                        longest_w.start_ms = new_ws
+                        longest_w.end_ms = new_we
+                        seg.ext["interior_gap_detected"] = True
+                        changed = True
+                elif has_big_edge_gap:
+                    new_ws = (
+                        max(longest_w.start_ms, first_s - lead_pad_ms)
+                        if first_s - longest_w.start_ms >= 1500
+                        else longest_w.start_ms
+                    )
+                    new_we = (
+                        min(longest_w.end_ms, last_e + tail_pad_ms)
+                        if longest_w.end_ms - last_e >= 1500
+                        else longest_w.end_ms
+                    )
+                    if new_we - new_ws >= 120:
+                        longest_w.start_ms = new_ws
+                        longest_w.end_ms = new_we
+                        changed = True
 
     # Also catch multi-word segments whose start/end is stretched across >=2s of confirmed non-speech.
     if not changed and seg_dur >= 4500:

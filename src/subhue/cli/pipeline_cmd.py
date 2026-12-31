@@ -802,11 +802,17 @@ def _impl_transcribe(
             "proper_noun_diff_count": len(proper_noun_diffs),
             "proper_noun_diffs": proper_noun_diffs[:50],
             "window_diff_count": len(window_diffs),
+            "window_diffs_truncated": len(window_diffs) > 50,
             "content_window_diff_count": sum(1 for r in window_diffs if r["diff_kind"] == "content"),
             "window_diffs": window_diffs[:50],
             "diff_count": len(word_diffs),
             "diffs": word_diffs[:50],
-            "next": "01_raw was NOT modified; pass `--overwrite` or `--run-name` if you want to keep the candidate",
+            "next": (
+                "01_raw was NOT modified; inspect full side-by-side timeline diffs via "
+                "`subhue view --with-compare --window START:END`, or pass `--overwrite`/`--run-name` to keep candidate"
+                if len(window_diffs) > 50
+                else "01_raw was NOT modified; run `subhue view --with-compare` to inspect side-by-side, or pass `--overwrite`/`--run-name` to keep candidate"
+            ),
         }
     replaced_stage: dict[str, Any] | None = None
     with ws.lock():

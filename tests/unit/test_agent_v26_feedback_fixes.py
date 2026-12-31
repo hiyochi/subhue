@@ -298,6 +298,8 @@ def test_verify_qa_summary_excludes_waived_and_attaches_seg_ids(
 
 
 def test_fx_plan_punctuation_preserve_commas() -> None:
+    from subhue.export.fx_suggest import build_fx_suggestion
+
     plan = FxPlan(punctuation="preserve_commas")
     assert plan.strip_trailing_punct is True
     assert plan.replace_inner_cjk_punct is False
@@ -312,3 +314,61 @@ def test_fx_plan_punctuation_preserve_commas() -> None:
     plan_all = FxPlan(punctuation="preserve_all")
     assert plan_all.strip_trailing_punct is False
     assert plan_all.replace_inner_cjk_punct is False
+
+    # Conversational profiles default to preserve_commas when no explicit preset is provided.
+    ir_comm = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=3000, text="Hello there.", kind="speech")])
+    sugg = build_fx_suggestion(ir_comm, {}, sample_frames=False, profile="commentary")
+    assert sugg["fx_plan"]["punctuation"] == "preserve_commas"
+    assert sugg["fx_plan"]["replace_inner_cjk_punct"] is False
+
+
+def test_view_with_compare_overlays_candidates_side_by_side(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    video, ws = _init_ws(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    base_ir = _make_ir(
+        [
+            Segment(id="seg_0001", start_ms=0, end_ms=2000, text="I love SoreMachi."),
+            Segment(id="seg_0002", start_ms=2000, end_ms=4000, text="It rains heavily."),
+        ],
+        revision=1,
+    )
+    ws.write_stage("04_aligned", base_ir)
+    compare_dir = ws.run_dir / "compare"
+    compare_dir.mkdir(parents=True, exist_ok=True)
+    cand_cohere = _make_ir(
+        [
+            Segment(id="c_0001", start_ms=0, end_ms=2000, text="I love Sorimachi."),
+            Segment(id="c_0002", start_ms=2000, end_ms=4000, text="It snows softly."),
+        ]
+    )
+    cand_cohere.source.provider = "cohere-asr"
+    write_json_atomic(compare_dir / "cohere-asr.json", cand_cohere.model_dump(mode="json"))
+
+    view_compact = edit_cmd._impl_view(str(video), None, compact=True, with_compare=True)
+    assert view_compact["compare_providers"] == ["cohere-asr"]
+    assert view_compact["segments"][0]["compare"]["cohere-asr"]["diff_kind"] == "proper_noun_variant"
+    assert view_compact["segments"][1]["compare"]["cohere-asr"]["diff_kind"] == "content"
+
+    view_full = edit_cmd._impl_view(str(video), None, compact=False, with_compare=True)
+    assert view_full["compare_providers"] == ["cohere-asr"]
+    assert view_full["segments"][1]["compare"]["cohere-asr"]["text"] == "It snows softly."
+
+
+def test_trim_stretched_interior_word_with_vad_gap() -> None:
+    seg = Segment(
+        id="seg_0001",
+        start_ms=10_000,
+        end_ms=20_000,
+        text="And wait here",
+        words=[
+            Word(text="And", start_ms=10_000, end_ms=10_500),
+            Word(text="wait", start_ms=10_500, end_ms=19_200),
+            Word(text="here", start_ms=19_200, end_ms=20_000),
+        ],
+    )
+    # Long silent cutaway inside the middle word: speech is only active 10.0-11.0s and 17.5-20.0s.
+    changed = trim_stretched_speech_word(seg, [(10_000, 11_000), (17_500, 20_000)])
+    assert changed is True
+    assert seg.ext.get("stretched_word_trimmed") is True
+    assert seg.ext.get("interior_gap_detected") is True
+    assert seg.words[1].start_ms >= 17_400
