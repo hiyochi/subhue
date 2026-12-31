@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.26] - 2026-12-31
+
+### Added
+- **人工放行、QA 诊断与多语言校验**：
+  - `patch` 新增 `accept_review` / `clear_review` 复核豁免操作（豁免长时或 `collapsed_span` 对齐警告时输出提示）；`patch --dry-run` 预览每条修改前后对比并警告相邻重复文本。
+  - 新增 `INTERNAL_WORD_GAP`、`TIMING_SQUEEZE`、`GLOSSARY_TERM_LEAK`、`SPLIT_TR_IMBALANCE` 与 `FX_ORIG_TOP_NON_SINGING` 检查规则；`align` 输出 `anomaly_seg_ids` 与重试建议并新增 `--auto-retry-anomalies`。
+  - `resegment` 新增 `--merge-short`、`--from-aligned` 备份重切与 `--style commentary` 慢速口播预设（`pause_ms=700`、`max_duration_ms=7500`、`merge_short=True`）；`agent` 模式 `groups` 强制全量连续词覆盖校验，且 `--dry-run` 返回 `cues_preview`。
+  - `refine-timing` 新增 `--resplit`；`translate export/import` 支持 `source_hash` 校验与 `--ignore-source-mismatch`；`export` 新增 `--plain-name` 无后缀导出选项；`review-clips` 新增 `--non-primary-script` 过滤。
+  - `preview-frame` 遥测新增 `visual_lines`（逐帧源文语种/文字体系标注）、`bilingual_order` / `visual_order` 与背景亮度/低对比度指标（`bg_mean_luma`、`bg_p90_luma`、`low_contrast`）；`verify` 汇总 `qa_summary` 并回显 `bilingual_order`。
+  - `transcribe --compare` 将完整候选 IR 落盘并返回规范化后的 `normalized_similarity`（统一英文缩写与数字写法）；`view --compact` 直接显示每条时长与 CPS。
+- **异步任务启动诊断与文档同步**：
+  - 异步子进程在 `SUBHUE_JOB_ID` 存在时于 `src/subhue/__main__.py` 率先向 `stderr` 输出启动标记，并在 job 状态记录 `python_executable`、`last_phase`、`PYTHONFAULTHANDLER` 与空日志 `error_summary`。
+  - 同步更新 `skill/` 文档中的新参数、复核操作、lint 错误码与遥测字段，并在 `ROADMAP.md` 记录大模块按职责拆分计划。
+
+### Fixed
+- **默认分段与对齐边界保护**：
+  - `refine-timing` 默认保护 `resegment_strategy=agent` 与 `manual_timing` 条目不再被自动重切（显式传 `--resplit` 才重切）；`resegment` 保护专有名词与数字短语，`merge_short_segments` 合并悬空英文虚词/所有格及超短 CJK 微句。
+  - 对齐与 `refine-timing` 自动收紧过大的首尾词空白边界，多词拉丁回退改用词级插值；成功重对齐或手动改时间后清除卡住的 `words_dirty`，保持 `patch` 与 `lint` 状态一致。
+  - `format-layout` 吸收停顿前检查长字幕阈值避免越界触发 `SPEECH_LONG_CUE`；`evaluate_keyterms` 排除检出的热词回显片段。
+- **多语种字体、对比度与参数健壮性**：
+  - `suggest-fx` 对混杂 `en+ja/zh`、`ja+zh` 文本实测 CJK 候选字体字形覆盖，对纯汉字 `title_card` 副标题优先使用 `translation_font`，在亮色非歌唱画面抬高 `outline_width`，检查 `title_card` 与全部字幕的重叠，并在 `--bilingual-order` 覆盖预设默认值时发出警告。
+  - 柔化 `qwen3-asr` 在夹杂非主导语种片段时的缺失 `--language` 警告；`parse_time_ms` 支持显式 `ms` 后缀，`preview-frame --times` 增加格式说明与越界 `BAD_ARGS` 校验。
+  - `rollback` 返回中补充影响范围说明；处理帮助或命令输出管道截断时的 `BrokenPipeError` / `OSError`；`local-asr` 环境锁定 `av<19` 以兼容 `faster-whisper`，并在 [docs/benchmarks.md](./docs/benchmarks.md) 补充说明。
+
 ## [0.1.25] - 2026-12-31
 
 ### Added
@@ -495,7 +519,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.24...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.26...HEAD
+[0.1.26]: https://github.com/hiyochi/subhue/compare/v0.1.25...v0.1.26
+[0.1.25]: https://github.com/hiyochi/subhue/compare/v0.1.24...v0.1.25
 [0.1.24]: https://github.com/hiyochi/subhue/compare/v0.1.23...v0.1.24
 [0.1.23]: https://github.com/hiyochi/subhue/compare/v0.1.22...v0.1.23
 [0.1.22]: https://github.com/hiyochi/subhue/compare/v0.1.21...v0.1.22
