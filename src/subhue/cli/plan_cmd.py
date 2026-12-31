@@ -267,6 +267,7 @@ def _impl_plan(
     no_host_audio: bool = False,
     tier: str | None = None,
     language: str | None = None,
+    brief: bool = False,
 ) -> dict[str, Any]:
     cfg = load_config(project_dir())
     unattended, unattended_source = is_unattended(cfg, cli_flag=non_interactive)
@@ -652,6 +653,28 @@ def _impl_plan(
             hint="resolve the listed config_key / CLI options before running unattended",
             details=payload,
         )
+    if brief:
+        return {
+            "ok": True,
+            "brief": True,
+            "ready": payload["ready"],
+            "profile": payload["profile"],
+            "tier": payload["tier"],
+            "provider": payload["provider"],
+            "selected_model": payload["selected_model"],
+            "aligner": payload["aligner"],
+            "vocal_sep": payload["vocal_sep"],
+            "display_mode": payload["display_mode"],
+            "will_upload_media": payload["data_policy"]["will_upload_media"],
+            "recipient": payload["data_policy"]["recipient"],
+            "blockers": [
+                {"gate": b.get("gate"), "message": b.get("message"), "fix": b.get("fix")} for b in payload["blockers"]
+            ],
+            "licenses": [f"{lic.get('component')}: {lic.get('license')}" for lic in payload["licenses"]],
+            "media_duration_ms": media_summary.get("duration_ms") if media_summary else None,
+            "aspect_profile": media_summary.get("aspect_profile") if media_summary else None,
+            "is_hdr": media_summary.get("is_hdr") if media_summary else None,
+        }
     return payload
 
 
@@ -734,6 +757,19 @@ def _verify_artifact(path: Path, cfg: dict[str, Any], expected_segments: int) ->
         info["dialogue_events"] = dialogue_count
         info["zero_duration_events"] = zero_duration_events
         info["repeat_loop_events"] = repeat_loop_events
+        try:
+            from ..export.ass_qa import check_ass_fonts
+
+            fc = check_ass_fonts(path, cfg, project_dir(), use_libass=True)
+            info["font_check"] = {
+                "ok": fc["ok"],
+                "libass_probed": fc["libass_probed"],
+                "fallbacks": fc["fallbacks"],
+                "missing_fonts": fc["missing_fonts"],
+                "warnings": fc["warnings"],
+            }
+        except Exception:
+            pass
         if expected_segments > 0 and dialogue_count == 0:
             blockers.append(f"ASS file contains 0 Dialogue events (expected >= 1 for {expected_segments} segments)")
         if zero_duration_events > 0:
@@ -794,6 +830,8 @@ def _impl_verify(
     strict: bool = False,
     require_ready: bool = False,
     bilingual_order: str | None = None,
+    energy_qa: bool = False,
+    energy_report: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
@@ -860,6 +898,34 @@ def _impl_verify(
         )
         artifact_info, art_blockers = _verify_artifact(Path(file).expanduser(), cfg, expected_segs)
         blockers.extend(art_blockers)
+        if artifact_info and isinstance(artifact_info.get("font_check"), dict):
+            fc = artifact_info["font_check"]
+            for warn_msg in fc.get("warnings") or []:
+                review_items.append(
+                    {
+                        "severity": "warning",
+                        "code": "FONT_FALLBACK" if warn_msg.startswith("font fallback:") else "MISSING_FONT",
+                        "message": warn_msg,
+                        "seg_id": None,
+                    }
+                )
+
+    energy_qa_result: dict[str, Any] | None = None
+    if energy_qa or energy_report:
+        from ..align.energy_qa import analyze_energy_qa
+        from ..core.cache import find_media_chunk_file
+
+        wav_cand = find_media_chunk_file(
+            ws.run_dir,
+            "align_16k_vocals.wav",
+            "align_16k_center.wav",
+            "align_16k.wav",
+        )
+        if wav_cand is not None and wav_cand.is_file():
+            energy_qa_result = analyze_energy_qa(ir.segments, wav_cand, include_timeline=energy_report)
+            for iss in energy_qa_result.get("issues") or []:
+                if iss.get("code") in {"START_IN_SILENCE", "TAIL_TRUNCATED"}:
+                    review_items.append(iss)
 
     if blockers:
         delivery_status = "blocked"
@@ -994,6 +1060,7 @@ def _impl_verify(
         "qa_summary": qa_summary,
         "storage": ws.storage_breakdown(),
         "artifact": artifact_info,
+        **({"energy_qa": energy_qa_result} if energy_qa_result is not None else {}),
     }
     if strict and delivery_status == "blocked":
         raise SubhueError(
@@ -1031,6 +1098,7 @@ def plan_cmd(
     language: str | None = typer.Option(
         None, "--language", help="optional source language hint for candidate filtering"
     ),
+    brief: bool = typer.Option(False, "--brief", help="emit a compact single-screen summary of key decisions"),
 ) -> None:
     return guarded(_impl_plan)(
         video,
@@ -1046,6 +1114,7 @@ def plan_cmd(
         no_host_audio,
         tier,
         language,
+        brief,
     )
 
 
@@ -1066,8 +1135,12 @@ def verify_cmd(
         False, "--strict", help="exit non-zero when delivery_status is blocked (needs_review stays exit 0)"
     ),
     require_ready: bool = typer.Option(False, "--require-ready", help="exit non-zero unless delivery_status is ready"),
+    energy_qa: bool = typer.Option(False, "--energy-qa", help="check silent starts & truncated tails vs cached WAV"),
+    energy_report: bool = typer.Option(False, "--energy-report", help="include ASCII RMS timeline report"),
 ) -> None:
-    return guarded(_impl_verify)(video, work_dir, file, fx_plan, display_mode, strict, require_ready, bilingual_order)
+    return guarded(_impl_verify)(
+        video, work_dir, file, fx_plan, display_mode, strict, require_ready, bilingual_order, energy_qa, energy_report
+    )
 
 
 def register(app: typer.Typer) -> None:

@@ -228,13 +228,13 @@ def run_preview_frame(
         base_png = preview_dir / f"base_{idx:02d}.png"
         pre = f"{scale_filter}," if scale_filter else ""
         filter_complex = f"[0:v]{pre}split=2[base_in][with_in];[base_in]setpts=PTS-STARTPTS[base];[with_in]ass=sub.ass:fontsdir=fonts,setpts=PTS-STARTPTS[with]"
-        run_binary(
+        proc_prev = run_binary(
             cfg,
             "ffmpeg",
             [
                 "-y",
                 "-v",
-                "error",
+                "verbose",
                 "-copyts",
                 "-ss",
                 f"{at_ms / 1000:.3f}",
@@ -255,6 +255,14 @@ def run_preview_frame(
             ],
             cwd=stage_info["stage_dir"],
         )
+        from ..export.ass_qa import parse_fontselect_stderr
+
+        fs_entries = parse_fontselect_stderr(proc_prev.stderr or "")
+        libass_fallback_entries = [e for e in fs_entries if e["is_fallback"]]
+        for entry in libass_fallback_entries:
+            msg = f"font fallback: {entry['requested']!r} -> {entry['selected_postscript'] or entry['selected_font']!r}"
+            if msg not in rendered_info["warnings"]:
+                rendered_info["warnings"].append(msg)
         if not with_png.is_file() or not base_png.is_file():
             raise SubhueError(
                 "PREVIEW_FRAME_FAILED",
@@ -292,7 +300,10 @@ def run_preview_frame(
         )
         telemetry["expected_present"] = expected_present
         telemetry["font_fallback"] = bool(
-            rendered_info["font_check"].get("missing_fonts") or rendered_info["font_check"].get("missing_glyphs")
+            rendered_info["font_check"].get("missing_fonts")
+            or rendered_info["font_check"].get("missing_glyphs")
+            or rendered_info["font_check"].get("libass_fallbacks")
+            or libass_fallback_entries
         )
         visual_order = (
             ["translation", "orig"]

@@ -595,6 +595,21 @@ def lint_ir(
             )
         if seg.ext.get("alignment_status") is None and seg.text.strip() and not seg.words:
             issues.append(_issue("info", "NO_ALIGNMENT", "segment has no word alignment", seg.id))
+        zero_words = [w.text for w in seg.words if not w.is_punctuation and w.text.strip() and w.end_ms <= w.start_ms]
+        if zero_words:
+            fallback_aligner = "ctc" if seg.kind == "singing" else "cohere"
+            issues.append(
+                _issue(
+                    "warning",
+                    "ZERO_DURATION_WORD",
+                    f"{len(zero_words)} zero-duration word(s): {', '.join(zero_words[:5])}; verify alignment",
+                    seg.id,
+                    zero_words=zero_words[:10],
+                    zero_word_count=len(zero_words),
+                    hint=f"re-align with `subhue align --scoped --seg-ids {seg.id} --aligner {fallback_aligner}`",
+                    suggested_command=f"subhue align --scoped --seg-ids {seg.id} --aligner {fallback_aligner}",
+                )
+            )
         if seg.confidence is not None and seg.confidence < low_confidence_threshold:
             issues.append(
                 _issue(

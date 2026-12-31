@@ -190,6 +190,15 @@ app = typer.Typer(
     no_args_is_help=True,
     pretty_exceptions_enable=False,
     help="Multi-engine ASR subtitle production and burn-in CLI",
+    epilog=(
+        "Quick examples:\n"
+        "  Check setup:        subhue doctor --brief\n"
+        "  Plan routing:       subhue plan --for mv.webm --brief\n"
+        "  Lyrics-first MV:    subhue align-lyrics --for mv.webm --ref lyrics.txt --energy-report\n"
+        "  Check ASS fonts:    subhue fonts check-ass custom.ass --strict\n"
+        "  Preview own ASS:    subhue preview-ass --for mv.webm --ass custom.ass --contact-sheet 2x2\n"
+        "  Lint & burn ASS:    subhue lint-ass custom.ass --audio mv.webm && subhue render-ass --for mv.webm --ass custom.ass"
+    ),
 )
 
 

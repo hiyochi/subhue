@@ -1,0 +1,363 @@
+from __future__ import annotations
+
+import array
+import math
+import sys
+import wave
+from pathlib import Path
+from typing import Any, ClassVar
+
+from typer.testing import CliRunner
+
+from subhue.align.energy_qa import (
+    analyze_energy_qa,
+    compare_aligner_boundaries,
+    compute_rms_envelope,
+    find_active_vocal_regions,
+    find_unmatched_vocal_regions,
+    snap_segments_to_energy,
+)
+from subhue.cli import env_cmd, pipeline_cmd, plan_cmd
+from subhue.cli.main import app
+from subhue.export.ass_qa import (
+    check_ass_fonts,
+    is_font_fallback,
+    lint_ass_file,
+    parse_ass_document,
+    parse_fontselect_stderr,
+)
+from subhue.postprocess.linter import lint_ir
+from subhue.providers.base import ProviderOutput, ProviderSegment
+from subhue.schema.ir import MediaInfo, Segment, SourceInfo, TranscriptIR, Word
+
+
+def _write_tone_wav(path: Path, segments_ms: list[tuple[int, int]], *, duration_ms: int, rate: int = 16000) -> None:
+    """Create a 16-bit mono PCM WAV with sine tone inside segments_ms and silence elsewhere."""
+    total = int(rate * duration_ms / 1000)
+    samples = array.array("h", [0] * total)
+    for s_ms, e_ms in segments_ms:
+        i0 = max(0, int(rate * s_ms / 1000))
+        i1 = min(total, int(rate * e_ms / 1000))
+        for i in range(i0, i1):
+            samples[i] = int(12000 * math.sin(2.0 * math.pi * 440.0 * i / rate))
+    if sys.byteorder != "little":
+        samples.byteswap()
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(samples.tobytes())
+
+
+def _sample_ir(segments: list[Segment], *, duration_ms: int = 6000) -> TranscriptIR:
+    return TranscriptIR(
+        media=MediaInfo(
+            file_name="mv.webm",
+            duration_ms=duration_ms,
+            coded_width=1920,
+            coded_height=1080,
+            display_width=1920,
+            display_height=1080,
+            aspect_profile="landscape",
+        ),
+        source=SourceInfo(provider="reference", model="test", modality="text", primary_language="ja"),
+        segments=segments,
+    )
+
+
+def test_energy_qa_detects_silence_tail_zero_word_and_adlib(tmp_path: Path):
+    wav = tmp_path / "vocals.wav"
+    # Active vocal at 1000-2800ms and an unmatched ad-lib at 4000-4900ms; intro/outro are silent.
+    _write_tone_wav(wav, [(1000, 2800), (4000, 4900)], duration_ms=6000)
+
+    env = compute_rms_envelope(wav, frame_ms=25)
+    regions = find_active_vocal_regions(env)
+    assert len(regions) == 2
+    assert 950 <= regions[0][0] <= 1050
+    assert 2750 <= regions[0][1] <= 2850
+
+    segs = [
+        Segment(
+            id="seg_0001",
+            start_ms=600,  # starts inside silence
+            end_ms=2300,  # cuts off 500ms before vocal tail decays at 2800ms
+            text="忘れないよ",
+            kind="singing",
+            words=[
+                Word(text="想い出", start_ms=1100, end_ms=1100),  # zero-duration word
+                Word(text="忘れないよ", start_ms=1100, end_ms=2300),
+            ],
+        )
+    ]
+    qa = analyze_energy_qa(segs, wav, include_timeline=True)
+    codes = {i["code"] for i in qa["issues"]}
+    assert "START_IN_SILENCE" in codes
+    assert "TAIL_TRUNCATED" in codes
+    assert "ZERO_DURATION_WORD" in codes
+    assert len(qa["unmatched_vocal_regions"]) == 1
+    assert qa["leading_silence_ms"] >= 900
+    assert qa["trailing_silence_ms"] >= 1000
+    assert "RMS timeline" in qa["timeline_report"]
+    assert "<! vocal energy with no subtitle !>" in qa["timeline_report"]
+
+    unmatched = find_unmatched_vocal_regions(regions, segs)
+    assert unmatched and unmatched[0]["start_ms"] >= 3900
+
+    # Snap repairs the silent start and extends the truncated tail.
+    snap = snap_segments_to_energy(segs, env, max_start_shift_ms=600, max_tail_extend_ms=900)
+    assert snap["adjusted"] == 1
+    assert segs[0].start_ms >= 950
+    assert segs[0].end_ms >= 2750
+
+
+def test_compare_aligner_boundaries_flags_drift():
+    a = [Segment(id="seg_0001", start_ms=1000, end_ms=3000, text="line one", kind="singing")]
+    b = [Segment(id="seg_0001", start_ms=1450, end_ms=3050, text="line one", kind="singing")]
+    issues = compare_aligner_boundaries(a, b, diff_threshold_ms=300)
+    assert len(issues) == 1
+    assert issues[0]["code"] == "ALIGNER_DISAGREEMENT"
+    assert issues[0]["start_delta_ms"] == -450
+
+
+def test_linter_flags_zero_duration_word():
+    ir = _sample_ir(
+        [
+            Segment(
+                id="seg_0001",
+                start_ms=1000,
+                end_ms=2500,
+                text="想い出は消えない",
+                kind="singing",
+                words=[
+                    Word(text="想い出", start_ms=1000, end_ms=1000),
+                    Word(text="は消えない", start_ms=1000, end_ms=2500),
+                ],
+            )
+        ]
+    )
+    res = lint_ir(ir)
+    assert any(i["code"] == "ZERO_DURATION_WORD" and i["seg_id"] == "seg_0001" for i in res["issues"])
+
+
+def test_font_fallback_detection_and_stderr_parser(tmp_path: Path, monkeypatch):
+    assert is_font_fallback("A-OTF Futo Go B101 Pr6N", "Arial-BoldMT", "Arial-BoldMT") is True
+    assert is_font_fallback("FOT-DotGothic16 Std", "ArialMT", "ArialMT") is True
+    assert is_font_fallback("Noto Sans CJK SC", "NotoSansCJKsc-Regular", "NotoSansCJKsc-Regular") is False
+    assert is_font_fallback("FOT-DotGothic16 Std M", "FOT-DotGothic16Std-M", "FOT-DotGothic16Std-M") is False
+
+    sample_stderr = (
+        "[Parsed_ass_0 @ 000001] fontselect: (A-OTF Futo Go B101 Pr6N, 700, 0) -> Arial-BoldMT, 0, Arial-BoldMT\n"
+        "[Parsed_ass_0 @ 000001] fontselect: (FOT-DotGothic16 Std, 400, 0) -> ArialMT, 0, ArialMT\n"
+        "[Parsed_ass_0 @ 000001] fontselect: (Noto Sans CJK SC, 400, 0) -> NotoSansCJKsc-Regular, 0, NotoSansCJKsc-Regular\n"
+    )
+    parsed = parse_fontselect_stderr(sample_stderr)
+    assert len(parsed) == 3
+    assert parsed[0]["is_fallback"] is True
+    assert parsed[1]["is_fallback"] is True
+    assert parsed[2]["is_fallback"] is False
+
+    ass_file = tmp_path / "custom.ass"
+    ass_file.write_text(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Main,A-OTF Futo Go B101 Pr6N,64,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,2,20,20,40,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:01.00,0:00:03.00,Main,,0,0,0,,{\\fnFOT-DotGothic16 Std}ULTRA FLASH\n",
+        encoding="utf-8-sig",
+    )
+    doc = parse_ass_document(ass_file.read_text(encoding="utf-8-sig"))
+    assert "Main" in doc["styles"]
+    assert any(f["fontname"] == "FOT-DotGothic16 Std" for f in doc["inline_fonts"])
+
+    monkeypatch.setattr(
+        "subhue.export.ass_qa.build_font_index",
+        lambda _dirs: [
+            {
+                "path": "C:/Fonts/FutoGo.otf",
+                "font_number": 0,
+                "families": ["A-OTF Futo Go B101 Pr6N", "A-OTF Futo Go B101 Pr6N Bold"],
+                "legacy_families": ["A-OTF Futo Go B101 Pr6N Bold"],
+                "typographic_families": ["A-OTF Futo Go B101 Pr6N"],
+                "full_names": ["A-OTF Futo Go B101 Pr6N Bold"],
+                "postscript_names": ["FutoGoB101Pr6N-Bold"],
+                "styles": ["Bold"],
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        "subhue.export.ass_qa.probe_libass_fontselect",
+        lambda _cfg, _reqs, **_kw: {
+            "available": True,
+            "matches": [
+                {
+                    "requested": "A-OTF Futo Go B101 Pr6N",
+                    "weight": 700,
+                    "italic": False,
+                    "selected_font": "Arial-BoldMT",
+                    "selected_index": 0,
+                    "selected_postscript": "Arial-BoldMT",
+                    "is_fallback": True,
+                }
+            ],
+            "error": None,
+        },
+    )
+    res = check_ass_fonts(ass_file, {}, tmp_path, use_libass=True)
+    assert res["ok"] is False
+    assert res["fallbacks"]
+    assert "A-OTF Futo Go B101 Pr6N Bold" in res["warnings"][0]
+    assert "Bold=0" in res["warnings"][0]
+
+
+def test_lint_ass_file_catches_structure_and_energy_issues(tmp_path: Path):
+    wav = tmp_path / "mv.wav"
+    _write_tone_wav(wav, [(1000, 2600)], duration_ms=4000)
+
+    ass_file = tmp_path / "bad.ass"
+    ass_file.write_text(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,20,20,20,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\b1Hello world\n"
+        "Dialogue: 0,0:00:02.00,0:00:02.00,MissingStyle,,0,0,0,,Zero\n"
+        "Dialogue: 0,0:00:02.70,0:00:03.40,Default,,0,0,0,,This is an extremely long subtitle line that overflows width\n",
+        encoding="utf-8-sig",
+    )
+    res = lint_ass_file(ass_file, audio_path=wav, energy_qa=True, include_timeline=True)
+    codes = {i["code"] for i in res["issues"]}
+    assert "ASS_UNBALANCED_BRACES" in codes
+    assert "ASS_UNDEFINED_STYLE" in codes
+    assert "ASS_NONPOSITIVE_DURATION" in codes
+    assert "ASS_ESTIMATED_WIDTH_OVERFLOW" in codes
+    assert "TAIL_TRUNCATED" in codes
+    assert res["ok"] is False
+
+
+def test_transcribe_ref_skips_auto_keyterms_for_qwen_asr(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    video = tmp_path / "mv.webm"
+    video.write_bytes(b"fake")
+    ref = tmp_path / "lyrics.txt"
+    ref.write_text("ULTRA FLASH\nULTRA FLASH\nRUNNING FASTER\nULTRA FLASH\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_ensure_media",
+        lambda _ws, _cfg: {
+            "file_name": "mv.webm",
+            "duration_ms": 10000,
+            "coded_width": 1920,
+            "coded_height": 1080,
+            "display_width": 1920,
+            "display_height": 1080,
+            "aspect_profile": "landscape",
+            "has_video": True,
+            "audio_channels": 2,
+        },
+    )
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_resolve_profile_cfg",
+        lambda _cfg, _p, _prov, _m, **_kw: ("live_concert_local", {"provider": "qwen3-asr", "vocal_sep": False}, []),
+    )
+
+    seen_keyterms: list[Any] = []
+
+    class FakeProvider:
+        capabilities: ClassVar[dict[str, bool]] = {"has_word_timestamps": False}
+
+        def transcribe(self, ctx):
+            seen_keyterms.append(ctx.extra.get("keyterms"))
+            return ProviderOutput(
+                provider="qwen3-asr",
+                model="test",
+                modality="audio",
+                segments=[ProviderSegment(start_ms=1000, end_ms=3000, text="test line")],
+                report={"keyterms_applied": 0},
+            )
+
+    monkeypatch.setattr(pipeline_cmd, "_provider_for", lambda _name, _cfg: FakeProvider())
+    res = pipeline_cmd._impl_transcribe(str(video), None, provider="qwen3-asr", ref=str(ref), vocal_sep=False)
+    assert seen_keyterms == [None]
+    assert res["keyterms_used"] == 0
+    assert any("align-lyrics" in w for w in res.get("warnings", []))
+
+
+def test_align_lyrics_skips_silent_intro_and_outro(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    video = tmp_path / "mv.webm"
+    video.write_bytes(b"fake")
+    wav = tmp_path / "vocals.wav"
+    _write_tone_wav(wav, [(2000, 5000)], duration_ms=7000)
+
+    ref = tmp_path / "lyrics.txt"
+    ref.write_text("一二三四\n五六七八\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_ensure_media",
+        lambda _ws, _cfg: {
+            "file_name": "mv.webm",
+            "duration_ms": 7000,
+            "coded_width": 1920,
+            "coded_height": 1080,
+            "display_width": 1920,
+            "display_height": 1080,
+            "aspect_profile": "landscape",
+            "has_video": True,
+            "audio_channels": 2,
+        },
+    )
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_prepare_align_audio",
+        lambda _ws, _m, _c, **_kw: {"wav": wav, "intervals": [(2000, 5000)], "stems": None},
+    )
+
+    seen_starts: list[int] = []
+
+    def fake_run_alignment(ir, _cfg, **_kw):
+        seen_starts.extend(s.start_ms for s in ir.segments)
+        for seg in ir.segments:
+            seg.words = [Word(text=seg.text, start_ms=seg.start_ms, end_ms=seg.end_ms)]
+            seg.ext["alignment_status"] = "aligned"
+        return {"aligner": "qwen3", "aligned": len(ir.segments), "interpolated": 0}
+
+    monkeypatch.setattr(pipeline_cmd, "run_alignment", fake_run_alignment)
+    res = pipeline_cmd._impl_align_lyrics(str(video), None, ref=str(ref), language="ja", energy_report=True)
+    assert res["ok"] is True
+    assert res["mode"] == "lyrics_first"
+    assert seen_starts[0] >= 1950
+    assert res["skipped_intro_ms"] >= 1900
+    assert res["skipped_outro_ms"] >= 1900
+    assert "timeline_report" in res["energy_qa"]
+
+
+def test_plan_and_doctor_brief_and_help_examples(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = plan_cmd._impl_plan(offline=True, brief=True)
+    assert p["ok"] is True
+    assert p["brief"] is True
+    assert "tier_options" not in p
+    assert "candidate_options" not in p
+    assert "provider" in p and "aligner" in p
+
+    d = env_cmd._impl_doctor(brief=True)
+    assert d["brief"] is True
+    assert "envs" not in d
+    assert "models" not in d
+    assert "installed_envs" in d and "cached_models" in d
+
+    runner = CliRunner()
+    rv = runner.invoke(app, ["--help"])
+    assert rv.exit_code == 0
+    assert "align-lyrics" in rv.output
+    assert "preview-ass" in rv.output
+    assert "check-ass" in rv.output

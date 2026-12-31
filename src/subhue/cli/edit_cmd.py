@@ -954,6 +954,9 @@ def _impl_lint(
     max_cps_speech: float | None = None,
     max_cps_singing: float = 16.0,
     fail_on_warning: bool = False,
+    energy_qa: bool = False,
+    energy_report: bool = False,
+    compare_ir: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     stage, ir = load_latest(ws)
@@ -1014,6 +1017,44 @@ def _impl_lint(
             for item in fx_issues:
                 sev = item["severity"]
                 result["counts"][sev] = result["counts"].get(sev, 0) + 1
+    energy_qa_result: dict[str, Any] | None = None
+    if energy_qa or energy_report or compare_ir:
+        from ..align.energy_qa import analyze_energy_qa
+        from ..core.cache import find_media_chunk_file
+
+        wav_cand = find_media_chunk_file(
+            ws.run_dir,
+            "align_16k_vocals.wav",
+            "align_16k_center.wav",
+            "align_16k.wav",
+        )
+        ref_segs = None
+        if compare_ir:
+            cmp_path = Path(compare_ir).expanduser()
+            if not cmp_path.is_file():
+                raise SubhueError("FILE_NOT_FOUND", f"compare IR file not found: {cmp_path}")
+            ref_segs = migrate_ir(read_json(cmp_path)).segments
+        if wav_cand is not None and wav_cand.is_file():
+            energy_qa_result = analyze_energy_qa(
+                ir.segments,
+                wav_cand,
+                reference_segments=ref_segs,
+                include_timeline=energy_report,
+            )
+            existing_keys = {(i.get("code"), i.get("seg_id")) for i in result["issues"]}
+            for iss in energy_qa_result.get("issues") or []:
+                if (iss.get("code"), iss.get("seg_id")) in existing_keys:
+                    continue
+                result["issues"].append(iss)
+                sev = iss.get("severity", "warning")
+                result["counts"][sev] = result["counts"].get(sev, 0) + 1
+        elif ref_segs is not None:
+            from ..align.energy_qa import compare_aligner_boundaries
+
+            for iss in compare_aligner_boundaries(ir.segments, ref_segs):
+                result["issues"].append(iss)
+                sev = iss.get("severity", "warning")
+                result["counts"][sev] = result["counts"].get(sev, 0) + 1
     stale_stages = stale_summary(ws)
     out = {
         "ok": result["ok"],
@@ -1026,6 +1067,7 @@ def _impl_lint(
         "coverage": result["coverage"],
         "stale": stale_stages,
         "font_check": font_check,
+        **({"energy_qa": energy_qa_result} if energy_qa_result is not None else {}),
     }
     if strict and (not result["ok"] or stale_stages):
         if stale_stages and result["ok"]:
@@ -1156,9 +1198,29 @@ def lint_cmd(
     ),
     max_cps_singing: float = typer.Option(16.0, "--max-cps-singing", help="override singing CPS threshold"),
     fail_on_warning: bool = typer.Option(False, "--fail-on-warning", help="exit non-zero when any lint warning exists"),
+    energy_qa: bool = typer.Option(
+        False, "--energy-qa", help="check silent starts & truncated vocal tails against cached WAV"
+    ),
+    energy_report: bool = typer.Option(
+        False, "--energy-report", help="include ASCII RMS timeline vs subtitle interval report"
+    ),
+    compare_ir: str | None = typer.Option(
+        None, "--compare-ir", help="optional alternate aligned IR JSON to flag >300ms boundary disagreements"
+    ),
 ) -> None:
     return guarded(_impl_lint)(
-        video, work_dir, strict, font, fx_plan, display_mode, max_cps_speech, max_cps_singing, fail_on_warning
+        video,
+        work_dir,
+        strict,
+        font,
+        fx_plan,
+        display_mode,
+        max_cps_speech,
+        max_cps_singing,
+        fail_on_warning,
+        energy_qa,
+        energy_report,
+        compare_ir,
     )
 
 

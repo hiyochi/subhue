@@ -57,7 +57,7 @@ def _probe_worker_python(python_path: str | None) -> dict:
         return {"exec_ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-def _impl_doctor(probe_cuda: bool = False) -> dict:
+def _impl_doctor(probe_cuda: bool = False, brief: bool = False) -> dict:
     from ..export.fonts import build_font_index, find_font, font_cmap, font_search_dirs
 
     cfg = load_config(project_dir())
@@ -112,7 +112,7 @@ def _impl_doctor(probe_cuda: bool = False) -> dict:
         "ASSEMBLYAI_API_KEY": bool(get_secret("ASSEMBLYAI_API_KEY", project)),
         "MOSS_API_KEY": bool(get_secret("MOSS_API_KEY", project)),
     }
-    return {
+    result = {
         "ok": caps["ok"],
         "version": __version__,
         "ffmpeg": caps,
@@ -132,6 +132,24 @@ def _impl_doctor(probe_cuda: bool = False) -> dict:
         "policies": cfg["policies"],
         "defaults": cfg["defaults"],
     }
+    if brief:
+        installed_envs = [k for k, v in (envs.get("groups") or {}).items() if v.get("installed")]
+        cached_models = [k for k, v in (models.get("models") or {}).items() if v.get("cached")]
+        gpu = envs.get("gpu") or {}
+        return {
+            "ok": caps["ok"],
+            "brief": True,
+            "version": __version__,
+            "ffmpeg_ok": caps["ok"],
+            "ffmpeg_filters": caps.get("filters"),
+            "gpu": gpu.get("name") or gpu.get("kind") or "cpu",
+            "installed_envs": installed_envs,
+            "cached_models": cached_models,
+            "music_note_ready": music_note_ready,
+            "api_keys_set": [k for k, v in secrets.items() if v],
+            "allow_cloud_upload": bool(cfg["policies"].get("allow_cloud_upload", True)),
+        }
+    return result
 
 
 def _cmd_doctor() -> None:
@@ -707,8 +725,9 @@ def doctor_cmd(
     probe_cuda: bool = typer.Option(
         False, "--probe-cuda", help="run real PyTorch/CT2/ORT CUDA probes inside installed venvs"
     ),
+    brief: bool = typer.Option(False, "--brief", help="emit a compact single-screen summary"),
 ) -> None:
-    return guarded(_impl_doctor)(probe_cuda)
+    return guarded(_impl_doctor)(probe_cuda, brief)
 
 
 def install_skill_cmd(

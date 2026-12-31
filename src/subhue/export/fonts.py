@@ -67,23 +67,39 @@ def _read_font_names(path: Path) -> list[dict[str, Any]]:
 def _font_meta(font: TTFont, path: Path, font_number: int) -> dict[str, Any]:
     name_table = font.get("name", None)
     families: set[str] = set()
+    legacy_families: set[str] = set()
+    typographic_families: set[str] = set()
+    full_names: set[str] = set()
+    postscript_names: set[str] = set()
     styles: set[str] = set()
     if name_table is not None:
         for rec in getattr(name_table, "names", ()):
-            if rec.nameID in {1, 16}:
-                try:
-                    families.add(rec.toUnicode().strip())
-                except Exception:
-                    pass
+            try:
+                val = rec.toUnicode().strip()
+            except Exception:
+                continue
+            if not val:
+                continue
+            if rec.nameID == 1:
+                families.add(val)
+                legacy_families.add(val)
+            elif rec.nameID == 16:
+                families.add(val)
+                typographic_families.add(val)
+            elif rec.nameID == 4:
+                full_names.add(val)
+            elif rec.nameID == 6:
+                postscript_names.add(val)
             elif rec.nameID in {2, 17}:
-                try:
-                    styles.add(rec.toUnicode().strip())
-                except Exception:
-                    pass
+                styles.add(val)
     return {
         "path": str(path),
         "font_number": font_number,
         "families": sorted(f for f in families if f),
+        "legacy_families": sorted(f for f in legacy_families if f),
+        "typographic_families": sorted(f for f in typographic_families if f),
+        "full_names": sorted(f for f in full_names if f),
+        "postscript_names": sorted(f for f in postscript_names if f),
         "styles": sorted(s for s in styles if s),
     }
 
@@ -180,6 +196,11 @@ def find_font(
             if fam.lower() == wanted:
                 matches.append(entry)
                 break
+    if not matches:
+        for entry in entries:
+            alt_names = [*(entry.get("full_names") or ()), *(entry.get("postscript_names") or ())]
+            if any(name.lower() == wanted for name in alt_names):
+                matches.append(entry)
     if not matches:
         for entry in entries:
             for fam in entry["families"]:

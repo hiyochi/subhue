@@ -434,5 +434,47 @@ def fonts_remove_cmd(
     return guarded(_impl_fonts_remove)(ids=list(ids), keep_system=keep_system, system_only=system_only)
 
 
+def _impl_fonts_check_ass(
+    file: str,
+    fonts_dir: str | None = None,
+    no_libass: bool = False,
+    strict: bool = False,
+) -> dict[str, Any]:
+    from pathlib import Path
+
+    from ..export.ass_qa import check_ass_fonts
+    from ..schema.response import EXIT_DEPENDENCY, SubhueError
+
+    pdir = project_dir()
+    cfg = load_config(pdir)
+    extra_dirs = [Path(fonts_dir).expanduser()] if fonts_dir else []
+    result = check_ass_fonts(
+        Path(file).expanduser(),
+        cfg,
+        pdir,
+        extra_font_dirs=extra_dirs,
+        use_libass=not no_libass,
+    )
+    if strict and not result["ok"]:
+        raise SubhueError(
+            "FONT_FALLBACK",
+            f"font check failed: {'; '.join(result['warnings'][:3])}",
+            exit_code=EXIT_DEPENDENCY,
+            hint="update ASS Style Fontname/Bold (try legacy family name with Bold=0) or install missing fonts",
+            details=result,
+        )
+    return result
+
+
+@fonts_app.command("check-ass")
+def fonts_check_ass_cmd(
+    file: str = typer.Argument(..., help="ASS subtitle file to verify font resolution"),
+    fonts_dir: str | None = typer.Option(None, "--fonts-dir", help="extra directory to include in font search"),
+    no_libass: bool = typer.Option(False, "--no-libass", help="skip FFmpeg libass fontselect probe (index only)"),
+    strict: bool = typer.Option(False, "--strict", help="exit non-zero if any font is missing or falls back"),
+) -> None:
+    return guarded(_impl_fonts_check_ass)(file=file, fonts_dir=fonts_dir, no_libass=no_libass, strict=strict)
+
+
 def register(app: typer.Typer) -> None:
     app.add_typer(fonts_app, name="fonts")

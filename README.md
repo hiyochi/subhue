@@ -230,6 +230,24 @@ subhue mux --for ./song.mp4
 subhue verify --for ./song.mp4 --file ./song.subhue.mp4 --strict
 ```
 
+### 已知完整歌词的 MV / 自带特效 ASS 最短路径
+
+`transcribe --ref` 中的 `--ref` 仅用于 ASR 提示/热词偏置（不会把文本强锁为歌词；本地 `qwen3-asr` 等引擎已默认不再从 `--ref` 自动注入全量热词，以免在片头/片尾纯器乐段产生回显幻觉）。对于已知完整歌词的 MV 或手写/自生成 `.ass`，直接走轻量路径：
+
+```bash
+# A. 已知完整歌词（歌词优先对齐 + 自动跳过静音片头/片尾 + 能量 QA）
+subhue align-lyrics --for ./mv.webm --ref ./lyrics.txt --language ja --energy-report
+subhue export --for ./mv.webm --format json --out ./lyrics_timed.json
+
+# B. 自带/外部 .ass（免 .subwork 工作区，直接字体预检、结构校验、抽帧预览、烧录）
+subhue fonts check-ass ./custom.ass --strict
+subhue lint-ass ./custom.ass --audio ./mv.webm --energy-report
+subhue preview-ass --for ./mv.webm --ass ./custom.ass --contact-sheet 2x2 --scale 720p
+subhue render-ass --for ./mv.webm --ass ./custom.ass --quality high --dry-run
+```
+
+> 快速排错时可给 `doctor` / `plan` 加上 `--brief`，只输出关键决策与门禁摘要。
+
 ### 无云端凭据 / 已有字幕快速开始
 
 无需 API Key 或 ASR 模型，即可从已有字幕直接排版、预览、导出、烧录或封装：
@@ -267,11 +285,11 @@ subhue transcribe assemble --for ./song.mp4
 
 | 类别 | 命令 |
 | --- | --- |
-| 环境与依赖 | `doctor`、`env status\|install\|remove`、`models status\|catalog\|pull`、`fonts list\|status\|pull\|install-system\|remove`、`install-skill`、`update-skill` |
-| 工作区与运维 | `probe`、`plan`、`batch`、`resume-brief`、`stats`、`status`、`wait [--check]`、`cancel`、`relink`、`cleanup [--level scratch\|media\|stems\|all] [--dry-run] [--include-remote] [--include-previews]`、`gc [--dry-run]` |
-| 流水线 | `transcribe [prepare\|ingest\|assemble] [--overwrite\|--run-name\|--compare]`、`diarize`、`reconcile`、`resegment [--strategy auto\|agent] [--only-long] [--dry-run]`、`align [--scoped\|--only-stale\|--seg-ids\|--stage\|--allow-invalidate-downstream\|--force]`、`refine-timing [--preserve-cues\|--pause-ms\|--async]`、`unfreeze`、`format-layout`、`shift` |
-| 交互与体检 | `view [--stage] [--untranslated-only --limit N]`、`inspect [--emit-patch]`、`review-clips [--range]`、`translate export\|import [--auto-split-punct]`、`patch --file <path\|-> [--rebase]`、`rollback`、`diff`、`lint [--fail-on-warning]`、`verify [--bilingual-order] [--require-ready]` |
-| 交付 | `style list\|save\|import-ass`、`fx-plan accept-baseline`、`suggest-fx [--bilingual-order]`、`sample-region`、`export [--bilingual-order] [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`import-transcript [--dry-run\|--overwrite]`、`preview-frame [--bilingual-order]`、`burn [--codec auto\|h264\|hevc\|av1] [--crf N] [--maxrate] [--dry-run] [--bilingual-order] [--overwrite]`、`mux [--bilingual-order] [--overwrite]` |
+| 环境与依赖 | `doctor [--brief]`、`env status\|install\|remove`、`models status\|catalog\|pull`、`fonts list\|status\|pull\|install-system\|remove\|check-ass`、`install-skill`、`update-skill` |
+| 工作区与运维 | `probe`、`plan [--brief]`、`batch`、`resume-brief`、`stats`、`status`、`wait [--check]`、`cancel`、`relink`、`cleanup [--level scratch\|media\|stems\|all] [--dry-run] [--include-remote] [--include-previews]`、`gc [--dry-run]` |
+| 流水线 | `transcribe [prepare\|ingest\|assemble] [--overwrite\|--run-name\|--compare]`、`align-lyrics [--energy-snap\|--energy-report\|--detect-adlibs]`、`diarize`、`reconcile`、`resegment [--strategy auto\|agent] [--only-long] [--dry-run]`、`align [--scoped\|--only-stale\|--seg-ids\|--stage\|--allow-invalidate-downstream\|--force]`、`refine-timing [--preserve-cues\|--pause-ms\|--async]`、`unfreeze`、`format-layout`、`shift` |
+| 交互与体检 | `view [--stage] [--untranslated-only --limit N]`、`inspect [--emit-patch]`、`review-clips [--range]`、`translate export\|import [--auto-split-punct]`、`patch --file <path\|-> [--rebase]`、`rollback`、`diff`、`lint [--fail-on-warning] [--energy-qa] [--energy-report]`、`lint-ass [--audio] [--energy-qa] [--energy-report]`、`verify [--bilingual-order] [--require-ready] [--energy-qa]` |
+| 交付 | `style list\|save\|import-ass`、`fx-plan accept-baseline`、`suggest-fx [--bilingual-order]`、`sample-region`、`export [--bilingual-order] [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`import-transcript [--dry-run\|--overwrite]`、`preview-frame [--bilingual-order]`、`preview-ass [--contact-sheet] [--strict-fonts]`、`render-ass [--range] [--strict-fonts] [--dry-run]`、`burn [--codec auto\|h264\|hevc\|av1] [--crf N] [--maxrate] [--dry-run] [--bilingual-order] [--overwrite]`、`mux [--bilingual-order] [--overwrite]` |
 
 | 退出码 | 含义 | 处理建议 |
 | --- | --- | --- |
