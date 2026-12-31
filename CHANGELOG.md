@@ -6,13 +6,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.24] - 2026-12-31
+
 ### Added
-- `scripts/smoke_cloud.py` 新增 `moss`（`MOSS_API_KEY`）真实云端冒烟支持，并参数化覆盖 `tests/unit/test_smoke_cloud.py`。
-- 新增多语种 TTS 测试夹具纯文本清单 `scripts/fixtures_manifest.json`、独立生成打包脚本 `scripts/gen_tts_fixtures.py` 与纯标准库拉取校验脚本 `scripts/fetch_fixtures.py`（及单元测试 `tests/unit/test_fixtures_scripts.py`），不向 Git 提交二进制音频。
+- **字幕导出与补丁易用性**：
+  - `export` 在未传 `--out` 且显式传入 `--display-mode` 时，为独立字幕文件自动追加简洁字幕组后缀（如 `sc`/`tc`、`jpsc`/`jptc`/`ensc`/`entc`、`en`/`jp`），保留完整 `{video_stem}` 前缀；省略 `--display-mode` 时维持 `{video_stem}.{ext}`，面向 Plex/Jellyfin/Emby 时仍可用 `--out` 指定 ISO 语言码。
+  - `patch` 支持 `--file -` 从 stdin 读取 JSON；`patches/` 回滚快照改存 `.before.json.gz`（兼容读取旧版 `.before.json`）。
+  - `view --compact` 新增 `--untranslated-only`、`--limit`、`unclosed_quotes_in_context` 与 `prior_term_translations` 术语译名一致性提示；`inspect` 新增 `--emit-patch` 并透出 `keyterms_suspects`；`transcribe` 自动将 `--keyterms` 种子化写入工作区 `glossary.json`。
+  - `suggest-fx`、`export`、`preview-frame`、`burn`、`mux`、`verify` 统一支持 `--bilingual-order orig_top|tr_top` 覆盖。
+  - `resegment --strategy agent --prepare` 新增 `--only-long`；`qwen3-asr` 分块转写新增 `suggest_primary_language` 与 `decode_guards`（默认 `repetition_penalty = 1.08`）。
+- **质量检测与夹具脚本**：
+  - 新增 `ZERO_DURATION`（error）、`STRETCHED_WORD`（warning）与 `TRANSLATION_EQUALS_SOURCE`（info）检查，并校验 ASS 产物中的零时长与重复循环事件。
+  - `scripts/smoke_cloud.py` 新增 `moss`（`MOSS_API_KEY`）真实云端冒烟支持，并参数化覆盖 `tests/unit/test_smoke_cloud.py`。
+  - 新增多语种 TTS 测试夹具纯文本清单 `scripts/fixtures_manifest.json`、独立生成打包脚本 `scripts/gen_tts_fixtures.py` 与纯标准库拉取校验脚本 `scripts/fetch_fixtures.py`（及单元测试 `tests/unit/test_fixtures_scripts.py`），不向 Git 提交二进制音频。
+
+### Fixed
+- `proofread` 模式支持冻结后执行 `delete_segment`（不重排其余 `seg_id`），`set_text` 支持内联翻译字段。
+- 修复 `_detect_script_lang` 误判：CJK 字符需占总字符（按时长加权）至少 20% 才判定为日语。
+- `verify` 校验 `FX_BASELINE_DRIFT` 时忽略由 CLI 显式覆盖的 `display_mode` 与 `bilingual_order`。
+- `resegment_ir` 复用 `repair_collapsed_segments` 修复 `< 120 ms` 塌缩子句；`refine_timing` 增加拉伸词 VAD 尾裁剪、将零时长裁剪标为 `collapsed_span` 并报告零时长/重复循环告警；`qwen3-asr` 分块检测重复循环并触发能量谷底重试；`resegment` 为无词时间戳的超长低标点段落补充兜底切分。
+- `detect_shots` 在 `scdet` 前置 `scale=320:-2` 缩放以加速高分辨率视频 `refine-timing`；`preview-frame` 补充底部遮挡提示。
 
 ### Changed
 - 在完成 `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` 多语种/双人夹具实测后，将 `moss`（继续保留 `explicit_only = true` 防止静默上传）与 `moss-local` 从 `experimental` 升为 `beta`；同步更新推荐文案、Skill 文档与 `docs/benchmarks.md`。
 - 在 `docs/production-readiness.md` 补充 `experimental` / `beta` / `stable` 分级标准，并明确其与 `explicit_only` 自动上传边界解耦。
+- 从用户与贡献者视角审阅并润色全部文档（`README.md`、`AGENT_INSTALL.md`、`ROADMAP.md`、`subhue.md`、`config.example.toml`、`docs/*`、`tests/golden/README.md` 与 `skill/*`），清理过时版本流水账与内部视角表述。
 
 ## [0.1.23] - 2026-12-31
 
@@ -460,7 +478,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.23...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.24...HEAD
+[0.1.24]: https://github.com/hiyochi/subhue/compare/v0.1.23...v0.1.24
 [0.1.23]: https://github.com/hiyochi/subhue/compare/v0.1.22...v0.1.23
 [0.1.22]: https://github.com/hiyochi/subhue/compare/v0.1.21...v0.1.22
 [0.1.21]: https://github.com/hiyochi/subhue/compare/v0.1.20...v0.1.21
