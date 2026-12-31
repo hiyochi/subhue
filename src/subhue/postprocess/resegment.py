@@ -371,14 +371,74 @@ def _split_segment_by_words(
     return out if out else [seg]
 
 
+def _split_overlong_text_fallback(text: str, *, max_chars: int) -> list[str]:
+    """Split an overlong punctuation-sparse text chunk near soft punctuation, spaces, or midpoint."""
+    cleaned = text.strip()
+    if max_chars <= 0 or len(cleaned) <= max_chars:
+        return [cleaned] if cleaned else []
+    out: list[str] = []
+    stack = [cleaned]
+    while stack:
+        cur = stack.pop().strip()
+        if not cur:
+            continue
+        if len(cur) <= max_chars or len(cur) < 12:
+            out.append(cur)
+            continue
+        mid = len(cur) // 2
+        lo = max(4, mid - max(4, len(cur) // 4))
+        hi = min(len(cur) - 4, mid + max(4, len(cur) // 4))
+        cut: int | None = None
+        # Prefer soft punctuation, then whitespace, then midpoint.
+        best_dist = len(cur)
+        for idx in range(lo, hi + 1):
+            if cur[idx - 1] in ",，、：:;；。！？!?":
+                dist = abs(idx - mid)
+                if dist < best_dist:
+                    best_dist = dist
+                    cut = idx
+        if cut is None:
+            best_dist = len(cur)
+            for idx in range(lo, hi + 1):
+                if cur[idx].isspace():
+                    dist = abs(idx - mid)
+                    if dist < best_dist:
+                        best_dist = dist
+                        cut = idx
+        if cut is None:
+            cut = mid
+        left = cur[:cut].strip()
+        right = cur[cut:].strip()
+        if not left or not right:
+            out.append(cur)
+            continue
+        stack.append(right)
+        stack.append(left)
+    return out
+
+
 def _split_segment_by_text(
     seg: Segment,
     *,
     existing_ids: set[str],
     pieces: list[str] | None = None,
     note_key: str | None = None,
+    max_chars: int = 0,
+    max_duration_ms: int = 0,
 ) -> list[Segment]:
     resolved_pieces = pieces if pieces is not None else _split_text_sentences(seg.text)
+    # Fallback hard-split only for genuinely overlong cues (>max(max_duration_ms, 8000)ms
+    # and >1.5x max_chars) so slightly long punctuation-sparse lines stay intact for SBD/agent splitting.
+    hard_dur_ms = max(max_duration_ms, 8000)
+    hard_chars = round(max_chars * 1.5) if max_chars > 0 else 0
+    if pieces is None and hard_chars > 0 and (seg.end_ms - seg.start_ms) > hard_dur_ms:
+        expanded: list[str] = []
+        for piece in resolved_pieces:
+            if len(piece) > hard_chars:
+                expanded.extend(_split_overlong_text_fallback(piece, max_chars=max_chars))
+            else:
+                expanded.append(piece)
+        resolved_pieces = expanded
     if len(resolved_pieces) <= 1:
         return [seg]
     total_chars = sum(max(len(p), 1) for p in resolved_pieces)
@@ -579,7 +639,12 @@ def resegment_ir(
                     existing_ids=existing_ids,
                 )
             else:
-                sub = _split_segment_by_text(cand, existing_ids=existing_ids)
+                sub = _split_segment_by_text(
+                    cand,
+                    existing_ids=existing_ids,
+                    max_chars=effective_max_chars,
+                    max_duration_ms=max_duration_ms,
+                )
             parts.extend(sub)
         if len(parts) > 1:
             split_count += len(parts) - 1

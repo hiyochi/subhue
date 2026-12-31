@@ -47,7 +47,7 @@ burn_stage/       # L0: ASCII-only staging dir holding sub.ass and fonts/
 
 ## Patch Protocol
 
-`mode` goes **inside the JSON file** (CLI command: `subhue patch --for <video> --file patch.json [--dry-run]`):
+`mode` goes **inside the JSON file** (CLI command: `subhue patch --for <video> --file <patch.json|-> [--dry-run]`, pass `-` to read from stdin):
 
 ```json
 {

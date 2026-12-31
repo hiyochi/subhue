@@ -105,6 +105,25 @@ def _task_asr_funasr(payload: dict[str, Any]) -> dict[str, Any]:
     return {"raw": res, "diarized": diarize}
 
 
+def _apply_qwen_decode_guards(model: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    """Configure HuggingFace generation_config repetition guard when exposed by Qwen3ASRModel."""
+    raw_penalty = payload.get("repetition_penalty")
+    rep_penalty = 1.08 if raw_penalty is None else float(raw_penalty)
+    applied: dict[str, Any] = {}
+    inner = getattr(model, "model", None)
+    gen_cfg = getattr(inner, "generation_config", None)
+    if gen_cfg is None:
+        return applied
+    if rep_penalty > 1.0 and hasattr(gen_cfg, "repetition_penalty"):
+        gen_cfg.repetition_penalty = rep_penalty
+        applied["repetition_penalty"] = rep_penalty
+    raw_ngram = payload.get("no_repeat_ngram_size")
+    if raw_ngram is not None and int(raw_ngram) > 0 and hasattr(gen_cfg, "no_repeat_ngram_size"):
+        gen_cfg.no_repeat_ngram_size = int(raw_ngram)
+        applied["no_repeat_ngram_size"] = int(raw_ngram)
+    return applied
+
+
 def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         import soundfile as sf  # ty: ignore[import-not-found]
@@ -126,6 +145,7 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
     _apply_attn_impl(load_kwargs, payload)
     t_load = time.perf_counter()
     model = Qwen3ASRModel.from_pretrained(model_path, **load_kwargs)
+    decode_guards = _apply_qwen_decode_guards(model, payload)
     model_load_ms = round((time.perf_counter() - t_load) * 1000)
     lang_name = _qwen_language_name(payload.get("language"))
     audio_path = str(payload["audio_path"])
@@ -152,6 +172,7 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
             segments.append({"start_ms": 0, "end_ms": duration_ms, "text": text, "language": lang or None})
     return {
         "raw": {"segments": segments, "language": detected_lang},
+        "decode_guards": decode_guards,
         "worker_metrics": {"model_load_ms": model_load_ms, "inference_ms": inference_ms},
     }
 
@@ -327,6 +348,7 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
     _apply_attn_impl(load_kwargs, payload)
     t_load = time.perf_counter()
     model = Qwen3ASRModel.from_pretrained(model_path, **load_kwargs)
+    decode_guards = _apply_qwen_decode_guards(model, payload)
     model_load_ms = round((time.perf_counter() - t_load) * 1000)
     lang_name = _qwen_language_name(payload.get("language"))
     audio_path = str(payload["audio_path"])
@@ -426,6 +448,7 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
         "retried_chunks": retried_chunks,
         "collapsed_chunks": collapsed_chunks,
         "repeated_chunks": repeated_chunks,
+        "decode_guards": decode_guards,
         "warnings": warnings,
         "worker_metrics": {"model_load_ms": model_load_ms, "inference_ms": inference_ms},
     }

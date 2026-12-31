@@ -147,6 +147,8 @@ class QwenAsrProvider(Provider):
                 )
             )
         report: dict[str, Any] = {"raw_segments": len(raw_segments), "keyterms_applied": len(keyterms)}
+        if result.get("decode_guards"):
+            report["decode_guards"] = result["decode_guards"]
         if isinstance(result.get("worker_metrics"), dict):
             report["worker_metrics"] = result["worker_metrics"]
         if not ctx.extra.get("language"):
@@ -229,6 +231,8 @@ class QwenAsrProvider(Provider):
             report["collapsed_chunks"] = result["collapsed_chunks"]
         if result.get("repeated_chunks"):
             report["repeated_chunks"] = result["repeated_chunks"]
+        if result.get("decode_guards"):
+            report["decode_guards"] = result["decode_guards"]
         if isinstance(result.get("worker_metrics"), dict):
             report["worker_metrics"] = result["worker_metrics"]
         if warnings:

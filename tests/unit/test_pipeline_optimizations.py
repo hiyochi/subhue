@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from conftest import make_ir, make_segment
 
-from subhue.cli.edit_cmd import _impl_inspect, _impl_view, _state_at_rev
+from subhue.cli.common import seed_workspace_glossary
+from subhue.cli.edit_cmd import _impl_inspect, _impl_patch, _impl_view, _state_at_rev
+from subhue.core.workers.asr import _apply_qwen_decode_guards
 from subhue.core.workspace import Workspace, read_snapshot_json
 from subhue.postprocess.linter import has_repetition_loop, lint_ir
-from subhue.postprocess.resegment import prepare_agent_resegment
+from subhue.postprocess.resegment import prepare_agent_resegment, resegment_ir
 from subhue.postprocess.timing import refine_timing
 from subhue.providers.qwen_asr import suggest_primary_language
 from subhue.schema.ir import Word
@@ -159,3 +163,63 @@ def test_prepare_agent_resegment_only_long():
     assert prep["segment_count"] == 1
     assert prep["segments"][0]["seg_id"] == "seg_0002"
     assert prep["only_long"] is True
+
+
+def test_patch_reads_from_stdin(tmp_path: Path, monkeypatch):
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"fake")
+    ws = Workspace.create(tmp_path, video, run_name="stdin_run")
+    ir = make_ir(segments=[make_segment("seg_0001", 0, 1000, "Hello", translations={})])
+    ws.write_stage("05_timed", ir)
+    monkeypatch.chdir(tmp_path)
+    payload = json.dumps(
+        {
+            "base_revision": ir.revision,
+            "mode": "translate_only",
+            "operations": [{"op": "set_translation", "seg_id": "seg_0001", "lang": "zh-CN", "text": "你好"}],
+        }
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    res = _impl_patch(video=None, work_dir=str(ws.run_dir), file="-")
+    assert res["ok"] is True
+    assert res["revision"] == 1
+    assert ws.load_stage("06_translated").segments[0].translations["zh-CN"] == "你好"
+
+
+def test_apply_qwen_decode_guards_sets_generation_config():
+    gen_cfg = SimpleNamespace(repetition_penalty=1.0, no_repeat_ngram_size=0)
+    fake_model = SimpleNamespace(model=SimpleNamespace(generation_config=gen_cfg))
+    applied = _apply_qwen_decode_guards(fake_model, {"no_repeat_ngram_size": 4})
+    assert applied == {"repetition_penalty": 1.08, "no_repeat_ngram_size": 4}
+    assert gen_cfg.repetition_penalty == 1.08
+    assert gen_cfg.no_repeat_ngram_size == 4
+
+    # Gracefully returns empty dict when model lacks generation_config.
+    assert _apply_qwen_decode_guards(SimpleNamespace(), {}) == {}
+
+
+def test_resegment_fallback_splits_overlong_text_without_words():
+    long_ja = "びっくりした太一が同じ高校にいるなんて片道一時間半もかかるところあと三年も行けって本当に大変だよなあ"
+    seg = make_segment("seg_0001", 0, 14000, long_ja, language="ja", words=[])
+    ir = make_ir(segments=[seg])
+    rep = resegment_ir(ir, max_duration_ms=5500, max_chars=24)
+    assert rep["after_segments"] >= 2
+    assert "".join(s.text for s in ir.segments) == long_ja
+    assert all(s.ext.get("alignment_status") == "interpolated" for s in ir.segments)
+
+
+def test_view_compact_emits_prior_term_translations(tmp_path: Path, monkeypatch):
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"fake")
+    ws = Workspace.create(tmp_path, video, run_name="gloss_hint")
+    seed_workspace_glossary(ws, ["Karuta", "ProZD"])
+    segs = [
+        make_segment("seg_0001", 0, 1500, "I love karuta!", translations={"zh-CN": "我超喜欢歌牌！"}),
+        make_segment("seg_0002", 1500, 3000, "Karuta is intense", translations={}),
+    ]
+    ws.write_stage("06_translated", make_ir(segments=segs))
+    monkeypatch.chdir(tmp_path)
+    res = _impl_view(video=None, work_dir=str(ws.run_dir), compact=True, untranslated_only=True, limit=5)
+    assert "Karuta" in res["prior_term_translations"]
+    assert res["prior_term_translations"]["Karuta"]["sample_translation"] == "我超喜欢歌牌！"
+    assert "ProZD" not in res["prior_term_translations"]

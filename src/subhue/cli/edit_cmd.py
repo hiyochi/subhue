@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -193,13 +195,32 @@ def _impl_view(
             next_hint = "run `subhue refine-timing` (or `subhue unfreeze` later if structure changes are needed) before translating"
         elif stage in {"01_raw", "02_proposed", "03_resolved"}:
             next_hint = "optionally run `subhue reconcile` / `subhue align` / `subhue refine-timing` before translating"
+        glossary_data = load_glossary(ws.project_dir, ws=ws)
+        prior_term_translations: dict[str, dict[str, str]] = {}
+        tracked_terms = [t for t in glossary_data if isinstance(t, str) and len(t.strip()) >= 2]
+        if tracked_terms:
+            lowered_terms = [(t, t.lower()) for t in tracked_terms]
+            for seg_item in ir.segments:
+                tr_val = (seg_item.translations.get(lang) or "").strip()
+                if not tr_val:
+                    continue
+                seg_low = seg_item.text.lower()
+                for orig_term, low_term in lowered_terms:
+                    if orig_term in prior_term_translations:
+                        continue
+                    if low_term in seg_low:
+                        prior_term_translations[orig_term] = {
+                            "sample_seg_id": seg_item.id,
+                            "sample_text": seg_item.text,
+                            "sample_translation": tr_val,
+                        }
         compact_payload: dict[str, Any] = {
             "ok": True,
             "stage": stage,
             "revision": ir.revision,
             "total_segments": total,
             "window": {"start": start, "end": end},
-            "glossary": load_glossary(ws.project_dir, ws=ws),
+            "glossary": glossary_data,
             "context": [{"id": s.id, "text": s.text, "translations": s.translations} for s in context_segs],
             "segments": [
                 {
@@ -231,6 +252,8 @@ def _impl_view(
             compact_payload["remaining_untranslated"] = remaining_untranslated
         if unclosed_quotes:
             compact_payload["unclosed_quotes_in_context"] = unclosed_quotes
+        if prior_term_translations:
+            compact_payload["prior_term_translations"] = prior_term_translations
         return compact_payload
     start, end = _parse_window(window, total)
     return {
@@ -357,14 +380,24 @@ def _impl_patch(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
-    path = Path(file).expanduser()
-    if not path.is_file():
-        raise SubhueError("PATCH_FILE_NOT_FOUND", f"patch file not found: {path}")
-    try:
-        raw = read_json(path)
-        request = PatchRequest.model_validate(raw)
-    except Exception as exc:
-        raise SubhueError("PATCH_INVALID", f"invalid patch: {exc}") from exc
+    if file == "-":
+        raw_text = sys.stdin.read()
+        if not raw_text.strip():
+            raise SubhueError("PATCH_INVALID", "stdin is empty; expected patch JSON")
+        try:
+            raw = json.loads(raw_text)
+            request = PatchRequest.model_validate(raw)
+        except Exception as exc:
+            raise SubhueError("PATCH_INVALID", f"invalid patch from stdin: {exc}") from exc
+    else:
+        path = Path(file).expanduser()
+        if not path.is_file():
+            raise SubhueError("PATCH_FILE_NOT_FOUND", f"patch file not found: {path}")
+        try:
+            raw = read_json(path)
+            request = PatchRequest.model_validate(raw)
+        except Exception as exc:
+            raise SubhueError("PATCH_INVALID", f"invalid patch: {exc}") from exc
     mode = request.mode
     if mode == "reconcile_resolve":
         base_stage = _pick_fresh_stage(ws, ("03_resolved", "02_proposed", "01_raw"))
@@ -729,7 +762,7 @@ def inspect_cmd(
 def patch_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
-    file: str = typer.Option(..., "--file"),
+    file: str = typer.Option(..., "--file", help="patch JSON path, or '-' to read from stdin"),
     dry_run: bool = typer.Option(False, "--dry-run"),
 ) -> None:
     return guarded(_impl_patch)(video, work_dir, file, dry_run)
