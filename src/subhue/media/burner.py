@@ -14,7 +14,131 @@ from .ffmpeg import (
     run_binary,
 )
 
-QUALITY_CRF = {"archival": 16, "high": 18, "balanced": 21, "web": 23}
+QUALITY_CRF = {"archival": 17, "high": 20, "balanced": 22, "web": 24}
+
+# Quality scale offsets relative to libx264 CRF so hardware encoders do not bloat output sizes.
+_ENCODER_QUALITY_OFFSET: dict[str, int] = {
+    "libx264": 0,
+    "libx265": 2,
+    "libsvtav1": 8,
+    "h264_nvenc": 4,
+    "hevc_nvenc": 5,
+    "av1_nvenc": 7,
+    "h264_qsv": 3,
+    "hevc_qsv": 4,
+    "av1_qsv": 6,
+    "h264_amf": 3,
+    "hevc_amf": 4,
+    "av1_amf": 6,
+    "h264_videotoolbox": 0,
+    "hevc_videotoolbox": 0,
+}
+
+VALID_CODECS = ("auto", "h264", "hevc", "av1")
+
+
+def _normalize_codec_family(name: str | None) -> str:
+    low = (name or "").strip().lower()
+    if low in {"hevc", "h265", "x265", "hvc1", "hev1"} or "hevc" in low or "265" in low:
+        return "hevc"
+    if low in {"av1", "av01", "libsvtav1"} or "av1" in low:
+        return "av1"
+    if low in {"h264", "avc", "avc1", "x264"} or "264" in low:
+        return "h264"
+    return "other"
+
+
+def effective_quality_value(codec: str, quality: str, *, crf_override: int | None = None) -> int:
+    """Return calibrated CRF/CQ/QP value for the target encoder."""
+    if crf_override is not None:
+        return max(0, min(51, int(crf_override)))
+    base = QUALITY_CRF.get(quality, 20)
+    offset = _ENCODER_QUALITY_OFFSET.get(codec, 0)
+    return max(0, min(51, base + offset))
+
+
+def _codec_generation_ratio(source_codec: str | None, target_codec: str) -> float:
+    src = _normalize_codec_family(source_codec)
+    dst = _normalize_codec_family(target_codec)
+    if src == "other" or dst == "other":
+        return 1.3
+    if src == dst:
+        return 1.3
+    if src in {"hevc", "av1"} and dst == "h264":
+        return 2.2
+    if src == "av1" and dst == "hevc":
+        return 1.2
+    if src == "hevc" and dst == "av1":
+        return 0.9
+    if src == "h264" and dst == "hevc":
+        return 0.85
+    if src == "h264" and dst == "av1":
+        return 0.7
+    return 1.3
+
+
+def compute_maxrate_kbps(
+    media: dict[str, Any],
+    target_codec: str,
+    *,
+    maxrate_override_kbps: int | None = None,
+    max_size_ratio: float = 1.0,
+    rate_cap: bool = True,
+) -> int | None:
+    """Compute constrained-VBR maxrate cap (kbps) from source bitrate and codec generation."""
+    if maxrate_override_kbps is not None and maxrate_override_kbps > 0:
+        return int(maxrate_override_kbps)
+    if not rate_cap:
+        return None
+    raw_vbr = media.get("video_bit_rate")
+    try:
+        src_bps = int(raw_vbr) if raw_vbr is not None else 0
+    except (TypeError, ValueError):
+        src_bps = 0
+    if src_bps <= 0:
+        return None
+    src_kbps = src_bps / 1000.0
+    ratio = _codec_generation_ratio(media.get("video_codec"), target_codec)
+    cap = round(src_kbps * ratio * max(0.2, float(max_size_ratio)))
+    return max(500, cap)
+
+
+def parse_bitrate_kbps(value: str | int | None) -> int | None:
+    """Parse bitrate string like '8M', '4500k', or integer kbps into kbps."""
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    mult = 1.0
+    if text.endswith("kbps"):
+        text = text[:-4].strip()
+    elif text.endswith("mbps"):
+        text = text[:-4].strip()
+        mult = 1000.0
+    elif text.endswith("k"):
+        text = text[:-1].strip()
+    elif text.endswith("m"):
+        text = text[:-1].strip()
+        mult = 1000.0
+    try:
+        parsed = round(float(text) * mult)
+    except ValueError as exc:
+        raise ValueError(f"invalid bitrate value: {value!r}") from exc
+    return parsed if parsed > 0 else None
+
+
+def _select_audio_aac_bitrate(media: dict[str, Any]) -> str:
+    raw = media.get("audio_bit_rate")
+    try:
+        a_kbps = int(raw) / 1000.0 if raw is not None else 0.0
+    except (TypeError, ValueError):
+        a_kbps = 0.0
+    if a_kbps >= 256:
+        return "256k"
+    return "192k"
 
 
 def _escape_filter_value(value: str) -> str:
@@ -96,53 +220,96 @@ def select_encoder(
     encoders: dict[str, bool],
     *,
     hdr_preserve: bool = False,
+    codec: str = "auto",
+    source_codec: str | None = None,
+    height: int | None = None,
 ) -> dict[str, Any]:
+    req_codec = (codec or "auto").strip().lower()
+    if req_codec not in VALID_CODECS:
+        req_codec = "auto"
+
     if hdr_preserve:
-        hevc_map = {
+        family = "hevc"
+    elif req_codec == "auto":
+        src_fam = _normalize_codec_family(source_codec)
+        prefer_hevc = src_fam in {"hevc", "av1"} or (height is not None and height >= 1440)
+        hevc_available = any(
+            encoders.get(k) for k in ("hevc_nvenc", "hevc_qsv", "hevc_videotoolbox", "hevc_amf", "libx265")
+        )
+        if prefer_hevc and hevc_available:
+            family = "hevc"
+        else:
+            family = "h264"
+    else:
+        family = req_codec
+
+    family_hw_maps: dict[str, dict[str, str]] = {
+        "h264": {
+            "nvenc": "h264_nvenc",
+            "qsv": "h264_qsv",
+            "videotoolbox": "h264_videotoolbox",
+            "amf": "h264_amf",
+        },
+        "hevc": {
             "nvenc": "hevc_nvenc",
             "qsv": "hevc_qsv",
-            "amf": "hevc_amf",
             "videotoolbox": "hevc_videotoolbox",
-        }
-        if hwaccel in hevc_map:
-            hevc_key = hevc_map[hwaccel]
-            if encoders.get(hevc_key):
-                return {"codec": hevc_key, "kind": hwaccel, "hdr_capable": True}
-        elif hwaccel == "auto":
-            for name, hevc_key in hevc_map.items():
-                if encoders.get(hevc_key):
-                    return {"codec": hevc_key, "kind": name, "hdr_capable": True}
-        return {"codec": "libx265", "kind": "cpu", "hdr_capable": True}
-    mapping = {
-        "nvenc": ("h264_nvenc", "nvenc"),
-        "qsv": ("h264_qsv", "qsv"),
-        "videotoolbox": ("h264_videotoolbox", "videotoolbox"),
-        "amf": ("h264_amf", "amf"),
+            "amf": "hevc_amf",
+        },
+        "av1": {
+            "nvenc": "av1_nvenc",
+            "qsv": "av1_qsv",
+            "amf": "av1_amf",
+        },
     }
-    if hwaccel == "auto":
-        for name in ("nvenc", "qsv", "videotoolbox", "amf"):
-            if encoders.get(name):
-                return {"codec": mapping[name][0], "kind": name, "hdr_capable": False}
-        return {"codec": "libx264", "kind": "cpu", "hdr_capable": False}
-    if hwaccel == "cpu":
-        return {"codec": "libx264", "kind": "cpu", "hdr_capable": False}
-    if hwaccel in mapping and encoders.get(hwaccel):
-        return {"codec": mapping[hwaccel][0], "kind": hwaccel, "hdr_capable": False}
-    return {"codec": "libx264", "kind": "cpu", "hdr_capable": False}
+    cpu_codecs = {"h264": "libx264", "hevc": "libx265", "av1": "libsvtav1"}
+
+    def _hw_available(hw_name: str, enc_key: str) -> bool:
+        if family == "h264":
+            return bool(encoders.get(hw_name))
+        return bool(encoders.get(enc_key))
+
+    hw_map = family_hw_maps[family]
+    cpu_codec = cpu_codecs[family]
+    # Fallback cleanly if requested AV1 encoder is absent.
+    if family == "av1" and not encoders.get(cpu_codec) and not any(encoders.get(k) for k in hw_map.values()):
+        family = "hevc" if encoders.get("libx265") or encoders.get("hevc_nvenc") else "h264"
+        hw_map = family_hw_maps[family]
+        cpu_codec = cpu_codecs[family]
+
+    if hwaccel in hw_map:
+        enc_key = hw_map[hwaccel]
+        if _hw_available(hwaccel, enc_key):
+            return {"codec": enc_key, "kind": hwaccel, "family": family, "hdr_capable": family == "hevc"}
+    elif hwaccel == "auto":
+        for hw_name in ("nvenc", "qsv", "videotoolbox", "amf"):
+            enc_key = hw_map.get(hw_name)
+            if enc_key and _hw_available(hw_name, enc_key):
+                return {"codec": enc_key, "kind": hw_name, "family": family, "hdr_capable": family == "hevc"}
+    return {"codec": cpu_codec, "kind": "cpu", "family": family, "hdr_capable": family == "hevc"}
 
 
-def _encoder_quality_args(kind: str, codec: str, crf: int) -> list[str]:
+def _encoder_quality_args(
+    kind: str,
+    codec: str,
+    qval: int,
+    *,
+    maxrate_kbps: int | None = None,
+) -> list[str]:
+    cap_args = ["-maxrate", f"{maxrate_kbps}k", "-bufsize", f"{maxrate_kbps * 2}k"] if maxrate_kbps else []
     if kind == "nvenc":
-        return ["-rc", "vbr", "-cq", str(crf), "-b:v", "0"]
+        return ["-rc", "vbr", "-cq", str(qval), *cap_args, "-b:v", "0"]
     if kind == "qsv":
-        return ["-global_quality", str(crf)]
+        return ["-global_quality", str(qval), *cap_args]
     if kind == "amf":
-        return ["-quality", "quality", "-qp_i", str(crf), "-qp_p", str(crf)]
+        return ["-quality", "quality", "-qp_i", str(qval), "-qp_p", str(qval), *cap_args]
     if kind == "videotoolbox":
-        return ["-q:v", str(max(1, 100 - crf * 2))]
+        return ["-q:v", str(max(1, 100 - qval * 2)), *cap_args]
     if codec == "libx265":
-        return ["-preset", "medium", "-x265-params", f"crf={crf}"]
-    return ["-preset", "medium", "-crf", str(crf)]
+        return ["-preset", "medium", "-x265-params", f"crf={qval}", *cap_args]
+    if codec == "libsvtav1":
+        return ["-preset", "6", "-crf", str(qval), *cap_args]
+    return ["-preset", "medium", "-crf", str(qval), *cap_args]
 
 
 def build_burn_command(
@@ -163,12 +330,32 @@ def build_burn_command(
     cover_image: str | None = None,
     has_video: bool = True,
     audio_codec: str | None = None,
+    codec: str = "auto",
+    crf_override: int | None = None,
+    maxrate_kbps: int | None = None,
+    max_size_ratio: float = 1.0,
+    rate_cap: bool = True,
 ) -> dict[str, Any]:
     encoders = encoders or {"libx264": True}
-    crf = QUALITY_CRF.get(quality, 18)
     preserve_hdr = hdr_mode == "preserve"
     tonemap = hdr_mode == "tonemap"
-    encoder = select_encoder(hwaccel, encoders, hdr_preserve=preserve_hdr)
+    height = int(media.get("display_height") or media.get("coded_height") or media.get("height") or 0) or None
+    encoder = select_encoder(
+        hwaccel,
+        encoders,
+        hdr_preserve=preserve_hdr,
+        codec=codec,
+        source_codec=media.get("video_codec"),
+        height=height,
+    )
+    crf = effective_quality_value(encoder["codec"], quality, crf_override=crf_override)
+    effective_maxrate = compute_maxrate_kbps(
+        media,
+        encoder["codec"],
+        maxrate_override_kbps=maxrate_kbps,
+        max_size_ratio=max_size_ratio,
+        rate_cap=rate_cap,
+    )
     ass = libass_filter(ass_name, fonts_name)
     args: list[str] = ["-y", "-v", "error"]
     if has_video:
@@ -209,7 +396,7 @@ def build_burn_command(
                 )
             vf_parts.append(ass)
             args += ["-map", "0:v:0", "-vf", ",".join(vf_parts)]
-        q_args = _encoder_quality_args(encoder["kind"], encoder["codec"], crf)
+        q_args = _encoder_quality_args(encoder["kind"], encoder["codec"], crf, maxrate_kbps=effective_maxrate)
         if preserve_hdr and encoder["codec"] == "libx265" and "-x265-params" in q_args:
             idx = q_args.index("-x265-params") + 1
             q_args[idx] = f"{q_args[idx]}:colorprim=bt2020:transfer={hdr_transfer}:colormatrix=bt2020nc:range=limited"
@@ -229,6 +416,8 @@ def build_burn_command(
                 args += ["-tag:v", "hvc1"]
         else:
             args += ["-pix_fmt", "yuv420p"]
+            if container == "mp4" and encoder.get("family") == "hevc":
+                args += ["-tag:v", "hvc1"]
         if tonemap or (not preserve_hdr and (media.get("color_space") in {None, "bt709"})):
             args += ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
         if cfr:
@@ -243,7 +432,7 @@ def build_burn_command(
     if has_video:
         args += ["-map", "0:a?"]
     if audio_codec and is_incompatible_mp4_audio(audio_codec) and container == "mp4":
-        audio_args += ["-c:a", "aac", "-b:a", "320k"]
+        audio_args += ["-c:a", "aac", "-b:a", _select_audio_aac_bitrate(media)]
     else:
         audio_args += ["-c:a", "copy"]
     args += audio_args
@@ -252,7 +441,13 @@ def build_burn_command(
     if container == "mp4" and quality == "web":
         args += ["-movflags", "+faststart"]
     args.append(out_file)
-    return {"args": args, "encoder": encoder, "quality": quality, "crf": crf}
+    return {
+        "args": args,
+        "encoder": encoder,
+        "quality": quality,
+        "crf": crf,
+        "maxrate_kbps": effective_maxrate,
+    }
 
 
 def estimate_burn_output(
@@ -261,6 +456,14 @@ def estimate_burn_output(
     *,
     quality: str = "high",
     range_ms: tuple[int, int] | None = None,
+    codec: str = "auto",
+    hwaccel: str = "auto",
+    encoders: dict[str, bool] | None = None,
+    hdr_preserve: bool = False,
+    crf_override: int | None = None,
+    maxrate_kbps: int | None = None,
+    max_size_ratio: float = 1.0,
+    rate_cap: bool = True,
 ) -> dict[str, Any]:
     """Estimate output video bitrate and file size before running ffmpeg burn."""
     src = Path(src_video)
@@ -269,28 +472,75 @@ def estimate_burn_output(
     dur_s = eff_dur_ms / 1000.0
     width = int(media.get("display_width") or media.get("width") or 1920)
     height = int(media.get("display_height") or media.get("height") or 1080)
-    pixels = max(1, width * height)
-    # Approximate target bitrate (kbps) scaled by resolution and quality tier.
-    crf = QUALITY_CRF.get(quality, 19)
-    scale_1080 = pixels / (1920 * 1080)
-    base_kbps = 6000.0 * (scale_1080**0.82)
-    quality_factor = 2.0 ** ((19 - crf) / 6.0)
-    video_kbps = round(max(400.0, min(60000.0, base_kbps * quality_factor)))
-    audio_kbps = 320 if media.get("audio_codec") else 0
+    encoder = select_encoder(
+        hwaccel,
+        encoders or {"libx264": True},
+        hdr_preserve=hdr_preserve,
+        codec=codec,
+        source_codec=media.get("video_codec"),
+        height=height,
+    )
+    eff_crf = effective_quality_value(encoder["codec"], quality, crf_override=crf_override)
+    base_crf = QUALITY_CRF.get(quality, 20) + _ENCODER_QUALITY_OFFSET.get(encoder["codec"], 0)
+    crf_delta = base_crf - eff_crf
+    cap_kbps = compute_maxrate_kbps(
+        media,
+        encoder["codec"],
+        maxrate_override_kbps=maxrate_kbps,
+        max_size_ratio=max_size_ratio,
+        rate_cap=rate_cap,
+    )
+    raw_vbr = media.get("video_bit_rate")
+    src_v_kbps = round(int(raw_vbr) / 1000.0) if raw_vbr else 0
+    if src_v_kbps > 0:
+        gen_ratio = _codec_generation_ratio(media.get("video_codec"), encoder["codec"])
+        video_kbps = round(src_v_kbps * gen_ratio * (2.0 ** (crf_delta / 6.0)))
+    else:
+        pixels = max(1, width * height)
+        scale_1080 = pixels / (1920 * 1080)
+        base_kbps = 4500.0 * (scale_1080**0.82)
+        if encoder.get("family") == "hevc":
+            base_kbps *= 0.65
+        elif encoder.get("family") == "av1":
+            base_kbps *= 0.5
+        quality_factor = 2.0 ** ((20 + _ENCODER_QUALITY_OFFSET.get(encoder["codec"], 0) - eff_crf) / 6.0)
+        video_kbps = round(max(400.0, min(60000.0, base_kbps * quality_factor)))
+    if cap_kbps is not None:
+        video_kbps = min(video_kbps, cap_kbps)
+    audio_codec = media.get("audio_codec")
+    if audio_codec and is_incompatible_mp4_audio(audio_codec):
+        audio_kbps = int(_select_audio_aac_bitrate(media).rstrip("k"))
+    elif media.get("audio_bit_rate"):
+        audio_kbps = round(int(media["audio_bit_rate"]) / 1000.0)
+    else:
+        audio_kbps = 192 if audio_codec else 0
     total_kbps = video_kbps + audio_kbps
     est_bytes = round((total_kbps * 1000.0 / 8.0) * dur_s)
     src_bytes = src.stat().st_size if src.is_file() else 0
+    range_fraction = (eff_dur_ms / total_dur_ms) if total_dur_ms > 0 else 1.0
+    comparable_src_bytes = round(src_bytes * range_fraction) if src_bytes > 0 else 0
+    source_ratio = round(est_bytes / comparable_src_bytes, 2) if comparable_src_bytes > 0 else None
+    warnings: list[str] = []
+    if source_ratio is not None and source_ratio >= 1.8:
+        hint = "consider `--codec hevc`, `--quality balanced`, or lossless soft-sub `subhue mux`"
+        warnings.append(f"estimated burn size is {source_ratio:.2f}x source; {hint}")
     return {
         "duration_s": round(dur_s, 2),
         "resolution": f"{width}x{height}",
+        "source_codec": media.get("video_codec"),
+        "source_video_kbps": src_v_kbps or None,
+        "encoder": encoder["codec"],
         "quality": quality,
-        "crf": crf,
+        "crf": eff_crf,
+        "maxrate_kbps": cap_kbps,
         "estimated_video_kbps": video_kbps,
         "estimated_audio_kbps": audio_kbps,
         "estimated_total_kbps": total_kbps,
         "estimated_size_bytes": est_bytes,
         "estimated_size_mb": round(est_bytes / (1024 * 1024), 2),
         "source_size_bytes": src_bytes,
+        "source_ratio": source_ratio,
+        **({"warnings": warnings} if warnings else {}),
     }
 
 
@@ -312,6 +562,11 @@ def burn(
     range_ms: tuple[int, int] | None = None,
     cover_image: str | Path | None = None,
     overwrite: bool = False,
+    codec: str = "auto",
+    crf_override: int | None = None,
+    maxrate_kbps: int | None = None,
+    max_size_ratio: float = 1.0,
+    rate_cap: bool = True,
 ) -> dict[str, Any]:
     from ..schema.response import SubhueError
 
@@ -350,6 +605,11 @@ def burn(
         cover_image=str(Path(cover_image).expanduser().resolve()) if cover_image else None,
         has_video=bool(media.get("has_video", True)),
         audio_codec=media.get("audio_codec"),
+        codec=codec,
+        crf_override=crf_override,
+        maxrate_kbps=maxrate_kbps,
+        max_size_ratio=max_size_ratio,
+        rate_cap=rate_cap,
     )
     run_binary(cfg, "ffmpeg", command["args"], cwd=stage["stage_dir"], timeout=14400)
     if not part.is_file():
@@ -371,6 +631,8 @@ def burn(
         "size_bytes": out.stat().st_size,
         "encoder": command["encoder"]["codec"],
         "quality": quality,
+        "crf": command["crf"],
+        "maxrate_kbps": command["maxrate_kbps"],
         "duration_ms": probed.get("duration_ms"),
         "stage_dir": str(stage["stage_dir"]),
     }

@@ -152,6 +152,9 @@ def parse_probe(
         "audio_channels": None,
         "sample_rate": None,
         "video_path": str(file_path),
+        "video_codec": None,
+        "video_bit_rate": None,
+        "audio_bit_rate": None,
     }
     if video is not None:
         cw = int(video.get("width") or 0)
@@ -207,6 +210,32 @@ def parse_probe(
         info["color_primaries"] = color_primaries
         hdr_transfers = {"smpte2084", "arib-std-b67"}
         info["is_hdr"] = color_transfer in hdr_transfers
+        info["video_codec"] = video.get("codec_name")
+        v_br = 0
+        try:
+            v_br = int(video.get("bit_rate") or 0)
+        except (TypeError, ValueError):
+            v_br = 0
+        a_br_hint = 0
+        if audio is not None:
+            try:
+                a_br_hint = int(audio.get("bit_rate") or 0)
+            except (TypeError, ValueError):
+                a_br_hint = 0
+        if v_br <= 0:
+            fmt_br = 0
+            try:
+                fmt_br = int(fmt.get("bit_rate") or 0)
+            except (TypeError, ValueError):
+                fmt_br = 0
+            if fmt_br <= 0 and duration > 0 and file_path.is_file():
+                try:
+                    fmt_br = round(file_path.stat().st_size * 8 / duration)
+                except OSError:
+                    fmt_br = 0
+            if fmt_br > 0:
+                v_br = max(0, fmt_br - a_br_hint)
+        info["video_bit_rate"] = v_br if v_br > 0 else None
     else:
         m = re.match(r"(\d+)\s*[xX]\s*(\d+)", audio_only_canvas)
         width = int(m.group(1)) if m else 1920
@@ -219,6 +248,11 @@ def parse_probe(
         info["audio_codec"] = audio.get("codec_name")
         info["audio_channels"] = audio.get("channels")
         info["sample_rate"] = int(audio.get("sample_rate") or 0) or None
+        try:
+            a_br = int(audio.get("bit_rate") or 0)
+        except (TypeError, ValueError):
+            a_br = 0
+        info["audio_bit_rate"] = a_br if a_br > 0 else None
         try:
             a_start = float(audio.get("start_time") or 0)
             v_start = float(video.get("start_time") or 0) if video else 0.0
@@ -308,6 +342,10 @@ def check_capabilities(cfg: dict[str, Any]) -> dict[str, Any]:
         result["encoders"]["hevc_qsv"] = "hevc_qsv" in enc_names
         result["encoders"]["hevc_videotoolbox"] = "hevc_videotoolbox" in enc_names
         result["encoders"]["hevc_amf"] = "hevc_amf" in enc_names
+        result["encoders"]["av1_nvenc"] = "av1_nvenc" in enc_names
+        result["encoders"]["av1_qsv"] = "av1_qsv" in enc_names
+        result["encoders"]["av1_amf"] = "av1_amf" in enc_names
+        result["encoders"]["libsvtav1"] = "libsvtav1" in enc_names
     except SubhueError:
         pass
     try:

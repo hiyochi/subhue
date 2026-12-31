@@ -418,3 +418,93 @@ def test_burn_estimate_and_cleanup_previews(tmp_path: Path, monkeypatch):
     assert str(preview_file) in res["removed"]
     assert not preview_file.exists()
     assert final_file.exists()
+
+
+def test_burn_codec_calibration_maxrate_and_probe_bitrate(tmp_path: Path):
+    from subhue.media.burner import build_burn_command, compute_maxrate_kbps, parse_bitrate_kbps
+    from subhue.media.ffmpeg import parse_probe
+
+    # parse_probe extracts video_codec, video_bit_rate (with format fallback), and audio_bit_rate.
+    sample = tmp_path / "sample.webm"
+    sample.write_bytes(b"x" * 1000)
+    probed = parse_probe(
+        {
+            "format": {"duration": "10.0", "bit_rate": "3200000"},
+            "streams": [
+                {"codec_type": "video", "codec_name": "av1", "width": 2560, "height": 1440, "avg_frame_rate": "30/1"},
+                {
+                    "codec_type": "audio",
+                    "codec_name": "opus",
+                    "channels": 2,
+                    "sample_rate": "48000",
+                    "bit_rate": "160000",
+                },
+            ],
+        },
+        sample,
+    )
+    assert probed["video_codec"] == "av1"
+    assert probed["video_bit_rate"] == 3_040_000
+    assert probed["audio_bit_rate"] == 160_000
+
+    # auto prefers HEVC for AV1/1440p when available, calibrates NVENC CQ higher than libx264, tags hvc1, caps maxrate, and uses 192k AAC.
+    cmd = build_burn_command(
+        src_video="in.webm",
+        out_file="out.mp4",
+        ass_name="sub.ass",
+        fonts_name="fonts",
+        media=probed,
+        quality="high",
+        hwaccel="auto",
+        encoders={"libx264": True, "libx265": True, "nvenc": True, "hevc_nvenc": True},
+        container="mp4",
+        audio_codec="opus",
+    )
+    assert cmd["encoder"]["codec"] == "hevc_nvenc"
+    assert cmd["crf"] == 25  # high(20) + hevc_nvenc offset(5)
+    assert cmd["maxrate_kbps"] == compute_maxrate_kbps(probed, "hevc_nvenc")
+    joined = " ".join(cmd["args"])
+    assert "-tag:v hvc1" in joined
+    assert f"-maxrate {cmd['maxrate_kbps']}k" in joined
+    assert "-b:a 192k" in joined
+
+    # Explicit H.264 on AV1 applies larger generation ratio; parse_bitrate_kbps accepts M/k strings.
+    assert parse_bitrate_kbps("8M") == 8000
+    assert parse_bitrate_kbps("4500k") == 4500
+    h264_cmd = build_burn_command(
+        src_video="in.webm",
+        out_file="out.mp4",
+        ass_name="sub.ass",
+        fonts_name="fonts",
+        media=probed,
+        quality="high",
+        hwaccel="nvenc",
+        encoders={"libx264": True, "nvenc": True},
+        container="mp4",
+        codec="h264",
+        audio_codec="opus",
+    )
+    assert h264_cmd["encoder"]["codec"] == "h264_nvenc"
+    assert h264_cmd["crf"] == 24  # high(20) + h264_nvenc offset(4)
+    assert h264_cmd["maxrate_kbps"] > cmd["maxrate_kbps"]
+
+    # estimate_burn_output warns when output balloons well past source size.
+    tiny = tmp_path / "tiny.webm"
+    tiny.write_bytes(b"z" * 1_000_000)
+    est = estimate_burn_output(
+        tiny,
+        {
+            "duration_ms": 10_000,
+            "display_width": 2560,
+            "display_height": 1440,
+            "video_codec": "av1",
+            "video_bit_rate": 2_000_000,
+            "audio_codec": "opus",
+        },
+        quality="archival",
+        codec="h264",
+        hwaccel="cpu",
+        encoders={"libx264": True},
+    )
+    assert est["source_ratio"] is not None and est["source_ratio"] >= 1.8
+    assert est.get("warnings")

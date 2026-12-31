@@ -302,6 +302,11 @@ def _impl_export(
     overwrite: bool = False,
     bilingual_order: str | None = None,
     dry_run: bool = False,
+    codec: str | None = None,
+    crf: int | None = None,
+    maxrate: str | None = None,
+    max_size_ratio: float | None = None,
+    rate_cap: bool = True,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     ws = workspace_required(video, work_dir)
@@ -775,6 +780,11 @@ def _impl_burn(
     overwrite: bool = False,
     bilingual_order: str | None = None,
     dry_run: bool = False,
+    codec: str | None = None,
+    crf: int | None = None,
+    maxrate: str | None = None,
+    max_size_ratio: float | None = None,
+    rate_cap: bool = True,
 ) -> dict[str, Any]:
     t0_burn = time.perf_counter()
     ws = workspace_required(video, work_dir)
@@ -817,12 +827,26 @@ def _impl_burn(
             args.append("--editable")
         if out:
             args += ["--out", out]
+        if codec:
+            args += ["--codec", codec]
+        if crf is not None:
+            args += ["--crf", str(crf)]
+        if maxrate:
+            args += ["--maxrate", str(maxrate)]
+        if max_size_ratio is not None:
+            args += ["--max-size-ratio", str(max_size_ratio)]
+        if not rate_cap:
+            args.append("--no-rate-cap")
         return start_background(args, workspace=ws, description=f"burn {ws.manifest.get('video', {}).get('name')}")
     if hdr_tonemap and preserve_hdr:
         raise SubhueError("BAD_HDR_OPTIONS", "choose either --hdr-tonemap or --preserve-hdr, not both")
     stage, ir = load_latest(ws)
     require_fresh(ws, stage)
     media = ir.media.model_dump(mode="json")
+    manifest_media = ws.manifest.get("media") or {}
+    for _k in ("video_codec", "video_bit_rate", "audio_bit_rate"):
+        if media.get(_k) is None and manifest_media.get(_k) is not None:
+            media[_k] = manifest_media[_k]
     media["video_path"] = ws.manifest["video"]["path"]
     from ..core.config import configured_hdr_mode
     from ..schema.response import EXIT_POLICY
@@ -918,13 +942,33 @@ def _impl_burn(
     out_path = (
         Path(out).expanduser() if out else _default_burn_path(ws, plan, container_name, ir.revision, range_ms, ir=ir)
     )
-    from ..media.burner import estimate_burn_output
+    from ..media.burner import VALID_CODECS, _select_audio_aac_bitrate, estimate_burn_output, parse_bitrate_kbps
 
+    codec_name = (codec or cfg.get("burn", {}).get("default_codec") or "auto").strip().lower()
+    if codec_name not in VALID_CODECS:
+        raise SubhueError("BAD_CODEC", f"unsupported codec: {codec_name!r}; expected one of {', '.join(VALID_CODECS)}")
+    try:
+        parsed_maxrate = parse_bitrate_kbps(maxrate)
+    except ValueError as exc:
+        raise SubhueError("BAD_MAXRATE", str(exc)) from exc
+    eff_max_size_ratio = (
+        float(max_size_ratio) if max_size_ratio is not None else float(cfg.get("burn", {}).get("max_size_ratio", 1.0))
+    )
+    eff_rate_cap = rate_cap and bool(cfg.get("burn", {}).get("rate_cap", True))
+    hdr_mode = "tonemap" if hdr_tonemap else ("preserve" if preserve_hdr else None)
     burn_estimate = estimate_burn_output(
         ws.manifest["video"]["path"],
         media,
         quality=quality_name,
         range_ms=range_ms,
+        codec=codec_name,
+        hwaccel=hwaccel_name,
+        encoders=caps.get("encoders", {}),
+        hdr_preserve=preserve_hdr,
+        crf_override=crf,
+        maxrate_kbps=parsed_maxrate,
+        max_size_ratio=eff_max_size_ratio,
+        rate_cap=eff_rate_cap,
     )
     if dry_run:
         return {
@@ -938,9 +982,8 @@ def _impl_burn(
             "fx_plan_source": fx_plan_source,
             "coverage": coverage,
             "estimate": burn_estimate,
-            "warnings": [*cov_warnings, *rendered_info["warnings"]],
+            "warnings": [*cov_warnings, *rendered_info["warnings"], *(burn_estimate.get("warnings") or [])],
         }
-    hdr_mode = "tonemap" if hdr_tonemap else ("preserve" if preserve_hdr else None)
     result = run_burn(
         src_video=ws.manifest["video"]["path"],
         out_file=out_path,
@@ -958,19 +1001,25 @@ def _impl_burn(
         range_ms=range_ms,
         cover_image=cover,
         overwrite=effective_overwrite,
+        codec=codec_name,
+        crf_override=crf,
+        maxrate_kbps=parsed_maxrate,
+        max_size_ratio=eff_max_size_ratio,
+        rate_cap=eff_rate_cap,
     )
     for dec in auto_decisions:
         record_decision(ws, "burn", dec["kind"], dec["value"], source=dec["source"])
     record_fx_plan_usage(ws, "burn", resolved_fx_plan, rendered_info["plan"])
     record_stage_metric(ws, "burn", duration_ms=round((time.perf_counter() - t0_burn) * 1000))
-    warnings = [*cov_warnings, *rendered_info["warnings"]]
+    warnings = [*cov_warnings, *rendered_info["warnings"], *(burn_estimate.get("warnings") or [])]
     if media.get("is_vfr") and not cfr:
         warnings.append("VFR source: fps passthrough enabled")
     if media.get("audio_codec") and container_name == "mp4":
         from ..media.ffmpeg import is_incompatible_mp4_audio
 
         if is_incompatible_mp4_audio(media.get("audio_codec")):
-            warnings.append(f"audio {media.get('audio_codec')} incompatible with mp4; transcoded to AAC 320k")
+            aac_br = _select_audio_aac_bitrate(media)
+            warnings.append(f"audio {media.get('audio_codec')} incompatible with mp4; transcoded to AAC {aac_br}")
     burn_payload: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -1000,6 +1049,11 @@ def _impl_mux(
     overwrite: bool = False,
     bilingual_order: str | None = None,
     dry_run: bool = False,
+    codec: str | None = None,
+    crf: int | None = None,
+    maxrate: str | None = None,
+    max_size_ratio: float | None = None,
+    rate_cap: bool = True,
 ) -> dict[str, Any]:
     t0_mux = time.perf_counter()
     ws = workspace_required(video, work_dir)
@@ -1255,6 +1309,17 @@ def burn_cmd(
     overwrite: bool = typer.Option(False, "--overwrite", help="allow overwriting an existing output file"),
     bilingual_order: str | None = typer.Option(None, "--bilingual-order", help="orig_top | tr_top"),
     dry_run: bool = typer.Option(False, "--dry-run", help="estimate bitrate/size and validate without burning"),
+    codec: str | None = typer.Option(
+        None, "--codec", help="target video codec: auto | h264 | hevc | av1 (auto prefers hevc for hevc/av1/1440p+)"
+    ),
+    crf: int | None = typer.Option(None, "--crf", min=0, max=51, help="explicit CRF/CQ/QP override for video encoder"),
+    maxrate: str | None = typer.Option(None, "--maxrate", help="explicit max bitrate cap (e.g. 6000k or 8M)"),
+    max_size_ratio: float | None = typer.Option(
+        None, "--max-size-ratio", help="multiplier on automatic codec-adjusted source bitrate cap (default 1.0)"
+    ),
+    rate_cap: bool = typer.Option(
+        True, "--rate-cap/--no-rate-cap", help="cap VBR maxrate relative to source bitrate to prevent bloat"
+    ),
 ) -> None:
     return guarded(_impl_burn)(
         video,
@@ -1277,6 +1342,11 @@ def burn_cmd(
         overwrite,
         bilingual_order,
         dry_run,
+        codec,
+        crf,
+        maxrate,
+        max_size_ratio,
+        rate_cap,
     )
 
 

@@ -138,6 +138,9 @@ class MediaInfo(BaseModel):
     audio_start_offset_ms: int = 0
     audio_channels: int | None = None
     sample_rate: int | None = None
+    audio_bit_rate: int | None = Field(default=None, ge=0)
+    video_codec: str | None = None
+    video_bit_rate: int | None = Field(default=None, ge=0)
     video_path: str | None = None
 
     @model_validator(mode="after")
