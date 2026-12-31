@@ -1077,13 +1077,38 @@ def _prepare_align_audio(
         )
         audio_extract_ms = round((time.perf_counter() - t_extract) * 1000)
         _write_audio_cache_sig(align_wav, sig)
-    intervals = detect_speech_intervals_auto(align_wav, cfg)
+    from ..core.workspace import read_json, write_json_atomic
+    from .pipeline_stages import _file_sig
+
+    cache_path = ws.run_dir / "chunks" / "meta" / "refine_cache.json"
+    cache_data: dict[str, Any] = {}
+    if cache_path.is_file():
+        try:
+            raw_cache = read_json(cache_path)
+            if isinstance(raw_cache, dict):
+                cache_data = raw_cache
+        except Exception:
+            cache_data = {}
+    wsig = _file_sig(align_wav)
+    cached_vad = cache_data.get("vad")
+    vad_cached = False
+    if isinstance(cached_vad, dict) and cached_vad.get("sig") == wsig and isinstance(cached_vad.get("intervals"), list):
+        intervals = [(int(pair[0]), int(pair[1])) for pair in cached_vad["intervals"]]
+        vad_cached = True
+    else:
+        intervals = detect_speech_intervals_auto(align_wav, cfg)
+        cache_data["vad"] = {"sig": wsig, "intervals": [[s, e] for s, e in intervals]}
+        try:
+            write_json_atomic(cache_path, cache_data)
+        except Exception:
+            pass
     return {
         "wav": align_wav,
         "intervals": intervals,
         "stems": stems_info,
         "center_channel": center,
         "audio_extract_ms": audio_extract_ms,
+        "vad_cached": vad_cached,
     }
 
 

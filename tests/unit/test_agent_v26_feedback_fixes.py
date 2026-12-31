@@ -457,3 +457,76 @@ def test_review_clips_repeated_range_increments_index_and_glossary_filter(
     assert r2["clips"][0]["index"] == 2
     assert "clip_001_" in r1["clips"][0]["audio_path"]
     assert "clip_002_" in r2["clips"][0]["audio_path"]
+    assert len(r2["history"]) == 1
+    assert r2["history"][0]["clips"][0]["index"] == 1
+
+
+def test_workspace_find_binds_owner_project_dir(tmp_path: Path) -> None:
+    other_project = tmp_path / "videos"
+    other_project.mkdir()
+    video = other_project / "essay.mkv"
+    video.write_bytes(b"v" * 64)
+    ws_created = Workspace.create(other_project, video)
+
+    unrelated_cwd = tmp_path / "repo"
+    unrelated_cwd.mkdir()
+    ws_found = Workspace.find(unrelated_cwd, work_dir=str(ws_created.run_dir))
+    assert ws_found.project_dir == other_project.resolve()
+
+
+def test_prepare_align_audio_reuses_vad_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _video, ws = _init_ws(tmp_path)
+    wav_path = ws.run_dir / "chunks" / "media" / "align_16k.wav"
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
+    wav_path.write_bytes(b"RIFF" + b"0" * 64)
+    monkeypatch.setattr(pipeline_cmd, "_audio_cache_matches", lambda *_a, **_kw: True)
+    calls = {"vad": 0}
+
+    def _fake_vad(_wav, _cfg):
+        calls["vad"] += 1
+        return [(1000, 3000)]
+
+    monkeypatch.setattr(pipeline_cmd, "detect_speech_intervals_auto", _fake_vad)
+    assert ws.media is not None
+    r1 = pipeline_cmd._prepare_align_audio(ws, ws.media, {}, want_vocal_sep=False)
+    r2 = pipeline_cmd._prepare_align_audio(ws, ws.media, {}, want_vocal_sep=False)
+    assert r1["vad_cached"] is False
+    assert r2["vad_cached"] is True
+    assert r2["intervals"] == [(1000, 3000)]
+    assert calls["vad"] == 1
+
+
+def test_review_clips_cross_check_flags_possible_drop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clip = tmp_path / "clip.m4a"
+    clip.write_bytes(b"M4A")
+
+    def fake_run_binary(_cfg, _bin, args, **_kw):
+        Path(args[-1]).write_bytes(b"WAV")
+
+    class DropProvider:
+        def transcribe(self, _ctx):
+            return ProviderOutput(
+                provider="faster-whisper",
+                model="large-v3",
+                modality="audio",
+                primary_language="en",
+                segments=[ProviderSegment(start_ms=0, end_ms=2000, text="cute boy.")],
+                capabilities={"has_word_timestamps": False, "has_diarization": False, "has_confidence": False},
+            )
+
+    monkeypatch.setattr(review_cmd, "run_binary", fake_run_binary)
+    monkeypatch.setattr(pipeline_cmd, "_provider_for", lambda _n, _c: DropProvider())
+    res = review_cmd._run_clip_cross_check(
+        clip,
+        "Very cute boy. Good enough for you is good enough.",
+        provider_name="faster-whisper",
+        model_override="large-v3",
+        language="en",
+        cfg={},
+        base_profile={},
+        profile_name="commentary",
+        project_root=tmp_path,
+        duration_ms=5000,
+    )
+    assert res["possible_drop"] is True
+    assert "hint" in res

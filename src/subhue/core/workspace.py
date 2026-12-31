@@ -182,11 +182,18 @@ class Workspace:
         root = Path(project_dir).expanduser().resolve()
         if work_dir:
             wdir = Path(work_dir).expanduser()
-            if not wdir.is_absolute():
-                wdir = (root / wdir).resolve()
+            wdir = (root / wdir).resolve() if not wdir.is_absolute() else wdir.resolve()
             if not (wdir / "manifest.json").is_file():
                 raise SubhueError("WORKSPACE_NOT_FOUND", f"no workspace manifest in {wdir}")
-            return cls(root, wdir)
+            # Bind project_dir to the owning folder when -w points into another dir's .subwork/runs/<run>.
+            owner_root = root
+            if (
+                wdir.parent.name == "runs"
+                and wdir.parent.parent.name == ".subwork"
+                and wdir.parent.parent.parent.is_dir()
+            ):
+                owner_root = wdir.parent.parent.parent
+            return cls(owner_root, wdir)
         if not video_path:
             raise SubhueError("USAGE", "either --for VIDEO or -w WORK_DIR is required")
         video = Path(video_path).expanduser()

@@ -143,6 +143,9 @@ def _run_clip_cross_check(
         output = provider.transcribe(ctx)
     alt_text = " ".join(s.text.strip() for s in output.segments if s.text and s.text.strip()).strip()
     diff = diff_transcripts(orig_text, alt_text)
+    orig_wc = len(orig_text.split())
+    alt_wc = len(alt_text.split())
+    possible_drop = bool(orig_wc >= 4 and diff["similarity"] < 0.45 and (alt_wc == 0 or alt_wc * 2 < orig_wc))
     cc_payload: dict[str, Any] = {
         "provider": output.provider or canonical,
         "model": output.model or model_override,
@@ -152,6 +155,11 @@ def _run_clip_cross_check(
     }
     if diff.get("proper_noun_variants"):
         cc_payload["proper_noun_variants"] = diff["proper_noun_variants"]
+    if possible_drop:
+        cc_payload["possible_drop"] = True
+        cc_payload["hint"] = (
+            "alternative ASR returned much less text; likely missed singing/quiet speech rather than hallucination"
+        )
     return cc_payload
 
 
@@ -586,6 +594,34 @@ def _impl_review_clips(
     if range_:
         manifest_payload["range"] = range_
     manifest_path = target_dir / "manifest.json"
+    if range_ and manifest_path.is_file():
+        from ..core.workspace import read_json
+
+        try:
+            prev_manifest = read_json(manifest_path)
+            if isinstance(prev_manifest, dict):
+                history = list(prev_manifest.get("history") or [])
+                if prev_manifest.get("clips"):
+                    history.append(
+                        {
+                            "range": prev_manifest.get("range"),
+                            "base_revision": prev_manifest.get("base_revision"),
+                            "clips": [
+                                {
+                                    "index": c.get("index"),
+                                    "timecode": c.get("timecode"),
+                                    "seg_ids": c.get("seg_ids"),
+                                    "audio_path": c.get("audio_path") or c.get("media_path"),
+                                }
+                                for c in prev_manifest.get("clips") or []
+                                if isinstance(c, dict)
+                            ],
+                        }
+                    )
+                if history:
+                    manifest_payload["history"] = history[-50:]
+        except Exception:
+            pass
     write_json_atomic(manifest_path, manifest_payload)
     next_msg = "no flagged segments matched the filter"
     if clips:
