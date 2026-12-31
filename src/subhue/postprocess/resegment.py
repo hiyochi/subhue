@@ -879,6 +879,97 @@ def merge_short_segments(
     return output, merged_total
 
 
+def merge_short_clauses(
+    segments: list[Segment],
+    *,
+    max_duration_ms: int = 7500,
+    max_chars: int = 0,
+    max_gap_ms: int = 700,
+    short_cue_ms: int = 3500,
+    include_singing: bool = False,
+    default_language: str | None = None,
+) -> tuple[list[Segment], int]:
+    """Merge consecutive short speech fragments into natural sentence/clause cues."""
+    if len(segments) < 2:
+        return segments, 0
+    ordered = sorted(segments, key=lambda s: (s.start_ms, s.track, s.id))
+    by_track: dict[int, list[Segment]] = {}
+    for seg in ordered:
+        by_track.setdefault(seg.track, []).append(seg)
+
+    merged_total = 0
+    output: list[Segment] = []
+
+    def _combine(left: Segment, right: Segment, cjk: bool) -> Segment:
+        joiner = "" if cjk else " "
+        combined = left.model_copy(deep=True)
+        combined.text = f"{left.text.strip()}{joiner}{right.text.strip()}".strip()
+        if left.raw_text or right.raw_text:
+            combined.raw_text = (
+                f"{(left.raw_text or left.text).strip()}{joiner}{(right.raw_text or right.text).strip()}".strip()
+            )
+        combined.start_ms = min(left.start_ms, right.start_ms)
+        combined.end_ms = max(left.end_ms, right.end_ms)
+        combined.words = sorted([*left.words, *right.words], key=lambda w: (w.start_ms, w.end_ms))
+        seen_spk: list[str] = []
+        for sid in [*left.speaker_ids, *right.speaker_ids]:
+            if sid not in seen_spk:
+                seen_spk.append(sid)
+        combined.speaker_ids = seen_spk
+        combined.color_spans = []
+        combined.layout.orig_breaks = []
+        if left.translations or right.translations:
+            combined.ext["translations_dirty"] = True
+        combined.ext["resegmented"] = True
+        return combined
+
+    for track_segs in by_track.values():
+        items: list[Segment] = []
+        for seg in track_segs:
+            if not items:
+                items.append(seg)
+                continue
+            prev = items[-1]
+            if not include_singing and (prev.kind == "singing" or seg.kind == "singing"):
+                items.append(seg)
+                continue
+            if prev.kind != "speech" or seg.kind != "speech":
+                items.append(seg)
+                continue
+            if prev.speaker_ids != seg.speaker_ids:
+                items.append(seg)
+                continue
+            if prev.translations or seg.translations:
+                items.append(seg)
+                continue
+            cjk = _is_cjk_text(f"{prev.text} {seg.text}", prev.language or seg.language or default_language)
+            eff_max_chars = max_chars if max_chars > 0 else (28 if cjk else 84)
+            gap = max(0, seg.start_ms - prev.end_ms)
+            if gap > max_gap_ms:
+                items.append(seg)
+                continue
+            prev_dur = max(0, prev.end_ms - prev.start_ms)
+            cur_dur = max(0, seg.end_ms - seg.start_ms)
+            merged_dur = max(prev.end_ms, seg.end_ms) - min(prev.start_ms, seg.start_ms)
+            merged_len = len(prev.text.strip()) + len(seg.text.strip()) + (0 if cjk else 1)
+            prev_ends_hard = _ends_hard_punct(prev.text)
+            prev_ends_soft = _ends_soft_punct(prev.text)
+            both_short = prev_dur <= short_cue_ms and cur_dur <= short_cue_ms
+            if (
+                merged_dur <= max_duration_ms
+                and merged_len <= eff_max_chars
+                and (not prev_ends_hard or (both_short and gap <= min(max_gap_ms, 350)))
+                and (both_short or prev_ends_soft or not prev_ends_hard)
+            ):
+                items[-1] = _combine(prev, seg, cjk)
+                merged_total += 1
+            else:
+                items.append(seg)
+        output.extend(items)
+    output.sort(key=lambda s: (s.start_ms, s.track, s.id))
+    return output, merged_total
+
+
 def resegment_ir(
     ir: TranscriptIR,
     *,
@@ -893,6 +984,7 @@ def resegment_ir(
     sbd_runner: SbdRunner | None = None,
     cfg: dict[str, Any] | None = None,
     merge_short: bool = False,
+    semantic_merge: bool = False,
 ) -> dict[str, Any]:
     existing_ids = {s.id for s in ir.segments}
     new_segments: list[Segment] = []
@@ -958,6 +1050,16 @@ def resegment_ir(
             include_singing=include_singing,
             default_language=ir.source.primary_language,
         )
+    merged_clauses = 0
+    if semantic_merge:
+        ir.segments, merged_clauses = merge_short_clauses(
+            ir.segments,
+            max_duration_ms=max_duration_ms,
+            max_chars=max_chars,
+            max_gap_ms=pause_ms,
+            include_singing=include_singing,
+            default_language=ir.source.primary_language,
+        )
     collapsed_repaired = 0
     if split_count > 0:
         from ..align.helpers import repair_collapsed_segments
@@ -984,6 +1086,8 @@ def resegment_ir(
     }
     if merged_short > 0:
         report["merged_short_segments"] = merged_short
+    if merged_clauses > 0:
+        report["merged_clause_segments"] = merged_clauses
     if collapsed_repaired > 0:
         report["collapsed_repaired"] = collapsed_repaired
     if use_sbd:
@@ -1033,8 +1137,10 @@ def prepare_agent_resegment(
         "segments": items,
         "schema_hint": (
             'Provide {"base_revision": N, "splits": [{"seg_id": "seg_0001", "split_before_words": [6]}]} '
-            'or {"base_revision": N, "groups": [{"from": 0, "to": 8}]} '
-            '(also accepts {"from": ["seg_0014", 0], "to": ["seg_0015", 0]})'
+            'or {"base_revision": N, "groups": [{"from": 0, "to": 4}, {"from": 5, "to": 10}, {"from": 11, "to": 16}]}. '
+            "IMPORTANT: 'from' and 'to' are BOTH INCLUSIVE global word indices (g); contiguous groups must start "
+            "each group at prev.to + 1 (not prev.to). Also accepts [seg_id, word_index] pairs, e.g. "
+            '{"from": ["seg_0014", 0], "to": ["seg_0015", 2]}.'
         ),
     }
     if only_long:
@@ -1206,7 +1312,11 @@ def apply_agent_resegment(
             if hi < lo:
                 raise SubhueError("PATCH_INVALID", f"group #{grp_idx} has 'to' before 'from'")
             if lo <= last_end:
-                raise SubhueError("PATCH_INVALID", f"group #{grp_idx} overlaps or precedes previous group")
+                raise SubhueError(
+                    "PATCH_INVALID",
+                    f"group #{grp_idx} overlaps or precedes previous group "
+                    f"(got from={lo}, prev to={last_end}; 'to' is inclusive, so next group must start at {last_end + 1})",
+                )
             if grp_idx == 0 and lo != 0:
                 raise SubhueError(
                     "PATCH_INVALID",

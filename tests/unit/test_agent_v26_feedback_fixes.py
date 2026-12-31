@@ -1,0 +1,314 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from subhue.align.helpers import trim_stretched_speech_word
+from subhue.cli import edit_cmd, pipeline_cmd, pipeline_stages, plan_cmd, review_cmd
+from subhue.core.workspace import Workspace, write_json_atomic
+from subhue.export.ass_renderer import _clean_render_text
+from subhue.postprocess.resegment import (
+    apply_agent_resegment,
+    merge_short_clauses,
+    prepare_agent_resegment,
+)
+from subhue.providers.base import ProviderOutput, ProviderSegment
+from subhue.schema.fx_plan import FxPlan
+from subhue.schema.ir import MediaInfo, Segment, SourceInfo, TranscriptIR, Word, is_segment_alignment_dirty
+from subhue.schema.response import SubhueError
+
+
+def _make_ir(segments: list[Segment], *, revision: int = 1, lang: str = "en") -> TranscriptIR:
+    return TranscriptIR(
+        media=MediaInfo(
+            file_name="demo.mp4",
+            duration_ms=400_000,
+            fps="30",
+            width=1920,
+            height=1080,
+            display_width=1920,
+            display_height=1080,
+            aspect_profile="landscape",
+            has_video=True,
+            audio_codec="opus",
+        ),
+        source=SourceInfo(provider="qwen3-asr", model="qwen3-asr-1.7b", primary_language=lang),
+        segments=segments,
+        revision=revision,
+    )
+
+
+def _init_ws(tmp_path: Path) -> tuple[Path, Workspace]:
+    video = tmp_path / "demo.mp4"
+    video.write_bytes(b"0" * 256)
+    ws = Workspace.create(tmp_path, video)
+    ws.set_media(
+        {
+            "file_name": video.name,
+            "duration_ms": 400_000,
+            "coded_width": 1920,
+            "coded_height": 1080,
+            "display_width": 1920,
+            "display_height": 1080,
+            "has_video": True,
+            "is_vfr": False,
+            "audio_codec": "opus",
+            "audio_stream_index": 1,
+            "fingerprint": ws.manifest["video"]["fingerprint"],
+        }
+    )
+    return video, ws
+
+
+def test_agent_resegment_schema_hint_overlap_msg_and_dry_run_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video, ws = _init_ws(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    words = [
+        Word(text="One", start_ms=0, end_ms=300),
+        Word(text="two", start_ms=300, end_ms=600),
+        Word(text="three", start_ms=600, end_ms=900),
+        Word(text="four", start_ms=900, end_ms=1200),
+    ]
+    ir = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=1200, text="One two three four", words=words)])
+    prep = prepare_agent_resegment(ir)
+    hint = prep["schema_hint"]
+    assert "BOTH INCLUSIVE" in hint
+    assert "prev.to + 1" in hint
+    assert '"to": 16' in hint
+
+    with pytest.raises(SubhueError) as exc:
+        apply_agent_resegment(ir, {"base_revision": 1, "groups": [{"from": 0, "to": 2}, {"from": 2, "to": 3}]})
+    assert "next group must start at 3" in exc.value.message
+
+    ws.write_stage("04_aligned", ir)
+    bfile = tmp_path / "b.json"
+    write_json_atomic(bfile, {"base_revision": 1, "groups": [{"from": 0, "to": 1}, {"from": 2, "to": 3}]})
+    res = pipeline_stages.impl_resegment(str(video), None, strategy="agent", apply_path=str(bfile), dry_run=True)
+    assert res["cues_preview"][0]["first_word"] == "One"
+    assert res["cues_preview"][0]["last_word"] == "two"
+    assert res["cues_preview"][0]["global_word_range"] == [0, 2]
+    assert res["cues_preview"][1]["first_word"] == "three"
+    assert res["cues_preview"][1]["last_word"] == "four"
+
+
+def test_commentary_semantic_merge_combines_short_clauses() -> None:
+    segs = [
+        Segment(id="seg_0001", start_ms=0, end_ms=2200, text="As the title suggests,"),
+        Segment(id="seg_0002", start_ms=2350, end_ms=4400, text="and yet the town moves."),
+        Segment(id="seg_0003", start_ms=6000, end_ms=8200, text="A separate thought."),
+    ]
+    merged, count = merge_short_clauses(segs, max_duration_ms=7500, max_gap_ms=700)
+    assert count == 1
+    assert len(merged) == 2
+    assert merged[0].text == "As the title suggests, and yet the town moves."
+    assert merged[1].text == "A separate thought."
+
+
+def test_trim_stretched_leading_word_and_view_anomalies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seg_lead = Segment(
+        id="seg_0001",
+        start_ms=250_850,
+        end_ms=262_060,
+        text="As the title",
+        words=[
+            Word(text="As", start_ms=250_850, end_ms=260_300),
+            Word(text="the", start_ms=260_300, end_ms=261_000),
+            Word(text="title", start_ms=261_000, end_ms=262_060),
+        ],
+    )
+    changed = trim_stretched_speech_word(seg_lead, [(259_900, 262_060)])
+    assert changed is True
+    assert seg_lead.start_ms >= 259_800
+    assert seg_lead.ext.get("stretched_word_trimmed") is True
+
+    video, ws = _init_ws(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    anom_seg = Segment(
+        id="seg_0002",
+        start_ms=0,
+        end_ms=10_500,
+        text="Long stretched cue",
+        words=[
+            Word(text="Long", start_ms=0, end_ms=4_500),
+            Word(text="stretched", start_ms=7_000, end_ms=8_000),
+            Word(text="cue", start_ms=8_000, end_ms=10_500),
+        ],
+    )
+    ws.write_stage("05_timed", _make_ir([anom_seg], revision=1))
+    view = edit_cmd._impl_view(str(video), None, compact=True)
+    assert view["timing_anomaly_seg_ids"] == ["seg_0002"]
+    flags = view["segments"][0]["timing_anomalies"]
+    assert set(flags) == {"long_cue", "stretched_word", "internal_word_gap"}
+
+
+def test_is_segment_alignment_dirty_and_scoped_align_reports_buckets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s_aligned_dirty = Segment(
+        id="seg_0001", start_ms=0, end_ms=1000, text="a", ext={"alignment_status": "aligned", "words_dirty": True}
+    )
+    s_stale = Segment(id="seg_0002", start_ms=1000, end_ms=2000, text="b", ext={"alignment_status": "stale"})
+    assert is_segment_alignment_dirty(s_aligned_dirty) is False
+    assert is_segment_alignment_dirty(s_stale) is True
+
+    video, ws = _init_ws(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(pipeline_cmd, "_ensure_media", lambda _ws, _cfg: ws.media)
+    monkeypatch.setattr(pipeline_cmd, "_prepare_align_audio", lambda *_a, **_kw: {"wav": None, "intervals": []})
+
+    ws.write_stage("05_timed", _make_ir([s_aligned_dirty, s_stale], revision=1))
+    ws.write_stage("06_translated", _make_ir([s_aligned_dirty], revision=2))
+    skip_res = pipeline_cmd._impl_align(str(video), None, aligner="qwen3", scoped=True, only_stale=True)
+    assert skip_res["aligned"] == 0
+    assert skip_res["realigned_segments"] == []
+    assert skip_res["interpolated_segments"] == []
+    assert skip_res["skipped_segments"] == []
+    assert skip_res["stale_in_other_stages"] == {"05_timed": ["seg_0002"]}
+
+    def _fake_align(ir: TranscriptIR, _cfg: Any, **_kw: Any) -> dict[str, Any]:
+        for s in ir.segments:
+            s.words = [Word(text="b", start_ms=1000, end_ms=2000)]
+            s.ext["alignment_status"] = "aligned"
+        return {"aligned": len(ir.segments), "interpolated": 0, "aligner": "qwen3", "tracks": 1, "windows": 1}
+
+    monkeypatch.setattr(pipeline_cmd, "run_alignment", _fake_align)
+    run_res = pipeline_cmd._impl_align(
+        str(video),
+        None,
+        aligner="qwen3",
+        scoped=True,
+        only_stale=True,
+        stage="05_timed",
+        allow_invalidate_downstream=True,
+    )
+    assert run_res["realigned_segments"] == ["seg_0002"]
+    assert run_res["interpolated_segments"] == []
+    assert run_res["skipped_segments"] == []
+
+
+def test_compare_windows_proper_noun_variants_and_multi_cross_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert pipeline_cmd._is_proper_noun_variant("SoreMachi", "Sorimachi") is True
+    assert pipeline_cmd._is_proper_noun_variant("apple", "orange") is False
+
+    base_ir = _make_ir(
+        [
+            Segment(id="seg_0001", start_ms=0, end_ms=2000, text="I love SoreMachi."),
+            Segment(id="seg_0002", start_ms=2000, end_ms=4000, text="It rains heavily."),
+        ]
+    )
+    cmp_ir = _make_ir(
+        [
+            Segment(id="c_0001", start_ms=0, end_ms=2000, text="I love Sorimachi."),
+            Segment(id="c_0002", start_ms=2000, end_ms=4000, text="It snows softly."),
+        ]
+    )
+    final_ir = _make_ir(
+        [
+            Segment(id="seg_0001", start_ms=0, end_ms=2000, text="I love SoreMachi."),
+            Segment(id="seg_0002", start_ms=2000, end_ms=4000, text="It rains softly."),
+        ]
+    )
+    rows = pipeline_cmd._build_compare_windows(base_ir, cmp_ir, final_ir=final_ir)
+    assert len(rows) == 2
+    assert rows[0]["diff_kind"] == "proper_noun_variant"
+    assert rows[0]["final_text"] == "I love SoreMachi."
+    assert rows[1]["diff_kind"] == "content"
+    assert rows[1]["final_text"] == "It rains softly."
+
+    diff = review_cmd.diff_transcripts("SoreMachi is great", "Sorimachi is wonderful")
+    assert diff["proper_noun_variants"] == [{"type": "replace", "original": "SoreMachi", "alternative": "Sorimachi"}]
+    assert diff["disagreements"] == [{"type": "replace", "original": "great", "alternative": "wonderful"}]
+
+    video, ws = _init_ws(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    ws.write_stage(
+        "04_aligned", _make_ir([Segment(id="seg_0001", start_ms=1000, end_ms=3000, text="SoreMachi is great")])
+    )
+
+    def fake_audio(_src, dst, *_a, **_kw):
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"M4A")
+        return Path(dst)
+
+    def fake_run_binary(_cfg, _bin, args, **_kw):
+        Path(args[-1]).write_bytes(b"WAV")
+
+    class DummyProvider:
+        def __init__(self, name: str, text: str) -> None:
+            self._name = name
+            self._text = text
+
+        def transcribe(self, _ctx):
+            return ProviderOutput(
+                provider=self._name,
+                model="m",
+                modality="audio",
+                primary_language="en",
+                segments=[ProviderSegment(start_ms=0, end_ms=2000, text=self._text)],
+                capabilities={"has_word_timestamps": False, "has_diarization": False, "has_confidence": False},
+            )
+
+    monkeypatch.setattr(review_cmd, "encode_audio_chunk_capped", fake_audio)
+    monkeypatch.setattr(review_cmd, "run_binary", fake_run_binary)
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_provider_for",
+        lambda name, _cfg: DummyProvider(
+            name, "Sorimachi is great" if name == "cohere-asr" else "SoreMachi is awesome"
+        ),
+    )
+    res = review_cmd._impl_review_clips(
+        video=str(video),
+        range_="00:01-00:03",
+        cross_check="cohere-asr,faster-whisper",
+    )
+    assert res["cross_check"]["providers"] == ["cohere-asr", "faster-whisper"]
+    assert len(res["clips"][0]["cross_checks"]) == 2
+    assert res["cross_check"]["total_disagreements"] == 1
+
+
+def test_verify_qa_summary_excludes_waived_and_attaches_seg_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video, ws = _init_ws(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    seg = Segment(
+        id="seg_0001",
+        start_ms=0,
+        end_ms=5000,
+        text="Wait for it",
+        words=[Word(text="Wait", start_ms=0, end_ms=500), Word(text="it", start_ms=3500, end_ms=5000)],
+        translations={"zh-CN": "等等看"},
+        ext={"accepted_reviews": [{"code": "INTERNAL_WORD_GAP", "reason": "confirmed pause"}]},
+    )
+    ws.write_stage("07_formatted", _make_ir([seg], revision=1))
+    res = plan_cmd._impl_verify(str(video), None, display_mode="bilingual", strict=False)
+    assert res["delivery_status"] == "ready"
+    qa = res["qa_summary"]
+    assert qa["internal_gap_count"] == 0
+    assert qa["waived_count"] == 1
+    assert qa["waived_by_code"] == {"INTERNAL_WORD_GAP": 1}
+    assert qa["waived_seg_ids"] == {"INTERNAL_WORD_GAP": ["seg_0001"]}
+
+
+def test_fx_plan_punctuation_preserve_commas() -> None:
+    plan = FxPlan(punctuation="preserve_commas")
+    assert plan.strip_trailing_punct is True
+    assert plan.replace_inner_cjk_punct is False
+    cleaned = _clean_render_text(
+        "她是个呆瓜，而我想娶她。",
+        is_cjk_target=True,
+        strip_trailing=plan.strip_trailing_punct,
+        replace_inner_cjk=plan.replace_inner_cjk_punct,
+    )
+    assert cleaned == "她是个呆瓜，而我想娶她"
+
+    plan_all = FxPlan(punctuation="preserve_all")
+    assert plan_all.strip_trailing_punct is False
+    assert plan_all.replace_inner_cjk_punct is False

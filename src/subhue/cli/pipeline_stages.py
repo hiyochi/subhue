@@ -396,6 +396,7 @@ def impl_resegment(
     from ..postprocess.resegment import apply_agent_resegment, prepare_agent_resegment, resegment_ir
     from ..schema.ir import migrate_ir
 
+    semantic_merge = False
     if style is not None:
         style_key = style.strip().lower()
         if style_key == "commentary":
@@ -404,6 +405,7 @@ def impl_resegment(
             if pause_ms == 450:
                 pause_ms = 700
             merge_short = True
+            semantic_merge = True
         elif style_key not in {"default", "standard"}:
             raise SubhueError(
                 "BAD_STYLE",
@@ -513,6 +515,7 @@ def impl_resegment(
             sbd_model=sbd_model,
             cfg=cfg,
             merge_short=merge_short,
+            semantic_merge=semantic_merge,
         )
         report["effective_max_chars"] = effective_max_chars
         report["max_chars_source"] = max_chars_source
@@ -547,6 +550,13 @@ def impl_resegment(
                     "end_ms": s.end_ms,
                     "duration_ms": max(0, s.end_ms - s.start_ms),
                     "word_count": len(s.words),
+                    "first_word": s.words[0].text if s.words else None,
+                    "last_word": s.words[-1].text if s.words else None,
+                    **(
+                        {"global_word_range": s.ext["lineage"]["global_word_range"]}
+                        if isinstance(s.ext.get("lineage"), dict) and "global_word_range" in s.ext["lineage"]
+                        else {}
+                    ),
                     "text": s.text,
                 }
                 for s in ir.segments

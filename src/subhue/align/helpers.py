@@ -531,6 +531,95 @@ def window_segments(
     return windows
 
 
+def trim_stretched_speech_word(
+    seg: Segment,
+    speech_intervals: list[tuple[int, int]],
+    *,
+    lead_pad_ms: int = 80,
+    tail_pad_ms: int = 80,
+) -> bool:
+    """Pull back anomalously stretched leading/trailing speech words across long silence."""
+    if seg.kind != "speech" or not seg.words or not speech_intervals:
+        return False
+    seg_dur = seg.end_ms - seg.start_ms
+    if seg_dur < 3500:
+        return False
+    ordered_words = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms))
+    seg.words = ordered_words
+    changed = False
+
+    longest_w = max(ordered_words, key=lambda w: w.end_ms - w.start_ms)
+    w_dur = longest_w.end_ms - longest_w.start_ms
+    if w_dur >= 3000 and w_dur / seg_dur >= 0.65:
+        overlapping = [(s, e) for s, e in speech_intervals if e > longest_w.start_ms and s < longest_w.end_ms]
+        if overlapping:
+            if longest_w is ordered_words[-1]:
+                first_s, first_e = min(overlapping, key=lambda pair: pair[0])
+                target_end = min(longest_w.end_ms, max(longest_w.start_ms + 120, first_e + tail_pad_ms))
+                if first_s <= longest_w.start_ms + 500 and longest_w.end_ms - target_end >= 1000:
+                    longest_w.end_ms = target_end
+                    seg.end_ms = max(seg.start_ms + 120, max(w.end_ms for w in ordered_words))
+                    changed = True
+            elif longest_w is ordered_words[0]:
+                last_s, last_e = max(overlapping, key=lambda pair: pair[1])
+                target_start = max(longest_w.start_ms, min(longest_w.end_ms - 120, last_s - lead_pad_ms))
+                if last_e >= longest_w.end_ms - 500 and target_start - longest_w.start_ms >= 1000:
+                    longest_w.start_ms = target_start
+                    seg.start_ms = min(seg.end_ms - 120, min(w.start_ms for w in ordered_words))
+                    changed = True
+
+    # Also catch multi-word segments whose start/end is stretched across >=2s of confirmed non-speech.
+    if not changed and seg_dur >= 4500:
+        overlapping_seg = [(s, e) for s, e in speech_intervals if e > seg.start_ms and s < seg.end_ms]
+        if overlapping_seg:
+            first_vad_s = min(s for s, _ in overlapping_seg)
+            last_vad_e = max(e for _, e in overlapping_seg)
+            if first_vad_s - seg.start_ms >= 2000 and seg.end_ms - first_vad_s >= 400:
+                new_start = max(seg.start_ms, first_vad_s - lead_pad_ms)
+                shifted_words = [w for w in ordered_words if w.start_ms < new_start]
+                if shifted_words:
+                    next_anchor = next(
+                        (w.start_ms for w in ordered_words if w.start_ms >= new_start),
+                        seg.end_ms,
+                    )
+                    slot_end = max(new_start + len(shifted_words) * 60, next_anchor)
+                    slot_end = min(slot_end, seg.end_ms)
+                    span = max(0, slot_end - new_start)
+                    for idx, w in enumerate(shifted_words):
+                        ws = new_start + round(span * idx / len(shifted_words))
+                        we = new_start + round(span * (idx + 1) / len(shifted_words))
+                        w.start_ms = max(new_start, min(seg.end_ms, ws))
+                        w.end_ms = max(w.start_ms, min(seg.end_ms, we))
+                seg.start_ms = min(seg.end_ms - 120, new_start)
+                changed = True
+            if seg.end_ms - last_vad_e >= 2000 and last_vad_e - seg.start_ms >= 400:
+                new_end = min(seg.end_ms, last_vad_e + tail_pad_ms)
+                tail_words = [w for w in ordered_words if w.end_ms > new_end]
+                if tail_words:
+                    prev_anchor = max(
+                        (w.end_ms for w in ordered_words if w.end_ms <= new_end),
+                        default=seg.start_ms,
+                    )
+                    slot_start = min(prev_anchor, max(seg.start_ms, new_end - len(tail_words) * 60))
+                    span = max(0, new_end - slot_start)
+                    for idx, w in enumerate(tail_words):
+                        ws = slot_start + round(span * idx / len(tail_words))
+                        we = slot_start + round(span * (idx + 1) / len(tail_words))
+                        w.start_ms = max(seg.start_ms, min(new_end, ws))
+                        w.end_ms = max(w.start_ms, min(new_end, we))
+                seg.end_ms = max(seg.start_ms + 120, new_end)
+                changed = True
+
+    if changed:
+        prev_end = seg.start_ms
+        for w in ordered_words:
+            w.start_ms = min(seg.end_ms, max(w.start_ms, prev_end))
+            w.end_ms = min(seg.end_ms, max(w.end_ms, w.start_ms))
+            prev_end = w.end_ms
+        seg.ext["stretched_word_trimmed"] = True
+    return changed
+
+
 def finalize_aligned_segments(
     ir: TranscriptIR,
     targets: list[Segment],
@@ -584,6 +673,8 @@ def finalize_aligned_segments(
                 seg.start_ms = min(w.start_ms for w in words)
                 seg.end_ms = max(w.end_ms for w in words)
         seg.words = words
+        if speech_intervals and seg.kind == "speech":
+            trim_stretched_speech_word(seg, speech_intervals)
         seg.ext["alignment_status"] = "aligned"
         seg.ext["aligner"] = aligner_name
         seg.ext.pop("words_dirty", None)

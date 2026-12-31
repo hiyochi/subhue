@@ -24,7 +24,7 @@ from ..core.local_select import (
     is_valid_funasr_model,
     resolve_local_model_selection,
 )
-from ..core.workspace import Workspace
+from ..core.workspace import STAGE_ORDER, Workspace
 from ..media.chunker import detect_speech_intervals_auto
 from ..media.ffmpeg import extract_audio
 from ..media.vocal_sep import separate_vocals
@@ -47,6 +47,7 @@ from ..providers.kanaria import KanariaProvider
 from ..providers.moss_local import MossLocalProvider
 from ..providers.qwen_asr import QwenAsrProvider, resolve_qwen_asr_model, select_qwen_asr_model
 from ..providers.whisper import WhisperProvider
+from ..schema.ir import TranscriptIR
 from ..schema.response import EXIT_DEPENDENCY, EXIT_POLICY, SubhueError
 from .common import (
     guarded,
@@ -188,6 +189,86 @@ def _normalize_compare_text(text: str) -> str:
             continue
         out.append(_COMPARE_NUM_WORDS.get(alnum, alnum))
     return " ".join(out)
+
+
+def _is_proper_noun_variant(left: str, right: str) -> bool:
+    """Detect likely proper-noun or spelling variants (e.g. SoreMachi vs Sorimachi)."""
+    import difflib
+
+    l_clean = left.strip()
+    r_clean = right.strip()
+    if not l_clean or not r_clean:
+        return False
+    if len(l_clean.split()) > 3 or len(r_clean.split()) > 3:
+        return False
+    if not (any(ch.isupper() for ch in l_clean) or any(ch.isupper() for ch in r_clean)):
+        return False
+    l_norm = "".join(ch.lower() for ch in l_clean if ch.isalnum())
+    r_norm = "".join(ch.lower() for ch in r_clean if ch.isalnum())
+    if not l_norm or not r_norm or len(l_norm) < 4 or len(r_norm) < 4:
+        return False
+    if l_norm == r_norm:
+        return True
+    return difflib.SequenceMatcher(None, l_norm, r_norm).ratio() >= 0.72
+
+
+def _build_compare_windows(
+    base_ir: TranscriptIR,
+    cmp_ir: TranscriptIR,
+    *,
+    final_ir: TranscriptIR | None = None,
+) -> list[dict[str, Any]]:
+    """Build time-aligned baseline / candidate / final comparison rows."""
+    import difflib
+
+    final_by_id: dict[str, str] = {}
+    if final_ir is not None:
+        final_by_id = {s.id: s.text for s in final_ir.segments if s.text.strip()}
+    cmp_segs = [s for s in cmp_ir.segments if s.text.strip()]
+    rows: list[dict[str, Any]] = []
+    for bseg in base_ir.segments:
+        if not bseg.text.strip():
+            continue
+        overlapping = [cseg for cseg in cmp_segs if min(bseg.end_ms, cseg.end_ms) > max(bseg.start_ms, cseg.start_ms)]
+        if not overlapping:
+            overlapping = [
+                cseg for cseg in cmp_segs if cseg.end_ms >= bseg.start_ms - 500 and cseg.start_ms <= bseg.end_ms + 500
+            ]
+        cand_text = " ".join(c.text.strip() for c in overlapping if c.text.strip())
+        b_norm = _normalize_compare_text(bseg.text)
+        c_norm = _normalize_compare_text(cand_text)
+        if b_norm == c_norm:
+            continue
+        b_joined = "".join(ch for ch in b_norm if ch.isalnum())
+        c_joined = "".join(ch for ch in c_norm if ch.isalnum())
+        if b_joined == c_joined:
+            diff_kind = "formatting"
+        else:
+            b_toks = bseg.text.split()
+            c_toks = cand_text.split()
+            b_n = ["".join(ch.lower() for ch in t if ch.isalnum()) for t in b_toks]
+            c_n = ["".join(ch.lower() for ch in t if ch.isalnum()) for t in c_toks]
+            op_pairs = [
+                (" ".join(b_toks[i1:i2]), " ".join(c_toks[j1:j2]))
+                for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, b_n, c_n).get_opcodes()
+                if tag != "equal" and b_n[i1:i2] != c_n[j1:j2]
+            ]
+            if op_pairs and all(_is_proper_noun_variant(bl, cl) for bl, cl in op_pairs):
+                diff_kind = "proper_noun_variant"
+            else:
+                diff_kind = "content"
+        row: dict[str, Any] = {
+            "seg_id": bseg.id,
+            "start_ms": bseg.start_ms,
+            "end_ms": bseg.end_ms,
+            "baseline": bseg.text,
+            "candidate": cand_text,
+            "diff_kind": diff_kind,
+        }
+        if bseg.id in final_by_id:
+            row["final_text"] = final_by_id[bseg.id]
+        rows.append(row)
+    return rows
 
 
 def _provider_for(name: str, cfg: dict[str, Any]):
@@ -650,6 +731,7 @@ def _impl_transcribe(
         cmp_norms = ["".join(ch.lower() for ch in t if ch.isalnum()) for t in cmp_toks]
         raw_diff_count = 0
         formatting_diffs: list[dict[str, Any]] = []
+        proper_noun_diffs: list[dict[str, Any]] = []
         word_diffs: list[dict[str, Any]] = []
         for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, base_norms, cmp_norms).get_opcodes():
             if tag != "equal":
@@ -667,8 +749,19 @@ def _impl_transcribe(
                 }
                 if b_joined == c_joined:
                     formatting_diffs.append(item)
+                elif tag == "replace" and _is_proper_noun_variant(b_slice, c_slice):
+                    proper_noun_diffs.append({**item, "diff_kind": "proper_noun_variant"})
                 else:
                     word_diffs.append(item)
+        final_ir_cmp: TranscriptIR | None = None
+        for cand_stage in reversed(STAGE_ORDER):
+            if cand_stage != "01_raw" and ws.has_stage(cand_stage):
+                try:
+                    final_ir_cmp = ws.load_stage(cand_stage)
+                    break
+                except Exception:
+                    continue
+        window_diffs = _build_compare_windows(base_ir, cmp_ir, final_ir=final_ir_cmp)
         candidate_dir = ws.run_dir / "compare"
         candidate_dir.mkdir(parents=True, exist_ok=True)
         safe_prov = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in str(output.provider))
@@ -706,6 +799,11 @@ def _impl_transcribe(
             "raw_diff_count": raw_diff_count,
             "formatting_diff_count": len(formatting_diffs),
             "formatting_diffs": formatting_diffs[:50],
+            "proper_noun_diff_count": len(proper_noun_diffs),
+            "proper_noun_diffs": proper_noun_diffs[:50],
+            "window_diff_count": len(window_diffs),
+            "content_window_diff_count": sum(1 for r in window_diffs if r["diff_kind"] == "content"),
+            "window_diffs": window_diffs[:50],
             "diff_count": len(word_diffs),
             "diffs": word_diffs[:50],
             "next": "01_raw was NOT modified; pass `--overwrite` or `--run-name` if you want to keep the candidate",
@@ -1217,15 +1315,16 @@ def _impl_align(
     effective_align_model = aligner_model or (
         str(profile["model"]) if profile.get("model") and resolved_aligner in {"anchor", "dtw"} else None
     )
+    from ..schema.ir import is_segment_alignment_dirty
+
     subset_ids: set[str] | None = None
+    realigned_segments: list[str] = []
+    interpolated_segments: list[str] = []
     if parsed_seg_ids is not None or only_stale:
         subset_ids = set()
         for seg in ir.segments:
             match_id = parsed_seg_ids is None or seg.id in parsed_seg_ids
-            match_stale = (not only_stale) or (
-                seg.ext.get("alignment_status") == "stale"
-                or (bool(seg.ext.get("words_dirty")) and seg.ext.get("alignment_status") != "aligned")
-            )
+            match_stale = (not only_stale) or is_segment_alignment_dirty(seg)
             if match_id and match_stale:
                 subset_ids.add(seg.id)
         if not subset_ids:
@@ -1237,11 +1336,7 @@ def _impl_align(
                     if stages_meta.get(cand, {}).get("stale"):
                         continue
                     cand_ir = ws.load_stage(cand)
-                    sids = [
-                        s.id
-                        for s in cand_ir.segments
-                        if s.ext.get("alignment_status") == "stale" or bool(s.ext.get("words_dirty"))
-                    ]
+                    sids = [s.id for s in cand_ir.segments if is_segment_alignment_dirty(s)]
                     if sids:
                         other_stale_stages[cand] = sids
             out_skip: dict[str, Any] = {
@@ -1254,12 +1349,15 @@ def _impl_align(
                 "aligned": 0,
                 "interpolated": 0,
                 "targeted_segments": [],
+                "realigned_segments": [],
+                "interpolated_segments": [],
+                "skipped_segments": [],
                 "skipped": "no_matching_segments" if parsed_seg_ids else "no_stale_segments",
                 "next": (
                     f"no stale segments in {base_stage}, but found stale segments in "
                     + ", ".join(f"{st} ({len(ids)})" for st, ids in other_stale_stages.items())
                     if other_stale_stages
-                    else "no segments required re-alignment"
+                    else "no segments required re-alignment (already aligned or diff-remapped)"
                 ),
             }
             if other_stale_stages:
@@ -1296,6 +1394,9 @@ def _impl_align(
                     orig_seg.ext.pop(k, None)
             if orig_seg.ext.get("alignment_status") == "aligned":
                 orig_seg.ext.pop("words_dirty", None)
+                realigned_segments.append(orig_seg.id)
+            elif orig_seg.ext.get("alignment_status") == "interpolated":
+                interpolated_segments.append(orig_seg.id)
     else:
         report = run_alignment(
             ir,
@@ -1411,6 +1512,10 @@ def _impl_align(
         align_result["unaligned_words"] = report["unaligned_words"]
     if subset_ids is not None:
         align_result["targeted_segments"] = sorted(subset_ids)
+        align_result["realigned_segments"] = sorted(realigned_segments)
+        align_result["interpolated_segments"] = sorted(interpolated_segments)
+        handled = set(realigned_segments) | set(interpolated_segments)
+        align_result["skipped_segments"] = sorted(subset_ids - handled)
     warnings = list(report.get("warnings") or [])
     if overwrote_backup is not None:
         align_result["overwrote_backup"] = overwrote_backup

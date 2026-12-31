@@ -1422,6 +1422,7 @@ def _impl_suggest_fx(
     font_style: str | None = None,
     avoid_bottom: int | None = None,
     bilingual_order: str | None = None,
+    punctuation: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     proj = project_dir()
@@ -1489,6 +1490,25 @@ def _impl_suggest_fx(
             result["adjustments"].append(
                 f"raised safe_zones.bottom from {old_bottom}px to {new_bottom}px (--avoid-bottom)"
             )
+    if punctuation is not None:
+        punct_key = punctuation.strip().lower()
+        if punct_key not in {"clean", "preserve_commas", "preserve_all"}:
+            raise SubhueError(
+                "BAD_PUNCTUATION_MODE",
+                f"unsupported punctuation mode: {punctuation!r}",
+                details={"options": ["clean", "preserve_commas", "preserve_all"]},
+            )
+        result["fx_plan"]["punctuation"] = punct_key
+        if punct_key == "preserve_commas":
+            result["fx_plan"]["strip_trailing_punct"] = True
+            result["fx_plan"]["replace_inner_cjk_punct"] = False
+        elif punct_key == "preserve_all":
+            result["fx_plan"]["strip_trailing_punct"] = False
+            result["fx_plan"]["replace_inner_cjk_punct"] = False
+        else:
+            result["fx_plan"]["strip_trailing_punct"] = True
+            result["fx_plan"]["replace_inner_cjk_punct"] = True
+        result["adjustments"].append(f"set punctuation={punct_key!r} (--punctuation)")
     plan = FxPlan.model_validate(result["fx_plan"])
     dirs = font_search_dirs(cfg, ws.project_dir)
     font_check = _check_plan_fonts(ir, plan, plan_font_families(plan), dirs)
@@ -1637,6 +1657,11 @@ def suggest_fx_cmd(
         "--bilingual-order",
         help="override stacking order: tr_top (translation above source; default for non-singing) | orig_top (source above translation; concerts/MVs)",
     ),
+    punctuation: str | None = typer.Option(
+        None,
+        "--punctuation",
+        help="render-time punctuation policy: clean | preserve_commas | preserve_all",
+    ),
 ) -> None:
     return guarded(_impl_suggest_fx)(
         video,
@@ -1654,6 +1679,7 @@ def suggest_fx_cmd(
         font_style,
         avoid_bottom,
         bilingual_order,
+        punctuation,
     )
 
 

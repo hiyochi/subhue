@@ -62,8 +62,26 @@ def _find_seg_stage(ws: Workspace, *, with_ref: bool = False, compact: bool = Fa
     return stage
 
 
+def _segment_timing_anomalies(seg) -> list[str]:
+    """Return lightweight anomaly flags for stretched words, long pauses, or >8s cues."""
+    flags: list[str] = []
+    dur = max(0, seg.end_ms - seg.start_ms)
+    if seg.kind in {"speech", "singing"} and dur > 8000:
+        flags.append("long_cue")
+    if seg.words:
+        ordered = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms))
+        if any((w.end_ms - w.start_ms) >= 3000 for w in ordered):
+            flags.append("stretched_word")
+        if any((ordered[i + 1].start_ms - ordered[i].end_ms) >= 2000 for i in range(len(ordered) - 1)):
+            flags.append("internal_word_gap")
+    return flags
+
+
 def _seg_payload(seg, *, include_words: bool = False) -> dict[str, Any]:
     data = seg.model_dump(mode="json", exclude={"words"} if not include_words else None)
+    anomalies = _segment_timing_anomalies(seg)
+    if anomalies:
+        data["timing_anomalies"] = anomalies
     if include_words:
         data["words"] = [w.model_dump(mode="json") for w in seg.words]
     return data
@@ -249,6 +267,7 @@ def _impl_view(
                     "color_spans": [c.model_dump() for c in s.color_spans],
                     "alignment_status": s.ext.get("alignment_status"),
                     **({"words_dirty": True} if s.ext.get("words_dirty") else {}),
+                    **({"timing_anomalies": _anom} if (_anom := _segment_timing_anomalies(s)) else {}),
                     "word_count": len(s.words),
                     "translations": s.translations,
                     "translation_color_spans": {
@@ -270,6 +289,9 @@ def _impl_view(
             compact_payload["unclosed_quotes_in_context"] = unclosed_quotes
         if prior_term_translations:
             compact_payload["prior_term_translations"] = prior_term_translations
+        anomaly_seg_ids = [s.id for s in window_segs if _segment_timing_anomalies(s)]
+        if anomaly_seg_ids:
+            compact_payload["timing_anomaly_seg_ids"] = anomaly_seg_ids
         return compact_payload
     start, end = _parse_window(window, total)
     return {
@@ -672,12 +694,9 @@ def _impl_patch(
     if summary.get("warnings"):
         patch_resp.setdefault("warnings", []).extend(summary["warnings"])
     if mode == "proofread":
-        stale_align_ids = [
-            s.id
-            for s in new_ir.segments
-            if s.ext.get("alignment_status") == "stale"
-            or (s.ext.get("words_dirty") and s.ext.get("alignment_status") != "aligned")
-        ]
+        from ..schema.ir import is_segment_alignment_dirty
+
+        stale_align_ids = [s.id for s in new_ir.segments if is_segment_alignment_dirty(s)]
         if stale_align_ids:
             manifest_data = ws.load_manifest()
             inferred_aligner = str(manifest_data.get("aligner") or "").strip()
@@ -710,6 +729,15 @@ def _impl_patch(
                 "reason": "stale_alignment_after_proofread",
                 "seg_ids": stale_align_ids,
             }
+        else:
+            # Explicitly confirm if text edits were remapped/interpolated in place without leaving stale cues.
+            edited_statuses = {
+                d["seg_id"]: d["alignment_status"]
+                for d in summary.get("dirty_segments") or []
+                if isinstance(d, dict) and d.get("seg_id")
+            }
+            if edited_statuses:
+                patch_resp["align_status_summary"] = edited_statuses
     return patch_resp
 
 

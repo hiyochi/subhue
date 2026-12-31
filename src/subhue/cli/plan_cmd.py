@@ -874,8 +874,7 @@ def _impl_verify(
 
     max_orig_cps = 0.0
     max_tr_cps = 0.0
-    loose_bound_count = 0
-    tr_high_cps_count = 0
+    loose_bound_seg_ids: list[str] = []
     by_track_qa: dict[int, list[Any]] = {}
     for seg in ir.segments:
         by_track_qa.setdefault(seg.track, []).append(seg)
@@ -887,33 +886,91 @@ def _impl_verify(
             if tr_txt and tr_txt.strip():
                 t_cps = _grapheme_len(tr_txt) / (dur / 1000.0)
                 max_tr_cps = max(max_tr_cps, t_cps)
-                if t_cps > 10.0:
-                    tr_high_cps_count += 1
         if seg.words:
             lead = seg.words[0].start_ms - seg.start_ms
             trail = seg.end_ms - seg.words[-1].end_ms
             if lead > 800 or trail > 800:
-                loose_bound_count += 1
-    adjacent_dup_count = 0
+                loose_bound_seg_ids.append(seg.id)
+    adjacent_dup_seg_ids: list[str] = []
     for track_segs in by_track_qa.values():
         track_segs.sort(key=lambda s: (s.start_ms, s.end_ms, s.id))
         for a, b in itertools.pairwise(track_segs):
             if a.text.strip() and a.text.strip().lower() == b.text.strip().lower():
-                adjacent_dup_count += 1
-    issue_codes = [str(i.get("code") or "") for i in lint["issues"]]
-    qa_summary = {
+                adjacent_dup_seg_ids.append(b.id)
+
+    active_issues = [i for i in lint["issues"] if not i.get("accepted")]
+    waived_issues = [i for i in lint["issues"] if i.get("accepted")]
+
+    def _active_seg_ids(code: str, *, require_lang: bool = False) -> list[str]:
+        out_ids: list[str] = []
+        for item in active_issues:
+            if str(item.get("code") or "") != code:
+                continue
+            if require_lang and not item.get("lang"):
+                continue
+            sid = item.get("seg_id")
+            if sid:
+                s_str = str(sid)
+                if s_str not in out_ids:
+                    out_ids.append(s_str)
+        return out_ids
+
+    tr_high_cps_ids = _active_seg_ids("HIGH_CPS", require_lang=True)
+    stretched_word_ids = _active_seg_ids("STRETCHED_WORD")
+    collapsed_span_ids = _active_seg_ids("ALIGN_COLLAPSED")
+    internal_gap_ids = _active_seg_ids("INTERNAL_WORD_GAP")
+    timing_squeeze_ids = _active_seg_ids("TIMING_SQUEEZE")
+    glossary_leak_ids = _active_seg_ids("GLOSSARY_TERM_LEAK")
+    split_tr_imbalance_ids = _active_seg_ids("SPLIT_TR_IMBALANCE")
+
+    waived_by_code: dict[str, int] = {}
+    waived_seg_ids: dict[str, list[str]] = {}
+    for w_item in waived_issues:
+        w_code = str(w_item.get("waived_code") or w_item.get("code") or "")
+        if not w_code:
+            continue
+        waived_by_code[w_code] = waived_by_code.get(w_code, 0) + 1
+        sid = w_item.get("seg_id")
+        if sid:
+            s_list = waived_seg_ids.setdefault(w_code, [])
+            if str(sid) not in s_list:
+                s_list.append(str(sid))
+
+    issue_seg_ids = {
+        k: v
+        for k, v in {
+            "HIGH_CPS": tr_high_cps_ids,
+            "STRETCHED_WORD": stretched_word_ids,
+            "ALIGN_COLLAPSED": collapsed_span_ids,
+            "INTERNAL_WORD_GAP": internal_gap_ids,
+            "TIMING_SQUEEZE": timing_squeeze_ids,
+            "GLOSSARY_TERM_LEAK": glossary_leak_ids,
+            "SPLIT_TR_IMBALANCE": split_tr_imbalance_ids,
+            "LOOSE_BOUND": loose_bound_seg_ids,
+            "ADJACENT_DUP": adjacent_dup_seg_ids,
+        }.items()
+        if v
+    }
+
+    qa_summary: dict[str, Any] = {
         "max_orig_cps": round(max_orig_cps, 2),
         "max_tr_cps": round(max_tr_cps, 2),
-        "tr_high_cps_count": tr_high_cps_count,
-        "stretched_word_count": sum(1 for c in issue_codes if c == "STRETCHED_WORD"),
-        "collapsed_span_count": sum(1 for c in issue_codes if c == "ALIGN_COLLAPSED"),
-        "internal_gap_count": sum(1 for c in issue_codes if c == "INTERNAL_WORD_GAP"),
-        "timing_squeeze_count": sum(1 for c in issue_codes if c == "TIMING_SQUEEZE"),
-        "glossary_leak_count": sum(1 for c in issue_codes if c == "GLOSSARY_TERM_LEAK"),
-        "split_tr_imbalance_count": sum(1 for c in issue_codes if c == "SPLIT_TR_IMBALANCE"),
-        "loose_bound_count": loose_bound_count,
-        "adjacent_dup_count": adjacent_dup_count,
+        "tr_high_cps_count": len(tr_high_cps_ids),
+        "stretched_word_count": len(stretched_word_ids),
+        "collapsed_span_count": len(collapsed_span_ids),
+        "internal_gap_count": len(internal_gap_ids),
+        "timing_squeeze_count": len(timing_squeeze_ids),
+        "glossary_leak_count": len(glossary_leak_ids),
+        "split_tr_imbalance_count": len(split_tr_imbalance_ids),
+        "loose_bound_count": len(loose_bound_seg_ids),
+        "adjacent_dup_count": len(adjacent_dup_seg_ids),
+        "waived_count": len(waived_issues),
     }
+    if waived_by_code:
+        qa_summary["waived_by_code"] = waived_by_code
+        qa_summary["waived_seg_ids"] = waived_seg_ids
+    if issue_seg_ids:
+        qa_summary["issue_seg_ids"] = issue_seg_ids
 
     payload: dict[str, Any] = {
         "ok": True,

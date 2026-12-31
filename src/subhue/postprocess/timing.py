@@ -4,7 +4,7 @@ import itertools
 import re
 from typing import Any
 
-from ..align.helpers import mark_overlapping_tracks, tighten_segment_to_words
+from ..align.helpers import mark_overlapping_tracks, tighten_segment_to_words, trim_stretched_speech_word
 from ..schema.ir import Segment, TranscriptIR, Word
 from .resegment import _ends_hard_punct, _is_cjk_text, _join_words_fallback, _should_avoid_split, _slice_text_by_words
 
@@ -183,28 +183,8 @@ def _trim_stretched_words(
     *,
     tail_pad_ms: int = 80,
 ) -> bool:
-    """Pull back anomalously stretched speech word tails using VAD speech intervals."""
-    if seg.kind != "speech" or not seg.words or not intervals:
-        return False
-    seg_dur = seg.end_ms - seg.start_ms
-    if seg_dur < 3500:
-        return False
-    longest_w = max(seg.words, key=lambda w: w.end_ms - w.start_ms)
-    w_dur = longest_w.end_ms - longest_w.start_ms
-    if w_dur < 3000 or w_dur / seg_dur < 0.65:
-        return False
-    if longest_w is not seg.words[-1]:
-        return False
-    # Find the first VAD interval overlapping the stretched word start window.
-    overlapping = [(s, e) for s, e in intervals if e > longest_w.start_ms and s < longest_w.end_ms]
-    if not overlapping:
-        return False
-    first_s, first_e = min(overlapping, key=lambda pair: pair[0])
-    target_end = min(longest_w.end_ms, max(longest_w.start_ms + 120, first_e + tail_pad_ms))
-    if first_s <= longest_w.start_ms + 500 and longest_w.end_ms - target_end >= 1000:
-        longest_w.end_ms = target_end
-        seg.end_ms = max(seg.start_ms + 120, max(w.end_ms for w in seg.words))
-        seg.ext["stretched_word_trimmed"] = True
+    """Pull back anomalously stretched leading/trailing speech words using VAD speech intervals."""
+    if trim_stretched_speech_word(seg, intervals, tail_pad_ms=tail_pad_ms):
         _clamp_words(seg)
         return True
     return False

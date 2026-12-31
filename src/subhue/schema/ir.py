@@ -15,6 +15,12 @@ TEXT_SOURCES = ("asr", "reference", "manual")
 ALIGNMENT_STATUSES = ("aligned", "interpolated", "coarse", "stale")
 
 
+def is_segment_alignment_dirty(seg: Segment) -> bool:
+    """Single source of truth for whether a segment needs scoped re-alignment."""
+    status = seg.ext.get("alignment_status")
+    return status == "stale" or (bool(seg.ext.get("words_dirty")) and status != "aligned")
+
+
 def split_graphemes(text: str) -> list[str]:
     return rex.findall(r"\X", text)
 

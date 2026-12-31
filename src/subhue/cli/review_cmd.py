@@ -50,24 +50,32 @@ def _tokenize_for_diff(text: str) -> list[tuple[str, str]]:
 
 
 def diff_transcripts(original: str, alternative: str) -> dict[str, Any]:
-    """Compare original IR text against a second ASR pass, ignoring punctuation/casing."""
+    """Compare original IR text against a second ASR pass, separating spelling/proper-noun variants."""
+    from .pipeline_cmd import _is_proper_noun_variant
+
     orig_toks = _tokenize_for_diff(original)
     alt_toks = _tokenize_for_diff(alternative)
     orig_norm = [t[1] for t in orig_toks]
     alt_norm = [t[1] for t in alt_toks]
     if not orig_norm and not alt_norm:
-        return {"similarity": 1.0, "disagreements": []}
+        return {"similarity": 1.0, "disagreements": [], "proper_noun_variants": []}
     matcher = difflib.SequenceMatcher(a=orig_norm, b=alt_norm, autojunk=False)
     disagreements: list[dict[str, str]] = []
+    proper_noun_variants: list[dict[str, str]] = []
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             continue
         orig_slice = " ".join(t[0] for t in orig_toks[i1:i2]).strip()
         alt_slice = " ".join(t[0] for t in alt_toks[j1:j2]).strip()
-        disagreements.append({"type": tag, "original": orig_slice, "alternative": alt_slice})
+        item = {"type": tag, "original": orig_slice, "alternative": alt_slice}
+        if tag == "replace" and _is_proper_noun_variant(orig_slice, alt_slice):
+            proper_noun_variants.append(item)
+        else:
+            disagreements.append(item)
     return {
         "similarity": round(matcher.ratio(), 3),
         "disagreements": disagreements,
+        "proper_noun_variants": proper_noun_variants,
     }
 
 
@@ -135,13 +143,16 @@ def _run_clip_cross_check(
         output = provider.transcribe(ctx)
     alt_text = " ".join(s.text.strip() for s in output.segments if s.text and s.text.strip()).strip()
     diff = diff_transcripts(orig_text, alt_text)
-    return {
+    cc_payload: dict[str, Any] = {
         "provider": output.provider or canonical,
         "model": output.model or model_override,
         "text": alt_text,
         "similarity": diff["similarity"],
         "disagreements": diff["disagreements"],
     }
+    if diff.get("proper_noun_variants"):
+        cc_payload["proper_noun_variants"] = diff["proper_noun_variants"]
+    return cc_payload
 
 
 def _collect_flagged_segments(ir, *, codes_filter: set[str] | None = None) -> list[dict[str, Any]]:
@@ -459,56 +470,92 @@ def _impl_review_clips(
 
     cross_check_summary: dict[str, Any] | None = None
     if cross_check and clips:
-        cc_provider = canonical_provider_name(cross_check)
-        clips_with_diff = 0
-        total_diffs = 0
-        resolved_model: str | None = cross_check_model
-        for entry in clips:
-            clip_media_raw = entry.get("audio_path") or entry.get("media_path")
-            if not clip_media_raw:
-                tmp_m4a = target_dir / f"clip_{entry['index']:03d}_{_fmt_file_tc(int(entry['start_ms']))}.m4a"
-                with atomic_media_output(tmp_m4a) as staged:
-                    encode_audio_chunk_capped(
-                        audio_src,
-                        staged,
-                        cfg,
-                        start_ms=int(entry["start_ms"]),
-                        end_ms=int(entry["end_ms"]),
-                        max_chunk_mb=2.0,
-                        center=audio_center,
-                        offset_ms=audio_offset_ms,
-                        audio_stream_index=audio_stream_index,
-                    )
-                entry["audio_path"] = str(tmp_m4a)
-                clip_media_raw = str(tmp_m4a)
-            clip_media = Path(clip_media_raw)
-            orig_text = " ".join(s["text"].strip() for s in entry["segments"] if s.get("text"))
-            cc_result = _run_clip_cross_check(
-                clip_media,
-                orig_text,
-                provider_name=cc_provider,
-                model_override=cross_check_model,
-                language=ir.source.primary_language,
-                cfg=cfg,
-                base_profile=profile,
-                profile_name=_profile_name,
-                project_root=ws.project_dir,
-                duration_ms=int(entry["duration_ms"]),
+        raw_providers = [p.strip() for p in cross_check.split(",") if p.strip()]
+        cc_providers = [canonical_provider_name(p) for p in raw_providers]
+        raw_models = [m.strip() or None for m in cross_check_model.split(",")] if cross_check_model else []
+        cc_models: list[str | None] = [
+            raw_models[i]
+            if i < len(raw_models)
+            else (raw_models[0] if len(raw_models) == 1 and len(cc_providers) == 1 else None)
+            for i in range(len(cc_providers))
+        ]
+        per_provider_stats: list[dict[str, Any]] = []
+        clips_with_diff_any = 0
+        total_diffs_all = 0
+        for p_idx, (cc_provider, cc_model) in enumerate(zip(cc_providers, cc_models, strict=True)):
+            p_clips_diff = 0
+            p_total_diffs = 0
+            p_total_variants = 0
+            resolved_model: str | None = cc_model
+            for entry in clips:
+                clip_media_raw = entry.get("audio_path") or entry.get("media_path")
+                if not clip_media_raw:
+                    tmp_m4a = target_dir / f"clip_{entry['index']:03d}_{_fmt_file_tc(int(entry['start_ms']))}.m4a"
+                    with atomic_media_output(tmp_m4a) as staged:
+                        encode_audio_chunk_capped(
+                            audio_src,
+                            staged,
+                            cfg,
+                            start_ms=int(entry["start_ms"]),
+                            end_ms=int(entry["end_ms"]),
+                            max_chunk_mb=2.0,
+                            center=audio_center,
+                            offset_ms=audio_offset_ms,
+                            audio_stream_index=audio_stream_index,
+                        )
+                    entry["audio_path"] = str(tmp_m4a)
+                    clip_media_raw = str(tmp_m4a)
+                clip_media = Path(clip_media_raw)
+                orig_text = " ".join(s["text"].strip() for s in entry["segments"] if s.get("text"))
+                cc_result = _run_clip_cross_check(
+                    clip_media,
+                    orig_text,
+                    provider_name=cc_provider,
+                    model_override=cc_model,
+                    language=ir.source.primary_language,
+                    cfg=cfg,
+                    base_profile=profile,
+                    profile_name=_profile_name,
+                    project_root=ws.project_dir,
+                    duration_ms=int(entry["duration_ms"]),
+                )
+                if p_idx == 0:
+                    entry["cross_check"] = cc_result
+                if len(cc_providers) > 1:
+                    entry.setdefault("cross_checks", []).append(cc_result)
+                if cc_result.get("model"):
+                    resolved_model = str(cc_result["model"])
+                n_diff = len(cc_result["disagreements"])
+                if n_diff > 0:
+                    p_clips_diff += 1
+                    p_total_diffs += n_diff
+                p_total_variants += len(cc_result.get("proper_noun_variants") or [])
+            p_stat: dict[str, Any] = {
+                "provider": cc_provider,
+                "model": resolved_model,
+                "clips_checked": len(clips),
+                "clips_with_disagreements": p_clips_diff,
+                "total_disagreements": p_total_diffs,
+            }
+            if p_total_variants > 0:
+                p_stat["total_proper_noun_variants"] = p_total_variants
+            per_provider_stats.append(p_stat)
+            total_diffs_all += p_total_diffs
+        if len(cc_providers) == 1:
+            cross_check_summary = per_provider_stats[0]
+        else:
+            clips_with_diff_any = sum(
+                1
+                for entry in clips
+                if any(len(cc.get("disagreements") or []) > 0 for cc in entry.get("cross_checks") or [])
             )
-            entry["cross_check"] = cc_result
-            if cc_result.get("model"):
-                resolved_model = str(cc_result["model"])
-            n_diff = len(cc_result["disagreements"])
-            if n_diff > 0:
-                clips_with_diff += 1
-                total_diffs += n_diff
-        cross_check_summary = {
-            "provider": cc_provider,
-            "model": resolved_model,
-            "clips_checked": len(clips),
-            "clips_with_disagreements": clips_with_diff,
-            "total_disagreements": total_diffs,
-        }
+            cross_check_summary = {
+                "providers": cc_providers,
+                "clips_checked": len(clips),
+                "clips_with_disagreements": clips_with_diff_any,
+                "total_disagreements": total_diffs_all,
+                "by_provider": per_provider_stats,
+            }
 
     ratio = round(total_clip_ms / duration_ms, 4) if duration_ms > 0 else 0.0
     manifest_payload: dict[str, Any] = {
@@ -575,7 +622,7 @@ def review_clips_cmd(
     cross_check: str | None = typer.Option(
         None,
         "--cross-check",
-        help="re-transcribe exported clips with a second ASR provider (e.g. faster-whisper) and report word diffs",
+        help="re-transcribe exported clips with one or more comma-separated ASR providers (e.g. cohere-asr,faster-whisper) and report word diffs",
     ),
     cross_check_model: str | None = typer.Option(
         None, "--cross-check-model", help="optional model override for --cross-check provider"

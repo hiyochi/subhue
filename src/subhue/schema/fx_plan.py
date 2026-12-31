@@ -95,6 +95,7 @@ class FxPlan(BaseModel):
     display_mode: Literal["bilingual", "translated_only", "original_only"] = "bilingual"
     bilingual_order: BilingualOrder = "orig_top"
     singing_layout: SingingLayout = "inherit"
+    punctuation: Literal["clean", "preserve_commas", "preserve_all"] | None = None
     strip_trailing_punct: bool = True
     replace_inner_cjk_punct: bool = True
     render_mode: Literal["char", "clip"] = "char"
@@ -169,6 +170,19 @@ class FxPlan(BaseModel):
     @classmethod
     def _validate_opt_fx_color(cls, v: str | None) -> str | None:
         return validate_hex_color(v) if v is not None else None
+
+    @model_validator(mode="after")
+    def _apply_punctuation_preset(self) -> FxPlan:
+        if self.punctuation == "preserve_commas":
+            self.strip_trailing_punct = True
+            self.replace_inner_cjk_punct = False
+        elif self.punctuation == "preserve_all":
+            self.strip_trailing_punct = False
+            self.replace_inner_cjk_punct = False
+        elif self.punctuation == "clean":
+            self.strip_trailing_punct = True
+            self.replace_inner_cjk_punct = True
+        return self
 
     def layer(self, name: str) -> int:
         return int(self.layers.get(name, 0))
