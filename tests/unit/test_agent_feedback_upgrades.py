@@ -573,8 +573,12 @@ def test_lint_unbalanced_quotes_and_fx_plan_safety_hints():
     }.issubset(fx_codes)
     assert all(i["severity"] == "info" for i in lint_fx_plan(ir, risky_plan))
 
-    # Clean default FxPlan emits zero safety warnings on speech
-    assert lint_fx_plan(ir, FxPlan()) == []
+    # Clean non-singing Chinese bilingual FxPlan (tr_top, matching landscape.json) emits zero safety hints.
+    assert lint_fx_plan(ir, FxPlan(bilingual_order="tr_top")) == []
+    # Bare FxPlan() defaults to orig_top, which emits an informational order reminder on non-singing zh bilingual.
+    default_issues = lint_fx_plan(ir, FxPlan())
+    assert [i["code"] for i in default_issues] == ["FX_ORIG_TOP_NON_SINGING"]
+    assert default_issues[0]["severity"] == "info"
 
 
 def test_fx_plan_baseline_drift_elevated_margin_and_verify(tmp_path: Path):
@@ -601,6 +605,7 @@ def test_fx_plan_baseline_drift_elevated_margin_and_verify(tmp_path: Path):
     ws.write_stage("07_formatted", ir)
 
     baseline_plan = FxPlan(
+        bilingual_order="tr_top",
         font="Nunito",
         translation_font="WenYuan Rounded SC",
         strip_trailing_punct=True,

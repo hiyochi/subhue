@@ -952,32 +952,80 @@ def build_fx_suggestion(
         }
         adjustments.append(f"added title_card ({tc_start}-{tc_end}ms)")
 
-    # Upgrade Latin-only primary font when orig segments or title_card contain CJK/kana characters.
+    # Upgrade Latin-only primary font when orig segments or title_card contain CJK/kana characters,
+    # picking the first candidate that actually covers all required glyphs when font dirs are available.
     if not preset:
         orig_all_text = "".join(orig_texts)
         if plan_data.get("title_card"):
-            orig_all_text += str(plan_data["title_card"].get("title") or "")
-            orig_all_text += str(plan_data["title_card"].get("subtitle") or "")
+            tc_title = str(plan_data["title_card"].get("title") or "")
+            tc_sub = str(plan_data["title_card"].get("subtitle") or "")
+            orig_all_text += tc_title
+            # Chinese-only title_card subtitles render in translation_font (CardSub), so only include
+            # kana-bearing or non-translated subtitles in the primary font coverage check.
+            sub_has_han = bool(_HAN_RE.search(tc_sub))
+            sub_has_kana = bool(_KANA_RE.search(tc_sub))
+            if not (plan_data.get("translation_font") and sub_has_han and not sub_has_kana):
+                orig_all_text += tc_sub
         has_kana = bool(_KANA_RE.search(orig_all_text))
         has_han = bool(_HAN_RE.search(orig_all_text))
-        if orig_lang == "en" and (has_kana or has_han):
+        if (orig_lang == "en" and (has_kana or has_han)) or (has_kana and has_han):
             cjk_lang = "ja" if has_kana else "zh"
+            alt_cjk_lang = "zh" if cjk_lang == "ja" else "ja"
             known_families_cjk = (
                 installed_families if installed_families is not None else _installed_font_families(cfg, project_dir)
             )
-            cjk_pref = recommend_font_for_lang(
-                cjk_lang,
-                style_category,
-                installed_families=known_families_cjk,
-                custom_chains=merged_chains or None,
+            primary_chain = list(
+                _FONT_CANDIDATES.get((cjk_lang, style_category)) or _FONT_CANDIDATES.get((cjk_lang, "sans")) or []
             )
-            if not cjk_pref or (known_families_cjk and not _family_installed(cjk_pref, known_families_cjk)):
-                cjk_fb_list = (
-                    ("Source Han Sans JP", "Source Han Sans CN", "Noto Sans JP", "Noto Sans SC")
-                    if cjk_lang == "ja"
-                    else ("Source Han Sans CN", "Source Han Sans JP", "Noto Sans SC", "Noto Sans JP")
-                )
-                cjk_pref = next((f for f in cjk_fb_list if _family_installed(f, known_families_cjk)), cjk_pref)
+            alt_chain = list(
+                _FONT_CANDIDATES.get((alt_cjk_lang, style_category))
+                or _FONT_CANDIDATES.get((alt_cjk_lang, "sans"))
+                or []
+            )
+            base_fallbacks = (
+                ["Source Han Sans CN", "Source Han Sans JP", "Noto Sans SC", "Noto Sans JP"]
+                if has_han and not has_kana
+                else ["Source Han Sans JP", "Source Han Sans CN", "Noto Sans JP", "Noto Sans SC"]
+            )
+            ordered_cands: list[str] = []
+            seen_cands: set[str] = set()
+            for fam in [*primary_chain, *alt_chain, *base_fallbacks]:
+                low_f = fam.lower()
+                if low_f not in seen_cands:
+                    seen_cands.add(low_f)
+                    ordered_cands.append(fam)
+            installed_cands = (
+                [f for f in ordered_cands if _family_installed(f, known_families_cjk)]
+                if known_families_cjk
+                else ordered_cands
+            )
+            if not installed_cands:
+                installed_cands = ordered_cands
+            cjk_pref: str | None = installed_cands[0] if installed_cands else None
+            # Verify actual glyph coverage across mixed kana + simplified/traditional Han.
+            if project_dir is not None and installed_cands:
+                try:
+                    from .fonts import check_fonts, font_search_dirs
+
+                    search_dirs = font_search_dirs(cfg, project_dir)
+                    best_fam = cjk_pref
+                    best_missing = 10**9
+                    for cand in installed_cands:
+                        chk = check_fonts([cand], orig_all_text, search_dirs)
+                        if chk.get("missing_fonts"):
+                            continue
+                        miss_cnt = len(chk.get("missing_glyphs") or [])
+                        if miss_cnt == 0:
+                            best_fam = cand
+                            best_missing = 0
+                            break
+                        if miss_cnt < best_missing:
+                            best_fam = cand
+                            best_missing = miss_cnt
+                    if best_fam is not None:
+                        cjk_pref = best_fam
+                except Exception:
+                    pass
             prev_font = str(plan_data.get("font") or "")
             if cjk_pref and cjk_pref.lower() != prev_font.lower():
                 plan_data["font"] = cjk_pref

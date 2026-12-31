@@ -856,10 +856,13 @@ def build_extra_styles(
             )
         )
         if tc.subtitle:
+            has_han = any("\u3400" <= ch <= "\u4dbf" or "\u4e00" <= ch <= "\u9fff" for ch in tc.subtitle)
+            has_kana = any("\u3040" <= ch <= "\u30ff" for ch in tc.subtitle)
+            sub_face = plan.translation_font if plan.translation_font and has_han and not has_kana else plan.font
             extra_styles.append(
                 style_line(
                     "CardSub",
-                    plan.font,
+                    sub_face,
                     max(14, round(28 * scale_y)),
                     tc.sub_color,
                     tc.text_outline_color,

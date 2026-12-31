@@ -375,7 +375,13 @@ def check_plan_fonts(ir, plan, families: list[str], dirs: list[Path]) -> dict[st
         else:
             orig_parts.append(plan.title_card.title)
         if plan.title_card.subtitle:
-            orig_parts.append(plan.title_card.subtitle)
+            sub_txt = plan.title_card.subtitle
+            sub_has_han = any("\u3400" <= ch <= "\u4dbf" or "\u4e00" <= ch <= "\u9fff" for ch in sub_txt)
+            sub_has_kana = any("\u3040" <= ch <= "\u30ff" for ch in sub_txt)
+            if plan.translation_font and sub_has_han and not sub_has_kana:
+                tr_parts.append(sub_txt)
+            else:
+                orig_parts.append(sub_txt)
     for badge in plan.calls:
         if plan.accent_font:
             accent_parts.append(badge.text)

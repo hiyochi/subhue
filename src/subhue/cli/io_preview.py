@@ -37,6 +37,23 @@ def parse_sheet(sheet: str | None) -> tuple[int, int] | None:
     return cols, rows
 
 
+def _frame_visual_lines(seg: Any, primary_lang: str | None, plan: FxPlan) -> list[str]:
+    """Return top-to-bottom labeled subtitle lines using the frame's actual script/language."""
+    from ..export.fx_suggest import _detect_script_lang
+
+    orig_lang = primary_lang or "und"
+    if seg is not None and getattr(seg, "text", "").strip():
+        orig_lang = _detect_script_lang([seg.text], getattr(seg, "language", None) or primary_lang)
+    tr_lang = str(plan.translation_language or "und")
+    if plan.display_mode == "translated_only":
+        return [f"translation ({tr_lang})"]
+    if plan.display_mode == "original_only":
+        return [f"orig ({orig_lang})"]
+    if plan.bilingual_order == "tr_top":
+        return [f"translation ({tr_lang})", f"orig ({orig_lang})"]
+    return [f"orig ({orig_lang})", f"translation ({tr_lang})"]
+
+
 def segment_at(ir, at_ms: int):
     for seg in ir.segments:
         if seg.track == 0 and seg.start_ms <= at_ms < seg.end_ms:
@@ -253,6 +270,7 @@ def run_preview_frame(
         )
         telemetry["bilingual_order"] = plan.bilingual_order
         telemetry["visual_order"] = visual_order
+        telemetry["visual_lines"] = _frame_visual_lines(seg, ir.source.primary_language, plan)
         frames.append(
             {
                 "at_ms": at_ms,

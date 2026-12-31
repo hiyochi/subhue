@@ -42,6 +42,33 @@ def resolve_qwen_asr_model(value: str | None) -> str | None:
     return None
 
 
+def _has_embedded_non_dominant_script(texts: list[str], primary_lang: str) -> bool:
+    """Detect whether a transcript contains significant secondary-script lines (e.g. kana/CJK in English)."""
+    if primary_lang == "en":
+        return any(re.search(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]", t) for t in texts if t)
+    if primary_lang == "ja":
+        latin_lines = sum(1 for t in texts if t and len(re.findall(r"[A-Za-z]", t)) >= 12)
+        return latin_lines >= 2
+    return False
+
+
+def _build_missing_lang_warning(texts: list[str], suggested_language: str | None) -> str:
+    if not suggested_language:
+        return (
+            "long-audio qwen3-asr ran without explicit --language; pass --language <code> to avoid cross-language drift"
+        )
+    if _has_embedded_non_dominant_script(texts, suggested_language):
+        return (
+            f"long-audio qwen3-asr ran without explicit --language; dominant script looks like "
+            f"{suggested_language!r}, with mixed-script segments detected — omit `--language {suggested_language}` "
+            "if you want embedded foreign clips transcribed in their original script, or pass it to reduce drift"
+        )
+    return (
+        f"long-audio qwen3-asr ran without explicit --language; dominant script looks like "
+        f"{suggested_language!r} (pass `--language {suggested_language}` to reduce cross-language drift)"
+    )
+
+
 def select_qwen_asr_model(profile: dict[str, Any]) -> str:
     explicit = profile.get("qwen_asr_model")
     if explicit:
@@ -205,16 +232,9 @@ class QwenAsrProvider(Provider):
         warnings = list(result.get("warnings") or [])
         suggested_language: str | None = None
         if not ctx.extra.get("language"):
-            suggested_language = suggest_primary_language([s.text for s in segments if s.text])
-            if suggested_language:
-                warnings.append(
-                    f"long-audio qwen3-asr ran without explicit --language; dominant script looks like "
-                    f"{suggested_language!r} (pass `--language {suggested_language}` to reduce cross-language drift)"
-                )
-            else:
-                warnings.append(
-                    "long-audio qwen3-asr ran without explicit --language; pass --language <code> to avoid cross-language drift"
-                )
+            seg_texts = [s.text for s in segments if s.text]
+            suggested_language = suggest_primary_language(seg_texts)
+            warnings.append(_build_missing_lang_warning(seg_texts, suggested_language))
         report: dict[str, Any] = {
             "chunks": len(chunks),
             "chunk_ms": chunk_ms,

@@ -453,3 +453,94 @@ def test_verify_echoes_bilingual_order(tmp_path: Path, monkeypatch: pytest.Monke
     ws.write_stage("06_translated", ir)
     res = _impl_verify(str(video), None, bilingual_order="tr_top")
     assert res["bilingual_order"] == "tr_top"
+
+
+def test_suggest_fx_picks_glyph_complete_cjk_font_and_card_sub_uses_tr_font(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from subhue.cli.common import check_plan_fonts
+    from subhue.export.ass_fx import build_extra_styles
+    from subhue.schema.fx_plan import FxPlan, TitleCard
+
+    def _fake_check_fonts(families, text, dirs):
+        fam = families[0]
+        if fam == "M PLUS Rounded 1c":
+            return {"ok": False, "resolved": {}, "missing_fonts": [], "missing_glyphs": ["儿"]}
+        if fam == "Source Han Sans CN":
+            return {"ok": True, "resolved": {}, "missing_fonts": [], "missing_glyphs": []}
+        return {"ok": False, "resolved": {}, "missing_fonts": [], "missing_glyphs": ["お"]}
+
+    monkeypatch.setattr("subhue.export.fonts.check_fonts", _fake_check_fonts)
+    segs = [
+        Segment(
+            id="seg_0001",
+            start_ms=800,
+            end_ms=5200,
+            text="Hinamatsuri is a brilliant comedy essay about family, humor, and emotional payoffs.",
+        ),
+        Segment(
+            id="seg_0002",
+            start_ms=5500,
+            end_ms=8500,
+            text="It mixes deadpan timing with absurd situations that still feel genuinely heartfelt.",
+        ),
+        Segment(id="seg_0003", start_ms=8800, end_ms=10800, text="お前にムカついたからだ。"),
+    ]
+    ir = _make_ir(segs)
+    res = build_fx_suggestion(
+        ir,
+        {"fonts": {"preferred_style": "rounded"}},
+        sample_frames=False,
+        project_dir=tmp_path,
+        installed_families={"nunito", "m plus rounded 1c", "source han sans cn"},
+    )
+    assert res["font_selection"]["font"] == "Source Han Sans CN"
+
+    # Chinese-only title_card subtitle renders in translation_font without forcing orig font change.
+    plan = FxPlan(
+        font="Nunito",
+        translation_font="WenYuan Rounded SC",
+        title_card=TitleCard(start_ms=500, end_ms=4500, title="Hinamatsuri", subtitle="超能力女儿"),
+    )
+    styles, _, _ = build_extra_styles(plan, roles_used=set(), scale_y=1.0, editable=False)
+    card_sub = next(s for s in styles if s.startswith("Style: CardSub,"))
+    assert card_sub.startswith("Style: CardSub,WenYuan Rounded SC,")
+
+    routed_fonts: list[tuple[str, str]] = []
+
+    def _spy_check(families, text, dirs):
+        routed_fonts.append((families[0], text))
+        return {"ok": True, "resolved": {}, "missing_fonts": [], "missing_glyphs": []}
+
+    monkeypatch.setattr("subhue.export.fonts.check_fonts", _spy_check)
+    ir_en = _make_ir(
+        [Segment(id="seg_0001", start_ms=0, end_ms=2000, text="English only", translations={"zh-CN": "中"})]
+    )
+    check_plan_fonts(ir_en, plan, ["Nunito", "WenYuan Rounded SC"], [])
+    tr_checked = [txt for fam, txt in routed_fonts if fam == "WenYuan Rounded SC"]
+    orig_checked = [txt for fam, txt in routed_fonts if fam == "Nunito"]
+    assert any("超能力女儿" in txt for txt in tr_checked)
+    assert all("超能力女儿" not in txt for txt in orig_checked)
+
+
+def test_preview_frame_visual_lines_detects_per_frame_script() -> None:
+    from subhue.cli.io_preview import _frame_visual_lines
+    from subhue.schema.fx_plan import FxPlan
+
+    plan = FxPlan(display_mode="bilingual", bilingual_order="tr_top", translation_language="zh-CN")
+    seg_en = Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Hello world")
+    seg_ja = Segment(id="seg_0002", start_ms=2000, end_ms=4000, text="お前にムカついたからだ。")
+    assert _frame_visual_lines(seg_en, "en", plan) == ["translation (zh-CN)", "orig (en)"]
+    assert _frame_visual_lines(seg_ja, "en", plan) == ["translation (zh-CN)", "orig (ja)"]
+
+
+def test_qwen_missing_lang_warning_notes_mixed_scripts() -> None:
+    from subhue.providers.qwen_asr import _build_missing_lang_warning
+
+    mixed = _build_missing_lang_warning(["This is an English essay.", "お前にムカついた。"], "en")
+    assert "mixed-script" in mixed
+    assert "omit `--language en`" in mixed
+
+    pure = _build_missing_lang_warning(["This is an English essay.", "Pure English commentary."], "en")
+    assert "mixed-script" not in pure
+    assert "pass `--language en`" in pure
