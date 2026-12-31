@@ -779,6 +779,7 @@ def build_fx_suggestion(
         reason = theme["reason"]
     plan_data, preset_path = load_style_preset(preset_name, project_dir=project_dir)
     brightness = theme["palette"].get("stage_brightness")
+    mean_v = theme["palette"].get("mean_v")
     if not preset and has_singing and preset_name.startswith("live_concert_"):
         if brightness == "bright":
             orig_style = dict(plan_data.get("orig_style") or {})
@@ -791,6 +792,22 @@ def build_fx_suggestion(
         elif brightness == "dark" and float(plan_data.get("chorus_glow_blur", 6.0)) > 5.0:
             plan_data["chorus_glow_blur"] = 5.0
             adjustments.append("dark stage detected: capped chorus_glow_blur at 5.0 for crisp readability")
+    elif not preset and not has_singing and mean_v is not None and float(mean_v) >= 0.65:
+        orig_style = dict(plan_data.get("orig_style") or {})
+        tr_style = dict(plan_data.get("translation_style") or {})
+        old_ow = float(orig_style.get("outline_width", 2.4))
+        old_tw = float(tr_style.get("outline_width", 3.0))
+        new_ow = round(min(4.0, old_ow + 0.4), 2)
+        new_tw = round(min(4.0, old_tw + 0.4), 2)
+        if new_ow > old_ow or new_tw > old_tw:
+            orig_style["outline_width"] = new_ow
+            tr_style["outline_width"] = new_tw
+            plan_data["orig_style"] = orig_style
+            plan_data["translation_style"] = tr_style
+            adjustments.append(
+                f"bright video frames detected (mean_v={float(mean_v):.2f}): increased outline_width "
+                f"orig {old_ow}->{new_ow}, tr {old_tw}->{new_tw} for readability"
+            )
 
     if not preset and plan_data.get("karaoke"):
         want_k, k_reason = _karaoke_recommendation(ir)

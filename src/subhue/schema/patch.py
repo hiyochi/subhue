@@ -652,6 +652,7 @@ def apply_patch(
     id_cursor = [max(_max_seg_num(new_ir) + 1, int(min_next_seg_num or 1))]
     summaries: list[str] = []
     dirty_segments: list[dict[str, Any]] = []
+    review_warnings: list[str] = []
     structural = False
     for op in request.operations:
         if op.op not in allowed:
@@ -999,6 +1000,13 @@ def apply_patch(
             for code in raw_codes:
                 by_code[code] = {"code": code, "reason": reason}
             seg.ext["accepted_reviews"] = list(by_code.values())
+            seg_dur = max(0, seg.end_ms - seg.start_ms)
+            if (
+                {"STRETCHED_WORD", "ALIGN_COLLAPSED", "INTERNAL_WORD_GAP", "TIMING_SQUEEZE", "*"} & set(raw_codes)
+            ) and (seg_dur > 10_000 or seg.ext.get("align_note") == "collapsed_span"):
+                review_warnings.append(
+                    f"waived alignment warning on {seg.id} ({seg_dur}ms); confirm via audio/review-clips that this is not a real timing misalignment"
+                )
             summaries.append(f"accepted review on {seg.id} for {', '.join(raw_codes)} ({reason})")
         elif op.op == "clear_review":
             seg = _find_segment(new_ir, op.seg_id)
@@ -1036,6 +1044,8 @@ def apply_patch(
     }
     if dirty_segments:
         summary_out["dirty_segments"] = dirty_segments
+    if review_warnings:
+        summary_out["warnings"] = review_warnings
     if rebased_from is not None:
         summary_out["rebased_from_revision"] = rebased_from
     return new_ir, summary_out

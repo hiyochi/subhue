@@ -669,6 +669,8 @@ def _impl_patch(
     if dup_warnings:
         patch_resp["duplicate_warnings"] = dup_warnings
         patch_resp.setdefault("warnings", []).extend(w["message"] for w in dup_warnings)
+    if summary.get("warnings"):
+        patch_resp.setdefault("warnings", []).extend(summary["warnings"])
     if mode == "proofread":
         stale_align_ids = [
             s.id
@@ -881,6 +883,7 @@ def _impl_lint(
         raise
     except Exception:
         font_check = None
+    glossary_data = load_glossary(ws.project_dir, ws=ws)
     result = lint_ir(
         ir,
         manifest_stages=ws.manifest.get("stages"),
@@ -895,6 +898,7 @@ def _impl_lint(
         replace_inner_cjk_punct=bool(getattr(loaded_plan, "replace_inner_cjk_punct", True))
         if loaded_plan is not None
         else True,
+        glossary_terms=list(glossary_data.keys()),
     )
     if loaded_plan is not None:
         from ..postprocess.linter import lint_fx_plan

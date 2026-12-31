@@ -544,3 +544,146 @@ def test_qwen_missing_lang_warning_notes_mixed_scripts() -> None:
     pure = _build_missing_lang_warning(["This is an English essay.", "Pure English commentary."], "en")
     assert "mixed-script" not in pure
     assert "pass `--language en`" in pure
+
+
+def test_lint_internal_gap_timing_squeeze_glossary_leak_and_split_imbalance() -> None:
+    s1 = Segment(
+        id="seg_0162",
+        start_ms=1000,
+        end_ms=15647,
+        text="When I hear",
+        translations={"zh-CN": "每当我听见"},
+        words=_words([("When", 1000, 1300), ("I", 1300, 1500), ("hear", 1500, 15647)]),
+    )
+    s2 = Segment(
+        id="seg_0734",
+        start_ms=15647,
+        end_ms=16527,
+        text="that rock and roll, it gets down to my soul.",
+        translations={"zh-CN": "摇滚直击灵魂。"},
+    )
+    s3 = Segment(
+        id="seg_0495",
+        start_ms=20000,
+        end_ms=29840,
+        text="story is",
+        translations={"zh-CN": "故事"},
+        words=_words([("story", 20000, 20200), ("is", 29600, 29840)]),
+    )
+    s4 = Segment(
+        id="seg_0496",
+        start_ms=29840,
+        end_ms=30700,
+        text="two chapters only.",
+        translations={"zh-CN": "其实真的只有两话而已啊。"},
+    )
+    s5 = Segment(
+        id="seg_0753",
+        start_ms=32000,
+        end_ms=35000,
+        text="Robo-Nitta drives.",
+        translations={"zh-CN": "Robo-Nitta 在开车。"},
+    )
+    ir = _make_ir([s1, s2, s3, s4, s5])
+    res = lint_ir(ir, display_mode="bilingual", target_language="zh-CN", glossary_terms=["Nitta"])
+    codes = {i["code"] for i in res["issues"]}
+    assert "STRETCHED_WORD" in codes
+    assert "TIMING_SQUEEZE" in codes
+    assert "INTERNAL_WORD_GAP" in codes
+    assert "SPLIT_TR_IMBALANCE" in codes
+    assert "GLOSSARY_TERM_LEAK" in codes
+
+
+def test_accept_review_emits_warning_for_long_stretched_word() -> None:
+    seg = Segment(
+        id="seg_0162",
+        start_ms=1000,
+        end_ms=15647,
+        text="When I hear",
+        words=_words([("When", 1000, 1300), ("I", 1300, 1500), ("hear", 1500, 15647)]),
+    )
+    ir = _make_ir([seg])
+    req = PatchRequest.model_validate(
+        {
+            "base_revision": ir.revision,
+            "mode": "proofread",
+            "operations": [
+                {"op": "accept_review", "seg_id": "seg_0162", "codes": ["STRETCHED_WORD"], "reason": "checked"}
+            ],
+        }
+    )
+    _new_ir, summary = apply_patch(ir, req)
+    assert any("seg_0162" in w and "misalignment" in w for w in summary.get("warnings", []))
+
+
+def test_suggest_fx_boosts_outline_on_bright_non_singing_video() -> None:
+    segs = [Segment(id="seg_0001", start_ms=0, end_ms=3000, text="Manga essay line.")]
+    ir = _make_ir(segs)
+    bright_pixels = [(220, 220, 220)] * 20
+    from unittest.mock import patch
+
+    with patch("subhue.export.fx_suggest.sample_video_palette", return_value=bright_pixels):
+        res = build_fx_suggestion(ir, {}, video_path=Path("dummy.mp4"), sample_frames=True)
+    assert float(res["fx_plan"]["orig_style"]["outline_width"]) >= 2.8
+    assert any("bright video frames detected" in a for a in res["adjustments"])
+
+
+def test_bbox_telemetry_flags_low_contrast_on_bright_background(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from subhue.cli.io_preview import bbox_telemetry
+    from subhue.schema.fx_plan import FxPlan
+
+    base_png = tmp_path / "base.png"
+    with_png = tmp_path / "with.png"
+    base = Image.new("RGB", (200, 100), (245, 245, 245))
+    overlay = base.copy()
+    for x in range(40, 160):
+        for y in range(60, 85):
+            overlay.putpixel((x, y), (20, 20, 20))
+    base.save(base_png)
+    overlay.save(with_png)
+
+    thin_plan = FxPlan(orig_style={"outline_width": 2.4})
+    tel_thin = bbox_telemetry(with_png, base_png, thin_plan, 1.0, orig_lines=1, tr_lines=1)
+    assert tel_thin["low_contrast"] is True
+    assert tel_thin["bg_mean_luma"] >= 240.0
+
+    thick_plan = FxPlan(orig_style={"outline_width": 3.0})
+    tel_thick = bbox_telemetry(with_png, base_png, thick_plan, 1.0, orig_lines=1, tr_lines=1)
+    assert tel_thick["low_contrast"] is False
+
+
+def test_merge_short_merges_dangling_english_and_cjk_micro_lines() -> None:
+    en1 = Segment(id="seg_0001", start_ms=0, end_ms=650, text="The")
+    en2 = Segment(id="seg_0002", start_ms=700, end_ms=2500, text="rest of the cast")
+    merged_en, cnt_en = merge_short_segments([en1, en2], min_duration_ms=600)
+    assert cnt_en == 1
+    assert merged_en[0].text == "The rest of the cast"
+
+    ja1 = Segment(id="seg_0003", start_ms=5000, end_ms=5600, text="何", language="ja")
+    ja2 = Segment(id="seg_0004", start_ms=5650, end_ms=6300, text="してきた？", language="ja")
+    merged_ja, cnt_ja = merge_short_segments([ja1, ja2], min_duration_ms=600)
+    assert cnt_ja == 1
+    assert merged_ja[0].text == "何してきた？"
+
+
+def test_verify_includes_qa_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from subhue.cli.plan_cmd import _impl_verify
+
+    monkeypatch.chdir(tmp_path)
+    video = tmp_path / "essay.webm"
+    video.write_bytes(b"fake video bytes")
+    ws = Workspace.create(tmp_path, video)
+    ir = _make_ir(
+        [
+            Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Repeat line", translations={"zh-CN": "重复行"}),
+            Segment(id="seg_0002", start_ms=2000, end_ms=4000, text="Repeat line", translations={"zh-CN": "重复行"}),
+        ]
+    )
+    ws.write_stage("06_translated", ir)
+    res = _impl_verify(str(video), None, bilingual_order="tr_top")
+    qa = res["qa_summary"]
+    assert qa["adjacent_dup_count"] == 1
+    assert qa["max_orig_cps"] == 5.5
+    assert qa["max_tr_cps"] == 1.5

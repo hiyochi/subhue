@@ -810,11 +810,15 @@ def _impl_verify(
         display_mode=plan.display_mode,
         target_language=plan.translation_language,
     )
+    from .common import load_glossary
+
+    glossary_data = load_glossary(ws.project_dir, ws=ws)
     lint = lint_ir(
         ir,
         manifest_stages=ws.manifest.get("stages"),
         display_mode=plan.display_mode,
         target_language=plan.translation_language,
+        glossary_terms=list(glossary_data.keys()),
     )
     if resolved_fx_plan:
         from ..postprocess.linter import lint_fx_plan
@@ -864,6 +868,53 @@ def _impl_verify(
     else:
         delivery_status = "ready"
 
+    import itertools
+
+    from ..schema.ir import grapheme_len as _grapheme_len
+
+    max_orig_cps = 0.0
+    max_tr_cps = 0.0
+    loose_bound_count = 0
+    tr_high_cps_count = 0
+    by_track_qa: dict[int, list[Any]] = {}
+    for seg in ir.segments:
+        by_track_qa.setdefault(seg.track, []).append(seg)
+        dur = max(0, seg.end_ms - seg.start_ms)
+        if dur > 0 and seg.text.strip():
+            o_cps = _grapheme_len(seg.text) / (dur / 1000.0)
+            max_orig_cps = max(max_orig_cps, o_cps)
+            tr_txt = seg.translations.get(plan.translation_language or "", "")
+            if tr_txt and tr_txt.strip():
+                t_cps = _grapheme_len(tr_txt) / (dur / 1000.0)
+                max_tr_cps = max(max_tr_cps, t_cps)
+                if t_cps > 10.0:
+                    tr_high_cps_count += 1
+        if seg.words:
+            lead = seg.words[0].start_ms - seg.start_ms
+            trail = seg.end_ms - seg.words[-1].end_ms
+            if lead > 800 or trail > 800:
+                loose_bound_count += 1
+    adjacent_dup_count = 0
+    for track_segs in by_track_qa.values():
+        track_segs.sort(key=lambda s: (s.start_ms, s.end_ms, s.id))
+        for a, b in itertools.pairwise(track_segs):
+            if a.text.strip() and a.text.strip().lower() == b.text.strip().lower():
+                adjacent_dup_count += 1
+    issue_codes = [str(i.get("code") or "") for i in lint["issues"]]
+    qa_summary = {
+        "max_orig_cps": round(max_orig_cps, 2),
+        "max_tr_cps": round(max_tr_cps, 2),
+        "tr_high_cps_count": tr_high_cps_count,
+        "stretched_word_count": sum(1 for c in issue_codes if c == "STRETCHED_WORD"),
+        "collapsed_span_count": sum(1 for c in issue_codes if c == "ALIGN_COLLAPSED"),
+        "internal_gap_count": sum(1 for c in issue_codes if c == "INTERNAL_WORD_GAP"),
+        "timing_squeeze_count": sum(1 for c in issue_codes if c == "TIMING_SQUEEZE"),
+        "glossary_leak_count": sum(1 for c in issue_codes if c == "GLOSSARY_TERM_LEAK"),
+        "split_tr_imbalance_count": sum(1 for c in issue_codes if c == "SPLIT_TR_IMBALANCE"),
+        "loose_bound_count": loose_bound_count,
+        "adjacent_dup_count": adjacent_dup_count,
+    }
+
     payload: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -881,6 +932,7 @@ def _impl_verify(
         "stale": stale_stages,
         "coverage": coverage,
         "lint": {"ok": lint["ok"], "counts": lint["counts"]},
+        "qa_summary": qa_summary,
         "storage": ws.storage_breakdown(),
         "artifact": artifact_info,
     }

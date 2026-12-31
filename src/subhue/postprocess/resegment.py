@@ -777,19 +777,26 @@ def merge_short_segments(
     merged_total = 0
     output: list[Segment] = []
 
+    _DANGLING_ONE_WORD = frozenset({"oh", "see", "yep", "yeah", "well", "and", "but", "or", "so", "if", "yet", "now"})
+
     def _is_short_frag(seg: Segment, cjk: bool) -> bool:
         if not include_singing and seg.kind == "singing":
             return False
         if seg.kind != "speech":
             return False
         dur = max(0, seg.end_ms - seg.start_ms)
+        stripped = seg.text.strip()
         if dur < min_duration_ms:
             return True
-        if not cjk:
-            tok_count = len(seg.text.split())
-            if tok_count < min_words and dur < max(min_duration_ms * 2, 1600):
+        if cjk:
+            core = re.sub(r"[\s。！？!?.,，、；;：:\"“”'’（）()「」『』]", "", stripped)
+            return bool(len(core) <= 2 and dur < 1200)
+        tokens = stripped.split()
+        if len(tokens) == 1:
+            tok_low = _strip_edge_punct(tokens[0]).lower()
+            if tok_low in _NO_SPLIT_AFTER or tok_low in _DANGLING_ONE_WORD or tok_low.endswith("'s"):
                 return True
-        return False
+        return bool(len(tokens) < min_words and dur < max(min_duration_ms * 2, 1600))
 
     def _combine(left: Segment, right: Segment, cjk: bool) -> Segment:
         joiner = "" if cjk else " "

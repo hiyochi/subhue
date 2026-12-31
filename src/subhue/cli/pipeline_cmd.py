@@ -917,6 +917,7 @@ def _impl_align(
     force: bool = False,
     stage: str | None = None,
     allow_invalidate_downstream: bool = False,
+    auto_retry_anomalies: bool = False,
 ) -> dict[str, Any]:
     from ..core.workspace import STAGE_ORDER
 
@@ -959,6 +960,7 @@ def _impl_align(
                 *(["--seg-ids", seg_ids] if seg_ids else []),
                 *(["--stage", stage] if stage else []),
                 *(["--allow-invalidate-downstream"] if allow_invalidate_downstream else []),
+                *(["--auto-retry-anomalies"] if auto_retry_anomalies else []),
                 *(["--force"] if force else []),
             ],
             workspace=ws,
@@ -1338,7 +1340,78 @@ def _impl_align(
         )
     if warnings:
         align_result["warnings"] = warnings
-    from ..postprocess.linter import has_repetition_loop
+    from ..postprocess.linter import has_repetition_loop, lint_ir
+
+    anomaly_lint = lint_ir(ir)
+    anomaly_codes = {"STRETCHED_WORD", "ALIGN_COLLAPSED", "INTERNAL_WORD_GAP", "TIMING_SQUEEZE"}
+    anomaly_seg_ids = sorted(
+        {str(i["seg_id"]) for i in anomaly_lint["issues"] if i.get("seg_id") and i.get("code") in anomaly_codes}
+    )
+    if anomaly_seg_ids:
+        has_singing_anom = any(s.id in set(anomaly_seg_ids) and s.kind == "singing" for s in ir.segments)
+        fallback_aligner = "ctc" if has_singing_anom else "cohere"
+        if auto_retry_anomalies and not report.get("degraded") and align_chosen != fallback_aligner:
+            try:
+                retry_ir = ir.model_copy(
+                    update={"segments": [s.model_copy(deep=True) for s in ir.segments if s.id in set(anomaly_seg_ids)]}
+                )
+                retry_report = run_alignment(
+                    retry_ir,
+                    cfg,
+                    aligner=fallback_aligner,
+                    audio_path=wav_path,
+                    speech_intervals=intervals,
+                    scoped=True,
+                    section=section,
+                    degrade=False,
+                    model=effective_align_model,
+                    qwen_asr_model=select_qwen_asr_model(profile),
+                )
+                retry_by_id = {s.id: s for s in retry_ir.segments}
+                for orig_seg in ir.segments:
+                    upd = retry_by_id.get(orig_seg.id)
+                    if upd is None:
+                        continue
+                    orig_seg.words = upd.words
+                    orig_seg.start_ms = upd.start_ms
+                    orig_seg.end_ms = upd.end_ms
+                    for k in ("alignment_status", "align_note", "aligner", "words_dirty"):
+                        if k in upd.ext:
+                            orig_seg.ext[k] = upd.ext[k]
+                        elif k in {"words_dirty", "align_note"}:
+                            orig_seg.ext.pop(k, None)
+                with ws.lock():
+                    ws.load_manifest()
+                    ws.write_stage(target_stage, ir)
+                align_result["anomaly_auto_retry"] = {
+                    "aligner": fallback_aligner,
+                    "attempted_seg_ids": anomaly_seg_ids,
+                    "aligned": retry_report.get("aligned"),
+                    "interpolated": retry_report.get("interpolated"),
+                }
+                anomaly_lint = lint_ir(ir)
+                anomaly_seg_ids = sorted(
+                    {
+                        str(i["seg_id"])
+                        for i in anomaly_lint["issues"]
+                        if i.get("seg_id") and i.get("code") in anomaly_codes
+                    }
+                )
+            except Exception as exc:
+                align_result.setdefault("warnings", []).append(
+                    f"anomaly auto-retry with {fallback_aligner} skipped ({type(exc).__name__}): {exc}"
+                )
+        if anomaly_seg_ids:
+            retry_cmd = (
+                f"subhue align --scoped --seg-ids {','.join(anomaly_seg_ids[:20])} "
+                f"--stage {target_stage} --aligner {fallback_aligner}"
+            )
+            align_result["anomaly_seg_ids"] = anomaly_seg_ids
+            align_result["anomaly_retry_command"] = retry_cmd
+            align_result.setdefault("warnings", []).append(
+                f"{len(anomaly_seg_ids)} alignment anomaly segment(s) detected ({', '.join(anomaly_seg_ids[:8])}); "
+                f"run `{retry_cmd}` or verify with `review-clips`"
+            )
 
     loop_seg_ids = [s.id for s in ir.segments if has_repetition_loop(s.text)]
     if loop_seg_ids:
@@ -1453,6 +1526,11 @@ def align_cmd(
         "--allow-invalidate-downstream",
         help="allow scoped align on an upstream stage to mark downstream stages stale",
     ),
+    auto_retry_anomalies: bool = typer.Option(
+        False,
+        "--auto-retry-anomalies",
+        help="automatically retry stretched/collapsed/squeezed anomaly segments once with a fallback aligner (cohere/ctc)",
+    ),
 ) -> None:
     return guarded(_impl_align)(
         video,
@@ -1476,6 +1554,7 @@ def align_cmd(
         force,
         stage,
         allow_invalidate_downstream,
+        auto_retry_anomalies,
     )
 
 

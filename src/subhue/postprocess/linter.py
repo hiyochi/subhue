@@ -285,10 +285,16 @@ def lint_ir(
     low_word_confidence_threshold: float = LOW_CONFIDENCE_WORD_THRESHOLD,
     strip_trailing_punct: bool = True,
     replace_inner_cjk_punct: bool = True,
+    glossary_terms: list[str] | set[str] | None = None,
 ) -> dict[str, Any]:
     from ..export.ass_renderer import _clean_render_text
 
     issues: list[dict[str, Any]] = []
+    norm_glossary_terms = {
+        str(t).strip().lower()
+        for t in (glossary_terms or [])
+        if isinstance(t, str) and len(t.strip()) >= 3 and re.search(r"[A-Za-z]", t)
+    }
     seen_translations = any(seg.translations for seg in ir.segments)
     translation_langs = {lang for seg in ir.segments for lang in seg.translations}
     coverage = compute_translation_coverage(ir, display_mode=display_mode, target_language=target_language)
@@ -534,6 +540,49 @@ def lint_ir(
                         suggested_command=f"subhue align --scoped --seg-ids {seg.id} --aligner cohere",
                     )
                 )
+        if seg.kind == "speech" and len(seg.words) >= 2:
+            ordered_w = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms))
+            max_gap = 0
+            gap_pair: tuple[str, str] = ("", "")
+            for w1, w2 in itertools.pairwise(ordered_w):
+                gap = w2.start_ms - w1.end_ms
+                if gap > max_gap:
+                    max_gap = gap
+                    gap_pair = (w1.text, w2.text)
+            if max_gap >= 2000:
+                issues.append(
+                    _issue(
+                        "warning",
+                        "INTERNAL_WORD_GAP",
+                        f"internal word gap of {max_gap}ms between {gap_pair[0]!r} and {gap_pair[1]!r}; verify alignment or split cue",
+                        seg.id,
+                        gap_ms=max_gap,
+                        duration_ms=duration,
+                        hint=f"check audio around {seg.id} or retry `subhue align --scoped --seg-ids {seg.id} --aligner cohere`",
+                        suggested_command=f"subhue align --scoped --seg-ids {seg.id} --aligner cohere",
+                    )
+                )
+        if norm_glossary_terms:
+            for tr_lang, tr_val in seg.translations.items():
+                if not tr_val or not str(tr_lang).lower().startswith("zh"):
+                    continue
+                latin_toks = re.findall(r"[A-Za-z][A-Za-z0-9'-]{3,}", tr_val)
+                leaked: list[str] = []
+                for tok in latin_toks:
+                    tok_low = tok.lower()
+                    if any(gt == tok_low or (len(gt) >= 4 and gt in tok_low) for gt in norm_glossary_terms):
+                        leaked.append(tok)
+                if leaked:
+                    issues.append(
+                        _issue(
+                            "info",
+                            "GLOSSARY_TERM_LEAK",
+                            f"translation [{tr_lang}] retains untranslated term(s): {', '.join(dict.fromkeys(leaked))}",
+                            seg.id,
+                            lang=tr_lang,
+                            terms=list(dict.fromkeys(leaked)),
+                        )
+                    )
         elif duration > 2500 and (chars / (duration / 1000)) < 1.2:
             issues.append(
                 _issue(
@@ -658,6 +707,67 @@ def lint_ir(
                         overlap_ms=prev.end_ms - cur.start_ms,
                     )
                 )
+            prev_dur = max(0, prev.end_ms - prev.start_ms)
+            cur_dur = max(0, cur.end_ms - cur.start_ms)
+            gap = cur.start_ms - prev.end_ms
+            if gap <= 1500 and prev_dur >= 4000 and 0 < cur_dur < 1200:
+                eff_lang = target_language or coverage["target_language"]
+                prev_tr = (
+                    prev.translations.get(eff_lang) if eff_lang else next(iter(prev.translations.values()), "")
+                ) or ""
+                cur_tr = (
+                    cur.translations.get(eff_lang) if eff_lang else next(iter(cur.translations.values()), "")
+                ) or ""
+                if (
+                    prev_tr.strip()
+                    and cur_tr.strip()
+                    and grapheme_len(prev_tr.strip()) <= 4
+                    and (grapheme_len(cur_tr.strip()) / (cur_dur / 1000.0)) > 10.0
+                ):
+                    issues.append(
+                        _issue(
+                            "info",
+                            "SPLIT_TR_IMBALANCE",
+                            f"short translation on {prev.id} ({prev_dur}ms) followed by rushed {cur.id} ({cur_dur}ms); consider rebalancing or merging",
+                            cur.id,
+                            prev_seg_id=prev.id,
+                            prev_duration_ms=prev_dur,
+                            duration_ms=cur_dur,
+                        )
+                    )
+
+    # Detect short segments squeezed to extreme CPS directly adjacent to stretched/collapsed cues.
+    anomaly_seg_ids = {
+        str(i["seg_id"]) for i in issues if i.get("seg_id") and i.get("code") in {"STRETCHED_WORD", "ALIGN_COLLAPSED"}
+    }
+    if anomaly_seg_ids:
+        for segs in by_track.values():
+            for idx, seg in enumerate(segs):
+                if seg.id in anomaly_seg_ids or not seg.text.strip():
+                    continue
+                dur = max(0, seg.end_ms - seg.start_ms)
+                if not (0 < dur < 1200):
+                    continue
+                orig_cps = grapheme_len(seg.text) / (dur / 1000.0)
+                if orig_cps < 35.0:
+                    continue
+                prev_id = segs[idx - 1].id if idx > 0 else None
+                next_id = segs[idx + 1].id if idx + 1 < len(segs) else None
+                if (prev_id and prev_id in anomaly_seg_ids) or (next_id and next_id in anomaly_seg_ids):
+                    anchor = prev_id if (prev_id and prev_id in anomaly_seg_ids) else next_id
+                    issues.append(
+                        _issue(
+                            "warning",
+                            "TIMING_SQUEEZE",
+                            f"segment squeezed to {dur}ms ({orig_cps:.1f} CPS) adjacent to misaligned {anchor}; check timing",
+                            seg.id,
+                            duration_ms=dur,
+                            orig_cps=round(orig_cps, 2),
+                            adjacent_seg_id=anchor,
+                            hint=f"re-align {anchor},{seg.id} together or adjust boundaries manually with `set_timing`",
+                            suggested_command=f"subhue align --scoped --seg-ids {anchor},{seg.id} --aligner cohere",
+                        )
+                    )
     if manifest_stages:
         for stage, info in manifest_stages.items():
             if info.get("stale"):

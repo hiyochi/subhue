@@ -115,6 +115,17 @@ def bbox_telemetry(
     safe_top = int(plan.safe_zones.top * scale_factor)
     # Allow a small anti-aliasing / descender tolerance so 2-3px glyph overhang does not flag every frame.
     tol = max(2, round(3 * scale_factor)) if (safe_bottom > 0 or safe_top > 0) else 0
+    # Sample base frame luminance inside subtitle bbox to catch white-on-white / manga-page readability risk.
+    bg_crop = base_img.crop((x1, y1, x2, y2)).convert("L")
+    luma_vals = bg_crop.tobytes()
+    if luma_vals:
+        bg_mean_luma = round(sum(luma_vals) / len(luma_vals), 1)
+        sorted_luma = sorted(luma_vals)
+        bg_p90_luma = float(sorted_luma[min(len(sorted_luma) - 1, int(len(sorted_luma) * 0.9))])
+    else:
+        bg_mean_luma = 0.0
+        bg_p90_luma = 0.0
+    low_contrast = bool((bg_mean_luma >= 185.0 or bg_p90_luma >= 230.0) and float(plan.orig_style.outline_width) < 2.8)
     return {
         "subtitle_present": True,
         "x_min": x1,
@@ -129,6 +140,9 @@ def bbox_telemetry(
         "margins": margins,
         "safe_zone_tolerance_px": tol,
         "safe_zone_violation": margins["bottom"] < max(0, safe_bottom - tol) or margins["top"] < max(0, safe_top - tol),
+        "bg_mean_luma": bg_mean_luma,
+        "bg_p90_luma": bg_p90_luma,
+        "low_contrast": low_contrast,
         "canvas": {"width": width, "height": height},
     }
 
@@ -340,6 +354,7 @@ def run_preview_frame(
         if f["telemetry"].get("expected_present") is True and not f["telemetry"].get("subtitle_present")
     )
     unknown_frames = sum(1 for f in frames if f["telemetry"].get("expected_present") is None)
+    low_contrast_frames = sum(1 for f in frames if f["telemetry"].get("low_contrast"))
     result.update(
         {
             "single": [f["image_path"] for f in frames],
@@ -349,6 +364,7 @@ def run_preview_frame(
                 "present_frames": present_frames,
                 "missing_frames": missing_frames,
                 "unknown_frames": unknown_frames,
+                "low_contrast_frames": low_contrast_frames,
             },
             "telemetry_ok": missing_frames == 0
             and all(

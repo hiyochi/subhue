@@ -246,6 +246,7 @@ def _impl_review_clips(
     range_: str | None = None,
     cross_check: str | None = None,
     cross_check_model: str | None = None,
+    non_primary_script: bool = False,
 ) -> dict[str, Any]:
     chosen_modality = modality.strip().lower()
     if chosen_modality not in _VALID_MODALITIES:
@@ -302,7 +303,32 @@ def _impl_review_clips(
         truncated = False
     else:
         codes_filter = {c.strip().lower() for c in codes.split(",") if c.strip()} if codes else None
-        flagged = _collect_flagged_segments(ir, codes_filter=codes_filter)
+        if non_primary_script:
+            from ..export.fx_suggest import _detect_script_lang
+
+            primary_lang = str(ir.source.primary_language or "und").strip().lower().split("-")[0]
+            flagged = []
+            for seg in ir.segments:
+                if not seg.text.strip():
+                    continue
+                seg_lang = _detect_script_lang([seg.text], seg.language or primary_lang)
+                if primary_lang and primary_lang not in {"und", "auto", "mul"} and seg_lang != primary_lang:
+                    flagged.append(
+                        {
+                            "seg_id": seg.id,
+                            "start_ms": seg.start_ms,
+                            "end_ms": seg.end_ms,
+                            "text": seg.text,
+                            "speaker_ids": list(seg.speaker_ids),
+                            "track": seg.track,
+                            "kind": seg.kind,
+                            "reasons": [f"non_primary_script:{seg_lang}"],
+                            "hints": [f"verify embedded {seg_lang!r} clip against audio"],
+                            "priority": 1,
+                        }
+                    )
+        else:
+            flagged = _collect_flagged_segments(ir, codes_filter=codes_filter)
         windows = _merge_clip_windows(
             flagged,
             duration_ms=duration_ms,
@@ -554,6 +580,11 @@ def review_clips_cmd(
     cross_check_model: str | None = typer.Option(
         None, "--cross-check-model", help="optional model override for --cross-check provider"
     ),
+    non_primary_script: bool = typer.Option(
+        False,
+        "--non-primary-script",
+        help="export review clips for segments written in a different script than primary_language (e.g. Japanese clips in an English video)",
+    ),
 ) -> None:
     return guarded(_impl_review_clips)(
         video,
@@ -572,6 +603,7 @@ def review_clips_cmd(
         range_,
         cross_check,
         cross_check_model,
+        non_primary_script,
     )
 
 
