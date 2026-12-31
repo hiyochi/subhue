@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,11 @@ from ..schema.patch import PatchRequest, apply_patch
 from ..schema.response import SubhueError
 from .common import guarded, stale_summary, workspace_required
 from .edit_cmd import _pick_fresh_stage
+
+
+def _source_hash(text: str) -> str:
+    norm = " ".join((text or "").split())
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:12]
 
 
 def _escape_tsv_field(value: str) -> str:
@@ -85,6 +91,7 @@ def _impl_translate_export(
                 "seg_id": seg.id,
                 "start_ms": seg.start_ms,
                 "end_ms": seg.end_ms,
+                "source_hash": _source_hash(seg.text),
                 "source": seg.text,
                 "translation": tr,
             }
@@ -93,7 +100,7 @@ def _impl_translate_export(
         lines = [json.dumps(r, ensure_ascii=False) for r in rows]
         out_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     else:
-        lines = ["seg_id\tstart_ms\tend_ms\tsource\ttranslation"]
+        lines = ["seg_id\tstart_ms\tend_ms\tsource_hash\tsource\ttranslation"]
         for r in rows:
             lines.append(
                 "\t".join(
@@ -101,6 +108,7 @@ def _impl_translate_export(
                         r["seg_id"],
                         str(r["start_ms"]),
                         str(r["end_ms"]),
+                        str(r["source_hash"]),
                         _escape_tsv_field(str(r["source"])),
                         _escape_tsv_field(str(r["translation"])),
                     ]
@@ -137,7 +145,15 @@ def _read_translation_rows(path: Path, resolved_fmt: str) -> list[dict[str, Any]
                 raise SubhueError("BAD_INPUT", f"line {line_no} must be a JSON object with seg_id")
             if "translation" not in obj:
                 continue
-            rows.append({"seg_id": str(obj["seg_id"]).strip(), "translation": str(obj["translation"] or "")})
+            row_out: dict[str, Any] = {
+                "seg_id": str(obj["seg_id"]).strip(),
+                "translation": str(obj["translation"] or ""),
+            }
+            if "source_hash" in obj and obj["source_hash"] is not None:
+                row_out["source_hash"] = str(obj["source_hash"]).strip()
+            if "source" in obj and obj["source"] is not None:
+                row_out["source"] = str(obj["source"])
+            rows.append(row_out)
         return rows
     lines = [ln for ln in raw_text.splitlines() if ln.strip()]
     if not lines:
@@ -145,6 +161,8 @@ def _read_translation_rows(path: Path, resolved_fmt: str) -> list[dict[str, Any]
     header = [h.strip().lower() for h in lines[0].split("\t")]
     has_header = "seg_id" in header
     seg_idx = header.index("seg_id") if has_header else 0
+    src_hash_idx = header.index("source_hash") if (has_header and "source_hash" in header) else -1
+    src_idx = header.index("source") if (has_header and "source" in header) else -1
     if has_header and "translation" in header:
         tr_idx = header.index("translation")
     else:
@@ -158,7 +176,12 @@ def _read_translation_rows(path: Path, resolved_fmt: str) -> list[dict[str, Any]
         if not sid:
             continue
         tr_raw = parts[tr_idx] if (tr_idx >= 0 and tr_idx < len(parts)) else (parts[-1] if tr_idx < 0 else "")
-        rows.append({"seg_id": sid, "translation": _unescape_tsv_field(tr_raw)})
+        row_out = {"seg_id": sid, "translation": _unescape_tsv_field(tr_raw)}
+        if 0 <= src_hash_idx < len(parts) and parts[src_hash_idx].strip():
+            row_out["source_hash"] = parts[src_hash_idx].strip()
+        if 0 <= src_idx < len(parts):
+            row_out["source"] = _unescape_tsv_field(parts[src_idx])
+        rows.append(row_out)
     return rows
 
 
@@ -184,6 +207,7 @@ def _impl_translate_import(
     skip_empty: bool = True,
     migrate_splits: bool = True,
     auto_split_punct: bool = False,
+    ignore_source_mismatch: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     in_path = Path(file).expanduser()
@@ -210,11 +234,12 @@ def _impl_translate_import(
 
     def _build_ops(
         ir_segments: list[Any],
-    ) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]], list[dict[str, Any]]]:
+    ) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         seg_map = {s.id: s for s in ir_segments}
         ir_seg_ids = set(seg_map)
         ops: list[dict[str, Any]] = []
         missing: list[str] = []
+        mismatched: list[dict[str, Any]] = []
         migrated: list[dict[str, Any]] = []
         split_review_items: list[dict[str, Any]] = []
         for row in rows:
@@ -223,6 +248,33 @@ def _impl_translate_import(
             if skip_empty and not tr.strip():
                 continue
             if sid in ir_seg_ids:
+                seg_obj = seg_map[sid]
+                expected_hash = row.get("source_hash")
+                expected_src = row.get("source")
+                actual_hash = _source_hash(seg_obj.text)
+                if expected_hash and expected_hash != actual_hash:
+                    mismatched.append(
+                        {
+                            "seg_id": sid,
+                            "reason": "source_hash_mismatch",
+                            "expected_hash": expected_hash,
+                            "actual_hash": actual_hash,
+                            "actual_source": seg_obj.text,
+                        }
+                    )
+                elif (
+                    not expected_hash
+                    and expected_src is not None
+                    and " ".join(expected_src.split()) != " ".join(seg_obj.text.split())
+                ):
+                    mismatched.append(
+                        {
+                            "seg_id": sid,
+                            "reason": "source_text_mismatch",
+                            "expected_source": expected_src,
+                            "actual_source": seg_obj.text,
+                        }
+                    )
                 ops.append({"op": "set_translation", "seg_id": sid, "lang": lang, "text": tr})
             elif migrate_splits and sid in children_by_parent:
                 child_ids = [cid for cid in children_by_parent[sid] if cid in ir_seg_ids]
@@ -250,16 +302,23 @@ def _impl_translate_import(
                     missing.append(sid)
             else:
                 missing.append(sid)
-        return ops, missing, migrated, split_review_items
+        return ops, missing, migrated, split_review_items, mismatched
 
     if dry_run:
         ir = ws.load_stage(base_stage)
-        ops, missing, migrated, split_review_items = _build_ops(ir.segments)
+        ops, missing, migrated, split_review_items, mismatched = _build_ops(ir.segments)
         if missing:
             raise SubhueError(
                 "SEGMENT_NOT_FOUND",
                 f"translation file references unknown segment(s): {', '.join(missing[:10])}",
                 details={"missing_seg_ids": missing[:50], "migrated_splits": migrated},
+            )
+        if mismatched and not ignore_source_mismatch:
+            raise SubhueError(
+                "SOURCE_MISMATCH",
+                f"source text changed for {len(mismatched)} segment(s) since export: {', '.join(m['seg_id'] for m in mismatched[:10])}",
+                hint="re-export translations or pass `--ignore-source-mismatch` to import anyway",
+                details={"mismatched": mismatched[:50]},
             )
         req = PatchRequest.model_validate({"base_revision": ir.revision, "mode": "translate_only", "operations": ops})
         new_ir, summary = apply_patch(ir, req, structure_frozen=bool(manifest.get("frozen")))
@@ -274,6 +333,8 @@ def _impl_translate_import(
             "revision": new_ir.revision,
             "summary": summary,
         }
+        if mismatched:
+            out["source_mismatches"] = mismatched
         if migrated:
             out["migrated_splits"] = migrated
             out["split_review_items"] = split_review_items
@@ -282,12 +343,19 @@ def _impl_translate_import(
     with ws.lock():
         ws.load_manifest()
         ir = ws.load_stage(base_stage)
-        ops, missing, migrated, split_review_items = _build_ops(ir.segments)
+        ops, missing, migrated, split_review_items, mismatched = _build_ops(ir.segments)
         if missing:
             raise SubhueError(
                 "SEGMENT_NOT_FOUND",
                 f"translation file references unknown segment(s): {', '.join(missing[:10])}",
                 details={"missing_seg_ids": missing[:50], "migrated_splits": migrated},
+            )
+        if mismatched and not ignore_source_mismatch:
+            raise SubhueError(
+                "SOURCE_MISMATCH",
+                f"source text changed for {len(mismatched)} segment(s) since export: {', '.join(m['seg_id'] for m in mismatched[:10])}",
+                hint="re-export translations or pass `--ignore-source-mismatch` to import anyway",
+                details={"mismatched": mismatched[:50]},
             )
         raw_req = {"base_revision": ir.revision, "mode": "translate_only", "operations": ops}
         req = PatchRequest.model_validate(raw_req)
@@ -354,9 +422,23 @@ def register(app: typer.Typer) -> None:
             "--auto-split-punct",
             help="when split child count matches punctuation clauses, pre-fill children and mark translations_dirty",
         ),
+        ignore_source_mismatch: bool = typer.Option(
+            False,
+            "--ignore-source-mismatch",
+            help="proceed even when source_hash/source differs from current IR segment text",
+        ),
     ) -> None:
         return guarded(_impl_translate_import)(
-            video, work_dir, file, lang, fmt, dry_run, skip_empty, migrate_splits, auto_split_punct
+            video,
+            work_dir,
+            file,
+            lang,
+            fmt,
+            dry_run,
+            skip_empty,
+            migrate_splits,
+            auto_split_punct,
+            ignore_source_mismatch,
         )
 
     app.add_typer(sub, name="translate")

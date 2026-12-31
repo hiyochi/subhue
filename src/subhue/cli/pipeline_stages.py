@@ -384,10 +384,13 @@ def impl_resegment(
     fx_plan: str | None = None,
     only_long: bool = False,
     dry_run: bool = False,
+    merge_short: bool = True,
+    from_aligned: bool = False,
 ) -> dict[str, Any]:
     from ..core.config import load_config
     from ..core.workspace import read_json
     from ..postprocess.resegment import apply_agent_resegment, prepare_agent_resegment, resegment_ir
+    from ..schema.ir import migrate_ir
 
     t0 = time.perf_counter()
     chosen_strategy = strategy.strip().lower()
@@ -410,8 +413,22 @@ def impl_resegment(
             break
     if base_stage is None:
         raise SubhueError("STAGE_MISSING", "no stage found for resegment; run transcribe first")
-    require_fresh(ws, base_stage)
-    ir = ws.load_stage(base_stage)
+    run_manifest = ws.load_manifest()
+    backup_raw = run_manifest.get("pre_resegment_backup")
+    restored_from_backup = False
+    if from_aligned:
+        if not backup_raw or not Path(str(backup_raw)).is_file():
+            raise SubhueError(
+                "BACKUP_NOT_FOUND",
+                "no pre-resegment 04_aligned backup found in workspace",
+                hint="run `subhue align --force` to rebuild 04_aligned from audio",
+            )
+        ir = migrate_ir(read_json(Path(str(backup_raw))))
+        base_stage = "04_aligned"
+        restored_from_backup = True
+    else:
+        require_fresh(ws, base_stage)
+        ir = ws.load_stage(base_stage)
 
     if chosen_strategy == "agent" and prepare:
         prep = prepare_agent_resegment(ir, include_singing=include_singing, only_long=only_long)
@@ -425,7 +442,6 @@ def impl_resegment(
             "next": "choose semantic word boundaries and run `subhue resegment --strategy agent --apply boundaries.json`",
         }
 
-    run_manifest = ws.load_manifest()
     if not dry_run and run_manifest.get("frozen"):
         raise SubhueError(
             "STRUCTURE_FROZEN",
@@ -477,6 +493,7 @@ def impl_resegment(
             use_sbd=use_sbd,
             sbd_model=sbd_model,
             cfg=cfg,
+            merge_short=merge_short,
         )
         report["effective_max_chars"] = effective_max_chars
         report["max_chars_source"] = max_chars_source
@@ -497,6 +514,7 @@ def impl_resegment(
             "workspace": str(ws.run_dir),
             "base_stage": base_stage,
             "stage": target_stage,
+            "restored_from_backup": restored_from_backup,
             "diff_count": len(diff_preview),
             "diff_preview": diff_preview[:30],
             **report,
@@ -504,6 +522,16 @@ def impl_resegment(
         }
     with ws.lock():
         ws.load_manifest()
+        if (
+            target_stage == "04_aligned"
+            and not restored_from_backup
+            and not ws.manifest.get("pre_resegment_backup")
+            and ws.has_stage("04_aligned")
+        ):
+            saved_backup = ws.backup_stage("04_aligned", "pre_resegment")
+            if saved_backup:
+                ws.manifest["pre_resegment_backup"] = saved_backup
+                ws.save_manifest()
         ws.write_stage(target_stage, ir)
     record_stage_metric(
         ws,
@@ -512,11 +540,11 @@ def impl_resegment(
         extra={"strategy": chosen_strategy},
     )
     next_cmd = (
-        "run `subhue refine-timing`"
+        "run `subhue refine-timing --preserve-cues`"
         if target_stage == "04_aligned"
-        else "run `subhue align` then `subhue refine-timing`"
+        else "run `subhue align` then `subhue refine-timing --preserve-cues`"
     )
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "base_stage": base_stage,
@@ -525,6 +553,11 @@ def impl_resegment(
         **report,
         "next": next_cmd,
     }
+    if restored_from_backup:
+        out["restored_from_backup"] = True
+    if ws.manifest.get("pre_resegment_backup"):
+        out["pre_resegment_backup"] = ws.manifest["pre_resegment_backup"]
+    return out
 
 
 def impl_format_layout(

@@ -300,6 +300,58 @@ def _map_active_time(active: list[tuple[int, int]], active_pos: float, *, is_sta
     return active[-1][1]
 
 
+def tighten_segment_to_words(
+    seg: Segment,
+    *,
+    threshold_ms: int = 800,
+    pad_ms: int = 100,
+    min_start_ms: int = 0,
+    max_end_ms: int | None = None,
+) -> bool:
+    """Trim large leading/trailing dead silence inside a segment to its aligned word span."""
+    if not seg.words or seg.kind not in {"speech", "singing"}:
+        return False
+    first_start = min(w.start_ms for w in seg.words)
+    last_end = max(w.end_ms for w in seg.words)
+    if last_end <= first_start:
+        return False
+    new_start = seg.start_ms
+    new_end = seg.end_ms
+    changed = False
+    if first_start - seg.start_ms > threshold_ms:
+        cand_start = max(seg.start_ms, min_start_ms, first_start - pad_ms)
+        if cand_start < first_start and cand_start > seg.start_ms:
+            new_start = cand_start
+            changed = True
+    if seg.end_ms - last_end > threshold_ms:
+        upper = seg.end_ms if max_end_ms is None else min(seg.end_ms, max_end_ms)
+        cand_end = min(upper, last_end + pad_ms)
+        if cand_end > last_end and cand_end < seg.end_ms:
+            new_end = cand_end
+            changed = True
+    if changed and new_end > new_start:
+        seg.start_ms = new_start
+        seg.end_ms = new_end
+        seg.ext["bounds_tightened"] = True
+        return True
+    return False
+
+
+def _is_cjk_interpolate(text: str, language: str | None) -> bool:
+    lang = (language or "").strip().lower()
+    if lang.startswith(("zh", "ja", "ko")):
+        return True
+    if lang and not lang.startswith(("und", "auto", "mul")):
+        return False
+    import re
+
+    chars = [ch for ch in text if not ch.isspace()]
+    if not chars:
+        return True
+    cjk_count = sum(1 for ch in chars if re.match(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]", ch))
+    return (cjk_count / len(chars)) >= 0.35
+
+
 def interpolate_words(
     seg: Segment,
     *,
@@ -307,12 +359,17 @@ def interpolate_words(
 ) -> list[Word]:
     from ..schema.ir import split_graphemes
 
-    units = split_graphemes(seg.text)
+    if not _is_cjk_interpolate(seg.text, seg.language):
+        raw_tokens = [tok for tok in seg.text.split() if tok]
+        # Keep word-level tokens for multi-word Latin text ("not stopping.") instead of per-letter splits.
+        units = raw_tokens if len(raw_tokens) >= 2 else split_graphemes(seg.text)
+    else:
+        units = split_graphemes(seg.text)
     if not units:
         return []
     active = _clip_and_merge_intervals(seg.start_ms, seg.end_ms, speech_intervals)
     if active:
-        weights = [1.0 if (u.strip() and any(ch.isalnum() for ch in u)) else 0.15 for u in units]
+        weights = [float(max(len(u), 1)) if (u.strip() and any(ch.isalnum() for ch in u)) else 0.15 for u in units]
         total_weight = sum(weights)
         if total_weight <= 0:
             weights = [1.0] * len(units)
@@ -331,12 +388,15 @@ def interpolate_words(
             words.append(Word(text=ch, start_ms=start, end_ms=end, is_punctuation=not ch.strip()))
         return words
     total = seg.end_ms - seg.start_ms
-    n = len(units)
+    weights = [max(len(u), 1) for u in units]
+    total_w = sum(weights) or len(units)
     words = []
-    for idx, ch in enumerate(units):
-        start = seg.start_ms + round(total * idx / n)
-        end = seg.start_ms + round(total * (idx + 1) / n)
-        words.append(Word(text=ch, start_ms=start, end_ms=max(end, start), is_punctuation=not ch.strip()))
+    acc = 0
+    for u, w in zip(units, weights, strict=True):
+        start = seg.start_ms + round(total * acc / total_w)
+        acc += w
+        end = seg.start_ms + round(total * acc / total_w)
+        words.append(Word(text=u, start_ms=start, end_ms=max(end, start), is_punctuation=not u.strip()))
     return words
 
 
@@ -526,6 +586,10 @@ def finalize_aligned_segments(
         seg.words = words
         seg.ext["alignment_status"] = "aligned"
         seg.ext["aligner"] = aligner_name
+        seg.ext.pop("words_dirty", None)
+        seg.ext.pop("align_note", None)
+        if not is_coarse_bounds and seg.ext.get("alignment_status") != "coarse":
+            tighten_segment_to_words(seg)
         aligned += 1
 
     collapsed_ids = {targets[i].id for i in collapsed_indices}
@@ -573,11 +637,13 @@ def finalize_aligned_segments(
             trimmed_tail_ms += trim_singing_tail(track_segs, audio_path)
 
     overlapping = mark_overlapping_tracks(ir)
+    tightened = sum(1 for seg in targets if seg.ext.get("bounds_tightened"))
     return {
         "aligned": aligned,
         "interpolated": interpolated,
         "bridged_singing_gaps": bridged_gaps,
         "trimmed_tail_ms": trimmed_tail_ms,
+        "tightened_segments": tightened,
         "overlapping_tracks": overlapping,
     }
 

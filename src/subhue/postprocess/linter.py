@@ -458,12 +458,16 @@ def lint_ir(
         if seg.ext.get("alignment_status") == "stale":
             issues.append(_issue("warning", "ALIGNMENT_STALE", "alignment marked stale", seg.id))
         if seg.ext.get("align_note") == "collapsed_span":
+            fallback_aligner = "ctc" if seg.kind == "singing" else "cohere"
             issues.append(
                 _issue(
                     "warning",
                     "ALIGN_COLLAPSED",
                     "segment alignment collapsed and was interpolated; verify timing",
                     seg.id,
+                    duration_ms=duration,
+                    hint=f"retry local alignment with `subhue align --scoped --seg-ids {seg.id} --aligner {fallback_aligner}` or confirm and waive via `accept_review`",
+                    suggested_command=f"subhue align --scoped --seg-ids {seg.id} --aligner {fallback_aligner}",
                 )
             )
         if seg.kind == "singing" and duration > 6000:
@@ -498,7 +502,10 @@ def lint_ir(
                         seg.id,
                         word=longest_w.text,
                         word_duration_ms=longest_dur,
+                        duration_ms=duration,
                         share=round(longest_dur / duration, 3),
+                        hint=f"retry local alignment with `subhue align --scoped --seg-ids {seg.id} --aligner cohere` or confirm intentional pause via `accept_review`",
+                        suggested_command=f"subhue align --scoped --seg-ids {seg.id} --aligner cohere",
                     )
                 )
             elif duration >= SPEECH_LONG_CUE_MS and len(seg.words) <= 4:
@@ -510,6 +517,8 @@ def lint_ir(
                         seg.id,
                         word_count=len(seg.words),
                         duration_ms=duration,
+                        hint=f"retry local alignment with `subhue align --scoped --seg-ids {seg.id} --aligner cohere` or confirm intentional pause via `accept_review`",
+                        suggested_command=f"subhue align --scoped --seg-ids {seg.id} --aligner cohere",
                     )
                 )
         elif duration > 2500 and (chars / (duration / 1000)) < 1.2:
@@ -669,7 +678,40 @@ def lint_ir(
                     glyphs=font_check["missing_glyphs"][:20],
                 )
             )
+    waiver_map: dict[str, dict[str, str]] = {}
+    for seg in ir.segments:
+        raw_waivers = seg.ext.get("accepted_reviews")
+        if not isinstance(raw_waivers, list):
+            continue
+        code_map: dict[str, str] = {}
+        for entry in raw_waivers:
+            if isinstance(entry, dict) and entry.get("code"):
+                code_map[str(entry["code"])] = str(entry.get("reason") or "").strip()
+        if code_map:
+            waiver_map[seg.id] = code_map
+
+    accepted_count = 0
+    if waiver_map:
+        for item in issues:
+            if item.get("severity") != "warning":
+                continue
+            sid = item.get("seg_id")
+            if not sid or sid not in waiver_map:
+                continue
+            code_map = waiver_map[sid]
+            code = str(item.get("code") or "")
+            matched_reason = code_map.get(code) if code in code_map else code_map.get("*")
+            if matched_reason is not None:
+                item["severity"] = "info"
+                item["accepted"] = True
+                item["waived_code"] = code
+                item["accepted_reason"] = matched_reason
+                accepted_count += 1
+
     counts = {"error": 0, "warning": 0, "info": 0}
     for item in issues:
         counts[item["severity"]] = counts.get(item["severity"], 0) + 1
-    return {"ok": counts["error"] == 0, "counts": counts, "issues": issues, "coverage": coverage}
+    out_lint: dict[str, Any] = {"ok": counts["error"] == 0, "counts": counts, "issues": issues, "coverage": coverage}
+    if accepted_count > 0:
+        out_lint["accepted_reviews"] = accepted_count
+    return out_lint

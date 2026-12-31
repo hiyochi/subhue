@@ -41,6 +41,8 @@ _PROOFREAD_OPS = _RECONCILE_OPS | {
     "split_segment",
     "delete_segment",
     "set_timing",
+    "accept_review",
+    "clear_review",
 }
 
 
@@ -73,6 +75,8 @@ class PatchOperation(BaseModel):
     end_ms: int | None = None
     orig_breaks: list[int] | None = None
     tr_breaks: list[int] | None = None
+    codes: list[str] | None = None
+    reason: str | None = None
 
 
 class PatchRequest(BaseModel):
@@ -976,7 +980,44 @@ def apply_patch(
             seg.end_ms = new_end
             seg.ext["alignment_status"] = "aligned"
             seg.ext["align_note"] = "manual_timing"
+            seg.ext.pop("words_dirty", None)
             summaries.append(f"updated timing on {seg.id}: {old_start}-{old_end} -> {new_start}-{new_end}")
+        elif op.op == "accept_review":
+            seg = _find_segment(new_ir, op.seg_id)
+            reason = (op.reason or "").strip()
+            if not reason:
+                raise SubhueError("PATCH_INVALID", "accept_review requires a non-empty reason")
+            raw_codes = [str(c).strip() for c in (op.codes or ["*"]) if str(c).strip()]
+            if not raw_codes:
+                raw_codes = ["*"]
+            existing_reviews = [
+                entry
+                for entry in (seg.ext.get("accepted_reviews") or [])
+                if isinstance(entry, dict) and entry.get("code")
+            ]
+            by_code = {str(entry["code"]): dict(entry) for entry in existing_reviews}
+            for code in raw_codes:
+                by_code[code] = {"code": code, "reason": reason}
+            seg.ext["accepted_reviews"] = list(by_code.values())
+            summaries.append(f"accepted review on {seg.id} for {', '.join(raw_codes)} ({reason})")
+        elif op.op == "clear_review":
+            seg = _find_segment(new_ir, op.seg_id)
+            existing_reviews = [
+                entry
+                for entry in (seg.ext.get("accepted_reviews") or [])
+                if isinstance(entry, dict) and entry.get("code")
+            ]
+            if not op.codes or "*" in op.codes:
+                seg.ext.pop("accepted_reviews", None)
+                summaries.append(f"cleared all accepted reviews on {seg.id}")
+            else:
+                drop = {str(c).strip() for c in op.codes if str(c).strip()}
+                kept = [e for e in existing_reviews if str(e["code"]) not in drop]
+                if kept:
+                    seg.ext["accepted_reviews"] = kept
+                else:
+                    seg.ext.pop("accepted_reviews", None)
+                summaries.append(f"cleared accepted review {', '.join(sorted(drop))} on {seg.id}")
         else:
             raise SubhueError("PATCH_OP_UNKNOWN", f"unknown operation: {op.op}")
     new_ir.revision = ir.revision + 1

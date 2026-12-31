@@ -66,6 +66,103 @@ _NO_SPLIT_AFTER = frozenset(
         "whole",
     }
 )
+_NUMBER_WORDS = frozenset(
+    {
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "first",
+        "second",
+        "third",
+        "both",
+        "every",
+        "each",
+        "all",
+        "half",
+    }
+)
+_SENTENCE_START_SKIP = frozenset(
+    {
+        "I",
+        "I'm",
+        "I've",
+        "I'd",
+        "I'll",
+        "And",
+        "But",
+        "Or",
+        "So",
+        "Because",
+        "When",
+        "While",
+        "If",
+        "The",
+        "A",
+        "An",
+        "This",
+        "That",
+        "These",
+        "Those",
+        "He",
+        "She",
+        "It",
+        "We",
+        "They",
+        "You",
+        "Just",
+        "Now",
+        "Then",
+        "Here",
+        "There",
+        "Not",
+        "No",
+        "Well",
+        "Yes",
+    }
+)
+
+
+def _strip_edge_punct(token: str) -> str:
+    return token.strip().strip(".,!?\"'()“”’—–-:;[]")
+
+
+def _is_proper_noun_pair(prev_tok: str, next_tok: str) -> bool:
+    """Detect adjacent Title-Case tokens likely belonging to a single proper noun or title."""
+    p = _strip_edge_punct(prev_tok)
+    n = _strip_edge_punct(next_tok)
+    if not p or not n:
+        return False
+    if _ends_hard_punct(prev_tok) or _ends_soft_punct(prev_tok):
+        return False
+    if p in _SENTENCE_START_SKIP or n in _SENTENCE_START_SKIP:
+        return False
+    return (
+        len(p) >= 2
+        and len(n) >= 2
+        and p[0].isupper()
+        and any(ch.islower() for ch in p[1:])
+        and n[0].isupper()
+        and any(ch.islower() for ch in n[1:])
+    )
+
+
+def _should_avoid_split(prev_tok: str, next_tok: str) -> bool:
+    """Return True when splitting between prev_tok and next_tok would break a tight phrase."""
+    if _ends_hard_punct(prev_tok) or _ends_soft_punct(prev_tok):
+        return False
+    p_low = _strip_edge_punct(prev_tok).lower()
+    if p_low in _NO_SPLIT_AFTER or p_low in _NUMBER_WORDS:
+        return True
+    return _is_proper_noun_pair(prev_tok, next_tok)
+
+
 _CLAUSE_STARTERS = frozenset(
     {
         "and",
@@ -251,6 +348,8 @@ def _enforce_max_chars_groups(
                 score += 9.0
             elif next_tok.lower().strip(".,!?\"'()“”’") in _CLAUSE_STARTERS:
                 score += 5.0
+            elif _should_avoid_split(prev_tok, next_tok):
+                score -= 7.0
             elif prev_tok.lower().strip(".,!?\"'()“”’") in _NO_SPLIT_AFTER:
                 score -= 5.0
             gap = right[0].start_ms - left[-1].end_ms
@@ -333,13 +432,29 @@ def _split_segment_by_words(
         tok = word_display_tokens[idx]
         if cur:
             prev = cur[-1]
+            prev_tok = word_display_tokens[idx - 1]
             gap = word.start_ms - prev.end_ms
-            if gap >= pause_ms and prev.end_ms > cur[0].start_ms:
+            cur_dur = prev.end_ms - cur[0].start_ms
+            strong_pause = gap >= max(pause_ms * 2, 1200)
+            can_pause_split = (
+                gap >= pause_ms
+                and prev.end_ms > cur[0].start_ms
+                and (
+                    strong_pause
+                    or _ends_hard_punct(prev_tok)
+                    or (len(cur) >= 2 and cur_dur >= min_duration_ms and not _should_avoid_split(prev_tok, tok))
+                )
+            )
+            if can_pause_split:
                 _flush()
-            elif gap > last_gap_ms and len(cur) >= 2:
+            elif gap > last_gap_ms and len(cur) >= 2 and not _should_avoid_split(prev_tok, tok):
                 last_gap_ms = gap
                 last_gap_idx = len(cur)
-            if tok.strip().lower().strip(".,!?\"'()“”’") in _CLAUSE_STARTERS and len(cur) >= 2:
+            if (
+                tok.strip().lower().strip(".,!?\"'()“”’") in _CLAUSE_STARTERS
+                and len(cur) >= 2
+                and not _should_avoid_split(prev_tok, tok)
+            ):
                 last_clause_idx = len(cur)
         cur.append(word)
         cur_chars += len(tok.strip()) + (0 if cjk else 1)
@@ -366,7 +481,14 @@ def _split_segment_by_words(
             elif last_clause_idx is not None and last_clause_idx >= 2:
                 _flush(last_clause_idx)
             elif len(cur) >= 2:
-                _flush()
+                prev_tok_cur = word_display_tokens[idx - 1] if idx > 0 else ""
+                if idx + 1 < len(words) and _should_avoid_split(tok, word_display_tokens[idx + 1]):
+                    # Wait one more token to avoid splitting proper-noun pairs or determiners.
+                    continue
+                if _should_avoid_split(prev_tok_cur, tok) and len(cur) >= 3:
+                    _flush(len(cur) - 1)
+                else:
+                    _flush()
     _flush()
 
     groups = _enforce_max_chars_groups(groups, max_chars=max_chars, cjk=cjk)
@@ -633,6 +755,123 @@ def _split_segment_with_sbd(
     return _split_segment_by_text(seg, existing_ids=existing_ids, pieces=pieces, note_key="sbd")
 
 
+def merge_short_segments(
+    segments: list[Segment],
+    *,
+    min_duration_ms: int = 650,
+    min_words: int = 2,
+    max_duration_ms: int = 7500,
+    max_chars: int = 0,
+    max_gap_ms: int = 900,
+    include_singing: bool = False,
+    default_language: str | None = None,
+) -> tuple[list[Segment], int]:
+    """Merge ultra-short or 1-word speech fragments into an adjacent cue on the same track."""
+    if len(segments) < 2:
+        return segments, 0
+    ordered = sorted(segments, key=lambda s: (s.start_ms, s.track, s.id))
+    by_track: dict[int, list[Segment]] = {}
+    for seg in ordered:
+        by_track.setdefault(seg.track, []).append(seg)
+
+    merged_total = 0
+    output: list[Segment] = []
+
+    def _is_short_frag(seg: Segment, cjk: bool) -> bool:
+        if not include_singing and seg.kind == "singing":
+            return False
+        if seg.kind != "speech":
+            return False
+        dur = max(0, seg.end_ms - seg.start_ms)
+        if dur < min_duration_ms:
+            return True
+        if not cjk:
+            tok_count = len(seg.text.split())
+            if tok_count < min_words and dur < max(min_duration_ms * 2, 1600):
+                return True
+        return False
+
+    def _combine(left: Segment, right: Segment, cjk: bool) -> Segment:
+        joiner = "" if cjk else " "
+        combined = left.model_copy(deep=True)
+        combined.text = f"{left.text.strip()}{joiner}{right.text.strip()}".strip()
+        if left.raw_text or right.raw_text:
+            combined.raw_text = (
+                f"{(left.raw_text or left.text).strip()}{joiner}{(right.raw_text or right.text).strip()}".strip()
+            )
+        combined.start_ms = min(left.start_ms, right.start_ms)
+        combined.end_ms = max(left.end_ms, right.end_ms)
+        combined.words = sorted([*left.words, *right.words], key=lambda w: (w.start_ms, w.end_ms))
+        seen_spk: list[str] = []
+        for sid in [*left.speaker_ids, *right.speaker_ids]:
+            if sid not in seen_spk:
+                seen_spk.append(sid)
+        combined.speaker_ids = seen_spk
+        combined.color_spans = []
+        combined.layout.orig_breaks = []
+        if left.translations or right.translations:
+            combined.ext["translations_dirty"] = True
+        combined.ext["resegmented"] = True
+        return combined
+
+    for track_segs in by_track.values():
+        items = list(track_segs)
+        idx = 0
+        while idx < len(items):
+            cur = items[idx]
+            cjk = _is_cjk_text(cur.text, cur.language or default_language)
+            eff_max_chars = max_chars if max_chars > 0 else (28 if cjk else 84)
+            if not _is_short_frag(cur, cjk):
+                idx += 1
+                continue
+
+            def _can_merge(
+                left: Segment,
+                right: Segment,
+                *,
+                is_cjk: bool = cjk,
+                limit_chars: int = eff_max_chars,
+            ) -> tuple[bool, int]:
+                if left.kind != right.kind or left.speaker_ids != right.speaker_ids:
+                    return False, 10**9
+                if left.translations or right.translations:
+                    return False, 10**9
+                gap = max(0, right.start_ms - left.end_ms)
+                if gap > max_gap_ms:
+                    return False, 10**9
+                merged_dur = max(left.end_ms, right.end_ms) - min(left.start_ms, right.start_ms)
+                if merged_dur > max_duration_ms + 500:
+                    return False, 10**9
+                merged_len = len(left.text.strip()) + len(right.text.strip()) + (0 if is_cjk else 1)
+                if merged_len > limit_chars + 4:
+                    return False, 10**9
+                return True, gap
+
+            prev_seg = items[idx - 1] if idx > 0 else None
+            next_seg = items[idx + 1] if idx + 1 < len(items) else None
+            can_prev, prev_gap = _can_merge(prev_seg, cur) if prev_seg is not None else (False, 10**9)
+            can_next, next_gap = _can_merge(cur, next_seg) if next_seg is not None else (False, 10**9)
+            if not can_prev and not can_next:
+                idx += 1
+                continue
+            # Prefer attaching sentence-ending words to previous cue, conjunctions/openers to next cue.
+            prefer_prev = can_prev and _ends_hard_punct(cur.text)
+            if prefer_prev or (can_prev and (not can_next or prev_gap <= next_gap)):
+                assert prev_seg is not None
+                items[idx - 1] = _combine(prev_seg, cur, cjk)
+                del items[idx]
+                merged_total += 1
+                idx = max(0, idx - 1)
+            else:
+                assert next_seg is not None
+                items[idx] = _combine(cur, next_seg, cjk)
+                del items[idx + 1]
+                merged_total += 1
+        output.extend(items)
+    output.sort(key=lambda s: (s.start_ms, s.track, s.id))
+    return output, merged_total
+
+
 def resegment_ir(
     ir: TranscriptIR,
     *,
@@ -646,6 +885,7 @@ def resegment_ir(
     sbd_threshold: float = 0.5,
     sbd_runner: SbdRunner | None = None,
     cfg: dict[str, Any] | None = None,
+    merge_short: bool = False,
 ) -> dict[str, Any]:
     existing_ids = {s.id for s in ir.segments}
     new_segments: list[Segment] = []
@@ -700,6 +940,17 @@ def resegment_ir(
             split_count += len(parts) - 1
         new_segments.extend(parts)
     ir.segments = sorted(new_segments, key=lambda s: (s.start_ms, s.track, s.id))
+    merged_short = 0
+    if merge_short:
+        ir.segments, merged_short = merge_short_segments(
+            ir.segments,
+            min_duration_ms=max(min_duration_ms, 600),
+            min_words=2,
+            max_duration_ms=max_duration_ms,
+            max_chars=max_chars,
+            include_singing=include_singing,
+            default_language=ir.source.primary_language,
+        )
     collapsed_repaired = 0
     if split_count > 0:
         from ..align.helpers import repair_collapsed_segments
@@ -724,6 +975,8 @@ def resegment_ir(
         "max_duration_ms": max_duration_ms,
         "pause_ms": pause_ms,
     }
+    if merged_short > 0:
+        report["merged_short_segments"] = merged_short
     if collapsed_repaired > 0:
         report["collapsed_repaired"] = collapsed_repaired
     if use_sbd:

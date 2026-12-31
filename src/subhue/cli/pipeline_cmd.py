@@ -1133,7 +1133,8 @@ def _impl_align(
         for seg in ir.segments:
             match_id = parsed_seg_ids is None or seg.id in parsed_seg_ids
             match_stale = (not only_stale) or (
-                seg.ext.get("alignment_status") == "stale" or bool(seg.ext.get("words_dirty"))
+                seg.ext.get("alignment_status") == "stale"
+                or (bool(seg.ext.get("words_dirty")) and seg.ext.get("alignment_status") != "aligned")
             )
             if match_id and match_stale:
                 subset_ids.add(seg.id)
@@ -1201,8 +1202,10 @@ def _impl_align(
             for k in ("alignment_status", "align_note", "aligner", "words_dirty"):
                 if k in upd.ext:
                     orig_seg.ext[k] = upd.ext[k]
-                elif k == "words_dirty":
-                    orig_seg.ext.pop("words_dirty", None)
+                elif k in {"words_dirty", "align_note"}:
+                    orig_seg.ext.pop(k, None)
+            if orig_seg.ext.get("alignment_status") == "aligned":
+                orig_seg.ext.pop("words_dirty", None)
     else:
         report = run_alignment(
             ir,
@@ -1222,8 +1225,12 @@ def _impl_align(
             overwrote_backup = ws.backup_stage("04_aligned", "align_overwrite")
         ws.write_stage(target_stage, ir)
         chosen_aligner_name = str(report.get("aligner") or resolved_aligner)
+        if not is_partial and target_stage == "04_aligned":
+            ws.manifest.pop("pre_resegment_backup", None)
         if chosen_aligner_name:
             ws.manifest["aligner"] = chosen_aligner_name
+            ws.save_manifest()
+        elif not is_partial and target_stage == "04_aligned":
             ws.save_manifest()
     durations = [max(0, s.end_ms - s.start_ms) for s in ir.segments if s.text.strip()]
     speech_durations = [max(0, s.end_ms - s.start_ms) for s in ir.segments if s.text.strip() and s.kind == "speech"]
@@ -1265,6 +1272,8 @@ def _impl_align(
         reason=align_reason,
     )
     preserved_downstream = is_partial and STAGE_ORDER.index(target_stage) >= STAGE_ORDER.index("05_timed")
+    _recommended_reseg_hint = "subhue resegment --pause-ms 700 --max-duration-ms 7500 --merge-short"
+    _reseg_args: dict[str, Any] = {"pause_ms": 700, "max_duration_ms": 7500, "merge_short": True}
     align_result: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -1282,6 +1291,7 @@ def _impl_align(
         "anchored_chunks": report.get("anchored_chunks"),
         "bridged_singing_gaps": report.get("bridged_singing_gaps"),
         "trimmed_tail_ms": report.get("trimmed_tail_ms"),
+        "tightened_segments": report.get("tightened_segments"),
         "overlapping_tracks": report.get("overlapping_tracks"),
         "center_channel": bool(prep.get("center_channel")) if prep else False,
         "stems": prep.get("stems") if prep else None,
@@ -1296,12 +1306,12 @@ def _impl_align(
         },
         "next": (
             f"segments look chunk-level (avg {avg_speech_ms / 1000:.1f}s, {long_speech_count} speech cues > 7s); "
-            "run `subhue resegment` before `subhue refine-timing`"
+            f"run `{_recommended_reseg_hint}` before `subhue refine-timing --preserve-cues`"
             if needs_resegment and not resegment
             else "if you need sentence splitting / reconcile / merge / split, do it before `subhue refine-timing` (which freezes structure unless `--no-freeze` is passed)"
         ),
         "next_action": (
-            {"command": "resegment", "args": {}, "reason": "chunk_level_speech_segments"}
+            {"command": "resegment", "args": _reseg_args, "reason": "chunk_level_speech_segments"}
             if needs_resegment and not resegment
             else {"command": "refine-timing", "args": {}, "reason": "ready_for_timing_refinement"}
         ),
@@ -1320,7 +1330,7 @@ def _impl_align(
     if needs_resegment and not resegment:
         warnings.append(
             f"chunk-level speech segments detected (avg {avg_speech_ms / 1000:.1f}s, max {max_speech_ms / 1000:.1f}s, "
-            f"{long_speech_count} > 7s); run `subhue resegment` (or pass `align --resegment`) before translating"
+            f"{long_speech_count} > 7s); run `{_recommended_reseg_hint}` (or pass `align --resegment`) before translating"
         )
     if ws.load_manifest().get("frozen") and STAGE_ORDER.index(target_stage) <= STAGE_ORDER.index("04_aligned"):
         warnings.append(
@@ -1355,7 +1365,13 @@ def _impl_align(
     if resegment:
         from .pipeline_stages import impl_resegment
 
-        reseg_res = impl_resegment(video, str(ws.run_dir))
+        reseg_res = impl_resegment(
+            video,
+            str(ws.run_dir),
+            max_duration_ms=7500,
+            pause_ms=700,
+            merge_short=True,
+        )
         align_result["resegment"] = reseg_res
         align_result["next"] = reseg_res["next"]
         # Refresh segment_stats to reflect the resegmented 04_aligned stage.
@@ -1520,6 +1536,17 @@ def resegment_cmd(
         "--dry-run",
         help="preview segment count and diff without writing changes (works even when frozen)",
     ),
+    merge_short: bool = typer.Option(
+        True,
+        "--merge-short/--no-merge-short",
+        help="automatically absorb ultra-short or 1-word fragments into adjacent cues",
+    ),
+    from_aligned: bool = typer.Option(
+        False,
+        "--from-aligned",
+        "--reset",
+        help="restore and resegment from the saved pre-resegment 04_aligned backup without re-running `align --force`",
+    ),
 ) -> None:
     from .pipeline_stages import impl_resegment
 
@@ -1539,6 +1566,8 @@ def resegment_cmd(
         fx_plan,
         only_long,
         dry_run,
+        merge_short,
+        from_aligned,
     )
 
 

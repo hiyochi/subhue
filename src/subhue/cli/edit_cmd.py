@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -227,6 +228,20 @@ def _impl_view(
                     "id": s.id,
                     "start_ms": s.start_ms,
                     "end_ms": s.end_ms,
+                    "duration_ms": max(0, s.end_ms - s.start_ms),
+                    "orig_cps": round(len(s.text) / ((s.end_ms - s.start_ms) / 1000.0), 2)
+                    if s.end_ms > s.start_ms
+                    else None,
+                    **(
+                        {
+                            "tr_cps": round(
+                                len(s.translations[lang]) / ((s.end_ms - s.start_ms) / 1000.0),
+                                2,
+                            )
+                        }
+                        if s.end_ms > s.start_ms and s.translations.get(lang)
+                        else {}
+                    ),
                     "text": s.text,
                     "kind": s.kind,
                     "speaker_ids": s.speaker_ids,
@@ -433,6 +448,93 @@ def _impl_inspect(
     return resp
 
 
+def _build_patch_preview(
+    old_ir: TranscriptIR, new_ir: TranscriptIR, request: PatchRequest
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Build per-op before/after context preview and detect newly introduced adjacent duplicate texts."""
+    old_map = {s.id: s for s in old_ir.segments}
+    new_map = {s.id: s for s in new_ir.segments}
+    new_order = list(new_ir.segments)
+    new_idx = {s.id: idx for idx, s in enumerate(new_order)}
+    old_by_track: dict[int, list[Any]] = {}
+    new_by_track: dict[int, list[Any]] = {}
+    for s in old_ir.segments:
+        old_by_track.setdefault(s.track, []).append(s)
+    for s in new_order:
+        new_by_track.setdefault(s.track, []).append(s)
+
+    changes: list[dict[str, Any]] = []
+    for op in request.operations:
+        if op.op not in {"set_text", "set_translation", "set_timing"} or not op.seg_id:
+            continue
+        old_s = old_map.get(op.seg_id)
+        new_s = new_map.get(op.seg_id)
+        if new_s is None:
+            continue
+        idx = new_idx[new_s.id]
+        prev_txt = new_order[idx - 1].text if idx > 0 else None
+        next_txt = new_order[idx + 1].text if idx + 1 < len(new_order) else None
+        if op.op == "set_text":
+            changes.append(
+                {
+                    "op": op.op,
+                    "seg_id": op.seg_id,
+                    "old": old_s.text if old_s else None,
+                    "new": new_s.text,
+                    "prev_text": prev_txt,
+                    "next_text": next_txt,
+                }
+            )
+        elif op.op == "set_translation":
+            lang = op.lang or "zh-CN"
+            changes.append(
+                {
+                    "op": op.op,
+                    "seg_id": op.seg_id,
+                    "lang": lang,
+                    "old": old_s.translations.get(lang) if old_s else None,
+                    "new": new_s.translations.get(lang),
+                    "prev_text": new_order[idx - 1].translations.get(lang) if idx > 0 else None,
+                    "next_text": new_order[idx + 1].translations.get(lang) if idx + 1 < len(new_order) else None,
+                }
+            )
+        elif op.op == "set_timing":
+            changes.append(
+                {
+                    "op": op.op,
+                    "seg_id": op.seg_id,
+                    "old": [old_s.start_ms, old_s.end_ms] if old_s else None,
+                    "new": [new_s.start_ms, new_s.end_ms],
+                    "prev_text": prev_txt,
+                    "next_text": next_txt,
+                }
+            )
+
+    old_adj_dups: set[tuple[str, str]] = set()
+    for segs in old_by_track.values():
+        segs.sort(key=lambda s: (s.start_ms, s.end_ms, s.id))
+        for a, b in itertools.pairwise(segs):
+            if a.text.strip() and a.text.strip() == b.text.strip():
+                old_adj_dups.add((a.id, b.id))
+
+    dup_warnings: list[dict[str, Any]] = []
+    for track, segs in new_by_track.items():
+        segs.sort(key=lambda s: (s.start_ms, s.end_ms, s.id))
+        for a, b in itertools.pairwise(segs):
+            txt = a.text.strip()
+            if txt and txt == b.text.strip() and (a.id, b.id) not in old_adj_dups:
+                dup_warnings.append(
+                    {
+                        "code": "ADJACENT_DUPLICATE_TEXT",
+                        "track": track,
+                        "seg_ids": [a.id, b.id],
+                        "text": txt,
+                        "message": f"patch introduces identical adjacent text on {a.id} and {b.id}",
+                    }
+                )
+    return changes, dup_warnings
+
+
 def _impl_patch(
     video: str | None,
     work_dir: str | None,
@@ -525,7 +627,8 @@ def _impl_patch(
         ir = ws.load_stage(base_stage)
         frozen = bool(ws.manifest.get("frozen"))
         new_ir, summary = _apply_with_conflict_diff(ir, frozen)
-        return {
+        changes_preview, dup_warnings = _build_patch_preview(ir, new_ir, request)
+        dry_out: dict[str, Any] = {
             "ok": True,
             "dry_run": True,
             "workspace": str(ws.run_dir),
@@ -534,6 +637,12 @@ def _impl_patch(
             "revision": new_ir.revision,
             **summary,
         }
+        if changes_preview:
+            dry_out["changes_preview"] = changes_preview
+        if dup_warnings:
+            dry_out["duplicate_warnings"] = dup_warnings
+            dry_out["warnings"] = [w["message"] for w in dup_warnings]
+        return dry_out
     with ws.lock():
         ws.load_manifest()
         if base_stage != "01_raw":
@@ -541,6 +650,7 @@ def _impl_patch(
         ir = ws.load_stage(base_stage)
         frozen = bool(ws.manifest.get("frozen"))
         new_ir, summary = _apply_with_conflict_diff(ir, frozen)
+        _changes_preview, dup_warnings = _build_patch_preview(ir, new_ir, request)
         ws.record_next_seg_num(int(summary.get("next_seg_num") or 1))
         rev = len(ws.list_patch_revs()) + 1
         ws.record_patch(
@@ -556,9 +666,15 @@ def _impl_patch(
         **summary,
         "stale": stale_summary(ws),
     }
+    if dup_warnings:
+        patch_resp["duplicate_warnings"] = dup_warnings
+        patch_resp.setdefault("warnings", []).extend(w["message"] for w in dup_warnings)
     if mode == "proofread":
         stale_align_ids = [
-            s.id for s in new_ir.segments if s.ext.get("alignment_status") == "stale" or s.ext.get("words_dirty")
+            s.id
+            for s in new_ir.segments
+            if s.ext.get("alignment_status") == "stale"
+            or (s.ext.get("words_dirty") and s.ext.get("alignment_status") != "aligned")
         ]
         if stale_align_ids:
             manifest_data = ws.load_manifest()

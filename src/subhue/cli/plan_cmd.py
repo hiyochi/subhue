@@ -133,7 +133,7 @@ def _build_model_guidance(
         if chunked:
             notes.append(
                 f"qwen3-asr outputs chunk-level segments (~15s, ~{asr_chunk_count} raw chunks); "
-                f"run `subhue {recommended_next}` or `subhue resegment` after alignment to get subtitle-length cues"
+                f"run `subhue {recommended_next}` or `subhue resegment --pause-ms 700 --max-duration-ms 7500 --merge-short` after alignment to get subtitle-length cues"
             )
         elif needs_resegment:
             notes.append(

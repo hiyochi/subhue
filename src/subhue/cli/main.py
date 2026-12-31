@@ -6,6 +6,7 @@ import typer
 import typer.core
 
 from .. import SCHEMA_VERSION, __version__
+from ..core.jobs import finish_job_from_env, update_job_progress_from_env
 from ..schema.response import EXIT_USAGE, emit_json
 from . import (
     batch_cmd,
@@ -94,21 +95,22 @@ class JsonTyperGroup(typer.core.TyperGroup):
         explicit_fmt, cleaned_args, fmt_error = _extract_global_format(raw_args)
         set_output_format(resolve_output_format(explicit_fmt))
         if fmt_error:
-            emit_json(
-                {
-                    "ok": False,
-                    "error": {
-                        "code": "CLI_USAGE_ERROR",
-                        "message": fmt_error,
-                        "hint": f"run `{prog_name or 'subhue'} --help` for usage",
-                        "options": [],
-                        "details": {"param": "output_format"},
-                    },
-                }
-            )
+            err_payload = {
+                "ok": False,
+                "error": {
+                    "code": "CLI_USAGE_ERROR",
+                    "message": fmt_error,
+                    "hint": f"run `{prog_name or 'subhue'} --help` for usage",
+                    "options": [],
+                    "details": {"param": "output_format"},
+                },
+            }
+            emit_json(err_payload)
+            finish_job_from_env(EXIT_USAGE, err_payload)
             if standalone_mode:
                 sys.exit(EXIT_USAGE)
             raise typer.Exit(code=EXIT_USAGE)
+        update_job_progress_from_env({"phase": "cli_dispatch"})
         try:
             rv = super().main(
                 args=cleaned_args,
@@ -129,18 +131,18 @@ class JsonTyperGroup(typer.core.TyperGroup):
                 sys.exit(code)
             raise
         except (typer.core.Abort, typer.Abort):
-            emit_json(
-                {
-                    "ok": False,
-                    "error": {
-                        "code": "ABORTED",
-                        "message": "command aborted",
-                        "hint": None,
-                        "options": [],
-                        "details": {},
-                    },
-                }
-            )
+            err_payload = {
+                "ok": False,
+                "error": {
+                    "code": "ABORTED",
+                    "message": "command aborted",
+                    "hint": None,
+                    "options": [],
+                    "details": {},
+                },
+            }
+            emit_json(err_payload)
+            finish_job_from_env(1, err_payload)
             if standalone_mode:
                 sys.exit(1)
             raise
@@ -149,21 +151,29 @@ class JsonTyperGroup(typer.core.TyperGroup):
             if callable(format_msg) and hasattr(exc, "exit_code"):
                 param = getattr(exc, "param", None)
                 param_name = getattr(param, "name", None)
-                emit_json(
-                    {
-                        "ok": False,
-                        "error": {
-                            "code": "CLI_USAGE_ERROR",
-                            "message": str(format_msg()),
-                            "hint": f"run `{prog_name or 'subhue'} --help` for usage",
-                            "options": [],
-                            "details": {"param": param_name} if param_name else {},
-                        },
-                    }
-                )
+                err_payload = {
+                    "ok": False,
+                    "error": {
+                        "code": "CLI_USAGE_ERROR",
+                        "message": str(format_msg()),
+                        "hint": f"run `{prog_name or 'subhue'} --help` for usage",
+                        "options": [],
+                        "details": {"param": param_name} if param_name else {},
+                    },
+                }
+                emit_json(err_payload)
+                finish_job_from_env(EXIT_USAGE, err_payload)
                 if standalone_mode:
                     sys.exit(EXIT_USAGE)
                 raise
+            import os
+            import traceback
+
+            if os.environ.get("SUBHUE_JOB_ID"):
+                tb = traceback.format_exc()
+                sys.stderr.write(tb)
+                sys.stderr.flush()
+                finish_job_from_env(1, error_summary=f"{type(exc).__name__}: {exc}")
             raise
 
 

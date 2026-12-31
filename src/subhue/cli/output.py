@@ -366,8 +366,13 @@ def _format_job_block(job: dict[str, Any]) -> list[str]:
             parts.append(f"{progress['percent']}%")
         if parts:
             out.append(f"    progress: {' '.join(parts)}")
-    if job.get("log_path") and status in {"failed", "crashed"}:
-        out.append(f"    log: {job.get('log_path')}")
+    if status in {"failed", "crashed"}:
+        if job.get("last_phase"):
+            out.append(f"    last_phase: {job.get('last_phase')}")
+        if job.get("error_summary"):
+            out.append(f"    error: {job.get('error_summary')}")
+        if job.get("log_path"):
+            out.append(f"    log: {job.get('log_path')}")
     if job.get("log_tail"):
         out.append(f"    tail: {str(job.get('log_tail')).strip().splitlines()[-1]}")
     return out

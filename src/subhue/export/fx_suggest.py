@@ -930,15 +930,62 @@ def build_fx_suggestion(
         plan_data["segment_roles"] = roles
 
     if title and title.strip():
-        first_sing = next((s.start_ms for s in ir.segments if s.kind == "singing"), None)
-        end_ms = 4500 if first_sing is None or first_sing >= 4800 else max(1800, first_sing - 300)
+        first_seg_start = min((s.start_ms for s in ir.segments if s.text.strip()), default=None)
+        tc_start = 500
+        tc_end = 4500
+        if first_seg_start is not None and first_seg_start < tc_end:
+            if first_seg_start >= 2100:
+                tc_end = max(1800, first_seg_start - 300)
+                adjustments.append(
+                    f"clamped title_card end_ms to {tc_end}ms to avoid overlapping first cue at {first_seg_start}ms"
+                )
+            else:
+                warnings.append(
+                    f"title_card ({tc_start}-{tc_end}ms) overlaps first subtitle cue at {first_seg_start}ms; "
+                    "remove title_card or adjust start_ms/end_ms before burn"
+                )
         plan_data["title_card"] = {
-            "start_ms": 500,
-            "end_ms": end_ms,
+            "start_ms": tc_start,
+            "end_ms": tc_end,
             "title": title.strip(),
             "subtitle": subtitle.strip(),
         }
-        adjustments.append(f"added title_card ({500}-{end_ms}ms)")
+        adjustments.append(f"added title_card ({tc_start}-{tc_end}ms)")
+
+    # Upgrade Latin-only primary font when orig segments or title_card contain CJK/kana characters.
+    if not preset:
+        orig_all_text = "".join(orig_texts)
+        if plan_data.get("title_card"):
+            orig_all_text += str(plan_data["title_card"].get("title") or "")
+            orig_all_text += str(plan_data["title_card"].get("subtitle") or "")
+        has_kana = bool(_KANA_RE.search(orig_all_text))
+        has_han = bool(_HAN_RE.search(orig_all_text))
+        if orig_lang == "en" and (has_kana or has_han):
+            cjk_lang = "ja" if has_kana else "zh"
+            known_families_cjk = (
+                installed_families if installed_families is not None else _installed_font_families(cfg, project_dir)
+            )
+            cjk_pref = recommend_font_for_lang(
+                cjk_lang,
+                style_category,
+                installed_families=known_families_cjk,
+                custom_chains=merged_chains or None,
+            )
+            if not cjk_pref or (known_families_cjk and not _family_installed(cjk_pref, known_families_cjk)):
+                cjk_fb_list = (
+                    ("Source Han Sans JP", "Source Han Sans CN", "Noto Sans JP", "Noto Sans SC")
+                    if cjk_lang == "ja"
+                    else ("Source Han Sans CN", "Source Han Sans JP", "Noto Sans SC", "Noto Sans JP")
+                )
+                cjk_pref = next((f for f in cjk_fb_list if _family_installed(f, known_families_cjk)), cjk_pref)
+            prev_font = str(plan_data.get("font") or "")
+            if cjk_pref and cjk_pref.lower() != prev_font.lower():
+                plan_data["font"] = cjk_pref
+                font_selection["font"] = cjk_pref
+                font_selection["cjk_fallback_lang"] = cjk_lang
+                adjustments.append(
+                    f"mixed-script text contains {'kana' if has_kana else 'CJK'} characters: switched font {prev_font} -> {cjk_pref} for glyph coverage"
+                )
 
     review_items = collect_review_items(ir)
 

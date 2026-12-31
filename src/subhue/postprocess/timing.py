@@ -4,9 +4,9 @@ import itertools
 import re
 from typing import Any
 
-from ..align.helpers import mark_overlapping_tracks
+from ..align.helpers import mark_overlapping_tracks, tighten_segment_to_words
 from ..schema.ir import Segment, TranscriptIR, Word
-from .resegment import _is_cjk_text, _join_words_fallback, _slice_text_by_words
+from .resegment import _ends_hard_punct, _is_cjk_text, _join_words_fallback, _should_avoid_split, _slice_text_by_words
 
 
 def _clamp_words(seg: Segment) -> None:
@@ -45,18 +45,50 @@ def _split_speech_segment(
     *,
     pause_ms: int,
     existing_ids: set[str],
+    min_duration_ms: int = 600,
+    min_words: int = 2,
 ) -> tuple[list[Segment], list[tuple[int, int]] | None]:
     if not seg.words or not _words_match_text(seg):
         return [seg], None
     words = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms))
+    is_reseg = bool(seg.ext.get("resegmented"))
+    strong_gap_ms = max(pause_ms * 2, 1200)
     groups: list[list[Word]] = [[words[0]]]
     for word in words[1:]:
-        prev = groups[-1][-1]
+        cur_group = groups[-1]
+        prev = cur_group[-1]
         gap = word.start_ms - prev.end_ms
-        if gap >= pause_ms and prev.end_ms > groups[-1][0].start_ms:
+        cur_dur = prev.end_ms - cur_group[0].start_ms
+        if is_reseg:
+            # Avoid shattering already-resegmented cues into 1-word fragments.
+            can_split = (
+                gap >= strong_gap_ms
+                and prev.end_ms > cur_group[0].start_ms
+                and (
+                    _ends_hard_punct(prev.text)
+                    or (
+                        len(cur_group) >= min_words
+                        and cur_dur >= min_duration_ms
+                        and not _should_avoid_split(prev.text, word.text)
+                    )
+                )
+            )
+        else:
+            can_split = gap >= pause_ms and prev.end_ms > cur_group[0].start_ms
+        if can_split:
             groups.append([word])
         else:
-            groups[-1].append(word)
+            cur_group.append(word)
+    if is_reseg and len(groups) > 1:
+        cleaned_groups: list[list[Word]] = [groups[0]]
+        for grp in groups[1:]:
+            prev_grp = cleaned_groups[-1]
+            grp_dur = grp[-1].end_ms - grp[0].start_ms
+            if not _ends_hard_punct(prev_grp[-1].text) and (len(grp) < min_words and grp_dur < min_duration_ms):
+                prev_grp.extend(grp)
+            else:
+                cleaned_groups.append(grp)
+        groups = cleaned_groups
     if len(groups) == 1:
         return [seg], None
     texts = _slice_text_by_words(seg.text, words, groups)
@@ -210,11 +242,14 @@ def refine_timing(
     ir.segments = sorted(new_segments, key=lambda s: (s.start_ms, s.track, s.id))
     shot_points = shots or []
     stretched_words_trimmed = 0
+    tightened_segments = 0
     for seg in ir.segments:
         if "orig_start_ms" not in seg.ext:
             seg.ext["orig_start_ms"] = seg.start_ms
             seg.ext["orig_end_ms"] = seg.end_ms
         if not (lock_singing and seg.kind == "singing"):
+            if tighten_segment_to_words(seg):
+                tightened_segments += 1
             if speech_intervals:
                 if _trim_stretched_words(seg, speech_intervals):
                     stretched_words_trimmed += 1
@@ -278,6 +313,7 @@ def refine_timing(
         "trimmed_overlaps": trimmed,
         "collapsed_by_trim": collapsed_by_trim,
         "stretched_words_trimmed": stretched_words_trimmed,
+        "tightened_segments": tightened_segments,
         "cross_track_overlap": has_cross_overlap,
         "id_map": id_map,
         "frozen": True,

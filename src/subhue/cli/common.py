@@ -10,7 +10,7 @@ from typing import Any
 import typer
 
 from ..core.config import load_config
-from ..core.jobs import finish_job_from_env, start_async
+from ..core.jobs import finish_job_from_env, start_async, update_job_progress_from_env
 from ..core.workspace import Workspace
 from ..schema.response import EXIT_USAGE, SubhueError, emit_json
 
@@ -29,6 +29,8 @@ def guarded(fn: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         _configure_streams()
+        phase_name = str(getattr(fn, "__name__", "command")).removeprefix("_impl_").removeprefix("impl_")
+        update_job_progress_from_env({"phase": phase_name})
         try:
             result = fn(*args, **kwargs)
         except typer.Exit:
@@ -41,10 +43,16 @@ def guarded(fn: Callable[..., Any]) -> Callable[..., Any]:
             finish_job_from_env(exc.exit_code, payload)
             raise typer.Exit(exc.exit_code)
         except Exception as exc:  # pragma: no cover - defensive
+            import os
+            import traceback
+
+            if os.environ.get("SUBHUE_JOB_ID"):
+                sys.stderr.write(traceback.format_exc())
+                sys.stderr.flush()
             err = SubhueError("INTERNAL_ERROR", f"{type(exc).__name__}: {exc}", exit_code=EXIT_USAGE)
             payload = err.to_dict()
             emit_json(payload)
-            finish_job_from_env(EXIT_USAGE, payload)
+            finish_job_from_env(EXIT_USAGE, payload, error_summary=f"INTERNAL_ERROR: {type(exc).__name__}: {exc}")
             raise typer.Exit(EXIT_USAGE)
         emit_json(result)
         finish_job_from_env(0, result if isinstance(result, dict) else {"result": result})

@@ -102,6 +102,31 @@ def _read_log_tail(log_path: str | None, limit: int = 2000) -> str:
         return ""
 
 
+def _extract_error_summary(log_tail: str) -> str:
+    """Derive a concise error summary from a crashed job's log tail."""
+    import json
+
+    cleaned = log_tail.strip()
+    if not cleaned:
+        return (
+            "process exited without writing stdout/stderr (log is empty); "
+            "possible startup failure, native crash/OOM, or Windows process-group/job termination"
+        )
+    lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+    for ln in reversed(lines):
+        if ln.startswith("{") and ln.endswith("}"):
+            try:
+                obj = json.loads(ln)
+            except Exception:
+                continue
+            if isinstance(obj, dict) and isinstance(obj.get("error"), dict):
+                err = obj["error"]
+                code = str(err.get("code") or "ERROR")
+                msg = str(err.get("message") or "").strip()
+                return f"{code}: {msg}" if msg else code
+    return lines[-1][:400]
+
+
 def refresh_job(project_dir: str | Path, job_id: str) -> dict[str, Any]:
     path = job_path(project_dir, job_id)
     if not path.is_file():
@@ -116,6 +141,11 @@ def refresh_job(project_dir: str | Path, job_id: str) -> dict[str, Any]:
         tail = _read_log_tail(job.get("log_path"))
         if tail:
             job["log_tail"] = tail
+        progress = job.get("progress")
+        if isinstance(progress, dict) and progress.get("phase") and not job.get("last_phase"):
+            job["last_phase"] = str(progress["phase"])
+        if not job.get("error_summary"):
+            job["error_summary"] = _extract_error_summary(tail)
         write_json_atomic(path, job)
     elif job.get("status") == "running":
         job["pid_alive"] = True
@@ -151,6 +181,7 @@ def start_async(
     env["SUBHUE_PROJECT_ROOT"] = str(root)
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONFAULTHANDLER"] = "1"
     cmd = [sys.executable, "-m", "subhue", *args]
     creationflags = 0
     if os.name == "nt":
@@ -169,6 +200,7 @@ def start_async(
         "heartbeat_at": now_iso(),
         "finished_at": None,
         "log_path": str(log_path),
+        "last_phase": "spawning",
         "result": None,
     }
     path = job_path(root, job_id)
@@ -205,12 +237,19 @@ def update_job_progress_from_env(progress: dict[str, Any]) -> None:
             return
         job["heartbeat_at"] = now_iso()
         job["progress"] = progress
+        if isinstance(progress, dict) and progress.get("phase"):
+            job["last_phase"] = str(progress["phase"])
         write_json_atomic(path, job)
     except Exception:
         return
 
 
-def finish_job_from_env(exit_code: int, result: dict[str, Any] | None = None) -> None:
+def finish_job_from_env(
+    exit_code: int,
+    result: dict[str, Any] | None = None,
+    *,
+    error_summary: str | None = None,
+) -> None:
     job_id = os.environ.get("SUBHUE_JOB_ID")
     root = os.environ.get("SUBHUE_PROJECT_ROOT")
     if not job_id or not root:
@@ -229,6 +268,19 @@ def finish_job_from_env(exit_code: int, result: dict[str, Any] | None = None) ->
     job["finished_at"] = now_iso()
     job["heartbeat_at"] = now_iso()
     job["result"] = result
+    if exit_code != 0:
+        if error_summary:
+            job["error_summary"] = error_summary
+        elif isinstance(result, dict) and isinstance(result.get("error"), dict):
+            err = result["error"]
+            code = str(err.get("code") or "ERROR")
+            msg = str(err.get("message") or "").strip()
+            job["error_summary"] = f"{code}: {msg}" if msg else code
+        else:
+            tail = _read_log_tail(job.get("log_path"))
+            if tail:
+                job["log_tail"] = tail
+                job["error_summary"] = _extract_error_summary(tail)
     write_json_atomic(path, job)
 
 
