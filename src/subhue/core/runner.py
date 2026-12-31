@@ -38,6 +38,7 @@ ENV_GROUPS: dict[str, dict[str, Any]] = {
             "torch",
             "torchaudio",
             "faster-whisper",
+            "av<19",  # PyAV 19 removed metadata_errors used by faster-whisper <=1.2.1
             "funasr",
             "onnxruntime",
             "transformers>=5.27.0",

@@ -198,6 +198,20 @@ def run_preview_frame(
     height = parse_scale(scale)
     sheet = parse_sheet(contact_sheet)
     sample_times = _select_sample_times(ir, at, times, sheet)
+    media_dur_ms = int(ir.media.duration_ms or 0)
+    if media_dur_ms > 0:
+        out_of_range = [t for t in sample_times if t < 0 or t >= media_dur_ms]
+        if out_of_range:
+            raise SubhueError(
+                "BAD_RANGE",
+                f"preview timestamp(s) out of media duration (0..{media_dur_ms - 1}ms): {out_of_range}",
+                hint="use MM:SS, HH:MM:SS.mmm, 12.5s, or explicit 12500ms (bare numbers are seconds, not milliseconds)",
+                details={
+                    "sample_times_ms": sample_times,
+                    "out_of_range_ms": out_of_range,
+                    "duration_ms": media_dur_ms,
+                },
+            )
 
     preview_dir = ws.run_dir / "preview"
     preview_dir.mkdir(parents=True, exist_ok=True)
@@ -241,6 +255,13 @@ def run_preview_frame(
             ],
             cwd=stage_info["stage_dir"],
         )
+        if not with_png.is_file() or not base_png.is_file():
+            raise SubhueError(
+                "PREVIEW_FRAME_FAILED",
+                f"ffmpeg did not produce preview frame at {at_ms}ms (duration={media_dur_ms}ms)",
+                hint="verify timestamps are within video duration (use MM:SS, 12.5s, or explicit 12500ms)",
+                details={"at_ms": at_ms, "duration_ms": media_dur_ms, "sample_times_ms": sample_times},
+            )
         seg = segment_at(ir, at_ms)
         with Image.open(with_png) as img:
             _width, h = img.size
@@ -311,6 +332,7 @@ def run_preview_frame(
         "display_mode": plan.display_mode,
         "bilingual_order": plan.bilingual_order,
         "visual_order": top_visual_order,
+        "sample_times_ms": sample_times,
         "play_res": rendered["play_res"],
         "frames": frames,
         "font_check": rendered_info["font_check"],

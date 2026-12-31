@@ -159,7 +159,7 @@ uv run python scripts/fetch_fixtures.py --verify-only
 ## 跨平台兼容性说明
 
 1. **`audio-separator 0.49.1`（Windows）**：依赖 `diffq-fixed 0.2.4`（仅提供 `cp310–cp313` wheel）、`onnxruntime-gpu`/`onnxruntime` extra 与上游漏声明的 `audioread`。`ENV_GROUPS["vocal-sep"]` 已固定 Python `3.13`（版本不匹配时自动重建），按 CUDA 自动选择 `[gpu]`/`[cpu]` extra 并显式安装 `audioread`。
-2. **`faster-whisper 1.2.1` + `av 19.1.0`**：存在 `av.open(metadata_errors=...)` 不兼容。worker 经标准库 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕过 PyAV 解码。
+2. **`faster-whisper 1.2.1` + `av 19.x`**：PyAV 19.0.0 移除了 `av.open(..., metadata_errors=...)` 参数，导致直接传文件路径给 `faster-whisper` 时报 `TypeError`。`subhue` 的 worker 经标准库 `wave` + `numpy` 直接读取 16 kHz PCM16 WAV 绕过 PyAV 解码，同时 `ENV_GROUPS["local-asr"]` 已约束 `"av<19"`（如 `av==18.1.1`）以兼容直接调用。等 `faster-whisper` 正式发布修复 PyAV 19 兼容性（不再传 `metadata_errors`）的新版本后，再移除 [`runner.py`](../src/subhue/core/runner.py) 中的 `"av<19"` 约束。
 3. **FunASR 与镜像下载**：模型统一走 Hugging Face 缓存（`hub="hf", disable_update=True`），`models pull` 默认设置 `HF_HUB_DISABLE_XET=1` 以兼容 `hf-mirror` 等第三方镜像端点。
 4. **Windows 系统默认字体**：`msyh.ttc` 缺少 `♪` 等符号字形，建议通过 `subhue fonts pull --pack starter` 安装（或将完整 CJK+符号字体放入 `./fonts/`），并运行 `subhue lint --strict` 验证。
 5. **FFmpeg 9.x `-filters` 输出格式**：部分构建第一列 flags 为 2 位字符（如 `..`、`TS`、`.S`），`check_capabilities()` 已兼容 2~3 位 flags 解析。

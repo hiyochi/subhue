@@ -301,6 +301,7 @@ def _impl_export(
     compact_words: bool = False,
     overwrite: bool = False,
     bilingual_order: str | None = None,
+    plain_name: bool = False,
     dry_run: bool = False,
     codec: str | None = None,
     crf: int | None = None,
@@ -345,8 +346,11 @@ def _impl_export(
     elif fmt in {"ass", "srt", "vtt", "all"} and not editable:
         out_dir = ws.project_dir
         out_dir.mkdir(parents=True, exist_ok=True)
-        tag = _subtitle_lang_tag(plan.display_mode, ir, plan.translation_language)
-        targets = {f: out_dir / f"{video_stem}.{tag}.{f}" for f in formats}
+        if plain_name:
+            targets = {f: out_dir / f"{video_stem}.{f}" for f in formats}
+        else:
+            tag = _subtitle_lang_tag(plan.display_mode, ir, plan.translation_language)
+            targets = {f: out_dir / f"{video_stem}.{tag}.{f}" for f in formats}
     else:
         out_dir = ws.run_dir / "exports"
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -1210,6 +1214,12 @@ def export_cmd(
         "--bilingual-order",
         help="tr_top (translation above source; default for non-singing/Chinese-primary) | orig_top (source above translation; typical for concerts/MVs)",
     ),
+    plain_name: bool = typer.Option(
+        False,
+        "--plain-name",
+        "--auto-load-name",
+        help="write standalone outputs as {video_stem}.{ext} without compact fansub suffix (e.g. .ensc)",
+    ),
 ) -> None:
     return guarded(_impl_export)(
         video,
@@ -1224,6 +1234,8 @@ def export_cmd(
         compact_words,
         overwrite,
         bilingual_order,
+        plain_name,
+        False,
     )
 
 
@@ -1268,8 +1280,16 @@ def preview_frame_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
     fx_plan: str | None = typer.Option(None, "--fx-plan"),
-    at: str | None = typer.Option(None, "--at"),
-    times: str | None = typer.Option(None, "--times"),
+    at: str | None = typer.Option(
+        None,
+        "--at",
+        help="single timestamp: MM:SS, HH:MM:SS.mmm, 12.5s, or explicit 12500ms (bare numbers are seconds)",
+    ),
+    times: str | None = typer.Option(
+        None,
+        "--times",
+        help="comma-separated timestamps: MM:SS, HH:MM:SS.mmm, 12.5s, or explicit 12500ms (bare numbers are seconds)",
+    ),
     scale: str | None = typer.Option(None, "--scale"),
     contact_sheet: str | None = typer.Option(None, "--contact-sheet"),
     out: str | None = typer.Option(None, "--out"),

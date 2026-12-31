@@ -749,6 +749,7 @@ def _impl_rollback(video: str | None, work_dir: str | None, to_rev: int) -> dict
         "revision": ir.revision,
         "segments": len(ir.segments),
         "stale": stale_summary(ws),
+        "note": f"rolled back {target_stage} to rev {to_rev}; downstream stages (if any) are marked stale while upstream stages are unchanged",
     }
 
 

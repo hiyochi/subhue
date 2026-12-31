@@ -219,16 +219,23 @@ def refine_timing(
     pause_ms: int = 300,
     shot_tolerance_ms: int = 180,
     preserve_cues: bool = False,
+    resplit: bool = False,
 ) -> dict[str, Any]:
     existing_ids = {s.id for s in ir.segments}
+    before_count = len(ir.segments)
     new_segments: list[Segment] = []
     splits = 0
+    resplit_seg_ids: list[str] = []
+    protected_cues = 0
     raw_lineage: list[tuple[str, list[tuple[str, int, int, str]]]] = []
     for seg in ir.segments:
-        if seg.kind == "speech" and not preserve_cues:
+        is_protected = seg.ext.get("resegment_strategy") == "agent" or seg.ext.get("align_note") == "manual_timing"
+        should_skip_split = preserve_cues or (is_protected and not resplit)
+        if seg.kind == "speech" and not should_skip_split:
             parts, ranges = _split_speech_segment(seg, pause_ms=pause_ms, existing_ids=existing_ids)
             if len(parts) > 1:
                 splits += len(parts) - 1
+                resplit_seg_ids.append(seg.id)
                 if ranges is not None:
                     raw_lineage.append(
                         (
@@ -238,6 +245,8 @@ def refine_timing(
                     )
             new_segments.extend(parts)
         else:
+            if seg.kind == "speech" and is_protected and not preserve_cues and not resplit:
+                protected_cues += 1
             new_segments.append(seg)
     ir.segments = sorted(new_segments, key=lambda s: (s.start_ms, s.track, s.id))
     shot_points = shots or []
@@ -307,6 +316,8 @@ def refine_timing(
         )
     has_cross_overlap = mark_overlapping_tracks(ir) > 0
     report: dict[str, Any] = {
+        "before_segments": before_count,
+        "after_segments": len(ir.segments),
         "segments": len(ir.segments),
         "split_segments": splits,
         "preserve_cues": preserve_cues,
@@ -318,6 +329,10 @@ def refine_timing(
         "id_map": id_map,
         "frozen": True,
     }
+    if resplit_seg_ids:
+        report["resplit_seg_ids"] = resplit_seg_ids
+    if protected_cues > 0:
+        report["protected_agent_cues"] = protected_cues
     if split_lineage:
         report["split_lineage"] = split_lineage
     return report

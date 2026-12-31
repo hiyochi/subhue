@@ -177,6 +177,7 @@ def impl_refine_timing(
     preserve_cues: bool = False,
     pause_ms: int = 300,
     async_: bool = False,
+    resplit: bool = False,
 ) -> dict[str, Any]:
     import sys
 
@@ -199,6 +200,7 @@ def impl_refine_timing(
                 *(["--shots"] if shots else ["--no-shots"]),
                 *(["--freeze"] if freeze else ["--no-freeze"]),
                 *(["--preserve-cues"] if preserve_cues else []),
+                *(["--resplit"] if resplit else []),
                 "--pause-ms",
                 str(pause_ms),
             ],
@@ -293,6 +295,7 @@ def impl_refine_timing(
         lock_singing=effective_lock_singing,
         pause_ms=pause_ms,
         preserve_cues=preserve_cues,
+        resplit=resplit,
     )
     zero_dur_ids = [s.id for s in ir.segments if s.end_ms <= s.start_ms and s.kind not in {"sound_event", "music"}]
     repeat_loop_ids: list[str] = []
@@ -386,11 +389,27 @@ def impl_resegment(
     dry_run: bool = False,
     merge_short: bool = True,
     from_aligned: bool = False,
+    style: str | None = None,
 ) -> dict[str, Any]:
     from ..core.config import load_config
     from ..core.workspace import read_json
     from ..postprocess.resegment import apply_agent_resegment, prepare_agent_resegment, resegment_ir
     from ..schema.ir import migrate_ir
+
+    if style is not None:
+        style_key = style.strip().lower()
+        if style_key == "commentary":
+            if max_duration_ms == 5500:
+                max_duration_ms = 7500
+            if pause_ms == 450:
+                pause_ms = 700
+            merge_short = True
+        elif style_key not in {"default", "standard"}:
+            raise SubhueError(
+                "BAD_STYLE",
+                f"unsupported resegment style: {style!r}",
+                details={"options": ["default", "commentary"]},
+            )
 
     t0 = time.perf_counter()
     chosen_strategy = strategy.strip().lower()
@@ -508,7 +527,7 @@ def impl_resegment(
         for s in ir.segments:
             if s.id not in before_map:
                 diff_preview.append({"seg_id": s.id, "before": None, "after": s.text})
-        return {
+        dry_payload: dict[str, Any] = {
             "ok": True,
             "dry_run": True,
             "workspace": str(ws.run_dir),
@@ -520,6 +539,19 @@ def impl_resegment(
             **report,
             "next": "re-run without `--dry-run` (and run `subhue unfreeze` if frozen) to write changes",
         }
+        if chosen_strategy == "agent" and apply_path:
+            dry_payload["cues_preview"] = [
+                {
+                    "seg_id": s.id,
+                    "start_ms": s.start_ms,
+                    "end_ms": s.end_ms,
+                    "duration_ms": max(0, s.end_ms - s.start_ms),
+                    "word_count": len(s.words),
+                    "text": s.text,
+                }
+                for s in ir.segments
+            ]
+        return dry_payload
     with ws.lock():
         ws.load_manifest()
         if (

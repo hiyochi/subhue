@@ -79,8 +79,13 @@ def parse_time_ms(value: str | float) -> int:
     if not text:
         return 0
     if ":" not in text:
+        low = text.lower()
         try:
-            return round(float(text.rstrip("s")) * 1000)
+            if low.endswith("ms"):
+                return round(float(low[:-2].strip()))
+            if low.endswith("s"):
+                return round(float(low[:-1].strip()) * 1000)
+            return round(float(low) * 1000)
         except ValueError as exc:
             raise SubhueError("BAD_TIME", f"invalid time value: {value!r}") from exc
     parts = text.split(":")

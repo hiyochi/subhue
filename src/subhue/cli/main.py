@@ -146,6 +146,12 @@ class JsonTyperGroup(typer.core.TyperGroup):
             if standalone_mode:
                 sys.exit(1)
             raise
+        except (BrokenPipeError, OSError) as exc:
+            if isinstance(exc, BrokenPipeError) or getattr(exc, "errno", None) in {22, 32}:
+                if standalone_mode:
+                    sys.exit(0)
+                return None
+            raise
         except Exception as exc:
             format_msg = getattr(exc, "format_message", None)
             if callable(format_msg) and hasattr(exc, "exit_code"):

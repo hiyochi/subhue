@@ -1194,8 +1194,8 @@ def apply_agent_resegment(
                 raise SubhueError("PATCH_INVALID", f"invalid group '{label}' cursor: {val!r}")
             return pos_index[key]
 
-        if not isinstance(groups_spec, list):
-            raise SubhueError("PATCH_INVALID", "'groups' must be a list of {'from': ..., 'to': ...} objects")
+        if not isinstance(groups_spec, list) or not groups_spec:
+            raise SubhueError("PATCH_INVALID", "'groups' must be a non-empty list of {'from': ..., 'to': ...} objects")
         last_end = -1
         built: list[Segment] = []
         for grp_idx, entry in enumerate(groups_spec):
@@ -1207,6 +1207,17 @@ def apply_agent_resegment(
                 raise SubhueError("PATCH_INVALID", f"group #{grp_idx} has 'to' before 'from'")
             if lo <= last_end:
                 raise SubhueError("PATCH_INVALID", f"group #{grp_idx} overlaps or precedes previous group")
+            if grp_idx == 0 and lo != 0:
+                raise SubhueError(
+                    "PATCH_INVALID",
+                    f"groups must start at global word index 0 (got {lo}); missing leading word(s) 0..{lo - 1}",
+                )
+            if grp_idx > 0 and lo != last_end + 1:
+                raise SubhueError(
+                    "PATCH_INVALID",
+                    f"gap between group #{grp_idx - 1} (ends at {last_end}) and group #{grp_idx} (starts at {lo}); "
+                    f"missing word(s) {last_end + 1}..{lo - 1}",
+                )
             last_end = hi
             chunk = stream[lo : hi + 1]
             anchor = chunk[0][0]
@@ -1263,6 +1274,12 @@ def apply_agent_resegment(
                     words=words_copy,
                     ext=ext,
                 )
+            )
+        if stream and last_end != len(stream) - 1:
+            raise SubhueError(
+                "PATCH_INVALID",
+                f"groups must end at global word index {len(stream) - 1} (got {last_end}); "
+                f"missing trailing word(s) {last_end + 1}..{len(stream) - 1}",
             )
         new_segments = [*untouched, *built]
         changed_count = max(0, len(built) - (before_count - len(untouched)))

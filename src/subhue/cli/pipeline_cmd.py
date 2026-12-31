@@ -592,11 +592,19 @@ def _impl_transcribe(
                     formatting_diffs.append(item)
                 else:
                     word_diffs.append(item)
+        candidate_dir = ws.run_dir / "compare"
+        candidate_dir.mkdir(parents=True, exist_ok=True)
+        safe_prov = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in str(output.provider))
+        candidate_path = candidate_dir / f"{safe_prov}.json"
+        from ..core.workspace import write_json_atomic
+
+        write_json_atomic(candidate_path, cmp_ir.model_dump(mode="json"))
         return {
             "ok": True,
             "mode": "compare",
             "workspace": str(ws.run_dir),
             "baseline_unchanged": True,
+            "candidate_path": str(candidate_path),
             "baseline": {
                 "provider": base_ir.source.provider,
                 "segments": len(base_ir.segments),
@@ -767,16 +775,19 @@ def _impl_transcribe(
     if isinstance(output.report, dict) and output.report.get("keyterms_ignored_reason"):
         result_payload["keyterms_ignored_reason"] = output.report["keyterms_ignored_reason"]
     if resolved_keyterms and not (isinstance(output.report, dict) and output.report.get("keyterms_ignored_reason")):
-        kt_eval = evaluate_keyterms(resolved_keyterms, [(s.id, s.text) for s in ir.segments])
         kt_echoes = detect_keyterm_echoes(
             resolved_keyterms,
             [(s.id, s.text, s.start_ms, s.end_ms, s.confidence) for s in ir.segments],
             media_duration_ms=int(media.get("duration_ms") or 0) or None,
         )
+        echo_ids = {str(e["seg_id"]) for e in kt_echoes if e.get("seg_id")}
+        non_echo_segs = [(s.id, s.text) for s in ir.segments if s.id not in echo_ids]
+        kt_eval = evaluate_keyterms(resolved_keyterms, non_echo_segs)
         if kt_echoes:
             kt_eval["keyterms_echoes"] = kt_echoes
+            kt_eval["keyterms_excluded_echo_seg_ids"] = sorted(echo_ids)
             result_payload.setdefault("warnings", []).append(
-                f"{len(kt_echoes)} possible keyterm prompt-echo segment(s) detected "
+                f"{len(kt_echoes)} possible keyterm prompt-echo segment(s) detected and excluded from keyterms_hit "
                 f"({', '.join(e['seg_id'] for e in kt_echoes[:5])}); inspect and delete via `proofread` if hallucinated"
             )
         result_payload.update(kt_eval)
@@ -1573,9 +1584,16 @@ def refine_timing_cmd(
     pause_ms: int = typer.Option(
         300, "--pause-ms", min=50, help="inter-word pause threshold for speech splitting (ms)"
     ),
+    resplit: bool = typer.Option(
+        False,
+        "--resplit",
+        help="allow pause-based splitting even on agent-grouped or manually timed cues",
+    ),
     async_: bool = typer.Option(False, "--async", help="run refine-timing in the background"),
 ) -> None:
-    return guarded(_impl_refine_timing)(video, work_dir, lock_singing, shots, freeze, preserve_cues, pause_ms, async_)
+    return guarded(_impl_refine_timing)(
+        video, work_dir, lock_singing, shots, freeze, preserve_cues, pause_ms, async_, resplit
+    )
 
 
 def unfreeze_cmd(
@@ -1626,6 +1644,11 @@ def resegment_cmd(
         "--reset",
         help="restore and resegment from the saved pre-resegment 04_aligned backup without re-running `align --force`",
     ),
+    style: str | None = typer.Option(
+        None,
+        "--style",
+        help="optional preset for auto resegment: default | commentary (pause_ms=700, max_duration_ms=7500, merge_short=True)",
+    ),
 ) -> None:
     from .pipeline_stages import impl_resegment
 
@@ -1647,6 +1670,7 @@ def resegment_cmd(
         dry_run,
         merge_short,
         from_aligned,
+        style,
     )
 
 

@@ -411,6 +411,12 @@ def format_layout(
         for prev, cur in itertools.pairwise(segs):
             gap = cur.start_ms - prev.end_ms
             if 0 < gap < flicker_gap_ms:
+                max_cue_ms = 6000 if prev.kind == "singing" else 7000
+                cur_dur = prev.end_ms - prev.start_ms
+                new_dur = cur.start_ms - prev.start_ms
+                # Avoid absorbing a micro-gap when doing so would push the cue over the long-cue lint limit.
+                if cur_dur <= max_cue_ms and new_dur > max_cue_ms:
+                    continue
                 prev.end_ms = cur.start_ms
                 absorbed += 1
         for idx, seg in enumerate(segs):
