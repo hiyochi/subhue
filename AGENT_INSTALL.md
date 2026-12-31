@@ -2,9 +2,9 @@
 
 本文件面向用户审阅后的 AI Coding Agent 辅助安装场景，用于指导完成 `subhue` CLI、Agent Skill 及可选推理环境的配置与验收。
 
-> **安全边界说明**：本文件中的约束为辅助操作约定，不替代宿主环境的权限隔离；`subhue` CLI 本身对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单与凭据脱敏实施代码级硬拦截。
+> **安全边界说明**：本文件中的约束为操作约定，不能替代宿主环境的权限隔离；`subhue` CLI 本身会对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单和凭据脱敏做强制校验。
 >
-> **通用协议**：`subhue` 默认使用 `auto` 输出格式——在管道 / 非 TTY 环境下于 `stdout` 输出单个紧凑 JSON 对象（日志输出到 `stderr`），在交互式 TTY 终端下自动启用 `human` 精简排版（含字体下载进度条）。**AI Agent 调用建议显式加 `--json` 或设置 `SUBHUE_FORMAT=json`**（防止部分 PTY 伪终端宿主被识别为 TTY），并在执行下一步前先检查退出码与返回 JSON。PowerShell 控制台会按窗口宽度硬折行超宽单行 JSON（如把 `true` 截断成两行），请直接重定向到文件或通过管道解析（例如 `subhue doctor --json | ConvertFrom-Json`），不要从屏幕肉眼复制拼接。
+> **通用协议**：`subhue` 默认使用 `auto` 输出格式——在管道 / 非 TTY 环境下于 `stdout` 输出单个紧凑 JSON 对象（日志输出到 `stderr`），在交互式 TTY 终端下自动启用 `human` 精简排版（含字体下载进度条）。**AI Agent 调用建议显式加 `--json` 或设置 `SUBHUE_FORMAT=json`**（防止部分 PTY 伪终端宿主被识别为 TTY），并在执行下一步前先检查退出码与返回 JSON。PowerShell 控制台会按窗口宽度硬折行超宽单行 JSON，建议重定向到文件或通过管道解析（例如 `subhue doctor --json | ConvertFrom-Json`）。
 
 ---
 
@@ -23,7 +23,7 @@
 
 1. `git --version`
 2. `uv --version`（推荐用于安装与运行；若缺失，先征得用户同意再按 [uv 官方文档](https://docs.astral.sh/uv/getting-started/installation/) 安装）
-3. Python `>= 3.11`（`uv sync` 会自动解析，无需手动创建或管理虚拟环境）
+3. Python `>= 3.11`（使用 `uv tool install` 时 `uv` 会自动解析，无需手动创建虚拟环境；源码安装同理）
 
 ---
 
@@ -51,7 +51,7 @@ subhue doctor
 
 ## 3. 安装 Agent Skill（先探测、再确认）
 
-1. 先运行只读探测（默认精简，仅返回已命中的 `detected` 与 `default_dest`；需要查看全部 34 条候选时加 `--all`）：
+1. 先运行只读探测（默认精简，仅返回已命中的 `detected` 与 `default_dest`；需要查看全部候选宿主目录时加 `--all`）：
    ```powershell
    subhue install-skill --detect
    ```
@@ -154,7 +154,7 @@ subhue fonts status
 
 ## 7. 升级已有安装（CLI + Skill）
 
-当用户要求升级 `subhue` 时，按以下 3 步执行（不要只升级 CLI 而漏掉 Skill 同步）：
+当用户要求升级 `subhue` 时，按以下 3 步执行（记得同步更新 Skill）：
 
 1. **升级 CLI 本体**（按当初安装方式选择其一）：
    ```powershell

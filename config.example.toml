@@ -46,7 +46,7 @@ preferred_style = "rounded"          # 全局默认字体风格：rounded | sans
 [binaries]
 ffmpeg_path = ""
 ffprobe_path = ""
-# Optional pinned SHA-256 for the portable FFmpeg archive (auto-fetched when available)
+# 可选：固定便携版 FFmpeg 压缩包的 SHA-256（可用时自动获取）
 ffmpeg_sha256 = ""
 
 [models]

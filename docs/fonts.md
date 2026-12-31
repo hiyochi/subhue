@@ -1,6 +1,6 @@
 # 字幕推荐字体清单（开源 / 免费商用）
 
-本仓库**不收录、不托管任何字体二进制文件**。字体清单由 [fonts_catalog.json](../src/subhue/data/fonts_catalog.json) 单一数据源维护，支持通过 `subhue fonts` 按需拉取开源直链字体（`direct`，支持 `.ttf`/`.otf`/`.zip`/`.7z`），厂商与个人免费商用字体（`manual`）仅提供官方页面指引。
+本仓库**不收录、不托管任何字体二进制文件**。字体清单由 [fonts_catalog.json](../src/subhue/data/fonts_catalog.json) 统一维护，支持通过 `subhue fonts` 按需拉取开源直链字体（`direct`，支持 `.ttf`/`.otf`/`.zip`/`.7z`），厂商与个人免费商用字体（`manual`）仅提供官方页面指引。
 
 > **授权边界说明**：标注 `SIL OFL 1.1`、`Apache 2.0` 或 `IPA Font License 1.0` 的开源字体可自由用于商业视频压制及合规再分发；标注「免费商用」的厂商或个人字体允许常规视频商用，但若涉及软件内嵌分发或商标注册，请以对应官网最新授权说明为准。
 
@@ -60,7 +60,7 @@ subhue fonts remove source-han-sans-cn
 | ID | 字体名称 | `fx_plan` 族名 | 授权 | 获取方式 | 特点与适用场景 |
 | --- | --- | --- | --- | --- | --- |
 | `source-han-sans-cn` | 思源黑体 (Source Han Sans CN) | `Source Han Sans CN` / `思源黑体 CN` | SIL OFL 1.1 | `direct`（静态，~24.23 MB）：[Regular](https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Regular.otf) / [Medium](https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Medium.otf) / [Bold](https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Bold.otf) | 通用基准字，与 subhue 内置预设兼容，字库极全且含 ♪。 |
-| `noto-sans-sc` | Noto Sans SC | `Noto Sans SC` | SIL OFL 1.1 | [`direct`](https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf)（可变，~16.95 MB） | 思源黑体 Google 发行版（可变字重）；libass 若需最稳表现优先选 static 版 source-han-sans-cn。 |
+| `noto-sans-sc` | Noto Sans SC | `Noto Sans SC` | SIL OFL 1.1 | [`direct`](https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf)（可变，~16.95 MB） | 思源黑体 Google 发行版（可变字重）；在 `libass` 中如需更稳定的字重表现，建议优先选择静态版 `source-han-sans-cn`。 |
 | `lxgw-neo-xihei` | 霞鹜新晰黑 (LXGW Neo XiHei) | `LXGW Neo XiHei` / `霞鹜新晰黑` | IPA Font License 1.0 | [`direct`](https://github.com/lxgw/LxgwNeoXiHei/releases/latest/download/LXGWNeoXiHei.ttf)（静态，~7.13 MB） | 基于 IPAex 黑体补全简体字形（IPA 1.0 许可），带轻微人文笔触，温和耐看。 |
 | `glow-sans` | 未来荧黑 (Glow Sans) | `Glow Sans SC` / `Glow Sans J` | SIL OFL 1.1 | [`direct`](https://github.com/welai/glow-sans/releases/download/v0.93/GlowSansSC-Normal-v0.93.zip)（静态，~64.3 MB，[Releases](https://github.com/welai/glow-sans/releases)） | 基于思源黑体优化，支持中日双语；默认直链拉取 SC-Normal 静态 Regular/Medium/Bold（其他字宽见 Releases）。 |
 | `alibaba-puhuiti` | 阿里巴巴普惠体 | `Alibaba PuHuiTi 3.0` / `Alibaba PuHuiTi 2.0` | 免费商用（厂商条款） | [手动下载](https://www.alibabafonts.com/) | 专为屏幕优化，结构端正；仅常规视频商用，软件内嵌分发前请核对官网最新条款。 |
@@ -79,11 +79,11 @@ subhue fonts remove source-han-sans-cn
 | `wenyuan-rounded` | 文渊圆体 (WenYuan Rounded) | `WenYuan Rounded SC` / `WenYuan Rounded` | SIL OFL 1.1 | [`direct`](https://github.com/takushun-wu/WenYuanFonts/releases/download/v1.110/WenYuanRoundedSC-OTF.7z)（静态，~53.16 MB，[Releases](https://github.com/takushun-wu/WenYuanFonts/releases)） | 原名「文源圆体」，已更名为「文渊圆体」；直链拉取 SC 静态 Regular/Medium/Bold OTF（.7z 自动解压）。 |
 | `alimama-fangyuanti` | 阿里妈妈方圆体 | `Alimama FangYuanTi VF` | 免费商用（厂商条款） | [手动下载](https://www.alibabafonts.com/) | 中文双轴可变准圆体，收录 GB2312 常用 6763 字；注意 libass 对可变轴的兼容性。 |
 | `chill-round-m` | 寒蝉半圆体 (ChillRoundM) | `ChillRoundM` | SIL OFL 1.1 | [`direct`](https://github.com/Warren2060/ChillRound/releases/download/v1.805/ChillRoundM_v1.805.zip)（静态，~6.69 MB，[Releases](https://github.com/Warren2060/ChillRound/releases)） | 基于 Zen Maru Gothic 补全 GB2312 简体，末端圆润但转折留有骨力。 |
-| `chill-round-f` | 寒蝉全圆体 (ChillRoundF) | `ChillRoundF` | SIL OFL 1.1 | [`direct`](https://github.com/Warren2060/ChillRound/releases/download/v3.200/ChillRoundF_v3.200.zip)（静态，~15.87 MB） | 融合小杉圆体、jf Open 粉圆等并补全大陆简体，正统日系圆润感（与 ChillRoundM 同仓，钉死 v3.200）。 |
+| `chill-round-f` | 寒蝉全圆体 (ChillRoundF) | `ChillRoundF` | SIL OFL 1.1 | [`direct`](https://github.com/Warren2060/ChillRound/releases/download/v3.200/ChillRoundF_v3.200.zip)（静态，~15.87 MB） | 融合小杉圆体、jf Open 粉圆等并补全大陆简体，正统日系圆润感（与 `ChillRoundM` 同仓，固定为 `v3.200`）。 |
 | `chill-round-gothic` | 寒蝉圆黑体 | `ChillRoundGothic` | SIL OFL 1.1 | [`direct`](https://github.com/Warren2060/ChillRoundGothic/releases/download/v3.750/ChillRoundGothic.v3.75.zip)（静态，~50.14 MB，[Releases](https://github.com/Warren2060/ChillRoundGothic/releases)） | 圆角黑体，简体字库较思源柔黑更全，适合替代思源柔黑排简体。 |
 | `swei-half-moon` | 狮尾半月 (Swei Half Moon) | `Swei Half Moon CJK SC` / `Swei Half Moon` | SIL OFL 1.1 | `direct`（静态，~38.73 MB）：[Regular](https://raw.githubusercontent.com/max32002/swei-halfmoon/master/CJK%20SC/SweiHalfMoonCJKsc-Regular.ttf) / [Medium](https://raw.githubusercontent.com/max32002/swei-halfmoon/master/CJK%20SC/SweiHalfMoonCJKsc-Medium.ttf) / [Bold](https://raw.githubusercontent.com/max32002/swei-halfmoon/master/CJK%20SC/SweiHalfMoonCJKsc-Bold.ttf) | 思源黑体拔脚微圆改造，偏准圆，字库全。 |
 | `swei-gothic` | 狮尾圆体 (Swei Gothic) | `Swei Gothic CJK SC` / `Swei Gothic` | SIL OFL 1.1 | `direct`（静态，~45.95 MB）：[Regular](https://raw.githubusercontent.com/max32002/swei-gothic/master/CJK%20SC/SweiGothicCJKsc-Regular.ttf) / [Medium](https://raw.githubusercontent.com/max32002/swei-gothic/master/CJK%20SC/SweiGothicCJKsc-Medium.ttf) / [Bold](https://raw.githubusercontent.com/max32002/swei-gothic/master/CJK%20SC/SweiGothicCJKsc-Bold.ttf) | 思源黑体圆体化改造，比狮尾半月更柔和，字库全。 |
-| `genjyuu-gothic` | 思源柔黑 (GenJyuu Gothic) | `Gen Jyuu Gothic` / `GenJyuuGothic` | SIL OFL 1.1 | [`direct`](https://ftp.iij.ad.jp/pub/osdn.jp/users/8/8642/genjyuugothic-20150607.zip)（静态，~102.94 MB） | 经官方 IIJ OSDN 镜像直链下载（jikasei.me 当前返回 502）；因基于日版思源，简体缺字较多，简体字幕更推荐寒蝉圆黑体。 |
+| `genjyuu-gothic` | 思源柔黑 (GenJyuu Gothic) | `Gen Jyuu Gothic` / `GenJyuuGothic` | SIL OFL 1.1 | [`direct`](https://ftp.iij.ad.jp/pub/osdn.jp/users/8/8642/genjyuugothic-20150607.zip)（静态，~102.94 MB） | 经官方 IIJ OSDN 镜像直链下载；因基于日版思源，简体缺字较多，简体字幕更推荐寒蝉圆黑体。 |
 | `maruko-round` | 马路口圆体 (Maruko Gothic) | `Maruko Gothic CJK SC` / `Maruko Gothic` | SIL OFL 1.1 | `direct`（静态，~39.04 MB）：[Regular](https://raw.githubusercontent.com/max32002/maruko-gothic/main/CJK%20SC/MarukoGothicCJKsc-Regular.ttf) / [Medium](https://raw.githubusercontent.com/max32002/maruko-gothic/main/CJK%20SC/MarukoGothicCJKsc-Medium.ttf) | 面向 Zen 圆体的简体补字计划，保留日系现代圆体质感（直链拉取 CJK SC Regular/Medium）。 |
 | `tsanger-shuyuanti` | 仓耳舒圆体 | `TsangerShuYuanT` | 免费商用（厂商条款） | [手动下载](http://tsanger.cn/) | 含 5 个字重，笔画一端略粗一端略细，轻松有人文呼吸感。 |
 | `lxgw-975-yuan` | 975 圆体 (LXGW 975 Yuan SC) | `LXGW 975 Yuan SC` / `霞鹜975圆体SC` | SIL OFL 1.1 | `direct`（静态，~42.24 MB，[Releases](https://github.com/lxgw/975Yuan/releases)）：[400W](https://github.com/lxgw/975Yuan/releases/download/26.07.26/LXGW975YuanSC-400W.ttf) / [500W](https://github.com/lxgw/975Yuan/releases/download/26.07.26/LXGW975YuanSC-500W.ttf) / [700W](https://github.com/lxgw/975Yuan/releases/download/26.07.26/LXGW975YuanSC-700W.ttf) | 基于思源黑体/昭源环方/文渊圆体并搭配 Baloo 2 西文，满足 GB 18030-2022 实现级别 2，含 400W/500W/700W 三个静态字重。 |
@@ -108,7 +108,7 @@ subhue fonts remove source-han-sans-cn
 | `source-han-serif-cn` | 思源宋体 (Source Han Serif CN) | `Source Han Serif CN` / `思源宋体 CN` | SIL OFL 1.1 | `direct`（静态，~22.72 MB）：[Medium](https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/SubsetOTF/CN/SourceHanSerifCN-Medium.otf) / [Bold](https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/SubsetOTF/CN/SourceHanSerifCN-Bold.otf) | 电影感、纪录片、抒情歌词首选；建议用 Medium/Bold 防止横画压制后发虚。 |
 | `lxgw-wenkai` | 霞鹜文楷 (LXGW WenKai) | `LXGW WenKai` / `霞鹜文楷` | SIL OFL 1.1 | `direct`（静态，~49.33 MB）：[Regular](https://raw.githubusercontent.com/lxgw/LxgwWenKai/main/fonts/TTF/LXGWWenKai-Regular.ttf) / [Medium](https://raw.githubusercontent.com/lxgw/LxgwWenKai/main/fonts/TTF/LXGWWenKai-Medium.ttf) | 温润清雅的开源仿手写楷体，字库极全，屏幕清晰度远超传统楷体。 |
 | `huiwen-mincho` | 汇文明朝体 | `Huiwen-mincho` / `汇文明朝体` | 免费商用（发布条款请核对原页） | [手动下载](https://www.maoken.com/) | 复刻老铅字印刷质感，适合复古胶片、港片或文艺纪录片。 |
-| `zhuque-fangsong` | 朱雀仿宋 | `Zhuque Fangsong` / `朱雀仿宋` | SIL OFL 1.1 | [`direct`](https://github.com/TrionesType/zhuque/releases/download/v0.212/ZhuqueFangsong-v0.212.zip)（静态，~5.48 MB） | 专为现代屏幕设计的清晰仿宋，适合古风、书评、人文类视频独白（上游为 prerelease，钉死 v0.212）。 |
+| `zhuque-fangsong` | 朱雀仿宋 | `Zhuque Fangsong` / `朱雀仿宋` | SIL OFL 1.1 | [`direct`](https://github.com/TrionesType/zhuque/releases/download/v0.212/ZhuqueFangsong-v0.212.zip)（静态，~5.48 MB） | 专为现代屏幕设计的清晰仿宋，适合古风、书评、人文类视频独白（上游为预发布版本，固定为 `v0.212`）。 |
 
 ## 二、日文字体
 
@@ -165,7 +165,7 @@ subhue fonts remove source-han-sans-cn
 | ID | 字体名称 | `fx_plan` 族名 | 授权 | 获取方式 | 特点与适用场景 |
 | --- | --- | --- | --- | --- | --- |
 | `inter` | Inter | `Inter` | SIL OFL 1.1 | [`direct`](https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf)（可变，~0.84 MB） | 专为高密度屏幕设计，I / l / 1 区分极清晰，科技与双语副轨首选。 |
-| `roboto` | Roboto | `Roboto` | SIL OFL 1.1 | [`direct`](https://raw.githubusercontent.com/google/fonts/main/ofl/roboto/Roboto%5Bwdth%2Cwght%5D.ttf)（可变，~0.47 MB） | 流媒体经典中性无衬线字，长句阅读疲劳度极低（新版已位于 Google Fonts OFL 目录）。 |
+| `roboto` | Roboto | `Roboto` | SIL OFL 1.1 | [`direct`](https://raw.githubusercontent.com/google/fonts/main/ofl/roboto/Roboto%5Bwdth%2Cwght%5D.ttf)（可变，~0.47 MB） | 流媒体经典中性无衬线字，长句阅读疲劳度极低。 |
 | `open-sans` | Open Sans | `Open Sans` | SIL OFL 1.1 | [`direct`](https://raw.githubusercontent.com/google/fonts/main/ofl/opensans/OpenSans%5Bwdth%2Cwght%5D.ttf)（可变，~0.51 MB） | 中性耐读，适合 YouTube 与长句科普/解说字幕。 |
 | `poppins` | Poppins | `Poppins` | SIL OFL 1.1 | `direct`（静态，~0.45 MB）：[Regular](https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Regular.ttf) / [Medium](https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Medium.ttf) / [Bold](https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Bold.ttf) | 静态几何无衬线，圆润饱满、体积极小，与 libass/fontTools 兼容性极好。 |
 | `montserrat` | Montserrat | `Montserrat` | SIL OFL 1.1 | [`direct`](https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf)（可变，~0.71 MB） | 现代时尚几何体，欧美短视频爆款字幕与标题高频字。 |
@@ -178,7 +178,7 @@ subhue fonts remove source-han-sans-cn
 
 | ID | 字体名称 | `fx_plan` 族名 | 授权 | 获取方式 | 特点与适用场景 |
 | --- | --- | --- | --- | --- | --- |
-| `nunito` | Nunito | `Nunito` | SIL OFL 1.1 | `direct`（静态，~0.36 MB）：[Regular](https://fonts.gstatic.com/s/nunito/v32/XRXI3I6Li01BKofiOc5wtlZ2di8HDLshRTM.ttf) / [Medium](https://fonts.gstatic.com/s/nunito/v32/XRXI3I6Li01BKofiOc5wtlZ2di8HDIkhRTM.ttf) / [Bold](https://fonts.gstatic.com/s/nunito/v32/XRXI3I6Li01BKofiOc5wtlZ2di8HDFwmRTM.ttf) | 比例均衡柔和，已切换为 Google Fonts v32 静态 Regular/Medium/Bold TTF，libass 兼容性稳。 |
+| `nunito` | Nunito | `Nunito` | SIL OFL 1.1 | `direct`（静态，~0.36 MB）：[Regular](https://fonts.gstatic.com/s/nunito/v32/XRXI3I6Li01BKofiOc5wtlZ2di8HDLshRTM.ttf) / [Medium](https://fonts.gstatic.com/s/nunito/v32/XRXI3I6Li01BKofiOc5wtlZ2di8HDIkhRTM.ttf) / [Bold](https://fonts.gstatic.com/s/nunito/v32/XRXI3I6Li01BKofiOc5wtlZ2di8HDFwmRTM.ttf) | 比例均衡柔和，使用 Google Fonts v32 静态 Regular/Medium/Bold TTF，在 `libass` 中兼容性稳定。 |
 | `nunito-sans` | Nunito Sans | `Nunito Sans` | SIL OFL 1.1 | [`direct`](https://raw.githubusercontent.com/google/fonts/main/ofl/nunitosans/NunitoSans%5BYTLC%2Copsz%2Cwdth%2Cwght%5D.ttf)（可变，~0.54 MB） | 准圆无衬线，平衡感好。 |
 | `rubik` | Rubik | `Rubik` | SIL OFL 1.1 | [`direct`](https://raw.githubusercontent.com/google/fonts/main/ofl/rubik/Rubik%5Bwght%5D.ttf)（可变，~0.34 MB） | 偏方正的微圆角无衬线，适合游戏、科技评测与现代字幕。 |
 | `quicksand` | Quicksand | `Quicksand` | SIL OFL 1.1 | [`direct`](https://raw.githubusercontent.com/google/fonts/main/ofl/quicksand/Quicksand%5Bwght%5D.ttf)（可变，~0.12 MB） | 轻盈圆润，适合生活 Vlog 与清新教程。 |

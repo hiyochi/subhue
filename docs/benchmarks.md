@@ -1,9 +1,9 @@
 # Benchmarks & Compatibility Notes
 
 > [!WARNING]
-> 以下真片数据为**作者单机参考记录（`n = 1` 硬件、`2` 个私有样本）**，仅用于记录选型过程与量级参考，**不构成跨设备、跨曲风或统计意义上的性能承诺**。私有演唱素材受版权限制不随仓库分发，因此这部分表格不可直接复现。
+> 以下真片数据为单机参考记录（单一测试机、少量私有样本），仅用于说明选型依据与大致量级，**不构成跨设备、跨曲风或统计意义上的性能承诺**。私有演唱素材受版权限制不随仓库分发，这部分表格无法直接复现。
 >
-> 如需在自己机器上验证核心确定性链路可运行（冒烟检查，**非性能基准**），见下方 [可复现合成冒烟检查（`scripts/smoke_repro.py`）](#可复现合成冒烟检查)。
+> 如需在自己机器上验证核心确定性链路是否可运行（冒烟检查，**非性能基准**），见下方 [可复现合成冒烟检查（`scripts/smoke_repro.py`）](#可复现合成冒烟检查)。
 
 本文档汇总基准测试摘要、公开语音样本回归与跨平台兼容性说明，供模型选型、硬件评估与故障排查参考。
 
@@ -74,7 +74,7 @@
 - 从该访谈截取 45 秒，将对白混入 5.1 中置并保留另一条立体声音轨。更换轨道和中置状态后，旧草稿不再参与续跑。恢复设置后重新复用了原草稿。显式指定 `--center-channel` 和使用 `variety_drama` 自动选择中置声道时，faster-whisper 均转录出 17 段，Qwen3 均精对齐全部 17 段。SRT 导出成功。原生 5.1 混音仍待验证。
 - 当前环境已验证代理媒体、草稿协议和本地回退。宿主模型独立听看并撰写多模态草稿仍待验收。
 
-### 2026-12 新增后端实测记录（RTX 3060 Ti，单机参考）
+### 扩展后端实测记录（RTX 3060 Ti，单机参考）
 
 以下数据来自同一台测试机上的真实素材对照（`multi_talk` 160 s 4 人日语访谈、`short` 70 s 日语独白、`en15` 17 s 英文、`Bench-S` BS-RoFormer 48.7 s 日语干声歌词）。
 
@@ -90,10 +90,10 @@
 | **对齐** | `ctc`（`MMS_FA`，`CC-BY-NC 4.0`） | `multi_talk`（72 段） | **`8.11s`** | **`71/72` 精对齐（`98.6%`）**，`3` 窗 |
 | **分离** | `nemotron-3-diarization`（平滑后） | `multi_talk`（160 s） | **`9.75s`** | `54` turns（原 87 碎片）、`3` 位说话人、`12` 处重叠说话 |
 | **ASR** | `faster-whisper-large-v3-turbo` | `multi_talk` / `short` / `live` | `25.7s` / `16.1s` / `10.8s` | `61` / `22` / `0` 段（原混音零幻觉复读） |
-| **ASR** | `funasr-nano`（25 s 分块 + 重复惩罚 `1.05`） | `short`（70 s）/ `multi_talk`（160 s） | `17.4s` / `31.05s` | 零崩溃、零复读（修复前 >30 s 报 `2666 vs 2048`） |
+| **ASR** | `funasr-nano`（25 s 分块 + 重复惩罚 `1.05`） | `short`（70 s）/ `multi_talk`（160 s） | `17.4s` / `31.05s` | 长音频稳定、零复读 |
 | **ASR** | `moss-local`（0.9B，免 `trust_remote_code`） | `en15`（17 s）/ `short`（70 s） | `8.64s` / `40.84s` | `9` 段（`22.8 tok/s`）/ `16` 段带标点与说话人标签 |
 | **ASR** | **`kanaria`（纯 CPU INT8 ONNX，~275 MB）** | `short`（70 s）/ `multi_talk`（160 s） | **`10.49s` / `15.49s`** | `6.7×` / `10.3×` 实时，40 ms 逐字时间戳，命中 `若葉睦`/`渡瀬ゆずき` |
-| **ASR** | **`haas-ja-v1.5-int8`（ONNX，733 MB，零 NeMo）** | `short`（70 s）/ `multi_talk`（160 s） | **`3.29s` / `4.85–8.81s`** | `--chunk-seconds 180` 完整保留开场首句；串联 `resegment` + `align cohere` 共 `23.87s`（`53/53 aligned`、`0` 未对齐词） |
+| **ASR** | **`haas-ja-v1.5-int8`（ONNX，733 MB，无需 NeMo）** | `short`（70 s）/ `multi_talk`（160 s） | **`3.29s` / `4.85–8.81s`** | `--chunk-seconds 180` 完整保留开场首句；串联 `resegment` + `align cohere` 共 `23.87s`（`53/53 aligned`、`0` 未对齐词） |
 | **ASR（对照）** | `cohere-2b` / `qwen3-1.7b`（GPU） | `short`（70 s）/ `multi_talk`（160 s） | `30.7s/29.3s`｜`45.9s/81.2s` | 仅记录单机耗时对照 |
 
 ### 多语种 CTC 与中文 FunASR
@@ -131,11 +131,11 @@ uv run python scripts/smoke_cloud.py --provider moss --language en --allow-uploa
 检查会验证服务返回有时间戳的转录。Gemini 还要求续跑返回相同段落且不发出网络请求，并查询已上传资源是否已删除。脚本不会主动触发策略拦截。输出保留临时工作区路径以便排查失败或清理资源。
 
 - **2026-12-31 实测记录（`Qwen3-TTS-12Hz-1.7B-CustomVoice` 多语种夹具，5 条共 `1.27 MB`）**：
-  - `moss`（`moss-transcribe-diarize-pro`，`api.mosi.cn`）：全部 5 条通过（共 `28s`、计费 `50s`）。`en_smoke`（`S01`，`110–6080 ms`）逐词精确命中 `subhue` / `MOSS`；`zh_smoke`（`S01`，`0–7440 ms`）精确命中 `subhue` / `MOSS`；`ja_smoke`（`S01`，`120–6090 ms`）逐字精确；`en_diarize` 准确分离 `S01` / `S02`（`4` 段）并命中 `Subhue` / `MOSS`；`zh_diarize` 准确分离 `S01` / `S02`（`2` 段），命中 `SUBHUE`（`MOSS` 误识为 `HAUZ`）。`moss` 已升为 `beta`（保留 `explicit_only = true`）。
-  - `moss-local`（`OpenMOSS-Team/MOSS-Transcribe-Diarize`，0.9B）：`en_smoke`（`spk_1`，`80–5210 ms`）准确识别 `sub hue` / `moss`；`zh_diarize` 准确分离 `spk_1` / `spk_2`（中文句中英文专名 `subhue` / `MOSS` 未传热词时误识为 `SapiHill` / `耗子`）。`moss-local` 已升为 `beta`。
-  - `gemini`、`deepgram`、`assemblyai`：当前环境缺少对应凭据，未执行真实请求。
+  - `moss`（`moss-transcribe-diarize-pro`，`api.mosi.cn`）：全部 5 条通过（共 `28s`、计费 `50s`）。`en_smoke`（`S01`，`110–6080 ms`）逐词精确命中 `subhue` / `MOSS`；`zh_smoke`（`S01`，`0–7440 ms`）精确命中 `subhue` / `MOSS`；`ja_smoke`（`S01`，`120–6090 ms`）逐字精确；`en_diarize` 准确分离 `S01` / `S02`（`4` 段）并命中 `Subhue` / `MOSS`；`zh_diarize` 准确分离 `S01` / `S02`（`2` 段），命中 `SUBHUE`（`MOSS` 误识为 `HAUZ`）。当前分级：`beta`（保留 `explicit_only = true`）。
+  - `moss-local`（`OpenMOSS-Team/MOSS-Transcribe-Diarize`，0.9B）：`en_smoke`（`spk_1`，`80–5210 ms`）准确识别 `sub hue` / `moss`；`zh_diarize` 准确分离 `spk_1` / `spk_2`（中文句中英文专名 `subhue` / `MOSS` 未传热词时误识为 `SapiHill` / `耗子`）。当前分级：`beta`。
+  - `gemini`、`deepgram`、`assemblyai`：测试环境缺少对应凭据，尚未执行真实请求。
 
-### 多语种 TTS 测试夹具（不入 Git）
+### 多语种 TTS 测试夹具（不提交到 Git）
 
 仓库仅保留纯文本台词清单 [fixtures_manifest.json](../scripts/fixtures_manifest.json) 与两个独立脚本，不提交任何二进制音频到 Git：
 
@@ -147,7 +147,7 @@ uv run python scripts/smoke_cloud.py --provider moss --language en --allow-uploa
 
 默认输出到 `~/.cache/subhue/fixtures/`，同时生成 `manifest.generated.json`（含模型名、许可证、`sha256`、时长与每轮说话人区间）和 `subhue-tts-fixtures-v1.tar.gz`（含 `.sha256`）。可将压缩包上传为 GitHub Release Asset。
 
-- **他人克隆后拉取或校验缓存（纯标准库，零额外依赖）**：
+- **克隆仓库后拉取或校验缓存（纯标准库，零额外依赖）**：
 
 ```bash
 uv run python scripts/fetch_fixtures.py --url <release-asset-url> --sha256 <expected-sha256>

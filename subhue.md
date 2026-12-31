@@ -22,11 +22,11 @@
 9. **特效导出、视觉验收与安全回导（`export` + `preview-frame` / `import-sub`）：** 结合 Agent 编写的声明式 `fx_plan.json` 渲染 Oklab 多色渐变 ASS/SRT/VTT，支持 `--editable` 可编辑模式往返 Aegisub 精修与变更自动对账回导；`preview-frame` 同时输出单帧/拼图 PNG 与**结构化排版遥测 JSON**，兼顾视觉 Agent 看图与纯文本 Agent 指标自检 + 人工一眼确认。
 10. **硬字幕烧录与无损软封装（`burn` / `mux`）：** 共享与 `preview-frame` 一致的 `libass` 管线与字体目录，支持片段试烧、无损音轨/章节直通、HDR 亮度衰减适配/色调映射、VFR 透传、纯音频配封面合成及支持 `.ttc` 字体集提取的子集化 MKV 封装。
 
-### 1.2 四层决策优先级（防止 Agent 失控）
+### 1.2 四层决策优先级
 
 全系统执行自上而下的覆盖链，上一层永远覆盖下一层：
 
-1. **当前对话中用户的显式指定（最高）：** 明确指定引擎、对齐器、编码器或参数（如 `--provider host_agent`、`--offline`）时必须遵从，仅在客观环境不满足时报错提示，绝不偷换。
+1. **当前对话中用户的显式指定（最高）：** 明确指定引擎、对齐器、编码器或参数（如 `--provider host_agent`、`--offline`）时必须遵从，仅在客观环境不满足时报错提示，不擅自替换。
 2. **多级配置策略与预设 Profile：** 按 `CLI 参数 > 项目 ./config.toml > 用户全局 ~/.config/subhue/config.toml > 内置默认` 合并，支持 `extends` 继承与 `provider_chain` 有序回退链，固化隐私开关、确认门控、依赖安装策略、云端硬熔断上限、场景套餐与烧录默认参数。
 3. **CLI 客观约束与确定性过滤：** 由 `doctor` / `probe` 自动处理硬件能力、云端密钥可用性、量化降级、PTS/VFR/旋转与 SAR 补偿、横竖屏排版参数及超 11 语种自动回退 CTC。
 4. **Agent 内容感知路由（兜底）：** 仅在用户未指定且配置为 `auto` 时，由 Agent 根据素材特征选择 7 大正交内置场景 Profile 之一，并由 `provider_chain` 结合可用凭证与宿主多模态能力命中首选后端。
@@ -444,7 +444,7 @@ Agent 仅编写声明式 `fx_plan.json`（严禁手写 `&HBBGGRR&` 或 `\clip` �
 * **双通道与 Windows UTF-8 锁死：** `stdout` 仅输出合法 JSON（非 TTY 自动关 ANSI 色与进度条），日志与进度走 `stderr`；入口强制 `reconfigure(encoding="utf-8")`。
 * **固定退出码与自愈提示：** `0` 成功、`2` 参数/Schema/草稿校验/乐观锁或 `stale` 冲突错、`10` 依赖/FFmpeg/权重/字体缺失（附托管安装命令与降级选项）、`20` 网络/限流可重试、`25` 策略/版权拦截（`CHUNK_BLOCKED_BY_POLICY`）、`30` 硬件/显存/磁盘不足、`40` 触发云端消费硬熔断。
 * **强制凭据脱敏与密钥隔离（`core/sanitize.py`）：** API Key 严禁写入 `config.toml`（仅读取环境变量、项目 `.env` 或系统凭据库）；所有进入 `stdout`、`stderr`、错误堆栈、`patches/` 与 `manifest.json` 的内容统一经过脱敏过滤器，彻底屏蔽 API Key、带认证信息的 `HTTP_PROXY` 及云端签名 URL，防止敏感信息泄露进 Agent 对话上下文。
-* **云端消费硬熔断：** 除前置确认门控外，在 `config.toml` 硬约束单分片最大重试次数（`max_retries_per_chunk`）与单次运行 Token 上限（`max_cloud_tokens_per_run`），到达上限立即中断并保存已完成分片缓存，防止接口异常循环重试刷爆账单。
+* **云端消费硬熔断：** 除前置确认门控外，在 `config.toml` 硬约束单分片最大重试次数（`max_retries_per_chunk`）与单次运行 Token 上限（`max_cloud_tokens_per_run`），到达上限立即中断并保存已完成分片缓存，避免接口异常循环重试产生高额费用。
 
 ## 7. 配置体系与 Agent Skill 规范
 

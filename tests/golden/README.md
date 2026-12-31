@@ -6,7 +6,7 @@ the repository stays small and contains no copyrighted material.
 
 ## Coverage map
 
-| Golden class (design 8.1) | Test location |
+| Scenario ([initial design](../../subhue.md)) | Test location |
 | --- | --- |
 | 1. Pure speech / audio-only (cover burn) | `tests/unit/test_integration_ffmpeg.py::test_audio_only_burn_requires_cover_and_cover_burn` |
 | 2. Live concert: color markup, reconcile, repeated chorus, gradient ASS/preview | `tests/unit/test_extra_features.py::test_reconcile_stage_align_degrade_refine_format_cli`, `tests/unit/test_extra_features.py::test_clip_preview_and_range_burn_subtitle_visible` |
@@ -20,6 +20,6 @@ the repository stays small and contains no copyrighted material.
 
 Run only the golden checks:
 
-```powershell
+```bash
 uv run pytest -q tests/golden
 ```

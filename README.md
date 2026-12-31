@@ -33,32 +33,43 @@ uv run subhue doctor
 
 </details>
 
-### 方式二：辅助 AI Agent 在线安装
+### 方式二：交由 AI Agent 自动安装
 
-无需克隆仓库，直接把下面的指令发给本地 Coding Agent（执行前可先点击审阅 [AGENT_INSTALL.md](./AGENT_INSTALL.md)）：
+无需克隆仓库，直接把下面的指令发给本地 Coding Agent（执行前可先审阅 [AGENT_INSTALL.md](./AGENT_INSTALL.md)）：
 
 ```text
 请阅读 https://raw.githubusercontent.com/hiyochi/subhue/master/AGENT_INSTALL.md 并帮我安装 subhue，仅使用 subhue env install 与 subhue models pull 按需配置环境，并在下载任何 GB 级环境或模型前向我确认。完成后先运行 subhue install-skill --detect 询问安装位置，再运行 subhue fonts status 与 doctor 检查默认/推荐字体并询问我是否需要拉取推荐字体包（及是否一并安装到系统用户字体目录），最后运行 doctor / env status / models status / fonts status 汇报结果。
 ```
 
-> **边界说明**：`AGENT_INSTALL.md` 与 `SKILL.md` 中的操作约定依赖宿主 Agent 遵循与用户确认，不等同于进程外沙箱；`subhue` CLI 本身对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单与凭据脱敏实施代码级硬拦截。
+> **边界说明**：`AGENT_INSTALL.md` 与 `SKILL.md` 中的约定依赖宿主 Agent 遵循和用户确认，不能替代宿主环境的权限隔离；`subhue` CLI 本身会对 `allow_cloud_upload = false`（exit `25`）、乐观锁 `base_revision`、`STALE_SNAPSHOT`、`env_root` 白名单和凭据脱敏做强制校验。
 
 ### 按需安装托管推理环境与权重
 
-主环境始终保持纯 Python 轻量；重型引擎装在 `~/.local/share/subhue/envs/` 独立 venv 中，子进程退出即由操作系统回收显存：
+主环境始终保持轻量；需要本地推理或干声分离时，重型引擎会安装到 `~/.local/share/subhue/envs/` 独立 venv 中（只按你的场景安装所需环境即可），子进程退出即由操作系统回收显存。带 `--async` 的命令会返回 `job_id`，可用 `subhue status --job <id>` 或 `subhue wait --job <id> --check` 跟踪完成：
 
 ```bash
 subhue env install ffmpeg --async                         # 可选：便携完整静态 FFmpeg
 subhue env install align-qwen --cuda auto --async         # Qwen3-ASR / ForcedAligner / Silero VAD
 subhue env install align-ctc --cuda auto --async          # 20ms 帧 Meta MMS_FA（Live 歌词首选）
 subhue env install vocal-sep --cuda auto --async          # Demucs + 可选 audio-separator
-subhue env install local-asr --cuda auto --async          # Faster-Whisper / FunASR
+subhue env install local-asr --cuda auto --async          # Faster-Whisper / FunASR / Cohere / 日语 ONNX
 
 subhue models pull qwen3-aligner --async
 subhue models pull qwen3-asr-1.7b --async                 # 可选 qwen3-asr-0.6b（默认轻量）
 ```
 
-> **可用模型**：`qwen3-aligner`、`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`faster-whisper-large-v3-turbo`、`funasr-paraformer-zh`、`funasr-fsmn-vad`、`funasr-campplus`（中文轻量说话人分离）、`fun-asr-nano-2512`（中/英/日多语种轻量 ASR，Apache-2.0）、`kanaria`（纯日语 CPU 极速 INT8 ONNX，~275 MB，Apache-2.0）、`haas-ja-v1.5-int8`（纯日语高精度 ONNX，733 MB，零 NeMo，Apache-2.0）、`wespeaker-resnet293`（多语种说话人分离，ONNX 免门禁）、`nemotron-3-diarization`（端到端支持重叠语音，最多 8 人）、`moss-transcribe-diarize`（本地 0.9B 一体化转写 + 分人，Apache-2.0）、`cohere-transcribe-2.0`（2B 多语种 ASR + 独立 10 ms 强制对齐，Apache-2.0）、`cohere-transcribe-2.0-nano`（450M 轻量多语种 ASR）、`silero-vad`。国内网络下载慢时可在 `config.toml` 或环境变量中设置 `HF_ENDPOINT=https://hf-mirror.com`。
+<details>
+<summary>查看全部可用本地模型</summary>
+
+- **对齐与 VAD**：`qwen3-aligner`、`silero-vad`
+- **多语种 / 通用 ASR**：`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`faster-whisper-large-v3-turbo`、`fun-asr-nano-2512`（中/英/日轻量，Apache-2.0）、`cohere-transcribe-2.0`（2B + 10 ms 对齐，Apache-2.0）、`cohere-transcribe-2.0-nano`（450M 轻量）、`moss-transcribe-diarize`（0.9B 转写 + 分人，Apache-2.0）
+- **中文专精**：`funasr-paraformer-zh`、`funasr-fsmn-vad`、`funasr-campplus`（中文轻量说话人分离）
+- **日语专精（无需 NeMo）**：`kanaria`（CPU INT8 ONNX，~275 MB，Apache-2.0）、`haas-ja-v1.5-int8`（高精度 ONNX，733 MB，Apache-2.0）
+- **说话人分离（免 Hugging Face Token）**：`wespeaker-resnet293`（多语种 ONNX）、`nemotron-3-diarization`（端到端支持重叠语音，最多 8 人）
+
+国内网络下载慢时，可在 `config.toml` 或环境变量中设置 `HF_ENDPOINT=https://hf-mirror.com`。
+
+</details>
 >
 > **授权提示**：`align --aligner ctc` 使用的 `torchaudio.pipelines.MMS_FA` 默认权重遵循 **`CC-BY-NC 4.0`（仅限非商用）**。如需商用友好对齐方案，请优先选择 `--aligner qwen3`（Apache-2.0）、`--aligner cohere`（Apache-2.0）或可选的歌声专用 `--aligner sofa`（MIT，需自行配置 `SUBHUE_SOFA_DIR` 与 `SUBHUE_SOFA_MODEL`）。
 
@@ -98,19 +109,19 @@ subhue fonts pull --pack starter --force               # 强制更新到上游�
   allow_cloud_upload = false
   ```
   开启后，任何云端后端调用都会被 CLI 硬拦截并返回 exit `25`（`CLOUD_UPLOAD_DISABLED`）。
-- **关于 `api.mosi.cn` 代理异常**：上传大体积 WAV 时若遇本地代理触发 TLS 断连（exit `20`），请排查代理规则；若环境不允许访问第三方 API，请使用 `--offline` 切回本地引擎。
+- **代理网络排查**：使用 `api.mosi.cn` 等第三方云端 API 上传大体积 WAV 时，若因本地代理触发 TLS 断连（exit `20`），请检查代理规则或加 `--offline` 改用本地引擎。
 - **第三方留存政策**：`subhue` 本身不收集任何遥测数据；各云端 API 的数据留存时长、是否用于训练等条款完全取决于对应服务商，请在上传敏感素材前自行查阅其最新隐私政策。
 
 ---
 
 ## 核心特色
 
-- **三条转写路径与两层决策矩阵**：统一输出同一份 Canonical IR，无缝切换 5 款云端后端（`gemini`、`gemini-transcribe`、`deepgram`、`assemblyai`、`moss`）、免 Key 的宿主 Agent 原生多模态（`host_agent` 三段式 `prepare`/`ingest`/`assemble`）以及 8 款纯本地离线 ASR（`qwen3-asr`、`faster-whisper`、`funasr`、`funasr-nano`、`cohere-asr`、`moss-local`、`kanaria`、`haas-ja`）。`subhue plan` 在执行前输出 `tier_options`、`candidate_options` 与 `aligner_options`（含缓存状态、许可证与隐私流向），按 CUDA 显存与语种自动选型（`local_model_selection = "auto"`），并将授权/选型决定写入 `manifest.json` 审计记录。
-- **Live 级歌词对账、声纹分离与多后端对齐**：支持 `[color=#HEX,...]` 应援色标记、跨脚本音素归一（`pypinyin` + `pykakasi`）与迭代 Smith-Waterman 重复副歌对账；内置离线说话人分离（`funasr-campplus`、`wespeaker-resnet293`、`nemotron-3-diarization` 端到端支持重叠语音，最多 8 人）与跨分片声纹重连；声学对齐按 `track` 分组路由，覆盖 `MMS_FA` CTC（20 ms）、`Qwen3-ForcedAligner`（80 ms）、商用友好 `cohere`（10 ms，Apache-2.0）、可选歌声专用 `sofa`（MIT）及 `dtw` / `anchor` 回退，并配合干声缓存复用与塌缩区间修复。
-- **语义精修与交叉复核闭环**：支持 `resegment --strategy agent` 语义分段、`split_before_word` 保留逐词时间戳拆句，以及冻结后通过 `proofread` 原位修字并自动重映射词级时间戳；`review-clips --cross-check` 可导出疑难短切片并调用第二后端做词级差异对照；`transcribe --compare` 支持在不覆盖 `01_raw` 的前提下横向对比两套 ASR 输出。
-- **Oklab 渐变、光学排版匹配与 `libass` 原生舞台特效**：多色应援渐变在 Oklab 空间插值（避免发灰过渡），`libass` 原生兼容逐字标签或夹紧 `clip` 条带；支持 `fontTools` 双语字面框等重匹配（`suggest-fx --match-bilingual`）、`sample-region` 画面精确取色、`karaoke_style`（`kf` / `swap` / `pop`）、`char_transition`（`fade` / `wipe` / `focus`）、连续同轨淡入淡出抑制、分层闪烁粒子、`colored_outline_mode`（`fixed` / `tint` / `match`）、MC 描边区分、入场标题卡（`title_card`）、顶部打 call 徽章（`calls`）与 `segment_roles` 分级发光（含 `comment` 批注角色），并支持 `style import-ass` 从已有 ASS 导入主题预设，全部 `.ass` 输出带 UTF-8 BOM。
-- **电影级交付、质量门控与可逆精修**：`preview-frame` 输出拼图 PNG + 排版遥测 JSON；`burn` 支持原片直喂 `-i`、原子 `.part` 写入、安全区检测与 **HDR10 203 nits PQ** / HLG 透明层叠加；`mux` 支持 `.ttc` 字体集子集化零重编码封装 MKV；`translated_only` 缺译硬拦截（`INCOMPLETE_TRANSLATION`）、`FX_BASELINE_DRIFT` 样式基线偏离告警、`verify --strict` / `--require-ready` 回读验收、`import-sub --init` 无 ASR 建项及三方并发合并保护（打通 Aegisub 往返精修）、`import-transcript` 结构化 JSON 直入 `01_raw`、`relink` 原片重定位与 `stats`（耗时 / RTF / CUDA 峰值显存）统计。
-- **面向 Agent 与批处理的状态治理**：每个视频物理隔离在 `.subwork/runs/{slug}_{fingerprint8}/`（可通过 `[workspace].root` 迁移到项目外），所有阶段带 `sha256` + `upstream_hash` 脏检测、`base_revision` 乐观锁、覆写前自动备份（`patches/*.before.json.gz` 压缩快照，兼容读取旧版 `.before.json`；`ALIGN_WOULD_OVERWRITE` / `STAGE_EXISTS`）与 `rollback --to-rev N` 无损回退；支持 `proofread` 下冻结后 `delete_segment`（不重排其余 `seg_id`）、`set_text` 内联翻译、`patch --file -`（stdin）、`view --compact --untranslated-only --limit` 与跨批译名/未闭合引号提示、`inspect --emit-patch`、工作区级 `glossary.json` 种子化、`qwen3-asr` 解码层防循环参数及重复循环/拉伸词/零时长校验；内置 **L0–L3 分层留存与 `gc` 自动回收**（按 TTL/LRU 清理暂存、切片与干声，永不删 L3 状态）、**无人值守与批处理队列**（`plan --check`、`batch --manifest` 失败隔离与断点续跑）、**云端白名单/故障切换与预算熔断**（`allowed_cloud_providers`、`cloud_provider_priority`、`allow_cloud_failover`、`max_cloud_tokens_per_run`）、PID 探活异步任务与凭据自动脱敏。
+- **三条转写路径与自动选型**：统一输出同一份 Canonical IR，可切换 5 款云端后端（`gemini`、`gemini-transcribe`、`deepgram`、`assemblyai`、`moss`）、免 API Key 的宿主 Agent 直读模式（`host_agent` 三段式 `prepare`/`ingest`/`assemble`）以及 8 款纯本地离线 ASR（`qwen3-asr`、`faster-whisper`、`funasr`、`funasr-nano`、`cohere-asr`、`moss-local`、`kanaria`、`haas-ja`）。`subhue plan` 会在执行前展示各层级方案、缓存状态、许可证与隐私流向，按 CUDA 显存与语种自动选型，并将选型记录写入 `manifest.json`。
+- **Live 歌词对账、声纹分离与多后端对齐**：支持 `[color=#HEX,...]` 应援色标记、跨脚本音素归一（`pypinyin` + `pykakasi`）与重复副歌对账；内置离线说话人分离（`funasr-campplus`、`wespeaker-resnet293`、`nemotron-3-diarization`，后者支持最多 8 人的重叠语音）与跨分片声纹重连；声学对齐按轨道分组执行，可选 `MMS_FA` CTC（20 ms）、`Qwen3-ForcedAligner`（80 ms）、`cohere`（10 ms，Apache-2.0）、可选歌声专用 `sofa`（MIT）及 `dtw` / `anchor` 回退，并自动复用干声缓存。
+- **语义精修与交叉复核**：支持 `resegment --strategy agent` 语义分段、保留逐词时间戳拆句，以及冻结后通过 `proofread` 原位修字并重映射词级时间戳；`review-clips --cross-check` 可导出疑难短切片并调用第二后端做词级差异对照，`transcribe --compare` 可在不覆盖原结果的前提下对比两套 ASR 输出。
+- **Oklab 渐变与 `libass` 原生舞台特效**：多色应援渐变在 Oklab 空间插值（避免发灰过渡），兼容 `libass` 原生渲染；支持 `fontTools` 双语字面框等重匹配（`suggest-fx --match-bilingual`）、`sample-region` 画面取色、卡拉 OK（`kf` / `swap` / `pop`）、逐字转场（`fade` / `wipe` / `focus`）、连续同轨淡入淡出抑制、闪烁粒子、同色系描边（`fixed` / `tint` / `match`）、MC 描边区分、入场标题卡（`title_card`）、顶部打 call 徽章（`calls`）与 `comment` 批注角色，并可通过 `style import-ass` 从已有 ASS 导入主题预设。全部 `.ass` 输出均带 UTF-8 BOM。
+- **成片交付、质量门控与可逆精修**：`preview-frame` 输出拼图 PNG 与排版遥测 JSON；`burn` 支持原片直喂 `-i`、原子写入、安全区检测与 **HDR10 203 nits PQ** / HLG 透明层叠加；`mux` 支持 `.ttc` 字体集子集化零重编码封装 MKV；`translated_only` 缺译会直接拦截（`INCOMPLETE_TRANSLATION`），支持 `verify --strict` / `--require-ready` 回读验收、`import-sub --init` 无 ASR 建项与 Aegisub 往返三方合并保护、`import-transcript` 导入结构化 JSON、`relink` 重定位原片及 `stats` 统计耗时 / RTF / 峰值显存。
+- **工作区隔离、批处理与自动回收**：每个视频独立存放在 `.subwork/runs/{slug}_{fingerprint8}/`（可通过 `[workspace].root` 迁出视频目录），各阶段带哈希脏检测、乐观锁、覆写前自动备份与 `rollback --to-rev N` 无损回退；支持按窗口筛选待译句、`glossary.json` 术语表提示、`batch --manifest` 失败隔离续跑、`gc` 按 TTL/LRU 清理暂存与过期切片（不会删除 IR 状态与补丁记录），以及云端白名单、故障切换和 Token 预算上限保护。
 
 ---
 
@@ -130,7 +141,7 @@ subhue fonts pull --pack starter --force               # 强制更新到上游�
 
 - **解耦架构而非一次性脚本**：以版本化 Canonical IR 隔离“识别”与“对账 / 对齐 / 翻译 / 渲染 / 封装”，换后端、改画幅、调样式或补译文均无需从头重跑全片。
 - **确定性边界与可逆审计**：重型推理在独立 venv 短生命周期子进程中运行，高风险操作（覆写、过期快照、缺译、云端上传、非商用权重）由 CLI 代码级拦截，并保留 `manifest.json` 决策日志、乐观锁与无损回滚。
-- **不绑定单一模型或厂商**：同一套工作流既可用云端多模态，也可走免 Key 的 `host_agent` 反转控制或全本地离线推理；支持 `provider_chain` 回退与双引擎交叉对照。
+- **不绑定单一模型或厂商**：同一套工作流既可用云端多模态，也可由宿主 Agent 直接读取音视频，或全本地离线推理；支持 `provider_chain` 回退与双引擎交叉对照。
 - **工程级成片交付而非裸文本**：原生适配旋转/SAR、VFR、5.1 中置声道提取、HDR10 203 nits PQ / HLG 透明叠加、`.ttc` 字体集子集化 MKV 封装、排版遥测与回读校验。
 
 ---
@@ -155,7 +166,7 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 | 宿主 Agent 原生多模态 | `live_concert_agent`（`extends`） | 无（免 API Key） | 宿主支持直接读视频或「音频 + 关键帧拼图」（`prepare` 自动复用已有干声，也可先走本地 ASR 再用 `review-clips` 导出疑难短切片复核） |
 | 纯本地离线 | `studio_mv` / `speech`（别名 `podcast`） / `fast_draft` / `live_concert_local` | 托管 venv + 本地模型 | 无 Key、禁用上传或传入 `--offline` |
 
-内置 **9 大正交场景 Profile**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（纯录音室附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`anime`（对白 + OP/ED 混排）、`commentary`（0.5 FPS 视频口播/解说/Vlog）、`speech`（纯音频口播/访谈，旧名 `podcast` 保留为兼容别名）、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档）、`fast_draft`。另附常用预设别名与本地专精 Profile：`live_concert_agent`、`live_concert_local`、`zh_meeting_local`、`ja_speech_local`。
+内置 **9 个场景预设（Profile）**（支持 `extends` 继承与 `provider_chain` 有序回退）：`live_concert`、`studio_mv`（纯录音室附完整歌词时支持 `--skip-transcribe --ref`）、`variety_drama`（5.1/7.1 自动提取中置声道）、`anime`（对白 + OP/ED 混排）、`commentary`（0.5 FPS 视频口播/解说/Vlog）、`speech`（纯音频口播/访谈，旧名 `podcast` 保留为兼容别名）、`screencast`（0.3 FPS）、`short_clip`（默认 `web` 档）、`fast_draft`。另附常用预设别名与本地专精 Profile：`live_concert_agent`、`live_concert_local`、`zh_meeting_local`、`ja_speech_local`。
 
 > 内置默认 `provider_chain` 中的云端后端仅包含 `gemini`（缺 Key 时自动回退到 `host_agent` / 本地后端）；`gemini-transcribe`、`deepgram`、`assemblyai` 与 `moss` 不在默认链中，需显式传 `--provider <name>` 或在 `config.toml` 自定义 Profile 中启用。未禁用上传且非 `--offline` 时，`subhue doctor` / `subhue plan` 会在 `recommendations` 中按需提示可选的 `GEMINI_API_KEY` / `MOSS_API_KEY` 升级项。
 
@@ -244,7 +255,7 @@ subhue transcribe ingest  --for ./song.mp4 --chunk 0 --input ./draft_000.json
 subhue transcribe assemble --for ./song.mp4
 ```
 
-如果某一分片触发策略拦截，可加 `--local-fallback` 用本地引擎补齐该分片。中断后重跑 `prepare` 会复用媒体输入和分片范围均匹配的草稿，可用 `resume-brief` 查看待处理分片。切换音轨或改变分片范围后，受影响的草稿需要重新导入，旧草稿会保留。升级后，旧计划仍可继续使用。首次重跑 `prepare` 时会生成带输入标识的新计划，可能需要重新导入草稿。
+如果某一分片触发策略拦截，可加 `--local-fallback` 用本地引擎补齐该分片。中断后重跑 `prepare` 会复用媒体输入和分片范围均匹配的草稿，可用 `resume-brief` 查看待处理分片。切换音轨或改变分片范围后，受影响的草稿需要重新导入，旧草稿会保留；从旧版升级后，已有计划仍可继续完成，若重新运行 `prepare`，受影响的分片可能需要重新导入草稿。
 
 ---
 
@@ -252,7 +263,7 @@ subhue transcribe assemble --for ./song.mp4
 
 配置优先级：`CLI 参数 > ./config.toml > ~/.config/subhue/config.toml > 内置默认`（模板见 [config.example.toml](./config.example.toml)）。密钥仅走环境变量、项目 `./.env` 或全局用户 `.env`（Windows：`%APPDATA%\subhue\.env`；Linux/macOS：`~/.config/subhue/.env`；模板见 [.env.example](./.env.example)），严禁写入 `config.toml`。
 
-**输出格式**：默认 `auto`（TTY 终端自动使用 `human` 精简排版与字体下载进度条；管道、重定向或 `CI=true` 时自动输出紧凑单行 `json`）。可显式传 `--output-format auto|json|pretty|human`，或快捷开关 `--json`、`--pretty`、`--human` / `-H`（优先级：`CLI 参数 > 环境变量 SUBHUE_FORMAT > config.toml [cli] format > auto`）；AI Agent 若运行在 PTY 伪终端宿主中，建议显式加 `--json` 或设 `SUBHUE_FORMAT=json`。`human` 模式已覆盖 `doctor`、`env status`、`models status`、`fonts`、`status` / `wait`、`resume-brief`、`lint`、`install-skill` / `update-skill`、`--version` 与错误输出，其余命令回退缩进 JSON。仅在 TTY 且未设 `NO_COLOR` 时启用极简 ANSI 颜色。
+**输出格式**：默认 `auto`（TTY 终端自动使用 `human` 精简排版与字体下载进度条；管道、重定向或 `CI=true` 时自动输出紧凑单行 `json`）。可显式传 `--output-format auto|json|pretty|human`，或快捷开关 `--json`、`--pretty`、`--human` / `-H`（优先级：`CLI 参数 > 环境变量 SUBHUE_FORMAT > config.toml [cli] format > auto`）；AI Agent 若运行在 PTY 伪终端宿主中，建议显式加 `--json` 或设 `SUBHUE_FORMAT=json`。`human` 模式支持 `doctor`、`env status`、`models status`、`fonts`、`status` / `wait`、`resume-brief`、`lint`、`install-skill` / `update-skill`、`--version` 与错误输出，其余命令默认输出缩进 JSON。仅在 TTY 且未设 `NO_COLOR` 时启用极简 ANSI 颜色。
 
 | 类别 | 命令 |
 | --- | --- |
@@ -266,7 +277,7 @@ subhue transcribe assemble --for ./song.mp4
 | --- | --- | --- |
 | `0` | 成功 | 读取输出并继续（非 TTY 或 `--json` 模式为 JSON） |
 | `2` | 参数 / Schema / `REVISION_CONFLICT` / `STALE_SNAPSHOT` | 修正字段，重跑 `view` 取新版本，或重跑下游阶段 |
-| `10` | 依赖 / FFmpeg / 权重 / 密钥 / 字体缺失 | 按返回选项安装或降级 |
+| `10` | 依赖 / FFmpeg / 权重 / 密钥 / 字体缺失 | 按提示安装依赖或切换降级方案 |
 | `20` | 网络 / 限流 | 稍后配合 `--resume` 重试（上传 `api.mosi.cn` 若遇代理 TLS 断连可检查代理规则或改用 `--offline`） |
 | `25` | 策略 / 版权拦截 | 仅对被拦分片切本地补片（`--fill-blocked-chunks` / `--local-fallback`） |
 | `30` | 磁盘 / 显存 / 硬件不足 | 清理空间（烧录需 `1.2×` 原片大小）或降档 |
@@ -326,7 +337,7 @@ uv run --locked python scripts/smoke_repro.py --with-ffmpeg
 
 在分支上手动运行 [Release](./.github/workflows/release.yml) 可演练完整 CI、构建和 [wheel 安装检查](./scripts/smoke_wheel.py)。正式发版前同步提交 `pyproject.toml` 和 `uv.lock`，待分支 CI 通过后再推送与项目版本一致的 `v` 标签（推荐使用 `uv run --locked python scripts/release.py`）。工作流先发布到 PyPI，成功后再用同一批文件创建 GitHub Release。手动选择 `v` 标签运行也会触发发布。
 
-> 项目目前处于 `0.x` Alpha 阶段；高频功能打磨期间将尽量按批次发版或使用预发布标签（`rc`），详见 [ROADMAP.md](./ROADMAP.md)。
+> 项目目前处于 `0.x` Alpha 阶段，功能仍在持续迭代；重大改动会先通过 `rc` 预发布版本验证，详见 [ROADMAP.md](./ROADMAP.md)。
 
 ## 致谢
 
