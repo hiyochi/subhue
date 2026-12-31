@@ -45,9 +45,9 @@ def _split_speech_segment(
     *,
     pause_ms: int,
     existing_ids: set[str],
-) -> list[Segment]:
+) -> tuple[list[Segment], list[tuple[int, int]] | None]:
     if not seg.words or not _words_match_text(seg):
-        return [seg]
+        return [seg], None
     words = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms))
     groups: list[list[Word]] = [[words[0]]]
     for word in words[1:]:
@@ -58,13 +58,19 @@ def _split_speech_segment(
         else:
             groups[-1].append(word)
     if len(groups) == 1:
-        return [seg]
+        return [seg], None
     texts = _slice_text_by_words(seg.text, words, groups)
     if texts is None:
         cjk = _is_cjk_text(seg.text, seg.language)
         texts = [_join_words_fallback(g, cjk=cjk) for g in groups]
     out: list[Segment] = []
+    word_ranges: list[tuple[int, int]] = []
+    cursor = 0
+    parent_id = seg.id
     for group, raw_text in zip(groups, texts, strict=True):
+        w_start = cursor
+        w_end = cursor + len(group)
+        cursor = w_end
         text = raw_text.strip()
         if not text:
             continue
@@ -80,6 +86,8 @@ def _split_speech_segment(
             clone.layout.orig_breaks = []
             if clone.translations:
                 clone.ext["translations_dirty"] = True
+            clone.ext["parent_id"] = parent_id
+            clone.ext["parent_word_range"] = [w_start, w_end]
             out.append(clone)
         else:
             new_id = _new_segment_id(existing_ids, len(existing_ids) + 1)
@@ -97,11 +105,17 @@ def _split_speech_segment(
                     speaker_ids=list(seg.speaker_ids),
                     track=seg.track,
                     words=group,
-                    ext={**dict(seg.ext), "translations_dirty": bool(seg.translations)},
+                    ext={
+                        **dict(seg.ext),
+                        "translations_dirty": bool(seg.translations),
+                        "parent_id": parent_id,
+                        "parent_word_range": [w_start, w_end],
+                    },
                 )
             )
+        word_ranges.append((w_start, w_end))
         out[-1].ext["refined"] = True
-    return out if out else [seg]
+    return (out, word_ranges) if out else ([seg], None)
 
 
 def _snap_boundary(value: int, points: list[int], tolerance: int) -> int:
@@ -172,15 +186,24 @@ def refine_timing(
     lock_singing: bool = True,
     pause_ms: int = 300,
     shot_tolerance_ms: int = 180,
+    preserve_cues: bool = False,
 ) -> dict[str, Any]:
     existing_ids = {s.id for s in ir.segments}
     new_segments: list[Segment] = []
     splits = 0
+    raw_lineage: list[tuple[str, list[tuple[str, int, int, str]]]] = []
     for seg in ir.segments:
-        if seg.kind == "speech":
-            parts = _split_speech_segment(seg, pause_ms=pause_ms, existing_ids=existing_ids)
+        if seg.kind == "speech" and not preserve_cues:
+            parts, ranges = _split_speech_segment(seg, pause_ms=pause_ms, existing_ids=existing_ids)
             if len(parts) > 1:
                 splits += len(parts) - 1
+                if ranges is not None:
+                    raw_lineage.append(
+                        (
+                            seg.id,
+                            [(part.id, r[0], r[1], part.text) for part, r in zip(parts, ranges, strict=True)],
+                        )
+                    )
             new_segments.extend(parts)
         else:
             new_segments.append(seg)
@@ -231,10 +254,27 @@ def refine_timing(
                 id_map[seg.id] = new_id
                 seg.id = new_id
         ir.segments = ordered
+    split_lineage: list[dict[str, Any]] = []
+    for parent_id, children in raw_lineage:
+        split_lineage.append(
+            {
+                "parent_id": parent_id,
+                "children": [
+                    {
+                        "seg_id": id_map.get(cid, cid),
+                        "word_start": ws_idx,
+                        "word_end": we_idx,
+                        "text": ctext,
+                    }
+                    for cid, ws_idx, we_idx, ctext in children
+                ],
+            }
+        )
     has_cross_overlap = mark_overlapping_tracks(ir) > 0
-    return {
+    report: dict[str, Any] = {
         "segments": len(ir.segments),
         "split_segments": splits,
+        "preserve_cues": preserve_cues,
         "trimmed_overlaps": trimmed,
         "collapsed_by_trim": collapsed_by_trim,
         "stretched_words_trimmed": stretched_words_trimmed,
@@ -242,3 +282,6 @@ def refine_timing(
         "id_map": id_map,
         "frozen": True,
     }
+    if split_lineage:
+        report["split_lineage"] = split_lineage
+    return report

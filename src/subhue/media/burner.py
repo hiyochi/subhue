@@ -255,6 +255,45 @@ def build_burn_command(
     return {"args": args, "encoder": encoder, "quality": quality, "crf": crf}
 
 
+def estimate_burn_output(
+    src_video: str | Path,
+    media: dict[str, Any],
+    *,
+    quality: str = "high",
+    range_ms: tuple[int, int] | None = None,
+) -> dict[str, Any]:
+    """Estimate output video bitrate and file size before running ffmpeg burn."""
+    src = Path(src_video)
+    total_dur_ms = max(1, int(media.get("duration_ms") or 0))
+    eff_dur_ms = max(1, (range_ms[1] - range_ms[0])) if range_ms else total_dur_ms
+    dur_s = eff_dur_ms / 1000.0
+    width = int(media.get("display_width") or media.get("width") or 1920)
+    height = int(media.get("display_height") or media.get("height") or 1080)
+    pixels = max(1, width * height)
+    # Approximate target bitrate (kbps) scaled by resolution and quality tier.
+    crf = QUALITY_CRF.get(quality, 19)
+    scale_1080 = pixels / (1920 * 1080)
+    base_kbps = 6000.0 * (scale_1080**0.82)
+    quality_factor = 2.0 ** ((19 - crf) / 6.0)
+    video_kbps = round(max(400.0, min(60000.0, base_kbps * quality_factor)))
+    audio_kbps = 320 if media.get("audio_codec") else 0
+    total_kbps = video_kbps + audio_kbps
+    est_bytes = round((total_kbps * 1000.0 / 8.0) * dur_s)
+    src_bytes = src.stat().st_size if src.is_file() else 0
+    return {
+        "duration_s": round(dur_s, 2),
+        "resolution": f"{width}x{height}",
+        "quality": quality,
+        "crf": crf,
+        "estimated_video_kbps": video_kbps,
+        "estimated_audio_kbps": audio_kbps,
+        "estimated_total_kbps": total_kbps,
+        "estimated_size_bytes": est_bytes,
+        "estimated_size_mb": round(est_bytes / (1024 * 1024), 2),
+        "source_size_bytes": src_bytes,
+    }
+
+
 def burn(
     *,
     src_video: str | Path,

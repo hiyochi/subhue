@@ -1,0 +1,312 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import typer
+
+from ..postprocess.linter import _is_delivery_excluded
+from ..schema.patch import PatchRequest, apply_patch
+from ..schema.response import SubhueError
+from .common import guarded, stale_summary, workspace_required
+from .edit_cmd import _pick_fresh_stage
+
+
+def _escape_tsv_field(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "").replace("\n", "\\n")
+
+
+def _unescape_tsv_field(value: str) -> str:
+    out: list[str] = []
+    idx = 0
+    n = len(value)
+    while idx < n:
+        ch = value[idx]
+        if ch == "\\" and idx + 1 < n:
+            nxt = value[idx + 1]
+            if nxt == "t":
+                out.append("\t")
+                idx += 2
+                continue
+            if nxt == "n":
+                out.append("\n")
+                idx += 2
+                continue
+            if nxt == "\\":
+                out.append("\\")
+                idx += 2
+                continue
+        out.append(ch)
+        idx += 1
+    return "".join(out)
+
+
+def _infer_format(path: Path, explicit: str | None) -> str:
+    if explicit:
+        fmt = explicit.strip().lower()
+    else:
+        ext = path.suffix.lower().lstrip(".")
+        fmt = ext if ext in {"tsv", "jsonl"} else "tsv"
+    if fmt not in {"tsv", "jsonl"}:
+        raise SubhueError("BAD_FORMAT", f"unsupported translate format: {fmt!r}; expected tsv or jsonl")
+    return fmt
+
+
+def _impl_translate_export(
+    video: str | None,
+    work_dir: str | None,
+    out: str,
+    lang: str = "zh-CN",
+    fmt: str | None = None,
+    untranslated_only: bool = False,
+    stage: str | None = None,
+) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    if stage is None:
+        stage = _pick_fresh_stage(
+            ws, ("07_formatted", "06_translated", "05_timed", "04_aligned", "03_resolved", "01_raw")
+        )
+    if stage is None or not ws.has_stage(stage):
+        raise SubhueError("STAGE_MISSING", "no transcript stage found for translate export")
+    ir = ws.load_stage(stage)
+    out_path = Path(out).expanduser()
+    resolved_fmt = _infer_format(out_path, fmt)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    rows: list[dict[str, Any]] = []
+    for seg in ir.segments:
+        if not seg.text.strip() or _is_delivery_excluded(seg):
+            continue
+        tr = seg.translations.get(lang, "")
+        if untranslated_only and tr.strip():
+            continue
+        rows.append(
+            {
+                "seg_id": seg.id,
+                "start_ms": seg.start_ms,
+                "end_ms": seg.end_ms,
+                "source": seg.text,
+                "translation": tr,
+            }
+        )
+    if resolved_fmt == "jsonl":
+        lines = [json.dumps(r, ensure_ascii=False) for r in rows]
+        out_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    else:
+        lines = ["seg_id\tstart_ms\tend_ms\tsource\ttranslation"]
+        for r in rows:
+            lines.append(
+                "\t".join(
+                    [
+                        r["seg_id"],
+                        str(r["start_ms"]),
+                        str(r["end_ms"]),
+                        _escape_tsv_field(str(r["source"])),
+                        _escape_tsv_field(str(r["translation"])),
+                    ]
+                )
+            )
+        out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "stage": stage,
+        "revision": ir.revision,
+        "lang": lang,
+        "format": resolved_fmt,
+        "output": str(out_path),
+        "rows": len(rows),
+        "untranslated_only": untranslated_only,
+        "next": f"fill translations in {out_path} then run `subhue translate import --file {out_path} --lang {lang}`",
+    }
+
+
+def _read_translation_rows(path: Path, resolved_fmt: str) -> list[dict[str, Any]]:
+    raw_text = path.read_text(encoding="utf-8-sig")
+    rows: list[dict[str, Any]] = []
+    if resolved_fmt == "jsonl":
+        for line_no, line in enumerate(raw_text.splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                obj = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                raise SubhueError("BAD_INPUT", f"invalid JSONL at line {line_no}: {exc}") from exc
+            if not isinstance(obj, dict) or not obj.get("seg_id"):
+                raise SubhueError("BAD_INPUT", f"line {line_no} must be a JSON object with seg_id")
+            if "translation" not in obj:
+                continue
+            rows.append({"seg_id": str(obj["seg_id"]).strip(), "translation": str(obj["translation"] or "")})
+        return rows
+    lines = [ln for ln in raw_text.splitlines() if ln.strip()]
+    if not lines:
+        return rows
+    header = [h.strip().lower() for h in lines[0].split("\t")]
+    has_header = "seg_id" in header
+    seg_idx = header.index("seg_id") if has_header else 0
+    if has_header and "translation" in header:
+        tr_idx = header.index("translation")
+    else:
+        tr_idx = -1
+    start_row = 1 if has_header else 0
+    for line in lines[start_row:]:
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        sid = parts[seg_idx].strip() if seg_idx < len(parts) else ""
+        if not sid:
+            continue
+        tr_raw = parts[tr_idx] if (tr_idx >= 0 and tr_idx < len(parts)) else (parts[-1] if tr_idx < 0 else "")
+        rows.append({"seg_id": sid, "translation": _unescape_tsv_field(tr_raw)})
+    return rows
+
+
+def _impl_translate_import(
+    video: str | None,
+    work_dir: str | None,
+    file: str,
+    lang: str = "zh-CN",
+    fmt: str | None = None,
+    dry_run: bool = False,
+    skip_empty: bool = True,
+    migrate_splits: bool = True,
+) -> dict[str, Any]:
+    ws = workspace_required(video, work_dir)
+    in_path = Path(file).expanduser()
+    if not in_path.is_file():
+        raise SubhueError("FILE_NOT_FOUND", f"translation file not found: {in_path}")
+    resolved_fmt = _infer_format(in_path, fmt)
+    rows = _read_translation_rows(in_path, resolved_fmt)
+    base_stage = _pick_fresh_stage(ws, ("06_translated", "05_timed"))
+    if base_stage is None:
+        raise SubhueError(
+            "STRUCTURE_NOT_FROZEN",
+            "translate import requires refine-timing to complete first (05_timed)",
+            hint="run `subhue refine-timing`",
+        )
+    target_stage = "06_translated"
+    manifest = ws.load_manifest()
+    lineage = list(manifest.get("refine_split_lineage") or [])
+    children_by_parent: dict[str, list[str]] = {}
+    for entry in lineage:
+        if isinstance(entry, dict) and entry.get("parent_id") and isinstance(entry.get("children"), list):
+            cids = [str(c["seg_id"]) for c in entry["children"] if isinstance(c, dict) and c.get("seg_id")]
+            if cids:
+                children_by_parent[str(entry["parent_id"])] = cids
+
+    def _build_ops(ir_seg_ids: set[str]) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]]]:
+        ops: list[dict[str, Any]] = []
+        missing: list[str] = []
+        migrated: list[dict[str, Any]] = []
+        for row in rows:
+            sid = row["seg_id"]
+            tr = row["translation"]
+            if skip_empty and not tr.strip():
+                continue
+            if sid in ir_seg_ids:
+                ops.append({"op": "set_translation", "seg_id": sid, "lang": lang, "text": tr})
+            elif migrate_splits and sid in children_by_parent:
+                child_ids = [cid for cid in children_by_parent[sid] if cid in ir_seg_ids]
+                if child_ids:
+                    ops.append({"op": "set_translation", "seg_id": child_ids[0], "lang": lang, "text": tr})
+                    migrated.append({"parent_id": sid, "child_ids": child_ids, "assigned_to": child_ids[0]})
+                else:
+                    missing.append(sid)
+            else:
+                missing.append(sid)
+        return ops, missing, migrated
+
+    if dry_run:
+        ir = ws.load_stage(base_stage)
+        ops, missing, migrated = _build_ops({s.id for s in ir.segments})
+        if missing:
+            raise SubhueError(
+                "SEGMENT_NOT_FOUND",
+                f"translation file references unknown segment(s): {', '.join(missing[:10])}",
+                details={"missing_seg_ids": missing[:50], "migrated_splits": migrated},
+            )
+        req = PatchRequest.model_validate({"base_revision": ir.revision, "mode": "translate_only", "operations": ops})
+        new_ir, summary = apply_patch(ir, req, structure_frozen=bool(manifest.get("frozen")))
+        out: dict[str, Any] = {
+            "ok": True,
+            "dry_run": True,
+            "workspace": str(ws.run_dir),
+            "base_stage": base_stage,
+            "target_stage": target_stage,
+            "lang": lang,
+            "imported": len(ops),
+            "revision": new_ir.revision,
+            "summary": summary,
+        }
+        if migrated:
+            out["migrated_splits"] = migrated
+        return out
+
+    with ws.lock():
+        ws.load_manifest()
+        ir = ws.load_stage(base_stage)
+        ops, missing, migrated = _build_ops({s.id for s in ir.segments})
+        if missing:
+            raise SubhueError(
+                "SEGMENT_NOT_FOUND",
+                f"translation file references unknown segment(s): {', '.join(missing[:10])}",
+                details={"missing_seg_ids": missing[:50], "migrated_splits": migrated},
+            )
+        raw_req = {"base_revision": ir.revision, "mode": "translate_only", "operations": ops}
+        req = PatchRequest.model_validate(raw_req)
+        new_ir, summary = apply_patch(ir, req, structure_frozen=bool(ws.manifest.get("frozen")))
+        rev = len(ws.list_patch_revs()) + 1
+        ws.record_patch(rev, raw_req, ir, new_ir, target_stage=target_stage)
+        ws.write_stage(target_stage, new_ir)
+    resp: dict[str, Any] = {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "base_stage": base_stage,
+        "target_stage": target_stage,
+        "patch_rev": rev,
+        "lang": lang,
+        "imported": len(ops),
+        "revision": new_ir.revision,
+        "stale": stale_summary(ws),
+        "next": "run `subhue format-layout --lint` to check line breaks and CPS",
+    }
+    if migrated:
+        resp["migrated_splits"] = migrated
+        resp["warnings"] = [
+            f"{len(migrated)} split parent translation(s) were attached to their first child segment; review child segments to distribute text if needed"
+        ]
+    return resp
+
+
+def register(app: typer.Typer) -> None:
+    sub = typer.Typer(add_completion=False, pretty_exceptions_enable=False, help="Batch translation export/import")
+
+    @sub.command("export")
+    def export_cmd(
+        video: str | None = typer.Option(None, "--for"),
+        work_dir: str | None = typer.Option(None, "-w"),
+        out: str = typer.Option(..., "--out", "-o", help="output TSV or JSONL file path"),
+        lang: str = typer.Option("zh-CN", "--lang"),
+        fmt: str | None = typer.Option(None, "--format", help="tsv | jsonl (auto-detected from extension)"),
+        untranslated_only: bool = typer.Option(False, "--untranslated-only"),
+        stage: str | None = typer.Option(None, "--stage"),
+    ) -> None:
+        return guarded(_impl_translate_export)(video, work_dir, out, lang, fmt, untranslated_only, stage)
+
+    @sub.command("import")
+    def import_cmd(
+        video: str | None = typer.Option(None, "--for"),
+        work_dir: str | None = typer.Option(None, "-w"),
+        file: str = typer.Option(..., "--file", "-f", help="input TSV or JSONL file path"),
+        lang: str = typer.Option("zh-CN", "--lang"),
+        fmt: str | None = typer.Option(None, "--format", help="tsv | jsonl (auto-detected from extension)"),
+        dry_run: bool = typer.Option(False, "--dry-run"),
+        skip_empty: bool = typer.Option(True, "--skip-empty/--include-empty"),
+        migrate_splits: bool = typer.Option(
+            True, "--migrate-splits/--no-migrate-splits", help="map split parent IDs to children using refine lineage"
+        ),
+    ) -> None:
+        return guarded(_impl_translate_import)(video, work_dir, file, lang, fmt, dry_run, skip_empty, migrate_splits)
+
+    app.add_typer(sub, name="translate")

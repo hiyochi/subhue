@@ -399,6 +399,7 @@ def test_agent_resegment_prepare_and_apply_splits_and_groups(tmp_path: Path, mon
     assert prep["segment_count"] == 2
     assert prep["segments"][1]["words"][0] == {
         "i": 0,
+        "g": 3,
         "text": "playing?",
         "start_ms": 38560,
         "end_ms": 39100,

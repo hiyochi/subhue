@@ -301,6 +301,7 @@ def _impl_export(
     compact_words: bool = False,
     overwrite: bool = False,
     bilingual_order: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     ws = workspace_required(video, work_dir)
@@ -773,6 +774,7 @@ def _impl_burn(
     allow_incomplete: bool = False,
     overwrite: bool = False,
     bilingual_order: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     t0_burn = time.perf_counter()
     ws = workspace_required(video, work_dir)
@@ -916,6 +918,28 @@ def _impl_burn(
     out_path = (
         Path(out).expanduser() if out else _default_burn_path(ws, plan, container_name, ir.revision, range_ms, ir=ir)
     )
+    from ..media.burner import estimate_burn_output
+
+    burn_estimate = estimate_burn_output(
+        ws.manifest["video"]["path"],
+        media,
+        quality=quality_name,
+        range_ms=range_ms,
+    )
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "workspace": str(ws.run_dir),
+            "stage": stage,
+            "output": str(out_path),
+            "is_trial_range": bool(range_ms),
+            "fx_plan": resolved_fx_plan,
+            "fx_plan_source": fx_plan_source,
+            "coverage": coverage,
+            "estimate": burn_estimate,
+            "warnings": [*cov_warnings, *rendered_info["warnings"]],
+        }
     hdr_mode = "tonemap" if hdr_tonemap else ("preserve" if preserve_hdr else None)
     result = run_burn(
         src_video=ws.manifest["video"]["path"],
@@ -955,6 +979,7 @@ def _impl_burn(
         "fx_plan": resolved_fx_plan,
         "fx_plan_source": fx_plan_source,
         "coverage": coverage,
+        "estimate": burn_estimate,
         "warnings": warnings,
         "hdr_reference_white_nits": cfg["burn"].get("hdr_reference_white_nits", 203) if preserve_hdr else None,
         **result,
@@ -974,6 +999,7 @@ def _impl_mux(
     allow_incomplete: bool = False,
     overwrite: bool = False,
     bilingual_order: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     t0_mux = time.perf_counter()
     ws = workspace_required(video, work_dir)
@@ -1228,6 +1254,7 @@ def burn_cmd(
     ),
     overwrite: bool = typer.Option(False, "--overwrite", help="allow overwriting an existing output file"),
     bilingual_order: str | None = typer.Option(None, "--bilingual-order", help="orig_top | tr_top"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="estimate bitrate/size and validate without burning"),
 ) -> None:
     return guarded(_impl_burn)(
         video,
@@ -1249,6 +1276,7 @@ def burn_cmd(
         allow_incomplete,
         overwrite,
         bilingual_order,
+        dry_run,
     )
 
 

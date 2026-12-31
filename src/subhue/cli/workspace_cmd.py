@@ -353,6 +353,7 @@ def _impl_cleanup(
     include_remote: bool = False,
     level: str = "scratch",
     dry_run: bool = False,
+    include_previews: bool = False,
 ) -> dict:
     chosen_level = str(level or "scratch").strip().lower()
     if chosen_level not in VALID_CLEANUP_LEVELS:
@@ -393,6 +394,14 @@ def _impl_cleanup(
             stems_dir = ws.run_dir / "stems"
             if stems_dir.exists():
                 targets.append(stems_dir)
+
+    if include_previews and ws.project_dir.is_dir():
+        video_stem = Path(ws.manifest.get("video", {}).get("name") or "").stem
+        if video_stem:
+            for ext in ("mp4", "mkv"):
+                for pf in sorted(ws.project_dir.glob(f"{video_stem}.preview.*.{ext}")):
+                    if pf.is_file():
+                        targets.append(pf)
 
     # Deduplicate while preserving order.
     deduped: list[Path] = []
@@ -633,8 +642,11 @@ def cleanup_cmd(
     level: str = typer.Option("scratch", "--level", help="scratch | media | stems | all"),
     dry_run: bool = typer.Option(False, "--dry-run", help="preview files to delete without removing anything"),
     include_remote: bool = typer.Option(False, "--include-remote"),
+    include_previews: bool = typer.Option(
+        False, "--include-previews", help="also remove `<video>.preview.*.mp4/mkv` trial-burn files in project dir"
+    ),
 ) -> None:
-    return guarded(_impl_cleanup)(video, work_dir, include_remote, level, dry_run)
+    return guarded(_impl_cleanup)(video, work_dir, include_remote, level, dry_run, include_previews)
 
 
 def gc_cmd(

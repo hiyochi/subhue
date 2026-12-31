@@ -279,20 +279,47 @@ def _merge_segments(ir: TranscriptIR, op: PatchOperation) -> str:
     return f"merged {len(segs)} segments into {target.id}"
 
 
+_UNICODE_DASH_RE = re.compile(r"([—–―]+)")
+
+
+def _split_tokens_with_dashes(tokens: list[str]) -> list[str]:
+    """Split Unicode em/en dashes attached to adjacent words into separate tokens."""
+    out: list[str] = []
+    for tok in tokens:
+        if not tok:
+            continue
+        parts = [p for p in _UNICODE_DASH_RE.split(tok) if p]
+        out.extend(parts)
+    return out
+
+
 def _norm_for_word_match(text: str) -> str:
     return "".join(ch.lower() for ch in text if ch.isalnum())
 
 
 def _remap_words_normalized(old_words: list[Any], new_tokens: list[str]) -> list[Any] | None:
-    """Remap word timings across punctuation, casing, and hyphenation/space splits.
+    """Remap word timings across punctuation, casing, dashes, and hyphenation/space splits.
 
-    Handles 1-to-N and N-to-1 contiguous groupings (e.g. ``Souls like`` -> ``Souls-like``)
-    when the concatenated alphanumeric characters match exactly.
+    Handles 1-to-N and N-to-1 contiguous groupings (e.g. ``Souls like`` -> ``Souls-like``,
+    ``embodies—the`` -> ``embodies — the``) when the concatenated alphanumeric characters match exactly.
     """
     if not old_words or not new_tokens:
         return None
-    old_norms = [_norm_for_word_match(w.text) for w in old_words]
-    new_norms = [_norm_for_word_match(t) for t in new_tokens]
+    # Expand attached Unicode dashes on both sides while keeping original timing bounds.
+    exp_old: list[Any] = []
+    for w in old_words:
+        sub = _split_tokens_with_dashes([w.text])
+        sub_alnum = [s for s in sub if _norm_for_word_match(s)]
+        if len(sub_alnum) <= 1:
+            exp_old.append(w)
+            continue
+        weights = [max(len(_norm_for_word_match(s)), 1) for s in sub_alnum]
+        times = _split_times(int(w.start_ms), int(w.end_ms), weights)
+        for s_txt, (s_ms, e_ms) in zip(sub_alnum, times, strict=True):
+            exp_old.append(w.model_copy(update={"text": s_txt, "start_ms": s_ms, "end_ms": e_ms}))
+    eff_new = [t for t in _split_tokens_with_dashes(new_tokens) if _norm_for_word_match(t)]
+    old_norms = [_norm_for_word_match(w.text) for w in exp_old]
+    new_norms = [_norm_for_word_match(t) for t in eff_new]
     if not all(old_norms) or not all(new_norms):
         return None
     if "".join(old_norms) != "".join(new_norms):
@@ -305,11 +332,11 @@ def _remap_words_normalized(old_words: list[Any], new_tokens: list[str]) -> list
         pos += len(norm)
     remapped: list[Any] = []
     pos = 0
-    for tok, norm in zip(new_tokens, new_norms, strict=True):
+    for tok, norm in zip(eff_new, new_norms, strict=True):
         t_start = pos
         t_end = pos + len(norm)
         pos = t_end
-        overlapping = [w for w, (os_, oe_) in zip(old_words, old_ranges, strict=True) if os_ < t_end and oe_ > t_start]
+        overlapping = [w for w, (os_, oe_) in zip(exp_old, old_ranges, strict=True) if os_ < t_end and oe_ > t_start]
         if not overlapping:
             return None
         confs = [w.confidence for w in overlapping if getattr(w, "confidence", None) is not None]
@@ -324,6 +351,83 @@ def _remap_words_normalized(old_words: list[Any], new_tokens: list[str]) -> list
             )
         )
     return remapped
+
+
+def _remap_words_diff(
+    old_words: list[Any],
+    new_tokens: list[str],
+    seg_start_ms: int,
+    seg_end_ms: int,
+) -> tuple[list[Any], int, int] | None:
+    """Reuse unchanged word timestamps via word-level diff and interpolate small local edits.
+
+    Returns ``(remapped_words, reused_count, interpolated_count)`` when overlap is high enough
+    to avoid invalidating the whole segment; otherwise returns ``None``.
+    """
+    import difflib
+
+    from ..schema.ir import Word
+
+    if not old_words or not new_tokens:
+        return None
+    # Normalize dash-glued words into word-bearing units for accurate matching.
+    eff_old: list[Any] = []
+    for w in old_words:
+        sub = [s for s in _split_tokens_with_dashes([w.text]) if _norm_for_word_match(s)]
+        if len(sub) <= 1:
+            eff_old.append(w)
+            continue
+        weights = [max(len(_norm_for_word_match(s)), 1) for s in sub]
+        times = _split_times(int(w.start_ms), int(w.end_ms), weights)
+        for s_txt, (s_ms, e_ms) in zip(sub, times, strict=True):
+            eff_old.append(w.model_copy(update={"text": s_txt, "start_ms": s_ms, "end_ms": e_ms}))
+    eff_new = [t for t in _split_tokens_with_dashes(new_tokens) if _norm_for_word_match(t)]
+    if not eff_old or not eff_new:
+        return None
+    old_norms = [_norm_for_word_match(w.text) for w in eff_old]
+    new_norms = [_norm_for_word_match(t) for t in eff_new]
+    matcher = difflib.SequenceMatcher(None, old_norms, new_norms)
+    matched = sum(b.size for b in matcher.get_matching_blocks())
+    denom = max(len(old_norms), len(new_norms), 1)
+    if matched == 0 or (matched / denom) < 0.5:
+        return None
+
+    remapped: list[Any] = []
+    reused = 0
+    interpolated = 0
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for ow, nt in zip(eff_old[i1:i2], eff_new[j1:j2], strict=True):
+                remapped.append(ow.model_copy(update={"text": nt}))
+                reused += 1
+        elif tag == "replace":
+            old_slice = eff_old[i1:i2]
+            new_slice = eff_new[j1:j2]
+            span_s = int(old_slice[0].start_ms)
+            span_e = max(span_s, int(old_slice[-1].end_ms))
+            if len(old_slice) == len(new_slice):
+                for ow, nt in zip(old_slice, new_slice, strict=True):
+                    remapped.append(ow.model_copy(update={"text": nt, "confidence": None}))
+                    interpolated += 1
+            else:
+                weights = [max(len(_norm_for_word_match(t)), 1) for t in new_slice]
+                times = _split_times(span_s, span_e, weights)
+                for nt, (s_ms, e_ms) in zip(new_slice, times, strict=True):
+                    remapped.append(Word(text=nt, start_ms=s_ms, end_ms=e_ms))
+                    interpolated += 1
+        elif tag == "insert":
+            new_slice = eff_new[j1:j2]
+            prev_end = int(remapped[-1].end_ms) if remapped else int(seg_start_ms)
+            next_start = int(eff_old[i1].start_ms) if i1 < len(eff_old) else int(seg_end_ms)
+            if next_start <= prev_end:
+                next_start = min(int(seg_end_ms), prev_end)
+            weights = [max(len(_norm_for_word_match(t)), 1) for t in new_slice]
+            times = _split_times(prev_end, next_start, weights)
+            for nt, (s_ms, e_ms) in zip(new_slice, times, strict=True):
+                remapped.append(Word(text=nt, start_ms=s_ms, end_ms=e_ms))
+                interpolated += 1
+        # tag == "delete": drop removed words
+    return (remapped, reused, interpolated) if remapped else None
 
 
 def _partition_words_by_texts(words: list[Any], texts: list[str]) -> list[list[Any]] | None:
@@ -504,14 +608,37 @@ def apply_patch(
     *,
     structure_frozen: bool = False,
     min_next_seg_num: int | None = None,
+    rebase_non_overlapping: bool = False,
+    changed_since_base: set[str] | None = None,
 ) -> tuple[TranscriptIR, dict[str, Any]]:
+    rebased_from: int | None = None
     if request.base_revision != ir.revision:
-        raise SubhueError(
-            "REVISION_CONFLICT",
-            f"base_revision {request.base_revision} does not match current revision {ir.revision}",
-            hint="re-read the IR and retry with the current revision",
-            details={"current_revision": ir.revision, "base_revision": request.base_revision},
+        non_structural_ops = {"set_translation", "set_translation_color_spans", "set_layout", "rename_speaker"}
+        touched = {op.seg_id for op in request.operations if op.seg_id}
+        overlaps = sorted(touched & changed_since_base) if changed_since_base else []
+        can_rebase = (
+            bool(rebase_non_overlapping)
+            and not overlaps
+            and all(op.op in non_structural_ops for op in request.operations)
         )
+        if not can_rebase:
+            reason = (
+                f"overlapping edits on {', '.join(overlaps[:10])}"
+                if overlaps
+                else f"base_revision {request.base_revision} does not match current revision {ir.revision}"
+            )
+            raise SubhueError(
+                "REVISION_CONFLICT",
+                reason,
+                hint="re-read the IR and retry with the current revision (or pass --rebase for non-overlapping translation ops)",
+                details={
+                    "current_revision": ir.revision,
+                    "base_revision": request.base_revision,
+                    "touched_seg_ids": sorted(touched)[:50],
+                    **({"overlapping_seg_ids": overlaps[:50]} if overlaps else {}),
+                },
+            )
+        rebased_from = request.base_revision
     allowed = {
         "translate_only": _TRANSLATE_ONLY_OPS,
         "reconcile_resolve": _RECONCILE_OPS,
@@ -520,6 +647,7 @@ def apply_patch(
     new_ir = ir.model_copy(deep=True)
     id_cursor = [max(_max_seg_num(new_ir) + 1, int(min_next_seg_num or 1))]
     summaries: list[str] = []
+    dirty_segments: list[dict[str, Any]] = []
     structural = False
     for op in request.operations:
         if op.op not in allowed:
@@ -620,14 +748,34 @@ def apply_patch(
                         if seg.ext.get("alignment_status") == "stale":
                             seg.ext["alignment_status"] = "aligned"
                         word_sync_note = (
-                            f"remapped {old_count} -> {len(remapped)} word(s) across punctuation/hyphenation"
+                            f"remapped {old_count} -> {len(remapped)} word(s) across punctuation/hyphenation/dashes"
                         )
                     else:
-                        seg.ext["words_dirty"] = True
-                        seg.ext["alignment_status"] = "stale"
-                        word_sync_note = (
-                            f"word count changed ({len(seg.words)} -> {len(new_tokens)}); marked alignment stale"
-                        )
+                        diff_res = _remap_words_diff(seg.words, new_tokens, seg.start_ms, seg.end_ms)
+                        if diff_res is not None:
+                            diff_words, reused_cnt, interp_cnt = diff_res
+                            old_count = len(seg.words)
+                            seg.words = diff_words
+                            seg.ext.pop("words_dirty", None)
+                            seg.ext["alignment_status"] = "interpolated" if interp_cnt > 0 else "aligned"
+                            word_sync_note = (
+                                f"diff-remapped {old_count} -> {len(diff_words)} word(s) "
+                                f"({reused_cnt} reused, {interp_cnt} interpolated)"
+                            )
+                        else:
+                            seg.ext["words_dirty"] = True
+                            seg.ext["alignment_status"] = "stale"
+                            word_sync_note = (
+                                f"word count changed ({len(seg.words)} -> {len(new_tokens)}); marked alignment stale"
+                            )
+                            dirty_segments.append(
+                                {
+                                    "seg_id": seg.id,
+                                    "alignment_status": "stale",
+                                    "words_dirty": True,
+                                    "reason": f"word count changed ({len(seg.words)} -> {len(new_tokens)})",
+                                }
+                            )
             if op.text != old_text and op.color_spans is None:
                 if seg.color_spans:
                     new_len = grapheme_len(op.text)
@@ -836,7 +984,7 @@ def apply_patch(
         TranscriptIR.model_validate(new_ir.model_dump(mode="json"))
     except Exception as exc:
         raise SubhueError("SCHEMA_INVALID", f"patch produced invalid IR: {exc}") from exc
-    return new_ir, {
+    summary_out: dict[str, Any] = {
         "mode": request.mode,
         "operations": len(request.operations),
         "summaries": summaries,
@@ -845,3 +993,8 @@ def apply_patch(
         "proposal_count": len(new_ir.reconcile_proposals),
         "next_seg_num": id_cursor[0],
     }
+    if dirty_segments:
+        summary_out["dirty_segments"] = dirty_segments
+    if rebased_from is not None:
+        summary_out["rebased_from_revision"] = rebased_from
+    return new_ir, summary_out

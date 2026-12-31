@@ -159,15 +159,52 @@ def impl_reconcile(
     }
 
 
+def _file_sig(path: str | Path) -> dict[str, Any]:
+    p = Path(path)
+    try:
+        st = p.stat()
+        return {"path": str(p.resolve()), "size": st.st_size, "mtime_ns": st.st_mtime_ns}
+    except OSError:
+        return {"path": str(p), "size": 0, "mtime_ns": 0}
+
+
 def impl_refine_timing(
     video: str | None,
     work_dir: str | None,
     lock_singing: bool | None = None,
     shots: bool = True,
     freeze: bool = True,
+    preserve_cues: bool = False,
+    pause_ms: int = 300,
+    async_: bool = False,
 ) -> dict[str, Any]:
+    import sys
+
+    from ..core.workspace import read_json, write_json_atomic
+    from .common import start_background
+
     t0 = time.perf_counter()
     ws = workspace_required(video, work_dir)
+    if async_:
+        return start_background(
+            [
+                "refine-timing",
+                *(["--for", video] if video else []),
+                *(["-w", work_dir] if work_dir else []),
+                *(
+                    ["--lock-singing"]
+                    if lock_singing is True
+                    else (["--no-lock-singing"] if lock_singing is False else [])
+                ),
+                *(["--shots"] if shots else ["--no-shots"]),
+                *(["--freeze"] if freeze else ["--no-freeze"]),
+                *(["--preserve-cues"] if preserve_cues else []),
+                "--pause-ms",
+                str(pause_ms),
+            ],
+            workspace=ws,
+            description=f"refine-timing {ws.manifest.get('video', {}).get('name')}",
+        )
     cfg = load_config(project_dir())
     base_stage = None
     for candidate in ("04_aligned", "03_resolved", "02_proposed", "01_raw"):
@@ -184,15 +221,43 @@ def impl_refine_timing(
     effective_lock_singing = (
         lock_singing if lock_singing is not None else bool(profile.get("lock_singing_boundaries", True))
     )
-    shot_points: list[int] = []
-    if shots and media.get("has_video") and not media.get("is_vfr"):
+    cache_path = ws.run_dir / "chunks" / "meta" / "refine_cache.json"
+    cache_data: dict[str, Any] = {}
+    if cache_path.is_file():
         try:
-            shot_points = detect_shots(ws.manifest["video"]["path"], cfg)
-        except SubhueError:
-            shot_points = []
+            raw_cache = read_json(cache_path)
+            if isinstance(raw_cache, dict):
+                cache_data = raw_cache
+        except Exception:
+            cache_data = {}
+    cache_dirty = False
+    shot_points: list[int] = []
+    shots_cached = False
+    if shots and media.get("has_video") and not media.get("is_vfr"):
+        vpath = ws.manifest["video"]["path"]
+        vsig = _file_sig(vpath)
+        cached_shots = cache_data.get("shots")
+        if (
+            isinstance(cached_shots, dict)
+            and cached_shots.get("sig") == vsig
+            and isinstance(cached_shots.get("points"), list)
+        ):
+            shot_points = [int(x) for x in cached_shots["points"]]
+            shots_cached = True
+            print(f"[refine-timing] loaded {len(shot_points)} cached shot cut(s)", file=sys.stderr, flush=True)
+        else:
+            print("[refine-timing] detecting shot cuts...", file=sys.stderr, flush=True)
+            try:
+                shot_points = detect_shots(vpath, cfg)
+                cache_data["shots"] = {"sig": vsig, "points": shot_points}
+                cache_dirty = True
+            except SubhueError:
+                shot_points = []
+            print(f"[refine-timing] detected {len(shot_points)} shot cut(s)", file=sys.stderr, flush=True)
     from ..core.cache import find_media_chunk_file
 
     intervals: list[tuple[int, int]] = []
+    vad_cached = False
     candidate_wav = find_media_chunk_file(
         ws.run_dir,
         "align_16k_vocals.wav",
@@ -200,12 +265,34 @@ def impl_refine_timing(
         "align_16k.wav",
     )
     if candidate_wav is not None:
-        intervals = detect_speech_intervals_auto(candidate_wav, cfg)
+        wsig = _file_sig(candidate_wav)
+        cached_vad = cache_data.get("vad")
+        if (
+            isinstance(cached_vad, dict)
+            and cached_vad.get("sig") == wsig
+            and isinstance(cached_vad.get("intervals"), list)
+        ):
+            intervals = [(int(pair[0]), int(pair[1])) for pair in cached_vad["intervals"]]
+            vad_cached = True
+            print(f"[refine-timing] loaded {len(intervals)} cached VAD interval(s)", file=sys.stderr, flush=True)
+        else:
+            print("[refine-timing] running VAD speech interval detection...", file=sys.stderr, flush=True)
+            intervals = detect_speech_intervals_auto(candidate_wav, cfg)
+            cache_data["vad"] = {"sig": wsig, "intervals": [[s, e] for s, e in intervals]}
+            cache_dirty = True
+            print(f"[refine-timing] detected {len(intervals)} VAD interval(s)", file=sys.stderr, flush=True)
+    if cache_dirty:
+        try:
+            write_json_atomic(cache_path, cache_data)
+        except Exception:
+            pass
     report = refine_timing(
         ir,
         speech_intervals=intervals,
         shots=shot_points,
         lock_singing=effective_lock_singing,
+        pause_ms=pause_ms,
+        preserve_cues=preserve_cues,
     )
     zero_dur_ids = [s.id for s in ir.segments if s.end_ms <= s.start_ms and s.kind not in {"sound_event", "music"}]
     repeat_loop_ids: list[str] = []
@@ -238,6 +325,8 @@ def impl_refine_timing(
         ws.load_manifest()
         ws.write_stage("05_timed", ir)
         ws.manifest["frozen"] = bool(freeze)
+        if report.get("split_lineage"):
+            ws.manifest["refine_split_lineage"] = report["split_lineage"]
         ws.save_manifest()
     record_stage_metric(ws, "refine-timing", duration_ms=round((time.perf_counter() - t0) * 1000))
     payload: dict[str, Any] = {
@@ -246,6 +335,8 @@ def impl_refine_timing(
         "base_stage": base_stage,
         "stage": "05_timed",
         "shot_cuts": len(shot_points),
+        "shots_cached": shots_cached,
+        "vad_cached": vad_cached,
         **report,
         "frozen": bool(freeze),
         "zero_duration_count": len(zero_dur_ids),
@@ -292,6 +383,7 @@ def impl_resegment(
     apply_path: str | None = None,
     fx_plan: str | None = None,
     only_long: bool = False,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     from ..core.config import load_config
     from ..core.workspace import read_json
@@ -334,7 +426,7 @@ def impl_resegment(
         }
 
     run_manifest = ws.load_manifest()
-    if run_manifest.get("frozen"):
+    if not dry_run and run_manifest.get("frozen"):
         raise SubhueError(
             "STRUCTURE_FROZEN",
             "structure is frozen; resegment must run before refine-timing",
@@ -343,6 +435,7 @@ def impl_resegment(
                 {"id": "unfreeze", "label": "unlock structure edits", "command": ["subhue", "unfreeze"]},
             ],
         )
+    before_preview = [(s.id, s.text) for s in ir.segments]
 
     if chosen_strategy == "agent" and apply_path:
         bpath = Path(apply_path).expanduser()
@@ -388,6 +481,27 @@ def impl_resegment(
         report["effective_max_chars"] = effective_max_chars
         report["max_chars_source"] = max_chars_source
     target_stage = "04_aligned" if base_stage == "04_aligned" else "03_resolved"
+    if dry_run:
+        after_map = {s.id: s.text for s in ir.segments}
+        before_map = dict(before_preview)
+        diff_preview = []
+        for sid, txt in before_preview:
+            if sid not in after_map or after_map[sid] != txt:
+                diff_preview.append({"seg_id": sid, "before": txt, "after": after_map.get(sid)})
+        for s in ir.segments:
+            if s.id not in before_map:
+                diff_preview.append({"seg_id": s.id, "before": None, "after": s.text})
+        return {
+            "ok": True,
+            "dry_run": True,
+            "workspace": str(ws.run_dir),
+            "base_stage": base_stage,
+            "stage": target_stage,
+            "diff_count": len(diff_preview),
+            "diff_preview": diff_preview[:30],
+            **report,
+            "next": "re-run without `--dry-run` (and run `subhue unfreeze` if frozen) to write changes",
+        }
     with ws.lock():
         ws.load_manifest()
         ws.write_stage(target_stage, ir)

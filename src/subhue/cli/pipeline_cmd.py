@@ -32,6 +32,7 @@ from ..providers.base import (
     ProviderContext,
     _audio_cache_matches,
     _write_audio_cache_sig,
+    detect_keyterm_echoes,
     evaluate_keyterms,
 )
 from ..providers.cloud_asr import CloudAsrProvider
@@ -767,6 +768,17 @@ def _impl_transcribe(
         result_payload["keyterms_ignored_reason"] = output.report["keyterms_ignored_reason"]
     if resolved_keyterms and not (isinstance(output.report, dict) and output.report.get("keyterms_ignored_reason")):
         kt_eval = evaluate_keyterms(resolved_keyterms, [(s.id, s.text) for s in ir.segments])
+        kt_echoes = detect_keyterm_echoes(
+            resolved_keyterms,
+            [(s.id, s.text, s.start_ms, s.end_ms, s.confidence) for s in ir.segments],
+            media_duration_ms=int(media.get("duration_ms") or 0) or None,
+        )
+        if kt_echoes:
+            kt_eval["keyterms_echoes"] = kt_echoes
+            result_payload.setdefault("warnings", []).append(
+                f"{len(kt_echoes)} possible keyterm prompt-echo segment(s) detected "
+                f"({', '.join(e['seg_id'] for e in kt_echoes[:5])}); inspect and delete via `proofread` if hallucinated"
+            )
         result_payload.update(kt_eval)
         with ws.lock():
             ws.load_manifest()
@@ -903,12 +915,22 @@ def _impl_align(
     only_stale: bool = False,
     seg_ids: str | None = None,
     force: bool = False,
+    stage: str | None = None,
+    allow_invalidate_downstream: bool = False,
 ) -> dict[str, Any]:
+    from ..core.workspace import STAGE_ORDER
+
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     t0_align = time.perf_counter()
     parsed_seg_ids = {s.strip() for s in seg_ids.split(",") if s.strip()} if seg_ids else None
     is_partial = bool(scoped or section or only_stale or parsed_seg_ids)
+    if stage is not None and stage not in STAGE_ORDER:
+        raise SubhueError(
+            "BAD_STAGE",
+            f"unknown stage: {stage!r}",
+            details={"options": list(STAGE_ORDER)},
+        )
     if async_:
         return start_background(
             [
@@ -935,18 +957,28 @@ def _impl_align(
                 *(["--decision-reason", decision_reason] if decision_reason else []),
                 *(["--only-stale"] if only_stale else []),
                 *(["--seg-ids", seg_ids] if seg_ids else []),
+                *(["--stage", stage] if stage else []),
+                *(["--allow-invalidate-downstream"] if allow_invalidate_downstream else []),
                 *(["--force"] if force else []),
             ],
             workspace=ws,
             description=f"align {ws.manifest.get('video', {}).get('name')}",
         )
     ws.refresh_stale()
-    if (
-        is_partial
-        and ws.has_stage("04_aligned")
-        and not ws.manifest.get("stages", {}).get("04_aligned", {}).get("stale")
-    ):
-        base_stage = "04_aligned"
+    stages_meta = ws.manifest.get("stages", {})
+    if stage is not None:
+        if not ws.has_stage(stage):
+            raise SubhueError("STAGE_MISSING", f"stage {stage} not found in workspace")
+        base_stage = stage
+    elif is_partial:
+        active_stage = None
+        for cand in reversed(STAGE_ORDER):
+            if ws.has_stage(cand) and not stages_meta.get(cand, {}).get("stale"):
+                active_stage = cand
+                break
+        if active_stage is None:
+            raise SubhueError("STAGE_MISSING", "no transcript found; run transcribe first")
+        base_stage = active_stage
     elif ws.has_stage("03_resolved"):
         base_stage = "03_resolved"
     elif ws.has_stage("02_proposed"):
@@ -955,6 +987,26 @@ def _impl_align(
         base_stage = "01_raw"
     else:
         raise SubhueError("STAGE_MISSING", "no transcript found; run transcribe first")
+    target_stage = base_stage if is_partial else "04_aligned"
+    if is_partial:
+        stage_idx = STAGE_ORDER.index(target_stage)
+        fresh_downstream = [
+            ds for ds in STAGE_ORDER[stage_idx + 1 :] if ws.has_stage(ds) and not stages_meta.get(ds, {}).get("stale")
+        ]
+        if fresh_downstream and not (allow_invalidate_downstream or force):
+            latest_active = fresh_downstream[-1]
+            raise SubhueError(
+                "ALIGN_WOULD_INVALIDATE_DOWNSTREAM",
+                f"scoped align on {target_stage} would mark downstream stage(s) stale: {', '.join(fresh_downstream)}",
+                hint=(
+                    f"pass `--stage {latest_active}` to re-align in place without invalidating downstream, "
+                    "or pass `--allow-invalidate-downstream` to proceed"
+                ),
+                details={
+                    "target_stage": target_stage,
+                    "downstream_stages": fresh_downstream,
+                },
+            )
     require_fresh(ws, base_stage)
     media = _ensure_media(ws, cfg)
     ir = ws.load_stage(base_stage)
@@ -1086,18 +1138,42 @@ def _impl_align(
             if match_id and match_stale:
                 subset_ids.add(seg.id)
         if not subset_ids:
-            return {
+            other_stale_stages: dict[str, list[str]] = {}
+            if only_stale:
+                for cand in STAGE_ORDER:
+                    if cand == base_stage or not ws.has_stage(cand):
+                        continue
+                    if stages_meta.get(cand, {}).get("stale"):
+                        continue
+                    cand_ir = ws.load_stage(cand)
+                    sids = [
+                        s.id
+                        for s in cand_ir.segments
+                        if s.ext.get("alignment_status") == "stale" or bool(s.ext.get("words_dirty"))
+                    ]
+                    if sids:
+                        other_stale_stages[cand] = sids
+            out_skip: dict[str, Any] = {
                 "ok": True,
                 "workspace": str(ws.run_dir),
                 "base_stage": base_stage,
-                "stage": base_stage,
+                "stage": target_stage,
+                "target_stage": target_stage,
                 "aligner": aligner,
                 "aligned": 0,
                 "interpolated": 0,
                 "targeted_segments": [],
                 "skipped": "no_matching_segments" if parsed_seg_ids else "no_stale_segments",
-                "next": "no segments required re-alignment",
+                "next": (
+                    f"no stale segments in {base_stage}, but found stale segments in "
+                    + ", ".join(f"{st} ({len(ids)})" for st, ids in other_stale_stages.items())
+                    if other_stale_stages
+                    else "no segments required re-alignment"
+                ),
             }
+            if other_stale_stages:
+                out_skip["stale_in_other_stages"] = other_stale_stages
+            return out_skip
     if subset_ids is not None:
         subset_ir = ir.model_copy(
             update={"segments": [s.model_copy(deep=True) for s in ir.segments if s.id in subset_ids]}
@@ -1144,7 +1220,11 @@ def _impl_align(
         ws.load_manifest()
         if not is_partial and ws.has_stage("04_aligned") and base_stage != "04_aligned":
             overwrote_backup = ws.backup_stage("04_aligned", "align_overwrite")
-        ws.write_stage("04_aligned", ir)
+        ws.write_stage(target_stage, ir)
+        chosen_aligner_name = str(report.get("aligner") or resolved_aligner)
+        if chosen_aligner_name:
+            ws.manifest["aligner"] = chosen_aligner_name
+            ws.save_manifest()
     durations = [max(0, s.end_ms - s.start_ms) for s in ir.segments if s.text.strip()]
     speech_durations = [max(0, s.end_ms - s.start_ms) for s in ir.segments if s.text.strip() and s.kind == "speech"]
     avg_segment_ms = round(sum(durations) / len(durations)) if durations else 0
@@ -1184,11 +1264,14 @@ def _impl_align(
         source=align_decided_by,
         reason=align_reason,
     )
+    preserved_downstream = is_partial and STAGE_ORDER.index(target_stage) >= STAGE_ORDER.index("05_timed")
     align_result: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
         "base_stage": base_stage,
-        "stage": "04_aligned",
+        "stage": target_stage,
+        "target_stage": target_stage,
+        "preserved_downstream": preserved_downstream,
         "aligner": report.get("aligner"),
         "decision": align_decision_summary,
         "align_mode": manifest_align_mode,
@@ -1239,7 +1322,7 @@ def _impl_align(
             f"chunk-level speech segments detected (avg {avg_speech_ms / 1000:.1f}s, max {max_speech_ms / 1000:.1f}s, "
             f"{long_speech_count} > 7s); run `subhue resegment` (or pass `align --resegment`) before translating"
         )
-    if ws.load_manifest().get("frozen"):
+    if ws.load_manifest().get("frozen") and STAGE_ORDER.index(target_stage) <= STAGE_ORDER.index("04_aligned"):
         warnings.append(
             "workspace structure is frozen; downstream 05_timed may be stale. Run `subhue unfreeze` to unlock structural edits."
         )
@@ -1344,6 +1427,16 @@ def align_cmd(
     force: bool = typer.Option(
         False, "--force", help="allow non-scoped align to rebuild and overwrite an edited/translated 04_aligned"
     ),
+    stage: str | None = typer.Option(
+        None,
+        "--stage",
+        help="explicit stage snapshot for scoped align (defaults to the latest fresh active stage)",
+    ),
+    allow_invalidate_downstream: bool = typer.Option(
+        False,
+        "--allow-invalidate-downstream",
+        help="allow scoped align on an upstream stage to mark downstream stages stale",
+    ),
 ) -> None:
     return guarded(_impl_align)(
         video,
@@ -1365,6 +1458,8 @@ def align_cmd(
         only_stale,
         seg_ids,
         force,
+        stage,
+        allow_invalidate_downstream,
     )
 
 
@@ -1374,8 +1469,18 @@ def refine_timing_cmd(
     lock_singing: bool | None = typer.Option(None, "--lock-singing/--no-lock-singing"),
     shots: bool = typer.Option(True, "--shots/--no-shots"),
     freeze: bool = typer.Option(True, "--freeze/--no-freeze", help="lock segment structure after refine-timing"),
+    preserve_cues: bool = typer.Option(
+        False,
+        "--preserve-cues",
+        "--no-resplit",
+        help="lock existing cue boundaries and skip automatic pause-based splitting",
+    ),
+    pause_ms: int = typer.Option(
+        300, "--pause-ms", min=50, help="inter-word pause threshold for speech splitting (ms)"
+    ),
+    async_: bool = typer.Option(False, "--async", help="run refine-timing in the background"),
 ) -> None:
-    return guarded(_impl_refine_timing)(video, work_dir, lock_singing, shots, freeze)
+    return guarded(_impl_refine_timing)(video, work_dir, lock_singing, shots, freeze, preserve_cues, pause_ms, async_)
 
 
 def unfreeze_cmd(
@@ -1410,6 +1515,11 @@ def resegment_cmd(
         "--only-long",
         help="with --strategy agent --prepare, emit only speech/singing segments longer than 7s",
     ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="preview segment count and diff without writing changes (works even when frozen)",
+    ),
 ) -> None:
     from .pipeline_stages import impl_resegment
 
@@ -1428,6 +1538,7 @@ def resegment_cmd(
         apply_path,
         fx_plan,
         only_long,
+        dry_run,
     )
 
 

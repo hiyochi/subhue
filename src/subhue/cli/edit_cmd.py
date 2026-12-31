@@ -233,6 +233,7 @@ def _impl_view(
                     "track": s.track,
                     "color_spans": [c.model_dump() for c in s.color_spans],
                     "alignment_status": s.ext.get("alignment_status"),
+                    **({"words_dirty": True} if s.ext.get("words_dirty") else {}),
                     "word_count": len(s.words),
                     "translations": s.translations,
                     "translation_color_spans": {
@@ -330,7 +331,13 @@ def _impl_inspect(
                 "issues": seg_issues,
             }
         )
-    suspects = list((ws.manifest.get("transcribe_report") or {}).get("keyterms_suspects") or [])
+    transcribe_report = ws.manifest.get("transcribe_report") or {}
+    suspects = list(transcribe_report.get("keyterms_suspects") or [])
+    echoes = list(transcribe_report.get("keyterms_echoes") or [])
+    glossary_data = load_glossary(ws.project_dir, ws=ws)
+    from ..providers.base import find_glossary_variant_hits
+
+    variant_hits = find_glossary_variant_hits(glossary_data, [(s.id, s.text) for s in ir.segments])
     resp: dict[str, Any] = {
         "ok": True,
         "stage": stage,
@@ -343,10 +350,15 @@ def _impl_inspect(
     }
     if suspects:
         resp["keyterms_suspects"] = suspects
+    if echoes:
+        resp["keyterms_echoes"] = echoes
+    if variant_hits:
+        resp["glossary_variant_hits"] = variant_hits
     if emit_patch:
         repeat_del_ids = sorted(
             {i["seg_id"] for i in result["issues"] if i["code"] == "REPEAT_LOOP" and i.get("seg_id")}
         )
+        echo_seg_ids = sorted({str(e["seg_id"]) for e in echoes if e.get("seg_id")})
         ops: list[dict[str, Any]] = []
         if repeat_del_ids:
             ops.append({"op": "delete_segment", "seg_ids": repeat_del_ids})
@@ -364,10 +376,12 @@ def _impl_inspect(
             "path": str(out_path),
             "operations": len(ops),
             "delete_segment_ids": repeat_del_ids,
+            "echo_segment_ids": echo_seg_ids,
             "stale_alignment_seg_ids": stale_ids,
             "hint": (
                 "review before running `subhue patch --file <path>`"
-                + ("; then run `subhue align --scoped --only-stale`" if stale_ids else "")
+                + (f"; check echo_segment_ids ({', '.join(echo_seg_ids[:5])})" if echo_seg_ids else "")
+                + (f"; then run `subhue align --scoped --only-stale --stage {stage}`" if stale_ids else "")
             ),
         }
     return resp
@@ -378,6 +392,7 @@ def _impl_patch(
     work_dir: str | None,
     file: str,
     dry_run: bool = False,
+    rebase: bool = False,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     if file == "-":
@@ -426,12 +441,44 @@ def _impl_patch(
                 target_stage = "04_aligned"
             else:
                 target_stage = "03_resolved"
+
+    def _apply_with_conflict_diff(ir: TranscriptIR, frozen: bool) -> tuple[TranscriptIR, dict[str, Any]]:
+        diff_info: dict[str, Any] | None = None
+        changed_set: set[str] | None = None
+        if request.base_revision != ir.revision:
+            try:
+                prev_ir = _state_at_rev(ws, request.base_revision)
+                diff_info = _diff_irs(prev_ir, ir)
+                changed_set = (
+                    {c["seg_id"] for c in diff_info["changed"]} | set(diff_info["added"]) | set(diff_info["removed"])
+                )
+            except Exception:
+                diff_info = None
+                changed_set = None
+        try:
+            return apply_patch(
+                ir,
+                request,
+                structure_frozen=frozen,
+                min_next_seg_num=ws.next_seg_num(),
+                rebase_non_overlapping=rebase,
+                changed_since_base=changed_set,
+            )
+        except SubhueError as exc:
+            if exc.error_code == "REVISION_CONFLICT" and diff_info is not None:
+                exc.details["diff_since_base"] = {
+                    "changed_seg_ids": [c["seg_id"] for c in diff_info["changed"][:50]],
+                    "added_seg_ids": diff_info["added"][:50],
+                    "removed_seg_ids": diff_info["removed"][:50],
+                }
+            raise
+
     if dry_run:
         if base_stage != "01_raw":
             require_fresh(ws, base_stage)
         ir = ws.load_stage(base_stage)
         frozen = bool(ws.manifest.get("frozen"))
-        new_ir, summary = apply_patch(ir, request, structure_frozen=frozen, min_next_seg_num=ws.next_seg_num())
+        new_ir, summary = _apply_with_conflict_diff(ir, frozen)
         return {
             "ok": True,
             "dry_run": True,
@@ -447,7 +494,7 @@ def _impl_patch(
             require_fresh(ws, base_stage)
         ir = ws.load_stage(base_stage)
         frozen = bool(ws.manifest.get("frozen"))
-        new_ir, summary = apply_patch(ir, request, structure_frozen=frozen, min_next_seg_num=ws.next_seg_num())
+        new_ir, summary = _apply_with_conflict_diff(ir, frozen)
         ws.record_next_seg_num(int(summary.get("next_seg_num") or 1))
         rev = len(ws.list_patch_revs()) + 1
         ws.record_patch(
@@ -468,13 +515,34 @@ def _impl_patch(
             s.id for s in new_ir.segments if s.ext.get("alignment_status") == "stale" or s.ext.get("words_dirty")
         ]
         if stale_align_ids:
+            manifest_data = ws.load_manifest()
+            inferred_aligner = str(manifest_data.get("aligner") or "").strip()
+            if not inferred_aligner:
+                for seg_item in new_ir.segments:
+                    a_name = seg_item.ext.get("aligner")
+                    if a_name:
+                        inferred_aligner = str(a_name).strip()
+                        break
+            if not inferred_aligner or inferred_aligner == "auto":
+                from ..core.config import resolve_profile
+
+                cfg = load_config(project_dir())
+                _pname, prof = resolve_profile(cfg, str(manifest_data.get("profile") or "auto"))
+                prof_aligner = str(prof.get("aligner") or "").strip()
+                if prof_aligner and prof_aligner != "auto":
+                    inferred_aligner = prof_aligner
+            align_args: dict[str, Any] = {"scoped": True, "only_stale": True, "stage": target_stage}
+            cmd_parts = ["subhue align", "--scoped", "--only-stale", f"--stage {target_stage}"]
+            if inferred_aligner and inferred_aligner != "auto":
+                align_args["aligner"] = inferred_aligner
+                cmd_parts.append(f"--aligner {inferred_aligner}")
             patch_resp["next"] = (
                 f"{len(stale_align_ids)} segment(s) need re-alignment; run "
-                "`subhue align --scoped --only-stale` (do NOT run non-scoped `align`)"
+                f"`{' '.join(cmd_parts)}` (do NOT run non-scoped `align`)"
             )
             patch_resp["next_action"] = {
                 "command": "align",
-                "args": {"scoped": True, "only_stale": True},
+                "args": align_args,
                 "reason": "stale_alignment_after_proofread",
                 "seg_ids": stale_align_ids,
             }
@@ -659,6 +727,12 @@ def _impl_lint(
         max_cps_singing=max_cps_singing,
         display_mode=effective_display_mode,
         target_language=target_language,
+        strip_trailing_punct=bool(getattr(loaded_plan, "strip_trailing_punct", True))
+        if loaded_plan is not None
+        else True,
+        replace_inner_cjk_punct=bool(getattr(loaded_plan, "replace_inner_cjk_punct", True))
+        if loaded_plan is not None
+        else True,
     )
     if loaded_plan is not None:
         from ..postprocess.linter import lint_fx_plan
@@ -764,8 +838,13 @@ def patch_cmd(
     work_dir: str | None = typer.Option(None, "-w"),
     file: str = typer.Option(..., "--file", help="patch JSON path, or '-' to read from stdin"),
     dry_run: bool = typer.Option(False, "--dry-run"),
+    rebase: bool = typer.Option(
+        False,
+        "--rebase",
+        help="auto-rebase non-overlapping translation/layout ops when base_revision lags current revision",
+    ),
 ) -> None:
-    return guarded(_impl_patch)(video, work_dir, file, dry_run)
+    return guarded(_impl_patch)(video, work_dir, file, dry_run, rebase)
 
 
 def rollback_cmd(

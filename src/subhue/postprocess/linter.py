@@ -270,7 +270,11 @@ def lint_ir(
     target_language: str | None = None,
     low_confidence_threshold: float = LOW_CONFIDENCE_SEG_THRESHOLD,
     low_word_confidence_threshold: float = LOW_CONFIDENCE_WORD_THRESHOLD,
+    strip_trailing_punct: bool = True,
+    replace_inner_cjk_punct: bool = True,
 ) -> dict[str, Any]:
+    from ..export.ass_renderer import _clean_render_text
+
     issues: list[dict[str, Any]] = []
     seen_translations = any(seg.translations for seg in ir.segments)
     translation_langs = {lang for seg in ir.segments for lang in seg.translations}
@@ -335,7 +339,17 @@ def lint_ir(
                             break
 
             if tr_text_for_cps is not None:
-                tr_cps = grapheme_len(tr_text_for_cps) / dur_s
+                tr_is_cjk = _is_cjk_speech(tr_text_for_cps, tr_lang_for_cps)
+                tr_raw_chars = grapheme_len(tr_text_for_cps)
+                tr_rendered_text = _clean_render_text(
+                    tr_text_for_cps,
+                    is_cjk_target=tr_is_cjk,
+                    strip_trailing=strip_trailing_punct,
+                    replace_inner_cjk=replace_inner_cjk_punct,
+                )
+                tr_rendered_chars = grapheme_len(tr_rendered_text)
+                tr_raw_cps = tr_raw_chars / dur_s
+                tr_cps = tr_rendered_chars / dur_s
                 tr_speech_limit = (
                     max_cps_speech
                     if max_cps_speech is not None
@@ -343,14 +357,29 @@ def lint_ir(
                 )
                 tr_limit = max_cps_singing if seg.kind == "singing" else tr_speech_limit
                 if tr_cps > tr_limit:
+                    max_chars_allowed = max(1, int(tr_limit * dur_s))
+                    raw_note = (
+                        f", raw {tr_raw_chars} chars ({tr_raw_cps:.1f} CPS)"
+                        if tr_raw_chars != tr_rendered_chars
+                        else ""
+                    )
                     issues.append(
                         _issue(
                             "warning",
                             "HIGH_CPS",
-                            f"translation CPS {tr_cps:.1f} exceeds limit {tr_limit} [{tr_lang_for_cps}]",
+                            (
+                                f"translation CPS {tr_cps:.1f} exceeds limit {tr_limit} [{tr_lang_for_cps}] "
+                                f"({tr_rendered_chars}/{max_chars_allowed} rendered chars in {dur_s:.2f}s{raw_note})"
+                            ),
                             seg.id,
                             cps=round(tr_cps, 2),
                             tr_cps=round(tr_cps, 2),
+                            raw_cps=round(tr_raw_cps, 2),
+                            rendered_cps=round(tr_cps, 2),
+                            rendered_chars=tr_rendered_chars,
+                            raw_chars=tr_raw_chars,
+                            max_chars=max_chars_allowed,
+                            duration_s=round(dur_s, 3),
                             orig_cps=round(orig_cps, 2),
                             lang=tr_lang_for_cps,
                         )
@@ -367,14 +396,18 @@ def lint_ir(
                         )
                     )
             elif orig_cps > orig_limit:
+                max_chars_allowed = max(1, int(orig_limit * dur_s))
                 issues.append(
                     _issue(
                         "warning",
                         "HIGH_CPS",
-                        f"CPS {orig_cps:.1f} exceeds limit {orig_limit}",
+                        f"CPS {orig_cps:.1f} exceeds limit {orig_limit} ({chars}/{max_chars_allowed} chars in {dur_s:.2f}s)",
                         seg.id,
                         cps=round(orig_cps, 2),
                         orig_cps=round(orig_cps, 2),
+                        chars=chars,
+                        max_chars=max_chars_allowed,
+                        duration_s=round(dur_s, 3),
                     )
                 )
         if len(seg.text) >= 8 and re.search(r"(.{2,6})\1{2,}", seg.text):

@@ -18,6 +18,54 @@ _HARD_PUNCT_RE = re.compile(r"[。！？!?；;]+[\"”’」』）】\)]*$|\.(?!
 _SOFT_PUNCT_RE = re.compile(r"[,，、：:]+[\"”’」』）】\)]*$")
 _ABBREV_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|etc|e\.g|i\.e)\.$", re.IGNORECASE)
 _CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_NO_SPLIT_AFTER = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "my",
+        "your",
+        "his",
+        "her",
+        "its",
+        "our",
+        "their",
+        "this",
+        "that",
+        "these",
+        "those",
+        "of",
+        "to",
+        "in",
+        "on",
+        "at",
+        "by",
+        "for",
+        "with",
+        "from",
+        "into",
+        "onto",
+        "about",
+        "between",
+        "through",
+        "without",
+        "within",
+        "very",
+        "so",
+        "too",
+        "not",
+        "no",
+        "mental",
+        "physical",
+        "social",
+        "personal",
+        "emotional",
+        "human",
+        "modern",
+        "entire",
+        "whole",
+    }
+)
 _CLAUSE_STARTERS = frozenset(
     {
         "and",
@@ -203,6 +251,8 @@ def _enforce_max_chars_groups(
                 score += 9.0
             elif next_tok.lower().strip(".,!?\"'()“”’") in _CLAUSE_STARTERS:
                 score += 5.0
+            elif prev_tok.lower().strip(".,!?\"'()“”’") in _NO_SPLIT_AFTER:
+                score -= 5.0
             gap = right[0].start_ms - left[-1].end_ms
             if gap >= 150:
                 score += min(gap / 100.0, 5.0)
@@ -691,12 +741,18 @@ def prepare_agent_resegment(
 ) -> dict[str, Any]:
     """Return word-indexed segments so a host agent can choose semantic boundaries without timing math."""
     items: list[dict[str, Any]] = []
+    global_idx = 0
     for seg in ir.segments:
         if not include_singing and seg.kind == "singing":
             continue
         dur = max(0, seg.end_ms - seg.start_ms)
         if only_long and dur <= long_ms:
+            global_idx += len(seg.words)
             continue
+        word_entries = []
+        for idx, w in enumerate(seg.words):
+            word_entries.append({"i": idx, "g": global_idx, "text": w.text, "start_ms": w.start_ms, "end_ms": w.end_ms})
+            global_idx += 1
         items.append(
             {
                 "seg_id": seg.id,
@@ -707,19 +763,18 @@ def prepare_agent_resegment(
                 "language": seg.language,
                 "text": seg.text,
                 "word_count": len(seg.words),
-                "words": [
-                    {"i": idx, "text": w.text, "start_ms": w.start_ms, "end_ms": w.end_ms}
-                    for idx, w in enumerate(seg.words)
-                ],
+                "words": word_entries,
             }
         )
     out: dict[str, Any] = {
         "base_revision": ir.revision,
         "segment_count": len(items),
+        "global_word_count": global_idx,
         "segments": items,
         "schema_hint": (
-            'Provide either {"base_revision": N, "splits": [{"seg_id": "seg_0001", "split_before_words": [6]}]} '
-            'or {"base_revision": N, "groups": [{"from": ["seg_0014", 0], "to": ["seg_0015", 0]}]}'
+            'Provide {"base_revision": N, "splits": [{"seg_id": "seg_0001", "split_before_words": [6]}]} '
+            'or {"base_revision": N, "groups": [{"from": 0, "to": 8}]} '
+            '(also accepts {"from": ["seg_0014", 0], "to": ["seg_0015", 0]})'
         ),
     }
     if only_long:
@@ -764,6 +819,8 @@ def apply_agent_resegment(
     existing_ids = {s.id for s in ir.segments}
     new_segments: list[Segment] = []
     changed_count = 0
+    lineage: list[dict[str, Any]] = []
+    cross_chunk_joins: list[dict[str, Any]] = []
 
     if splits_spec:
         split_map: dict[str, list[int]] = {}
@@ -863,15 +920,22 @@ def apply_agent_resegment(
                 stream.append((seg, w))
 
         def _resolve_cursor(val: Any, label: str) -> int:
+            if isinstance(val, int) and not isinstance(val, bool):
+                if not (0 <= val < len(stream)):
+                    raise SubhueError(
+                        "PATCH_INVALID",
+                        f"global word cursor '{label}' out of range: {val} (0..{len(stream) - 1})",
+                    )
+                return val
             if not isinstance(val, (list, tuple)) or len(val) != 2:
-                raise SubhueError("PATCH_INVALID", f"group '{label}' must be [seg_id, word_index]")
+                raise SubhueError("PATCH_INVALID", f"group '{label}' must be global int or [seg_id, word_index]")
             key = (str(val[0]), int(val[1]))
             if key not in pos_index:
                 raise SubhueError("PATCH_INVALID", f"invalid group '{label}' cursor: {val!r}")
             return pos_index[key]
 
         if not isinstance(groups_spec, list):
-            raise SubhueError("PATCH_INVALID", "'groups' must be a list of {'from': [...], 'to': [...]} objects")
+            raise SubhueError("PATCH_INVALID", "'groups' must be a list of {'from': ..., 'to': ...} objects")
         last_end = -1
         built: list[Segment] = []
         for grp_idx, entry in enumerate(groups_spec):
@@ -897,19 +961,32 @@ def apply_agent_resegment(
             start = min(w.start_ms for w in words_copy)
             end = max(w.end_ms for w in words_copy)
             speakers: list[str] = []
+            source_seg_ids: list[str] = []
             for s, _ in chunk:
+                if s.id not in source_seg_ids:
+                    source_seg_ids.append(s.id)
                 for sid in s.speaker_ids:
                     if sid not in speakers:
                         speakers.append(sid)
             seg_id = _new_segment_id(existing_ids, len(existing_ids) + 1)
             existing_ids.add(seg_id)
-            ext = {
+            ext: dict[str, Any] = {
                 "resegmented": True,
                 "resegment_strategy": "agent",
                 "alignment_status": anchor.ext.get("alignment_status") or "aligned",
+                "lineage": {"source_seg_ids": source_seg_ids, "global_word_range": [lo, hi + 1]},
             }
             if anchor.ext.get("aligner") is not None:
                 ext["aligner"] = anchor.ext["aligner"]
+            if len(source_seg_ids) > 1:
+                cross_chunk_joins.append(
+                    {
+                        "seg_id": seg_id,
+                        "source_seg_ids": source_seg_ids,
+                        "hint": "verify punctuation and casing across joined chunk boundary",
+                    }
+                )
+            lineage.append({"seg_id": seg_id, "source_seg_ids": source_seg_ids, "global_word_range": [lo, hi + 1]})
             built.append(
                 Segment(
                     id=seg_id,
@@ -931,9 +1008,14 @@ def apply_agent_resegment(
         changed_count = max(0, len(built) - (before_count - len(untouched)))
 
     ir.segments = sorted(new_segments, key=lambda s: (s.start_ms, s.track, s.id))
-    return {
+    res: dict[str, Any] = {
         "before_segments": before_count,
         "after_segments": len(ir.segments),
         "split_segments": changed_count,
         "strategy": "agent",
     }
+    if lineage:
+        res["lineage"] = lineage
+    if cross_chunk_joins:
+        res["cross_chunk_joins"] = cross_chunk_joins
+    return res

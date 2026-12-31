@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
@@ -325,6 +326,133 @@ def evaluate_keyterms(
         "keyterms_missed": missed,
         "keyterms_suspects": suspects,
     }
+
+
+def detect_keyterm_echoes(
+    keyterms: list[str],
+    segments: Sequence[tuple[str, str, int, int, float | None]],
+    *,
+    media_duration_ms: int | None = None,
+    min_hits: int = 4,
+    min_ratio: float = 0.35,
+    silence_gap_ms: int = 2000,
+) -> list[dict[str, Any]]:
+    """Detect segments that appear to echo the ASR hotword/keyterm prompt list."""
+    import re
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for raw in keyterms:
+        term = str(raw).strip()
+        if len(term) < 2:
+            continue
+        low = term.lower()
+        if low not in seen:
+            seen.add(low)
+            deduped.append(term)
+    if len(deduped) < min_hits or not segments:
+        return []
+
+    patterns: list[tuple[str, re.Pattern[str]]] = []
+    for term in deduped:
+        is_simple = bool(re.fullmatch(r"[A-Za-z0-9]+", term))
+        pat = (
+            re.compile(rf"\b{re.escape(term)}\b", re.IGNORECASE)
+            if is_simple
+            else re.compile(re.escape(term), re.IGNORECASE)
+        )
+        patterns.append((term, pat))
+
+    echoes: list[dict[str, Any]] = []
+    prev_end_ms = 0
+    for idx, (seg_id, text, start_ms, end_ms, confidence) in enumerate(segments):
+        cleaned = (text or "").strip()
+        gap_before = max(0, int(start_ms) - prev_end_ms) if idx > 0 else 0
+        prev_end_ms = max(prev_end_ms, int(end_ms))
+        if not cleaned:
+            continue
+        matched = [term for term, pat in patterns if pat.search(cleaned)]
+        if len(matched) < min_hits:
+            continue
+        ratio = len(matched) / len(deduped)
+        # Estimate how much of the segment text is covered by matched keyterms.
+        matched_chars = sum(len(t) for t in matched)
+        alnum_chars = sum(1 for ch in cleaned if ch.isalnum()) or 1
+        coverage = min(1.0, matched_chars / alnum_chars)
+        is_tail = idx >= len(segments) - 2 or (
+            media_duration_ms is not None and media_duration_ms > 0 and start_ms >= media_duration_ms * 0.92
+        )
+        reasons: list[str] = []
+        if ratio >= min_ratio:
+            reasons.append(f"matched {len(matched)}/{len(deduped)} keyterms ({ratio:.0%})")
+        if coverage >= 0.65:
+            reasons.append(f"high keyterm density ({coverage:.0%})")
+        if is_tail:
+            reasons.append("tail_segment")
+        if gap_before >= silence_gap_ms:
+            reasons.append(f"after_{gap_before}ms_silence")
+        if confidence is not None and confidence < 0.55:
+            reasons.append(f"low_confidence({confidence:.2f})")
+        if ratio >= min_ratio or coverage >= 0.65 or (is_tail and len(matched) >= min_hits):
+            echoes.append(
+                {
+                    "seg_id": seg_id,
+                    "start_ms": int(start_ms),
+                    "end_ms": int(end_ms),
+                    "hit_count": len(matched),
+                    "total_keyterms": len(deduped),
+                    "hit_ratio": round(ratio, 3),
+                    "density": round(coverage, 3),
+                    "matched_keyterms": matched[:20],
+                    "reasons": reasons,
+                    "text_preview": cleaned[:160],
+                }
+            )
+    return echoes
+
+
+def find_glossary_variant_hits(
+    glossary: dict[str, Any],
+    segments: list[tuple[str, str]],
+) -> list[dict[str, Any]]:
+    """Scan segments for known misspellings/aliases declared in glossary dict entries.
+
+    Supports glossary entries like::
+
+        {"Kain": {"translation": "凯恩", "variants": ["Kaim", "Kayne"]}}
+    """
+    import re
+
+    hits: list[dict[str, Any]] = []
+    if not isinstance(glossary, dict):
+        return hits
+    for canonical, meta in glossary.items():
+        if not isinstance(meta, dict):
+            continue
+        raw_variants = meta.get("variants") or meta.get("aliases") or []
+        if not isinstance(raw_variants, list):
+            continue
+        for raw_var in raw_variants:
+            variant = str(raw_var).strip()
+            if not variant or variant.lower() == str(canonical).strip().lower():
+                continue
+            is_simple = bool(re.fullmatch(r"[A-Za-z0-9]+", variant))
+            pat = (
+                re.compile(rf"\b{re.escape(variant)}\b", re.IGNORECASE)
+                if is_simple
+                else re.compile(re.escape(variant), re.IGNORECASE)
+            )
+            for seg_id, text in segments:
+                if text and pat.search(text):
+                    hits.append(
+                        {
+                            "seg_id": seg_id,
+                            "canonical": str(canonical),
+                            "variant": variant,
+                            "text": text,
+                        }
+                    )
+    return hits
 
 
 def inject_runtime_options(payload: dict[str, Any], ctx: ProviderContext) -> dict[str, Any]:
