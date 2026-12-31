@@ -9,6 +9,7 @@ from conftest import make_ir, make_segment
 
 from subhue.cli.common import seed_workspace_glossary
 from subhue.cli.edit_cmd import _impl_inspect, _impl_patch, _impl_view, _state_at_rev
+from subhue.cli.io_cmd import _impl_export, _subtitle_lang_tag
 from subhue.core.workers.asr import _apply_qwen_decode_guards
 from subhue.core.workspace import Workspace, read_snapshot_json
 from subhue.postprocess.linter import has_repetition_loop, lint_ir
@@ -223,3 +224,49 @@ def test_view_compact_emits_prior_term_translations(tmp_path: Path, monkeypatch)
     assert "Karuta" in res["prior_term_translations"]
     assert res["prior_term_translations"]["Karuta"]["sample_translation"] == "我超喜欢歌牌！"
     assert "ProZD" not in res["prior_term_translations"]
+
+
+def test_subtitle_lang_tag_and_export_default_naming(tmp_path: Path, monkeypatch):
+    en_ir = make_ir(
+        segments=[
+            make_segment("seg_0001", 0, 2000, "Hello everyone welcome", language="en", translations={"zh-CN": "大家好"})
+        ]
+    )
+    inferred_en_ir = make_ir(
+        segments=[
+            make_segment("seg_0001", 0, 2000, "Hello everyone welcome", language=None, translations={"zh-CN": "大家好"})
+        ]
+    )
+    ja_ir = make_ir(
+        segments=[
+            make_segment("seg_0001", 0, 2000, "こんにちは世界", language="ja", translations={"zh-CN": "你好世界"})
+        ]
+    )
+    ko_ir = make_ir(
+        segments=[make_segment("seg_0001", 0, 2000, "안녕하세요", language="ko", translations={"zh-CN": "你好"})]
+    )
+    assert _subtitle_lang_tag("bilingual", en_ir, "zh-CN") == "ensc"
+    assert _subtitle_lang_tag("bilingual", inferred_en_ir, "zh-CN") == "ensc"
+    assert _subtitle_lang_tag("bilingual", en_ir, "zh-TW") == "entc"
+    assert _subtitle_lang_tag("bilingual", ja_ir, "zh-CN") == "jpsc"
+    assert _subtitle_lang_tag("bilingual", ja_ir, "zh-TW") == "jptc"
+    assert _subtitle_lang_tag("bilingual", ko_ir, "zh-CN") == "ko-sc"
+    assert _subtitle_lang_tag("translated_only", en_ir, "zh-CN") == "sc"
+    assert _subtitle_lang_tag("translated_only", en_ir, "zh-TW") == "tc"
+    assert _subtitle_lang_tag("original_only", en_ir, "zh-CN") == "en"
+    assert _subtitle_lang_tag("original_only", ja_ir, "zh-CN") == "jp"
+
+    video = tmp_path / "Show Ep1 [abc123].mkv"
+    video.write_bytes(b"fake")
+    ws = Workspace.create(tmp_path, video, run_name="exp_tag")
+    ws.write_stage("06_translated", en_ir)
+    monkeypatch.chdir(tmp_path)
+
+    r_default = _impl_export(None, str(ws.run_dir), format="srt")
+    assert Path(r_default["files"]["srt"]).name == "Show Ep1 [abc123].srt"
+
+    r_bi = _impl_export(None, str(ws.run_dir), format="srt", display_mode="bilingual")
+    assert Path(r_bi["files"]["srt"]).name == "Show Ep1 [abc123].ensc.srt"
+
+    r_sc = _impl_export(None, str(ws.run_dir), format="srt", display_mode="translated_only")
+    assert Path(r_sc["files"]["srt"]).name == "Show Ep1 [abc123].sc.srt"

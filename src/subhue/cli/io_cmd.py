@@ -244,6 +244,43 @@ def _serialize_export_segment(
     return item
 
 
+def _lang_short_tag(lang: str | None) -> str:
+    raw = (lang or "").strip().lower().replace("_", "-")
+    if not raw or raw in {"und", "auto", "mul"}:
+        return ""
+    if raw in {"zh", "zh-cn", "zh-hans", "zh-sg", "chs", "sc"}:
+        return "sc"
+    if raw in {"zh-tw", "zh-hk", "zh-mo", "zh-hant", "cht", "tc"}:
+        return "tc"
+    if raw in {"ja", "jp", "jpn", "japanese"}:
+        return "jp"
+    if raw in {"en", "eng", "english"}:
+        return "en"
+    primary = raw.split("-", 1)[0]
+    return re.sub(r"[^a-z0-9]", "", primary)
+
+
+def _subtitle_lang_tag(display_mode: str, ir, translation_language: str) -> str:
+    tr_tag = _lang_short_tag(translation_language) or "tr"
+    if display_mode == "translated_only":
+        return tr_tag
+    orig_hint = ir.source.primary_language or next((s.language for s in ir.segments if s.language), None)
+    orig_tag = _lang_short_tag(orig_hint)
+    if not orig_tag and ir.segments:
+        from ..export.fx_suggest import _detect_script_lang
+
+        texts = [s.text for s in ir.segments if s.text]
+        weights = [max(1.0, float(s.end_ms - s.start_ms)) for s in ir.segments if s.text]
+        orig_tag = _lang_short_tag(_detect_script_lang(texts, weights=weights))
+    if display_mode == "original_only":
+        return orig_tag or "orig"
+    if orig_tag in {"jp", "en"} and tr_tag in {"sc", "tc"}:
+        return f"{orig_tag}{tr_tag}"
+    if orig_tag and orig_tag != tr_tag:
+        return f"{orig_tag}-{tr_tag}"
+    return "bi"
+
+
 def _impl_export(
     video: str | None,
     work_dir: str | None,
@@ -295,7 +332,11 @@ def _impl_export(
     elif fmt in {"ass", "srt", "vtt", "all"} and not editable:
         out_dir = ws.project_dir
         out_dir.mkdir(parents=True, exist_ok=True)
-        targets = {f: out_dir / f"{video_stem}.{f}" for f in formats}
+        if display_mode is not None:
+            tag = _subtitle_lang_tag(plan.display_mode, ir, plan.translation_language)
+            targets = {f: out_dir / f"{video_stem}.{tag}.{f}" for f in formats}
+        else:
+            targets = {f: out_dir / f"{video_stem}.{f}" for f in formats}
     else:
         out_dir = ws.run_dir / "exports"
         out_dir.mkdir(parents=True, exist_ok=True)
