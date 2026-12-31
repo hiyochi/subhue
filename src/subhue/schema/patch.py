@@ -1043,7 +1043,18 @@ def apply_patch(
         "next_seg_num": id_cursor[0],
     }
     if dirty_segments:
-        summary_out["dirty_segments"] = dirty_segments
+        from .ir import is_segment_alignment_dirty
+
+        # Reconcile dirty_segments against final segment states (e.g., set_text followed by set_timing).
+        seg_by_id = {s.id: s for s in new_ir.segments}
+        reconciled_dirty = [
+            d
+            for d in dirty_segments
+            if (cur_seg := seg_by_id.get(str(d.get("seg_id") or ""))) is not None
+            and is_segment_alignment_dirty(cur_seg)
+        ]
+        if reconciled_dirty:
+            summary_out["dirty_segments"] = reconciled_dirty
     if review_warnings:
         summary_out["warnings"] = review_warnings
     if rebased_from is not None:

@@ -810,7 +810,7 @@ def _impl_verify(
         display_mode=plan.display_mode,
         target_language=plan.translation_language,
     )
-    from .common import load_glossary
+    from .common import load_glossary, translated_glossary_terms
 
     glossary_data = load_glossary(ws.project_dir, ws=ws)
     lint = lint_ir(
@@ -818,7 +818,9 @@ def _impl_verify(
         manifest_stages=ws.manifest.get("stages"),
         display_mode=plan.display_mode,
         target_language=plan.translation_language,
-        glossary_terms=list(glossary_data.keys()),
+        strip_trailing_punct=bool(getattr(plan, "strip_trailing_punct", True)),
+        replace_inner_cjk_punct=bool(getattr(plan, "replace_inner_cjk_punct", True)),
+        glossary_terms=translated_glossary_terms(glossary_data),
     )
     if resolved_fx_plan:
         from ..postprocess.linter import lint_fx_plan

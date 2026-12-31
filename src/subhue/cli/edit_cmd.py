@@ -22,6 +22,7 @@ from .common import (
     project_dir,
     require_fresh,
     stale_summary,
+    translated_glossary_terms,
     workspace_required,
 )
 
@@ -1002,7 +1003,7 @@ def _impl_lint(
         replace_inner_cjk_punct=bool(getattr(loaded_plan, "replace_inner_cjk_punct", True))
         if loaded_plan is not None
         else True,
-        glossary_terms=list(glossary_data.keys()),
+        glossary_terms=translated_glossary_terms(glossary_data),
     )
     if loaded_plan is not None:
         from ..postprocess.linter import lint_fx_plan

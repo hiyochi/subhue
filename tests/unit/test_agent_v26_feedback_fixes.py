@@ -372,3 +372,88 @@ def test_trim_stretched_interior_word_with_vad_gap() -> None:
     assert seg.ext.get("stretched_word_trimmed") is True
     assert seg.ext.get("interior_gap_detected") is True
     assert seg.words[1].start_ms >= 17_400
+
+
+def test_patch_set_text_then_set_timing_reconciles_dirty_segments() -> None:
+    from subhue.schema.patch import PatchRequest, apply_patch
+
+    ir = _make_ir(
+        [
+            Segment(
+                id="seg_0534",
+                start_ms=201_000,
+                end_ms=203_000,
+                text="I really gotta watch this",
+                words=[
+                    Word(text="I", start_ms=201_000, end_ms=201_200),
+                    Word(text="really", start_ms=201_200, end_ms=201_600),
+                    Word(text="gotta", start_ms=201_600, end_ms=202_000),
+                    Word(text="watch", start_ms=202_000, end_ms=202_500),
+                    Word(text="this", start_ms=202_500, end_ms=203_000),
+                ],
+                ext={"alignment_status": "aligned"},
+            )
+        ]
+    )
+    after, summary = apply_patch(
+        ir,
+        PatchRequest.model_validate(
+            {
+                "base_revision": 1,
+                "mode": "proofread",
+                "operations": [
+                    {"op": "set_text", "seg_id": "seg_0534", "text": "You should definitely check out this anime now"},
+                    {"op": "set_timing", "seg_id": "seg_0534", "start_ms": 201_720, "end_ms": 203_320},
+                ],
+            }
+        ),
+    )
+    assert after.segments[0].ext["alignment_status"] == "aligned"
+    assert not after.segments[0].ext.get("words_dirty")
+    assert "dirty_segments" not in summary
+
+
+def test_layout_avoids_breaking_titles_and_tight_phrases() -> None:
+    from subhue.postprocess.layout import _balanced_two_line_break
+
+    zh_title = "《Soredemo Machi wa Mawatteiru》——简称《SoreMachi》（小镇转）——"
+    zh_brks = _balanced_two_line_break(zh_title, max_units=22.0)
+    assert zh_brks is not None
+    assert zh_title[: zh_brks[0]].endswith("——")
+
+    en_line = "I can't believe you aren't reading it yet. Have you read this series?"
+    en_brks = _balanced_two_line_break(en_line, max_units=30.0)
+    assert en_brks is not None
+    assert en_line[: en_brks[0]].strip().endswith(".")
+
+    en_art = "However, one day Emperor Hirohito paid a diplomatic visit to German-occupied France"
+    art_brks = _balanced_two_line_break(en_art, max_units=30.0)
+    assert art_brks is not None
+    assert not en_art[: art_brks[0]].strip().lower().endswith(" a")
+
+
+def test_review_clips_repeated_range_increments_index_and_glossary_filter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from subhue.cli.common import translated_glossary_terms
+
+    assert translated_glossary_terms(
+        {"SHAFT": "", "SoreMachi": "   ", "Hotori": "步鸟", "Kain": {"translation": "凯恩", "variants": ["Kaim"]}}
+    ) == ["Hotori", "Kain"]
+
+    video, ws = _init_ws(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    ws.write_stage("04_aligned", _make_ir([Segment(id="seg_0001", start_ms=1000, end_ms=3000, text="Hello world")]))
+
+    def fake_audio(_src, dst, *_a, **_kw):
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"M4A")
+        return Path(dst)
+
+    monkeypatch.setattr(review_cmd, "encode_audio_chunk_capped", fake_audio)
+    r1 = review_cmd._impl_review_clips(video=str(video), range_="00:01-00:03")
+    r2 = review_cmd._impl_review_clips(video=str(video), range_="00:01-00:03")
+    assert r1["clips"][0]["index"] == 1
+    assert r2["clips"][0]["index"] == 2
+    assert "clip_001_" in r1["clips"][0]["audio_path"]
+    assert "clip_002_" in r2["clips"][0]["audio_path"]

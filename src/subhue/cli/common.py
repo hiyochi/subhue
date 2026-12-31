@@ -171,6 +171,17 @@ def load_latest(ws: Workspace, candidates: list[str] | None = None) -> tuple[str
     return stage, ws.load_stage(stage)
 
 
+def translated_glossary_terms(glossary: dict[str, Any]) -> list[str]:
+    """Return glossary keys that have a non-empty target translation."""
+    terms: list[str] = []
+    for key, val in glossary.items():
+        if (isinstance(val, str) and val.strip()) or (
+            isinstance(val, dict) and str(val.get("translation") or "").strip()
+        ):
+            terms.append(str(key))
+    return terms
+
+
 def load_glossary(project: Path, *, ws: Workspace | None = None) -> dict[str, Any]:
     from ..core.workspace import read_json
 

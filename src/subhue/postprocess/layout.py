@@ -80,7 +80,7 @@ def compute_dynamic_line_limits(
     return scaled, scaled, "aspect_ratio"
 
 
-SENTENCE_BREAK = set("。！？!?；;")
+SENTENCE_BREAK = set("。！？!?；;.")
 NO_LINE_START = set("、。，．！？：；」』）】〉》…‥・.!?:;)]},%％")
 NO_LINE_END = set("（「『【〈《([{“‘")
 _CJK_RE = rex.compile(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\u3000-\u303f\uff01-\uff60\uffe0-\uffef]")
@@ -223,6 +223,69 @@ def layout_text(text: str, aspect_profile: str, *, max_units: float | None = Non
     return compute_breaks(text, limit)
 
 
+_NO_END_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "my",
+        "your",
+        "his",
+        "her",
+        "its",
+        "our",
+        "their",
+        "of",
+        "to",
+        "in",
+        "on",
+        "at",
+        "by",
+        "for",
+        "with",
+        "from",
+        "is",
+        "was",
+        "are",
+        "were",
+    }
+)
+_NO_ORPHAN_START_WORDS = frozenset({"it", "a", "an", "to", "of"})
+_TITLE_OPEN_CLOSE = (("《", "》"), ("「", "」"), ("『", "』"), ("（", "）"))
+
+
+def _inside_bracket_span(graphemes: list[str], idx: int) -> bool:
+    """Return True when breaking at idx would split inside a matched title/quote bracket pair."""
+    for op, cl in _TITLE_OPEN_CLOSE:
+        depth = 0
+        for g in graphemes[:idx]:
+            if g == op:
+                depth += 1
+            elif g == cl and depth > 0:
+                depth -= 1
+        if depth > 0:
+            return True
+    return False
+
+
+def _prev_word_token(graphemes: list[str], idx: int) -> str:
+    end = idx
+    while end > 0 and _SPACE_RE.match(graphemes[end - 1]):
+        end -= 1
+    start = end
+    while start > 0 and _is_word_char(graphemes[start - 1]):
+        start -= 1
+    return "".join(graphemes[start:end]).lower()
+
+
+def _next_word_token(graphemes: list[str], idx: int) -> str:
+    start = _skip_leading_spaces(graphemes, idx)
+    end = start
+    while end < len(graphemes) and _is_word_char(graphemes[end]):
+        end += 1
+    return "".join(graphemes[start:end]).lower()
+
+
 def _balanced_two_line_break(text: str, max_units: float) -> list[int] | None:
     graphemes = split_graphemes(text)
     n = len(graphemes)
@@ -237,7 +300,7 @@ def _balanced_two_line_break(text: str, max_units: float) -> list[int] | None:
         prefix.append(prefix[-1] + w)
     mid = total / 2.0
     best_idx: int | None = None
-    best_score: tuple[int, float] | None = None
+    best_score: tuple[float, float] | None = None
     for idx in range(1, n):
         left_w = prefix[idx]
         right_w = total - left_w
@@ -247,11 +310,13 @@ def _balanced_two_line_break(text: str, max_units: float) -> list[int] | None:
         cur_g = graphemes[idx]
         if cur_g in NO_LINE_START or prev_g in NO_LINE_END:
             continue
+        if prev_g in "—–" and cur_g == prev_g:
+            continue
         if _is_word_char(prev_g) and _is_word_char(cur_g):
             continue
         if _is_katakana_char(prev_g) and _is_katakana_char(cur_g):
             continue
-        # Strongly prefer sentence-ending punctuation, then comma/pause, then space, then closest to midpoint.
+        # Strongly prefer sentence-ending punctuation, then comma/dash/pause, then space, then closest to midpoint.
         prev_punct = prev_g
         if _SPACE_RE.match(prev_g):
             back = idx - 2
@@ -259,17 +324,26 @@ def _balanced_two_line_break(text: str, max_units: float) -> list[int] | None:
                 back -= 1
             prev_punct = graphemes[back] if back >= 0 else ""
         if prev_punct in SENTENCE_BREAK:
-            tier = 0
-        elif prev_punct in "、，,：:":
-            tier = 1
+            tier = 0.0
+        elif prev_punct in "、，,：:—–":
+            tier = 1.0
         elif _SPACE_RE.match(prev_g):
-            tier = 2
+            tier = 2.0
         elif _SPACE_RE.match(cur_g):
             continue
         else:
-            tier = 3
-        tail_penalty = 0 if not _is_orphan_tail(graphemes[idx:]) else 1
-        cand = (tier + tail_penalty * 2, abs(left_w - mid))
+            tier = 3.0
+        if _inside_bracket_span(graphemes, idx):
+            tier += 3.0
+        if tier >= 2.0:
+            prev_tok = _prev_word_token(graphemes, idx)
+            next_tok = _next_word_token(graphemes, idx)
+            if prev_tok in _NO_END_WORDS:
+                tier += 1.5
+            if next_tok in _NO_ORPHAN_START_WORDS:
+                tier += 1.0
+        tail_penalty = 0.0 if not _is_orphan_tail(graphemes[idx:]) else 2.0
+        cand = (tier + tail_penalty, abs(left_w - mid))
         if best_score is None or cand < best_score:
             best_score = cand
             best_idx = idx

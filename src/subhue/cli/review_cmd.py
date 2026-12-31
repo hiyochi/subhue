@@ -385,9 +385,19 @@ def _impl_review_clips(
     audio_stream_index = None if vocal_stem_path is not None else media.get("audio_stream_index")
     audio_center = False if vocal_stem_path is not None else use_center
 
+    start_idx = 1
+    if range_:
+        existing_nums: list[int] = []
+        for existing_file in target_dir.glob("clip_*"):
+            m_clip = re.match(r"clip_(\d+)_", existing_file.name)
+            if m_clip:
+                existing_nums.append(int(m_clip.group(1)))
+        if existing_nums:
+            start_idx = max(existing_nums) + 1
+
     clips: list[dict[str, Any]] = []
     total_clip_ms = 0
-    for idx, win in enumerate(windows, start=1):
+    for idx, win in enumerate(windows, start=start_idx):
         start_ms = int(win["start_ms"])
         end_ms = int(win["end_ms"])
         total_clip_ms += max(0, end_ms - start_ms)
