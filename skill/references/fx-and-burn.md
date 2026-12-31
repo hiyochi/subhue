@@ -163,15 +163,15 @@ Flags: `--fx-plan`, `--quality archival|high|balanced|web`, `--hwaccel auto|cpu|
 subhue mux --for <video> [--fx-plan PATH] [--editable] [--out out.mkv] [--allow-incomplete] [--overwrite]
 ```
 
-Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` collections while preserving `name` tables for `libass`), copies all existing video/audio/subtitle tracks verbatim (`-c copy`), and encodes & tags only the newly appended ASS subtitle track (`-c:s:<idx> ass`, reporting `existing_subtitle_streams`, `added_subtitle_streams`, `subtitle_streams`, and `tracks`). Without `--out`, writes `{stem}.{mode_tag}.r{rev:03d}.{fp6}.subhue.mkv` in the project directory. Existing outputs are protected (`OUTPUT_EXISTS` unless `--overwrite`).
+Subsets referenced fonts via `fonttools` (resolving exact face index in `.ttc` collections while preserving `name` tables for `libass`), copies all existing video/audio/subtitle tracks verbatim (`-c copy`), and encodes & tags only the newly appended ASS subtitle track (`-c:s:<idx> ass`, reporting `existing_subtitle_streams`, `added_subtitle_streams`, `subtitle_streams`, and `tracks`). Without `--out`, writes `{video_stem}.{tag}.mux.mkv` in the project directory. Existing outputs are protected (`OUTPUT_EXISTS` unless `--overwrite`).
 
 ## Delivery Safety & Verification
 
 - **Default output locations**:
-  - Final standalone subtitles (`export --format ass` without `--editable`): written to the project directory (`ws.project_dir`) as `{video_stem}.ass` (consistent with `mux`/`burn`, and next to the source video when run from the video folder; protected by `OUTPUT_EXISTS` unless `--overwrite` is passed).
+  - Final standalone subtitles (`export --format ass|srt|vtt|all` without `--editable`): written to the project directory (`ws.project_dir`) as `{video_stem}.{tag}.{ext}` (consistent with `burn`/`mux`, and next to the source video when run from the video folder; protected by `OUTPUT_EXISTS` unless `--overwrite` is passed).
   - Working/intermediate outputs (`preview/`, `review_clips/`, `json`/`jsonl` exports, and `--editable` Aegisub round-trips): written inside `.subwork/runs/<run>/` (e.g. `exports/`).
-  - `mux` / formal `burn` / trial `burn --range`: written in the project directory (`ws.project_dir`).
-- **Trial vs formal burn paths**: `burn --range START-END` without `--out` writes to a distinct preview filename so it never replaces a full-length output. Formal default names include language, display mode, revision, and a short source fingerprint hash. Existing outputs fail with `OUTPUT_EXISTS` unless `--overwrite` is passed.
+  - `mux` / formal `burn` / trial `burn --range`: written in the project directory (`ws.project_dir`) as `{video_stem}.{tag}.mux.mkv`, `{video_stem}.{tag}.{ext}`, and `{video_stem}.preview.{rtag}.{tag}.{ext}` respectively.
+- **Trial vs formal burn paths**: `burn --range START-END` without `--out` writes to `{video_stem}.preview.{rtag}.{tag}.{ext}` so it never replaces a full-length output. Existing outputs fail with `OUTPUT_EXISTS` unless `--overwrite` is passed.
 - **`translated_only` completeness**: `export`, `burn`, and `mux` block missing target-language translations (`INCOMPLETE_TRANSLATION`; pass `--allow-incomplete` only for explicit drafts), `lint --strict` treats them as errors, and `preview-frame` marks `telemetry_ok: false` when expected subtitles are missing (`telemetry_summary.missing_frames > 0`).
 - **Final read-back**: `subhue verify --for <video> --file <artifact> --display-mode <mode> --strict [--require-ready]` checks container duration/tracks, SRT/VTT packet counts, ASS Dialogue count, lint/stale state, and returns `delivery_status` (`ready` / `needs_review` / `draft` / `blocked`). `--strict` exits non-zero only on `blocked`; add `--require-ready` to also fail on `needs_review` / `draft`.
 

@@ -140,17 +140,24 @@ def _default_burn_path(
     container_name: str,
     revision: int,
     range_ms: tuple[int, int] | None,
+    *,
+    ir=None,
 ) -> Path:
+    del revision
     stem = Path(ws.manifest["video"]["name"]).stem
-    fp = _sanitize_slug(str(ws.manifest["video"].get("fingerprint") or "")[:6])
-    mode = plan.display_mode
-    lang = _sanitize_slug(plan.translation_language)
-    mode_tag = mode if mode == "original_only" else f"{lang}.{mode}"
-    rev_tag = f"r{int(revision):03d}"
+    if ir is not None:
+        tag = _subtitle_lang_tag(plan.display_mode, ir, plan.translation_language)
+    else:
+        tr_tag = _lang_short_tag(plan.translation_language) or "tr"
+        tag = (
+            tr_tag
+            if plan.display_mode == "translated_only"
+            else ("orig" if plan.display_mode == "original_only" else f"bi-{tr_tag}")
+        )
     if range_ms:
         rtag = f"{_fmt_range_tag(range_ms[0])}-{_fmt_range_tag(range_ms[1])}"
-        return ws.project_dir / f"{stem}.preview.{rtag}.{mode_tag}.{rev_tag}.{fp}.{container_name}"
-    return ws.project_dir / f"{stem}.{mode_tag}.{rev_tag}.{fp}.subhue.{container_name}"
+        return ws.project_dir / f"{stem}.preview.{rtag}.{tag}.{container_name}"
+    return ws.project_dir / f"{stem}.{tag}.{container_name}"
 
 
 def _check_delivery_coverage(
@@ -906,7 +913,9 @@ def _impl_burn(
             exit_code=EXIT_DEPENDENCY,
             hint="run `subhue env install ffmpeg`",
         )
-    out_path = Path(out).expanduser() if out else _default_burn_path(ws, plan, container_name, ir.revision, range_ms)
+    out_path = (
+        Path(out).expanduser() if out else _default_burn_path(ws, plan, container_name, ir.revision, range_ms, ir=ir)
+    )
     hdr_mode = "tonemap" if hdr_tonemap else ("preserve" if preserve_hdr else None)
     result = run_burn(
         src_video=ws.manifest["video"]["path"],
@@ -1028,12 +1037,8 @@ def _impl_mux(
     if out:
         out_path = Path(out).expanduser()
     else:
-        fp = _sanitize_slug(str(ws.manifest["video"].get("fingerprint") or "")[:6])
-        lang_slug = _sanitize_slug(plan.translation_language)
-        mode_tag = plan.display_mode if plan.display_mode == "original_only" else f"{lang_slug}.{plan.display_mode}"
-        out_path = (
-            ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.{mode_tag}.r{ir.revision:03d}.{fp}.subhue.mkv"
-        )
+        tag = _subtitle_lang_tag(plan.display_mode, ir, plan.translation_language)
+        out_path = ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.{tag}.mux.mkv"
     if out_path.resolve() == Path(src).resolve():
         raise SubhueError("OUTPUT_OVERWRITES_SOURCE", "refusing to overwrite source")
     if out_path.exists() and not effective_overwrite:

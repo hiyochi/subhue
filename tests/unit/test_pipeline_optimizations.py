@@ -9,7 +9,7 @@ from conftest import make_ir, make_segment
 
 from subhue.cli.common import seed_workspace_glossary
 from subhue.cli.edit_cmd import _impl_inspect, _impl_patch, _impl_view, _state_at_rev
-from subhue.cli.io_cmd import _impl_export, _subtitle_lang_tag
+from subhue.cli.io_cmd import _default_burn_path, _impl_export, _subtitle_lang_tag
 from subhue.core.workers.asr import _apply_qwen_decode_guards
 from subhue.core.workspace import Workspace, read_snapshot_json
 from subhue.postprocess.linter import has_repetition_loop, lint_ir
@@ -273,3 +273,10 @@ def test_subtitle_lang_tag_and_export_default_naming(tmp_path: Path, monkeypatch
 
     r_orig = _impl_export(None, str(ws.run_dir), format="srt", display_mode="original_only")
     assert Path(r_orig["files"]["srt"]).name == "Show Ep1 [abc123].en.srt"
+
+    from subhue.schema.fx_plan import FxPlan
+
+    burn_full = _default_burn_path(ws, FxPlan(display_mode="bilingual"), "mp4", 14, None, ir=en_ir)
+    assert burn_full.name == "Show Ep1 [abc123].ensc.mp4"
+    burn_prev = _default_burn_path(ws, FxPlan(display_mode="translated_only"), "mp4", 14, (40000, 55000), ir=en_ir)
+    assert burn_prev.name == "Show Ep1 [abc123].preview.00m40s-00m55s.sc.mp4"
