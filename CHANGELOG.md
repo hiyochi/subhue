@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.25] - 2026-12-31
+
+### Added
+- **批量翻译、校对聚光灯与分段/烧录体验提升**：
+  - 新增 `subhue translate export` / `import`（TSV/JSONL，`seg_id, start_ms, end_ms, source, translation`），支持原子批量写入、`--migrate-splits`（输出 `split_review_items` 对照清单）与可选 `--auto-split-punct`（自然分句数一致时预填并标记 `translations_dirty`）。
+  - `inspect` 新增紧凑 `proofread_queue` 聚光灯，汇总 `keyterms_suspects`、`keyterms_echoes`、`glossary_variant_hits` 与 `LOW_CONFIDENCE` 片段及前后上下文；`transcribe` 新增 `detect_keyterm_echoes` 热词回显检测；`glossary.json` 支持 `variants` / `aliases` 变体匹配。
+  - `align --scoped` 新增 `--stage` 与 `--allow-invalidate-downstream`（默认原地回写当前活跃未 stale 阶段）；`patch` 新增 `--rebase`（仅对无重叠非结构性操作续版）并在 `REVISION_CONFLICT` 附带 `diff_since_base`。
+  - `refine-timing` 新增 `--preserve-cues` / `--no-resplit`、`--pause-ms`、`--async`、`stderr` 实时进度、`split_lineage` 映射与 `shots`/`VAD` 结果缓存。
+  - `resegment` 新增全局词索引 `g`、`--dry-run` 预览（冻结时可用）、`ext.lineage` / `cross_chunk_joins` 记录与短语粘连打分惩罚；`set_text` 支持 Unicode 破折号拆词规范化、词级 diff 时间戳复用与 `dirty_segments` 报告。
+  - `probe_media` 新增提取 `video_codec`、`video_bit_rate`（含格式/文件大小兜底）与 `audio_bit_rate`，`check_capabilities` 新增探测 AV1 编码器。
+  - `burn` 新增分编码器质量偏移标定、`--codec auto|h264|hevc|av1`（`auto` 在 HEVC/AV1/1440p+ 下优先 HEVC + `hvc1`）、`--crf`、`--maxrate`、`--max-size-ratio`、`--rate-cap/--no-rate-cap` 自动 VBR 封顶与 `--dry-run` 码率/体积估算预警；`cleanup` 新增 `--include-previews`。
+
+### Changed
+- `lint` 翻译 `HIGH_CPS` 改按渲染清理后文本计算，并同时报告 `raw_chars`、`rendered_chars`、`raw_cps`、`rendered_cps`、`max_chars` 与 `duration_s`。
+- `burn` 基准 `QUALITY_CRF` 调整为 `archival=17 / high=20 / balanced=22 / web=24`（配合编码器偏移避免硬件编码器虚胖）；MP4 不兼容音频转码 AAC 默认从 `320k` 调整为 `192k`（高码率源用 `256k`）。
+- 默认导出、`burn` 与 `mux` 文件名统一附加简洁字幕组后缀（如 `ensc`/`jpsc`/`sc`/`tc`）。
+
 ## [0.1.24] - 2026-12-31
 
 ### Added
