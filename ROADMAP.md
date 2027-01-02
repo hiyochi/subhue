@@ -57,7 +57,7 @@
 - 长歌 Live 个别拖音/互动句在自动 CTC 对齐后仍可能出现 `ALIGN_LONG_CUE`，可通过 `subhue patch`（`set_timing`）按需精修。
 - 本地纯声纹分离（`campplus` / `wespeaker-resnet293`）不支持重叠说话分离；需要重叠分离时可选 `--diarize-model nemotron-3-diarization`，或使用 `gemini` / `host_agent` 多模态角色锚定。
 - `torchaudio.pipelines.MMS_FA` 默认权重遵循 `CC-BY-NC 4.0`（非商用）；商用场景请改用 `qwen3`、`cohere`，或自备商用许可权重的 `sofa` 对齐器（`qiuqiao/SOFA` 源码为 `MIT`，社区预训练权重协议以具体模型为准）。
-- `resegment --sbd` 目前仅提供可选 ONNX 钩子与契约，未内置或托管默认 SBD 模型权重（缺模型时自动跳过并记录 `sbd_status = "skipped_no_model"`）。
+- `resegment` 已注册可选 88 语种标点/边界模型 `punct-multilingual-small`（默认轻量，~289 MB，Apache-2.0）与 `punct-multilingual-base`（高精度档，~675 MB，Apache-2.0），可通过 `subhue models pull` 按需下载；缺失时自动降级为声学/韵律/标点 DP（旧 `--sbd` 钩子无模型时仍记录 `sbd_status = "skipped_no_model"`）。
 - `FireRedASR2-AED`（Apache-2.0，中文与方言专精）暂未内置，因其需独立仓库依赖且无原生 `transformers` 模型类；后续如需要可作为可选外部适配器接入并复用 `energy_valley` ≤60 s 切分。
 
 ### 待办清单
@@ -83,7 +83,7 @@
 - [ ] **外部中文/方言适配器**：按需评估 `FireRedASR2-AED` 可选外部适配器接入。
 - [ ] **SOFA 歌声对齐托管按需安装**：待真实干声素材完成端到端实测通过后，评估将轻量 ONNX 推理前处理集成或独立为托管 `align-sofa` venv，并选取授权明确、带 SHA-256 校验及配套词典的分语言模型接入 `subhue models pull`（替代手动 `git clone qiuqiao/SOFA` 与配置 `SUBHUE_SOFA_DIR` / `SUBHUE_SOFA_MODEL`），同时在 `decision_matrix` 与 `plan` 中按权重实际协议而非仅源码 `MIT` 做商用提示。
 - [ ] **后端支持等级公布**：结合实测结果在文档中维护稳定/测试中/实验性分级、授权限制与返工成本记录。
-- [ ] **大模块按职责拆分（中期维护）**：[src/subhue/cli/pipeline_cmd.py](./src/subhue/cli/pipeline_cmd.py)（`1950` 行）、[src/subhue/cli/io_cmd.py](./src/subhue/cli/io_cmd.py)（`1817` 行）与 [src/subhue/postprocess/resegment.py](./src/subhue/postprocess/resegment.py)（`1298` 行）体积已偏大，后续迭代可顺手按子命令/职责（如 `transcribe`、`align`、`export`）拆分以降低维护成本。
+- [ ] **大模块按职责拆分（中期维护）**：[src/subhue/cli/pipeline_cmd.py](./src/subhue/cli/pipeline_cmd.py)（`2807` 行）、[src/subhue/cli/io_cmd.py](./src/subhue/cli/io_cmd.py)（`2157` 行）、[src/subhue/postprocess/resegment.py](./src/subhue/postprocess/resegment.py)（`2274` 行）与 [src/subhue/export/ass_qa.py](./src/subhue/export/ass_qa.py)（`1192` 行）体积已偏大，后续迭代可顺手按子命令/职责（如 `transcribe`、`align`、`export`）拆分以降低维护成本。
 
 #### 下一大版本专项：云端 ASR 可用性优化与多服务商接入
 

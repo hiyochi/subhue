@@ -114,11 +114,16 @@ Run `subhue lint --for <video> [--fx-plan PATH] --strict [--fail-on-warning]` (a
 | `COLOR_SPAN_OUT_OF_RANGE` / `TRANSLATION_COLOR_SPAN_OUT_OF_RANGE` | error | Span exceeds grapheme length |
 | `SAME_TRACK_OVERLAP` | error | Overlapping cues on the same `track` |
 | `HALLUCINATION` / `REPEAT_LOOP` | warning | Likely ASR silence boilerplate or repetition loop |
+| `KEYTERMS_ECHO` | warning | ASR keyterm prompt-echo or tail keyword-list hallucination; remove via `drop-keyterm-echoes` or waive if spoken |
 | `STRETCHED_WORD` | warning | Speech word spanning ≥ 3s (≥ 65% of segment) or sparse ≥ 7s segment with ≤ 4 words (includes `suggested_command`) |
+| `ZERO_DURATION_WORD` | warning | Word token with `end_ms <= start_ms`; inspect or re-align via `suggested_command` |
 | `INTERNAL_WORD_GAP` | warning | Adjacent words inside a speech cue separated by ≥ 2000ms (check audio or re-align) |
 | `TIMING_SQUEEZE` | warning | Short cue (`< 1200ms`, `orig_cps >= 35`) squeezed directly adjacent to a `STRETCHED_WORD` / `ALIGN_COLLAPSED` cue |
+| `SPEECH_LONG_CUE` | warning | Speech cue exceeds maximum comfortable duration threshold |
 | `GLOSSARY_TERM_LEAK` | info | Chinese translation retains untranslated Latin token matching a seeded `glossary.json` / keyterm root |
 | `SPLIT_TR_IMBALANCE` | info | Long cue (`>= 4s`) with short translation (`<= 4` chars) followed immediately by `< 1.2s` cue at `tr_cps > 10` |
+| `DANGLING_PERIOD` | info | Non-CJK speech cue ending with a dangling connector/function word and period |
+| `CROSS_CUE_BRACKET_SPLIT` | info | Consecutive cues split a paired delimiter (`()` / `《》` / `「」` / `“”` etc.) across boundaries |
 | `LOW_CONFIDENCE` | warning | Segment confidence `< 0.55` or word confidence `< 0.40` (when emitted by providers like `faster-whisper`, `deepgram`, `assemblyai`); verify with `review-clips` |
 | `FLICKER` / `HIGH_CPS` | warning | Very short cue or reading speed over threshold |
 | `MISSING_TRANSLATION` | warning | Missing target translation entry |
@@ -132,3 +137,5 @@ Run `subhue lint --for <video> [--fx-plan PATH] --strict [--fail-on-warning]` (a
 | `FX_SPEECH_GLOW` / `FX_TRANSLATION_COLOR` / `FX_TRANSLATION_MIRROR` / `FX_SYSTEM_DEFAULT_FONT` / `FX_PUNCT_CLEANUP_OFF` | info | Advisory `lint --fx-plan` checks when an `fx_plan.json` deviates from safe speech presets (common when manually edited) |
 | `FX_BASELINE_DRIFT` / `FX_ELEVATED_MARGIN` | warning | Style fields drifted from `manifest.fx_plan_baseline` (written by `suggest-fx`) or subtitle margins are unusually high; also surfaced in `verify --fx-plan` `review_items` — justify with user request or confirmed rendering defect, or restore defaults |
 | `FX_ORIG_TOP_NON_SINGING` | info | Non-singing Chinese bilingual project uses `bilingual_order='orig_top'` (source above translation); confirm intentional or switch to `tr_top` |
+
+When `--energy-qa` / `--energy-report` or `--compare-ir` is enabled (`lint`, `verify`, `align-lyrics`), additional acoustic QA codes may be emitted: `START_IN_SILENCE`, `TAIL_TRUNCATED`, `COMPRESSED_SEGMENT`, `ZERO_DURATION_WORD`, and `ALIGNER_DISAGREEMENT` (`> 300ms` boundary drift).

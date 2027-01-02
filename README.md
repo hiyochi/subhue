@@ -86,7 +86,7 @@ subhue fonts pull --pack starter --install-system      # 下载并一并安装�
 subhue fonts pull --pack starter --force               # 强制更新到上游最新版
 ```
 
-> **提示**：预置字体包包括 `starter`（通用清晰 + 中日英圆体 + Live 强调，~107 MB）、`rounded`（圆体/Vlog/动漫，~90 MB）、`lyric`（宋体/明朝/楷体，~118 MB）、`variety`（POP/综艺花字，~13 MB）、`complete`（**精选全风格合集**，23 款 ~258 MB，覆盖全部 12 套内置预设）及 `all-direct`（全部 68 款直链，~947 MB）。Windows 默认 `msyh.ttc` 缺少 `♪` 音符，Live / 歌词字幕建议优先安装 `starter` 或 `complete`。
+> **提示**：预置字体包包括 `starter`（通用清晰 + 中日英圆体 + Live 强调，~107 MB）、`rounded`（圆体/Vlog/动漫，~90 MB）、`lyric`（宋体/明朝/楷体，~118 MB）、`variety`（POP/综艺花字，~13 MB）、`complete`（**精选全风格合集**，23 款 ~258 MB，覆盖全部 13 套内置预设）及 `all-direct`（全部 68 款直链，~947 MB）。Windows 默认 `msyh.ttc` 缺少 `♪` 音符，Live / 歌词字幕建议优先安装 `starter` 或 `complete`。
 
 ---
 
@@ -286,11 +286,11 @@ subhue transcribe assemble --for ./song.mp4
 
 | 类别 | 命令 |
 | --- | --- |
-| 环境与依赖 | `doctor [--brief]`、`env status\|install\|remove`、`models status\|catalog\|pull`、`fonts list\|status\|pull\|install-system\|remove\|check-ass`、`install-skill`、`update-skill` |
+| 环境与依赖 | `doctor [--brief]`、`env status\|install\|remove`、`models status\|catalog\|pull`、`fonts list\|status\|pull\|install-system\|remove\|check-ass [--brief\|--strict]`、`install-skill`、`update-skill` |
 | 工作区与运维 | `probe`、`plan [--brief]`、`batch`、`serve [--keepalive\|--no-keepalive]`、`resume-brief`、`stats [--diagnose] [--all]`、`status`、`wait [--check]`、`cancel`、`relink`、`cleanup [--level scratch\|media\|stems\|all] [--dry-run] [--include-remote] [--include-previews]`、`gc [--dry-run]` |
-| 流水线 | `transcribe [prepare\|ingest\|assemble] [--overwrite\|--run-name\|--compare\|--prefetch-shots]`、`align-lyrics [--energy-snap\|--energy-report\|--detect-adlibs]`、`diarize`、`reconcile`、`resegment [--strategy auto\|agent] [--regroup\|--no-regroup] [--boundary-model <dir>\|--no-boundary-model] [--use-prosody\|--no-prosody] [--only-long] [--dry-run]`、`align [--scoped\|--only-stale\|--seg-ids\|--stage\|--allow-invalidate-downstream\|--force]`、`prefetch-shots [--fps] [--async]`、`refine-timing [--preserve-cues\|--pause-ms\|--shots-fps\|--async]`、`unfreeze`、`format-layout [--cps-relief]`、`shift` |
-| 交互与体检 | `view [--stage] [--untranslated-only --limit N]`、`inspect [--emit-patch]`、`review-clips [--range]`、`translate export\|import [--auto-split-punct]`、`patch --file <path\|-> [--rebase] [--realign-stale]`、`waive --seg <id> [--code <code>] --reason <text> [--clear]`、`drop-keyterm-echoes [--dry-run]`、`rollback`、`diff`、`lint [--fail-on-warning] [--energy-qa] [--energy-report]`、`lint-ass [--audio] [--energy-qa] [--energy-report]`、`verify [--bilingual-order] [--require-ready] [--energy-qa]` |
-| 交付 | `style list\|save\|import-ass`、`fx-plan accept-baseline`、`suggest-fx [--bilingual-order]`、`sample-region`、`export [--bilingual-order] [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`import-transcript [--dry-run\|--overwrite]`、`preview-frame [--bilingual-order] [--sample-strategy even\|bright]`、`preview-ass [--contact-sheet] [--strict-fonts]`、`render-ass [--range] [--strict-fonts] [--dry-run]`、`burn [--codec auto\|h264\|hevc\|av1] [--crf N] [--maxrate] [--dry-run] [--bilingual-order] [--overwrite]`、`mux [--bilingual-order] [--overwrite]` |
+| 流水线 | `transcribe [prepare\|ingest\|assemble] [--overwrite\|--run-name\|--compare\|--prefetch-shots]`、`align-lyrics [--energy-snap\|--energy-report\|--detect-adlibs\|--scan-unmatched\|--cross-aligner]`、`diarize`、`reconcile`、`resegment [--strategy auto\|agent] [--regroup\|--no-regroup] [--boundary-model <dir>\|--no-boundary-model] [--use-prosody\|--no-prosody] [--only-long] [--dry-run]`、`align [--scoped\|--only-stale\|--seg-ids\|--stage\|--allow-invalidate-downstream\|--force]`、`prefetch-shots [--fps] [--async]`、`refine-timing [--preserve-cues\|--pause-ms\|--shots-fps\|--async]`、`unfreeze`、`format-layout [--cps-relief]`、`shift` |
+| 交互与体检 | `view [--stage] [--untranslated-only --limit N]`、`inspect [--emit-patch\|--unmatched-emit-patch]`、`review-clips [--range]`、`translate export\|import [--auto-split-punct]`、`patch --file <path\|-> [--rebase] [--realign-stale]`、`waive --seg <id> [--code <code>] --reason <text> [--clear]`、`drop-keyterm-echoes [--dry-run]`、`rollback`、`diff`、`lint [--fail-on-warning] [--energy-qa] [--energy-report] [--compare-ir]`、`lint-ass [--audio] [--energy-qa] [--energy-report] [--fix-floats] [--verbose-fonts]`、`verify [--bilingual-order] [--require-ready] [--energy-qa]` |
+| 交付 | `style list\|save\|import-ass`、`fx-plan accept-baseline`、`suggest-fx [--bilingual-order]`、`sample-region`、`export [--bilingual-order] [--allow-incomplete] [--plain-name]`、`import-sub [--init\|--dry-run]`、`import-transcript [--dry-run\|--overwrite]`、`preview-frame [--bilingual-order] [--sample-strategy even\|bright]`、`preview-ass [--contact-sheet] [--strict-fonts]`、`render-ass [--range] [--strict-fonts] [--dry-run]`、`burn [--codec auto\|h264\|hevc\|av1] [--crf N] [--maxrate] [--dry-run] [--bilingual-order] [--overwrite]`、`mux [--bilingual-order] [--overwrite]` |
 
 | 退出码 | 含义 | 处理建议 |
 | --- | --- | --- |
@@ -306,7 +306,7 @@ subhue transcribe assemble --for ./song.mp4
 
 ## Agent Skill
 
-内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 12 套预设），发布包已自带无需克隆仓库：
+内置 Skill 位于 [skill/](./skill/)（精炼的 [SKILL.md](./skill/SKILL.md)、4 份 `references/` 手册与 13 套预设），发布包已自带无需克隆仓库：
 
 ```bash
 subhue install-skill --detect               # 只读探测本机已有宿主 Skill 目录（加 --all 查看完整清单）

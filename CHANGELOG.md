@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.28] - 2027-01-02
+
+### Added
+- **语言无关全局 DP 断句与多语种边界模型**：
+  - `resegment --strategy auto` 升级为全局动态规划断句引擎，融合可选 88 语种 CPU ONNX 边界/标点模型（`punct-multilingual-small` 默认轻量 ~289 MB、`punct-multilingual-base` 高精度档 ~675 MB，均 Apache-2.0，`--boundary-model <dir>|--no-boundary-model`）、70 ms 能量谷值 + 有声基频重置及 SNR/BGM 自适应衰减韵律（`--use-prosody|--no-prosody`）、密度衰减的缓存镜头切点与通用成对括号保护，并支持 `--regroup` 跨 ASR 坏分块重分配；`resegment --strategy agent --prepare` 直接输出可应用的 `suggested_groups` 与 `boundary_warnings`。
+  - 新增 `subhue serve [--keepalive|--no-keepalive]` 常驻 NDJSON 会话模式（复用 Python 导入与预热 worker 模型缓存），`patch --realign-stale` 同进程局部重对齐，`drop-keyterm-echoes` 一键清理热词回显，以及 `add_segment` 补丁操作与 `inspect --unmatched-emit-patch`。
+- **歌词优先对齐、独立 ASS 工具链与声学 QA**：
+  - 新增 `subhue align-lyrics`（歌词唯一文本源、跳过静音片头/片尾、RMS 能量收边、`--energy-report`、`--detect-adlibs`、`--cross-aligner` 双对齐器边界差异检测及 `--scan-unmatched` Silero VAD + 无热词 ASR 扫漏）。
+  - 新增免 `.subwork` 的独立 ASS 工具链：`fonts check-ass [--brief] [--strict]`、`lint-ass [--audio] [--energy-qa] [--energy-report] [--fix-floats] [--verbose-fonts]`（内置 `ASS_EXTREME_SCALE` / `ASS_FLASH_DENSITY` / `ASS_FLOAT_BLOAT` / `ASS_CONCURRENCY_SPIKE` FX 预算告警，默认精简 `font_check` 摘要）、`preview-ass` 与 `render-ass`。
+  - 新增 `letterbox` 黑边检测（透出至 `suggest-fx` / `preview-frame` / `preview-ass`）、`neon_flash.json` 第 13 套内置预设（`chromatic_ghost`、`auto_latin_accent`、`accent_bar`）、`doctor --brief` 与 `plan --brief`。
+- **吞吐优化与 QA 体验**：
+  - 加速镜头切点检测并新增跨运行缓存与 `subhue prefetch-shots` 并行预取，复用 `analysis_16k*.wav`；新增 `subhue waive` 人工豁免、`subhue stats --diagnose [--all]` 瓶颈诊断、`format-layout --cps-relief` 与 `preview-frame --sample-strategy bright`。
+  - `lint` 新增 `DANGLING_PERIOD`、`CROSS_CUE_BRACKET_SPLIT`、`KEYTERMS_ECHO`、`ZERO_DURATION_WORD` 与 `--compare-ir`；`verify` 支持 `--energy-qa [--energy-report]`。
+
+### Fixed
+- **并发安全与批处理隔离**：隔离 `vocal_sep`、`preview-frame`、`mux_fonts`、`safe_zone` 临时目录，原子化音频抽取、导出与预览写入并补齐 `OUTPUT_EXISTS` 保护，为共享 JSON 状态、任务、字体与托管环境安装加锁；`batch` 默认状态文件改为按输入哈希隔离（`.subwork/batches/batch_<hash>.json`）并增加并发运行锁（`BATCH_BUSY`），`--resume` 兼容回退旧版 `.subwork/batch_report.json`。
+- **断句、字体与对齐健壮性**：对 DP 辅信号（`energy_valley + pitch_reset + shot_cut`）联合封顶并衰减快剪镜头切点权重，按对数标度校准惩罚项且对无效 `--boundary-model` 直接报错；增加可变字体防护、零时长词修复。
+
+### Changed
+- 在 [docs/benchmarks.md](./docs/benchmarks.md) 补充 5 条英文评论片（~2h04m / 19,656 词）多语种全局 DP 断句消融基准；在 [ROADMAP.md](./ROADMAP.md) 跟踪云端 ASR 扩展与 `host_agent` 验收计划，并同步更新 `README.md`、`AGENT_INSTALL.md`、`docs/fonts.md`、`fonts_catalog.json`、`ROADMAP.md` 与 `skill/` 全套文档（13 套预设、新版 `burn` CRF/AAC 与参数、SBD 模型说明、模块行数与 lint 码表）。
+
 ## [0.1.27] - 2026-12-31
 
 ### Added
@@ -540,7 +561,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 内置 Agent Skill（`skill/SKILL.md` 及 4 份 `references/`），默认安装目标为 `~/.agents/skills/subhue`。
 - `AGENT_INSTALL.md` 安装规范；`hf_endpoint` 默认走 Hugging Face 官方源。
 
-[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.26...HEAD
+[Unreleased]: https://github.com/hiyochi/subhue/compare/v0.1.28...HEAD
+[0.1.28]: https://github.com/hiyochi/subhue/compare/v0.1.27...v0.1.28
+[0.1.27]: https://github.com/hiyochi/subhue/compare/v0.1.26...v0.1.27
 [0.1.26]: https://github.com/hiyochi/subhue/compare/v0.1.25...v0.1.26
 [0.1.25]: https://github.com/hiyochi/subhue/compare/v0.1.24...v0.1.25
 [0.1.24]: https://github.com/hiyochi/subhue/compare/v0.1.23...v0.1.24

@@ -154,14 +154,14 @@ Returned `telemetry` per frame: `overflow_lines`, `safe_zone_violation` (include
 
 ## Burn (`subhue burn`)
 
-Flags: `--fx-plan`, `--quality archival|high|balanced|web`, `--hwaccel auto|cpu|nvenc|qsv|videotoolbox|amf`, `--range MM:SS-MM:SS`, `--hdr-tonemap` | `--preserve-hdr`, `--allow-font-fallback`, `--cover IMG`, `--cfr FPS`, `--container mp4|mkv`, `--editable`, `--out PATH`, `--async`.
+Flags: `--fx-plan`, `--quality archival|high|balanced|web`, `--codec auto|h264|hevc|av1`, `--crf N`, `--maxrate RATE`, `--max-size-ratio R`, `--rate-cap/--no-rate-cap`, `--hwaccel auto|cpu|nvenc|qsv|videotoolbox|amf`, `--range MM:SS-MM:SS`, `--hdr-tonemap` | `--preserve-hdr`, `--allow-font-fallback`, `--cover IMG`, `--cfr FPS`, `--container mp4|mkv`, `--display-mode`, `--bilingual-order`, `--allow-incomplete`, `--editable`, `--out PATH`, `--overwrite`, `--dry-run`, `--async`.
 
 - **Path & symlink safety**: source media goes straight to FFmpeg `-i` (Unicode/spaces safe, zero large copy). Only tiny `sub.ass` and hardlinked/copied ASCII-named fonts live in `burn_stage/`.
-- **Quality presets**: `archival` CRF 16 · `high` CRF 18 (default) · `balanced` CRF 21 · `web` CRF 23 + `+faststart`.
+- **Quality presets & bitrate control**: base `QUALITY_CRF` values are `archival` CRF 17 · `high` CRF 20 (default) · `balanced` CRF 22 · `web` CRF 24 + `+faststart`, adjusted by per-encoder quality offsets; `--codec auto` prefers HEVC (`hvc1` tag) for HEVC/AV1/1440p+ sources, and automatic VBR `-maxrate`/`-bufsize` capping prevents bloat (`--dry-run` estimates bitrate/size and flags `source_ratio >= 1.8x`).
 - **HDR10 / HLG** (requires explicit choice):
   - `--hdr-tonemap`: `zscale` + Hable tonemap to BT.709 SDR.
   - `--preserve-hdr`: 10-bit HEVC (uses available `hevc_*` hardware encoder or falls back to `libx265`) preserving source transfer (`smpte2084` PQ or `arib-std-b67` HLG) with explicit BT.2020 metadata; subtitles render on a separate `alpha=1` transparent layer, attenuate SDR white to `hdr_reference_white_nits` (default 203 nits) via `zscale`, and `alphamerge` + `overlay` onto the untouched HDR video.
-- **Audio & container**: `-c:a copy`, `-map_chapters 0`, `-map_metadata 0` by default. Incompatible MP4 codecs (DTS/TrueHD/PCM) auto-transcode to AAC 320k with a warning.
+- **Audio & container**: `-c:a copy`, `-map_chapters 0`, `-map_metadata 0` by default. Incompatible MP4 codecs (DTS/TrueHD/PCM) auto-transcode to AAC 192k (`256k` for high-bitrate sources) with a warning.
 - **VFR / audio-only / safety**: VFR defaults to `-fps_mode passthrough` (override with `--cfr`). Audio-only requires `--cover`. Writes `.part` first, checks output duration, requires 1.2× source disk space, and refuses to overwrite the source file.
 - **Recommended flow**: `--range` 15s trial burn → inspect → full burn with `--async`.
 
