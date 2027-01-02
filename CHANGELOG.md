@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.29] - 2027-01-02
+
+### Added
+- **Skill 触发优化、精简路由与多宿主安装**：
+  - 重写 `skill/SKILL.md` frontmatter `description`，在前 200 字符内前置中英文核心触发词（`subtitles`/`lyrics`/`双语字幕`/`特效字幕`/`歌词对齐`），补充“即使未提及 `subhue` 也使用、避免手写 raw ffmpeg/ASS”及纯剪辑/转码负向边界。
+  - 将 `skill/SKILL.md` 由 ~35.6 KB 精简至 ~14.4 KB，并在顶部新增 `Task Routing` 场景分流表（`align-lyrics`、`plan`+`transcribe`、`import-sub --init`、独立 `.ass` 工具链、`resume-brief`）。
+  - `install-skill --host` 支持逗号分隔多宿主批量安装（去重并保持单宿主兼容返回格式）；`install-skill --detect` 输出 `uninstalled_hosts` 与跨宿主安装提示 `hint`。
+  - 扩展 `tests/unit/test_skill_docs.py` 校验 `SKILL.md` 体积上限、frontmatter 前置触发词、`references/*.md` 全部 CLI 命令有效性，并记录 `SKILL_TRIGGER_EVALS` 正反例回归清单。
+- **SOFA 字典透传与权重许可区分**：
+  - 支持通过 `[models] sofa_dictionary` / `SUBHUE_SOFA_DICTIONARY` 透传 `--dictionary`，并将 `sofa` 的 `commercial_ok` 标记为 `None`（区分 MIT 源码与模型权重许可）。
+
+### Fixed
+- **Skill 新鲜度检查**：
+  - `doctor` 的 `_skill_status()` 改为与源码 `skill/` 逐文件比对内容漂移，新增 `content_changed` 与 `version_bumped` 字段（同版本内容变更不再误报 `all_up_to_date: true`），人类输出标注 `[content drift]`。
+  - `doctor --brief` 补齐 `skill_installed`、`skill_all_up_to_date` 与 `skill_copies` 字段。
+
+### Changed
+- 按职责拆分大型模块：`export/ass_qa.py`（`ass_parse` / `ass_fonts` / `ass_lint`）、`cli/io_cmd.py`（`import_cmd` / `fx_cmd` / `ass_cmd`）、`cli/pipeline_cmd.py`（`compare_helpers` / `align_cmd` / `lyrics_cmd`）与 `postprocess/resegment.py`（`resegment_text` / `resegment_dp` / `resegment_agent`），保留对外兼容重导出。
+- 在 `ROADMAP.md`、`README.md` 与 `skill/` 中补充歌唱对齐替代方案评估及 SOFA 状态、前置条件与许可说明。
+
 ## [0.1.28] - 2027-01-02
 
 ### Added
