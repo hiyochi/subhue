@@ -80,7 +80,13 @@ def _extract_global_format(args: list[str]) -> tuple[str | None, list[str], str 
 
 
 class JsonTyperGroup(typer.core.TyperGroup):
-    """Emit structured output (JSON by default) on Click/Typer usage errors instead of Rich panels."""
+    """Emit structured output (JSON by default) on Click/Typer usage errors and avoid truncating long option flags."""
+
+    def format_help(self, ctx, formatter):
+        # Widen help layout so long option flags (e.g. --skip-transcribe) stay readable without ellipsis.
+        if getattr(formatter, "width", None) is not None and formatter.width < 110:
+            formatter.width = 110
+        return super().format_help(ctx, formatter)
 
     def main(
         self,
@@ -190,6 +196,7 @@ app = typer.Typer(
     add_completion=False,
     no_args_is_help=True,
     pretty_exceptions_enable=False,
+    context_settings={"max_content_width": 120},
     help="Multi-engine ASR subtitle production and burn-in CLI",
     epilog=(
         "Quick examples:\n"

@@ -550,4 +550,16 @@ def run_preview_frame(
                 )
         except Exception as exc:
             result.setdefault("warnings", []).append(f"safe_zone_detect skipped: {exc}")
+    try:
+        from ..media.ffmpeg import detect_letterbox
+
+        lb = detect_letterbox(src, cfg, media=ir.media.model_dump())
+        if lb and lb.get("is_letterboxed"):
+            result["letterbox"] = lb
+            result.setdefault("warnings", []).append(
+                f"letterbox detected: top={lb['top_px']}px bottom={lb['bottom_px']}px "
+                f"(content y={lb['content_top']}..{lb['content_bottom']})"
+            )
+    except Exception:
+        pass
     return result

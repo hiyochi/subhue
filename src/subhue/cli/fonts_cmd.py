@@ -439,10 +439,11 @@ def _impl_fonts_check_ass(
     fonts_dir: str | None = None,
     no_libass: bool = False,
     strict: bool = False,
+    brief: bool = False,
 ) -> dict[str, Any]:
     from pathlib import Path
 
-    from ..export.ass_qa import check_ass_fonts
+    from ..export.ass_qa import check_ass_fonts, summarize_font_check_brief
     from ..schema.response import EXIT_DEPENDENCY, SubhueError
 
     pdir = project_dir()
@@ -455,6 +456,8 @@ def _impl_fonts_check_ass(
         extra_font_dirs=extra_dirs,
         use_libass=not no_libass,
     )
+    if brief:
+        result = summarize_font_check_brief(result)
     if strict and not result["ok"]:
         raise SubhueError(
             "FONT_FALLBACK",
@@ -472,8 +475,11 @@ def fonts_check_ass_cmd(
     fonts_dir: str | None = typer.Option(None, "--fonts-dir", help="extra directory to include in font search"),
     no_libass: bool = typer.Option(False, "--no-libass", help="skip FFmpeg libass fontselect probe (index only)"),
     strict: bool = typer.Option(False, "--strict", help="exit non-zero if any font is missing or falls back"),
+    brief: bool = typer.Option(False, "--brief", help="deduplicate styles into a compact per-font summary"),
 ) -> None:
-    return guarded(_impl_fonts_check_ass)(file=file, fonts_dir=fonts_dir, no_libass=no_libass, strict=strict)
+    return guarded(_impl_fonts_check_ass)(
+        file=file, fonts_dir=fonts_dir, no_libass=no_libass, strict=strict, brief=brief
+    )
 
 
 def register(app: typer.Typer) -> None:

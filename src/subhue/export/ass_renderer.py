@@ -967,6 +967,8 @@ def render_ass(
                 and plan.chromatic_ghost.enabled
                 and not editable
                 and not is_spoken
+                and not use_char_karaoke
+                and plan.render_mode != "clip"
                 and role in {"chorus", "hook", "lyric"}
             ):
                 cg = plan.chromatic_ghost

@@ -2466,6 +2466,7 @@ def _impl_align_lyrics(
     scan_unmatched: str | None = None,
     scan_pad_ms: int = 250,
     scan_min_ms: int = 500,
+    cross_aligner: str | None = None,
     refine_timing: bool = False,
     degrade: bool = False,
     overwrite: bool = False,
@@ -2503,6 +2504,7 @@ def _impl_align_lyrics(
                 *(["--scan-unmatched", scan_unmatched] if scan_unmatched else []),
                 *(["--scan-pad-ms", str(scan_pad_ms)] if scan_unmatched else []),
                 *(["--scan-min-ms", str(scan_min_ms)] if scan_unmatched else []),
+                *(["--cross-aligner", cross_aligner] if cross_aligner else []),
                 *(["--refine-timing"] if refine_timing else []),
                 *(["--degrade"] if degrade else []),
                 *(["--overwrite"] if overwrite else []),
@@ -2592,12 +2594,41 @@ def _impl_align_lyrics(
 
     energy_qa: dict[str, Any] | None = None
     unmatched_scan: dict[str, Any] | None = None
+    cross_check_report: dict[str, Any] | None = None
+    cross_segments: list[Any] | None = None
+    if cross_aligner and wav_path is not None and wav_path.is_file():
+        cross_name = cross_aligner.strip().lower()
+        primary_name = str(align_report.get("aligner") or effective_aligner).strip().lower()
+        if cross_name and cross_name != primary_name:
+            try:
+                cross_ir = ir.model_copy(deep=True)
+                cross_res = run_alignment(
+                    cross_ir,
+                    cfg,
+                    aligner=cross_name,
+                    audio_path=wav_path,
+                    speech_intervals=intervals or active_regions or None,
+                    degrade=False,
+                )
+                cross_segments = cross_ir.segments
+                cross_check_report = {
+                    "aligner": cross_res.get("aligner") or cross_name,
+                    "aligned": cross_res.get("aligned"),
+                    "interpolated": cross_res.get("interpolated"),
+                }
+            except Exception as exc:
+                cross_check_report = {"aligner": cross_name, "error": f"{type(exc).__name__}: {exc}"}
     if wav_path is not None and wav_path.is_file():
         energy_qa = analyze_energy_qa(
             ir.segments,
             wav_path,
+            reference_segments=cross_segments,
             include_timeline=energy_report,
         )
+        if cross_check_report is not None:
+            cross_check_report["disagreement_count"] = int(
+                (energy_qa.get("issue_counts") or {}).get("aligner_disagreement") or 0
+            )
         if scan_unmatched:
             unmatched_scan = _scan_unmatched_vocal_regions(
                 ws=ws,
@@ -2647,7 +2678,13 @@ def _impl_align_lyrics(
             )
     if energy_qa:
         for iss in energy_qa.get("issues") or []:
-            if iss.get("code") in {"ZERO_DURATION_WORD", "COMPRESSED_SEGMENT", "TAIL_TRUNCATED", "START_IN_SILENCE"}:
+            if iss.get("code") in {
+                "ZERO_DURATION_WORD",
+                "COMPRESSED_SEGMENT",
+                "TAIL_TRUNCATED",
+                "START_IN_SILENCE",
+                "ALIGNER_DISAGREEMENT",
+            }:
                 warnings.append(f"[{iss['code']}] {iss['message']}")
         if detect_adlibs and energy_qa.get("unmatched_vocal_regions"):
             n_unm = len(energy_qa["unmatched_vocal_regions"])
@@ -2680,6 +2717,7 @@ def _impl_align_lyrics(
         "skipped_outro_ms": energy_qa.get("trailing_silence_ms") if energy_qa else 0,
         **({"energy_snap": snap_report} if snap_report is not None else {}),
         **({"energy_qa": energy_qa} if energy_qa is not None else {}),
+        **({"cross_aligner": cross_check_report} if cross_check_report is not None else {}),
         **({"unmatched_scan": unmatched_scan} if unmatched_scan is not None else {}),
         **({"backup": backup_path} if backup_path else {}),
         "next": "review `energy_qa` warnings, then run `subhue refine-timing` or export timing with `subhue export --format json`",
@@ -2720,6 +2758,11 @@ def align_lyrics_cmd(
     scan_min_ms: int = typer.Option(
         500, "--scan-min-ms", min=100, help="minimum unmatched region duration to scan (ms)"
     ),
+    cross_aligner: str | None = typer.Option(
+        None,
+        "--cross-aligner",
+        help="optional alternate aligner (e.g. ctc, cohere, qwen3) to flag >300ms boundary disagreements",
+    ),
     refine_timing: bool = typer.Option(False, "--refine-timing", help="chain `refine-timing` after alignment"),
     degrade: bool = typer.Option(False, "--degrade", help="fall back to VAD interpolation if aligner env is missing"),
     overwrite: bool = typer.Option(False, "--overwrite", help="replace existing 04_aligned (with backup)"),
@@ -2742,6 +2785,7 @@ def align_lyrics_cmd(
         scan_unmatched,
         scan_pad_ms,
         scan_min_ms,
+        cross_aligner,
         refine_timing,
         degrade,
         overwrite,

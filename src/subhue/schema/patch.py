@@ -40,6 +40,7 @@ _PROOFREAD_OPS = _RECONCILE_OPS | {
     "merge_segments",
     "split_segment",
     "delete_segment",
+    "add_segment",
     "set_timing",
     "accept_review",
     "clear_review",
@@ -983,6 +984,35 @@ def apply_patch(
             seg.ext["align_note"] = "manual_timing"
             seg.ext.pop("words_dirty", None)
             summaries.append(f"updated timing on {seg.id}: {old_start}-{old_end} -> {new_start}-{new_end}")
+        elif op.op == "add_segment":
+            if op.start_ms is None or op.end_ms is None or op.end_ms <= op.start_ms:
+                raise SubhueError("PATCH_INVALID", "add_segment requires start_ms and end_ms with end_ms > start_ms")
+            text_val = (op.text or "").strip()
+            if not text_val:
+                raise SubhueError("PATCH_INVALID", "add_segment requires non-empty text")
+            kind_val = (op.kind or "speech").strip()
+            if kind_val not in _VALID_KINDS:
+                raise SubhueError("PATCH_INVALID", f"invalid segment kind: {kind_val!r}")
+            new_id = _new_seg_id(new_ir, id_cursor)
+            translations_map: dict[str, str] = {}
+            if op.translation and op.translation.strip():
+                translations_map[op.lang or "zh-CN"] = op.translation.strip()
+            new_seg = Segment(
+                id=new_id,
+                start_ms=int(op.start_ms),
+                end_ms=int(op.end_ms),
+                text=text_val,
+                language=op.lang if op.lang and not translations_map else new_ir.source.primary_language,
+                kind=cast("Literal['speech', 'singing', 'sound_event', 'music']", kind_val),
+                text_source="manual",
+                speaker_ids=list(op.speaker_ids or []),
+                track=max(0, int(op.track or 0)),
+                translations=translations_map,
+                ext={"alignment_status": "coarse", "align_note": "manual_timing"},
+            )
+            new_ir.segments.append(new_seg)
+            new_ir.segments.sort(key=lambda s: (s.start_ms, s.end_ms, s.track, s.id))
+            summaries.append(f"added {new_id} ({new_seg.start_ms}-{new_seg.end_ms}ms, track={new_seg.track})")
         elif op.op == "accept_review":
             seg = _find_segment(new_ir, op.seg_id)
             reason = (op.reason or "").strip()

@@ -565,3 +565,169 @@ def test_neon_flash_fx_blocks_and_cropdetect_parser():
     assert lb["top_px"] == 132
     assert lb["bottom_px"] == 132
     assert lb["content_bottom"] == 948
+
+
+def test_fonts_check_ass_brief_and_slim_floats(tmp_path: Path, monkeypatch):
+    from subhue.export.ass_qa import slim_ass_floats, summarize_font_check_brief
+
+    raw = (
+        "Dialogue: 0,0:00:01.00,0:00:02.00,FX,,0,0,0,,{\\frz77.12563997849412\\fscx72.700001\\fscy100.0000}3.14159265\n"
+    )
+    slimmed, count = slim_ass_floats(raw, decimals=2)
+    assert count == 3
+    assert "\\frz77.13" in slimmed
+    assert "\\fscx72.7" in slimmed
+    assert "\\fscy100}" in slimmed
+    # Dialogue body text is never touched.
+    assert "3.14159265" in slimmed
+
+    ass_file = tmp_path / "ok.ass"
+    ass_file.write_text(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: A,Source Han Sans JP,58,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,2,0,0,0,1\n"
+        "Style: B,Source Han Sans JP,62,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,2,0,0,0,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:01.00,0:00:02.00,A,,0,0,0,,test\n"
+        "Dialogue: 0,0:00:02.00,0:00:03.00,B,,0,0,0,,test\n",
+        encoding="utf-8-sig",
+    )
+    monkeypatch.setattr(
+        "subhue.export.ass_qa.build_font_index",
+        lambda _dirs: [
+            {
+                "path": "C:/Fonts/SourceHanSansJP-Bold.otf",
+                "font_number": 0,
+                "families": ["Source Han Sans JP"],
+                "legacy_families": ["Source Han Sans JP"],
+                "typographic_families": ["Source Han Sans JP"],
+                "full_names": ["Source Han Sans JP Bold"],
+                "postscript_names": ["SourceHanSansJP-Bold"],
+                "styles": ["Bold"],
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        "subhue.export.ass_qa.probe_libass_fontselect",
+        lambda _cfg, _reqs, **_kw: {
+            "available": True,
+            "matches": [
+                {
+                    "requested": "Source Han Sans JP",
+                    "weight": 700,
+                    "italic": False,
+                    "selected_font": "SourceHanSansJP-Bold",
+                    "selected_index": 0,
+                    "selected_postscript": "SourceHanSansJP-Bold",
+                    "is_fallback": False,
+                }
+            ],
+            "error": None,
+        },
+    )
+    full = check_ass_fonts(ass_file, {}, tmp_path, use_libass=True)
+    assert full["ok"] is True
+    assert all(r["suggestion"] is None for r in full["checked"])
+    brief = summarize_font_check_brief(full)
+    assert brief["brief"] is True
+    assert brief["styles_checked"] == 2
+    assert len(brief["unique_fonts"]) == 1
+
+
+def test_add_segment_patch_and_inspect_unmatched_emitter(tmp_path: Path, monkeypatch):
+    import json
+
+    from subhue.cli import edit_cmd
+    from subhue.core.workspace import Workspace
+    from subhue.schema.patch import PatchRequest, apply_patch
+
+    monkeypatch.chdir(tmp_path)
+    video = tmp_path / "mv.webm"
+    video.write_bytes(b"fake")
+    ws = Workspace.create(tmp_path, video)
+    ir = _sample_ir([Segment(id="seg_0001", start_ms=1000, end_ms=2500, text="一二三四", kind="singing")])
+    ws.write_stage("04_aligned", ir)
+    (ws.run_dir / "unmatched_candidates.json").write_text(
+        json.dumps(
+            {
+                "candidates": [
+                    {
+                        "id": "unm_001",
+                        "start_ms": 4000,
+                        "end_ms": 4900,
+                        "text": "Are you ready?",
+                        "suggested_kind": "speech",
+                        "suggested_track": 0,
+                    },
+                    {
+                        "id": "unm_002",
+                        "start_ms": 1500,
+                        "end_ms": 2000,
+                        "text": "Hey!",
+                        "suggested_kind": "speech",
+                        "suggested_track": 1,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    out_patch = tmp_path / "add_unm.json"
+    res = edit_cmd._impl_inspect(
+        str(video), str(ws.run_dir), unmatched_emit_patch=str(out_patch), unmatched_ids="unm_001,unm_002"
+    )
+    assert res["unmatched_patch"]["operations"] == 2
+    req = PatchRequest.model_validate_json(out_patch.read_text(encoding="utf-8"))
+    new_ir, summary = apply_patch(ir, req, structure_frozen=True)
+    assert len(new_ir.segments) == 3
+    assert len(summary["summaries"]) == 2
+    assert any(s.text == "Hey!" and s.track == 1 for s in new_ir.segments)
+    assert any(s.text == "Are you ready?" and s.track == 0 for s in new_ir.segments)
+
+
+def test_align_lyrics_cross_aligner_flags_disagreement(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    video = tmp_path / "mv.webm"
+    video.write_bytes(b"fake")
+    wav = tmp_path / "vocals.wav"
+    _write_tone_wav(wav, [(1000, 3000)], duration_ms=5000)
+    ref = tmp_path / "lyrics.txt"
+    ref.write_text("一二三四\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_ensure_media",
+        lambda _ws, _cfg: {
+            "file_name": "mv.webm",
+            "duration_ms": 5000,
+            "coded_width": 1920,
+            "coded_height": 1080,
+            "display_width": 1920,
+            "display_height": 1080,
+            "aspect_profile": "landscape",
+            "has_video": True,
+            "audio_channels": 2,
+        },
+    )
+    monkeypatch.setattr(
+        pipeline_cmd,
+        "_prepare_align_audio",
+        lambda _ws, _m, _c, **_kw: {"wav": wav, "intervals": [(1000, 3000)], "stems": None},
+    )
+
+    def fake_run_alignment(ir, _cfg, *, aligner="auto", **_kw):
+        shift = 500 if aligner == "ctc" else 0
+        ir.segments[0].start_ms = 1000 + shift
+        ir.segments[0].end_ms = 3000 + shift
+        ir.segments[0].words = [Word(text=ir.segments[0].text, start_ms=1000 + shift, end_ms=3000 + shift)]
+        return {"aligner": aligner, "aligned": 1, "interpolated": 0}
+
+    monkeypatch.setattr(pipeline_cmd, "run_alignment", fake_run_alignment)
+    res = pipeline_cmd._impl_align_lyrics(
+        str(video), None, ref=str(ref), aligner="qwen3", cross_aligner="ctc", energy_snap=False
+    )
+    assert res["cross_aligner"]["disagreement_count"] == 1
+    assert any(i["code"] == "ALIGNER_DISAGREEMENT" for i in res["energy_qa"]["issues"])

@@ -423,6 +423,8 @@ def _impl_inspect(
     codes: str | None = None,
     limit: int = 50,
     emit_patch: str | None = None,
+    unmatched_emit_patch: str | None = None,
+    unmatched_ids: str | None = None,
 ) -> dict[str, Any]:
     ws = workspace_required(video, work_dir)
     stage, ir = load_latest(ws)
@@ -558,6 +560,43 @@ def _impl_inspect(
                 + (f"; check echo_segment_ids ({', '.join(echo_seg_ids[:5])})" if echo_seg_ids else "")
                 + (f"; then run `subhue align --scoped --only-stale --stage {stage}`" if stale_ids else "")
             ),
+        }
+    if unmatched_emit_patch:
+        unm_path = ws.run_dir / "unmatched_candidates.json"
+        if not unm_path.is_file():
+            raise SubhueError(
+                "FILE_NOT_FOUND",
+                f"unmatched candidates not found: {unm_path}",
+                hint="run `subhue align-lyrics --for <video> --ref <lyrics.txt> --scan-unmatched auto` first",
+            )
+        unm_doc = read_json(unm_path)
+        all_cands = list(unm_doc.get("candidates") or [])
+        wanted_ids = {x.strip() for x in unmatched_ids.split(",") if x.strip()} if unmatched_ids else None
+        selected = [c for c in all_cands if wanted_ids is None or str(c.get("id") or "") in wanted_ids]
+        unm_ops = [
+            {
+                "op": "add_segment",
+                "start_ms": int(c["start_ms"]),
+                "end_ms": int(c["end_ms"]),
+                "text": str(c.get("text") or "").strip(),
+                "kind": str(c.get("suggested_kind") or "speech"),
+                "track": int(c.get("suggested_track") or 0),
+            }
+            for c in selected
+            if str(c.get("text") or "").strip() and int(c.get("end_ms") or 0) > int(c.get("start_ms") or 0)
+        ]
+        draft_unm = {
+            "base_revision": ir.revision,
+            "mode": "proofread",
+            "operations": unm_ops,
+        }
+        out_unm = Path(unmatched_emit_patch).expanduser()
+        write_json_atomic(out_unm, draft_unm)
+        resp["unmatched_patch"] = {
+            "path": str(out_unm),
+            "operations": len(unm_ops),
+            "selected_ids": [str(c.get("id")) for c in selected],
+            "hint": f"review and apply with `subhue patch --for <video> --file {out_unm}`",
         }
     return resp
 
@@ -1222,8 +1261,18 @@ def inspect_cmd(
         "--emit-patch",
         help="write a draft proofread patch JSON for mechanical REPEAT_LOOP deletions",
     ),
+    unmatched_emit_patch: str | None = typer.Option(
+        None,
+        "--unmatched-emit-patch",
+        help="write a draft proofread add_segment patch JSON from unmatched_candidates.json",
+    ),
+    unmatched_ids: str | None = typer.Option(
+        None,
+        "--unmatched-ids",
+        help="comma-separated candidate IDs (e.g. unm_001,unm_003) to include with --unmatched-emit-patch",
+    ),
 ) -> None:
-    return guarded(_impl_inspect)(video, work_dir, codes, limit, emit_patch)
+    return guarded(_impl_inspect)(video, work_dir, codes, limit, emit_patch, unmatched_emit_patch, unmatched_ids)
 
 
 def patch_cmd(

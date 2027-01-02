@@ -1684,6 +1684,22 @@ def _impl_suggest_fx(
                 pass
     if font_check.get("missing_fonts") or font_check.get("missing_glyphs"):
         warnings.append("recommended preset has missing fonts/glyphs; update font fields before burn")
+    letterbox: dict[str, Any] | None = None
+    if sample_frames:
+        try:
+            from ..media.ffmpeg import detect_letterbox
+
+            vpath = ws.manifest.get("video", {}).get("path")
+            if vpath:
+                letterbox = detect_letterbox(vpath, cfg, media=ir.media.model_dump())
+                if letterbox and letterbox.get("is_letterboxed"):
+                    warnings.append(
+                        f"letterbox detected: top={letterbox['top_px']}px bottom={letterbox['bottom_px']}px "
+                        f"(content y={letterbox['content_top']}..{letterbox['content_bottom']}); "
+                        "verify subtitle margins sit cleanly inside bars or content area"
+                    )
+        except Exception:
+            letterbox = None
     out_path = Path(out).expanduser() if out else ws.fx_plan_path
     out_path.parent.mkdir(parents=True, exist_ok=True)
     write_json_atomic(out_path, result["fx_plan"])
@@ -1714,6 +1730,7 @@ def _impl_suggest_fx(
         "output": out_path_str,
         "fx_plan_source": fx_plan_source,
         "fx_plan": result["fx_plan"],
+        **({"letterbox": letterbox} if letterbox is not None else {}),
         "warnings": warnings,
     }
 
@@ -1935,8 +1952,10 @@ def _impl_lint_ass(
     fonts_dir: str | None = None,
     no_libass: bool = False,
     fail_on_warning: bool = False,
+    fix_floats: bool = False,
+    out: str | None = None,
 ) -> dict[str, Any]:
-    from ..export.ass_qa import check_ass_fonts, lint_ass_file
+    from ..export.ass_qa import check_ass_fonts, lint_ass_file, slim_ass_floats
     from ..media.ffmpeg import extract_audio
 
     pdir = project_dir()
@@ -1998,6 +2017,18 @@ def _impl_lint_ass(
                 }
             )
             result["counts"]["warning"] = result["counts"].get("warning", 0) + 1
+    if fix_floats:
+        raw_ass = ass_path.read_text(encoding="utf-8-sig", errors="replace")
+        slimmed, n_repl = slim_ass_floats(raw_ass, decimals=2)
+        target_slim = Path(out).expanduser() if out else ass_path.with_name(f"{ass_path.stem}.slim.ass")
+        target_slim.parent.mkdir(parents=True, exist_ok=True)
+        target_slim.write_text(slimmed, encoding="utf-8-sig")
+        result["fix_floats"] = {
+            "output": str(target_slim),
+            "replacements": n_repl,
+            "original_bytes": len(raw_ass.encode("utf-8-sig")),
+            "slimmed_bytes": len(slimmed.encode("utf-8-sig")),
+        }
     if fail_on_warning and (result["counts"]["error"] > 0 or result["counts"]["warning"] > 0):
         raise SubhueError("LINT_FAILED", "ASS lint failed with errors/warnings", details=result)
     return result
@@ -2012,8 +2043,14 @@ def lint_ass_cmd(
     fonts_dir: str | None = typer.Option(None, "--fonts-dir", help="extra directory for font search"),
     no_libass: bool = typer.Option(False, "--no-libass", help="skip FFmpeg libass fontselect probe"),
     fail_on_warning: bool = typer.Option(False, "--fail-on-warning", help="exit non-zero on any warning or error"),
+    fix_floats: bool = typer.Option(
+        False, "--fix-floats", help="round 4+ decimal floats in override tags and write a slimmed copy"
+    ),
+    out: str | None = typer.Option(None, "--out", help="output path for --fix-floats (defaults to <stem>.slim.ass)"),
 ) -> None:
-    return guarded(_impl_lint_ass)(file, audio, energy_qa, energy_report, fonts, fonts_dir, no_libass, fail_on_warning)
+    return guarded(_impl_lint_ass)(
+        file, audio, energy_qa, energy_report, fonts, fonts_dir, no_libass, fail_on_warning, fix_floats, out
+    )
 
 
 def preview_ass_cmd(

@@ -515,6 +515,9 @@ def check_ass_fonts(
             row["libass_selected"] = chosen["selected_font"]
             row["libass_postscript"] = chosen["selected_postscript"]
             row["is_fallback"] = bool(chosen["is_fallback"])
+            if not chosen["is_fallback"]:
+                # Matched cleanly — suppress noisy legacy/bold suggestions.
+                row["suggestion"] = None
             if chosen["is_fallback"]:
                 fb_info = {
                     "style": row["style"],
@@ -526,8 +529,8 @@ def check_ass_fonts(
                 }
                 fallbacks.append(fb_info)
                 hint = ""
-                if isinstance(row.get("suggestion"), dict):
-                    s = row["suggestion"]
+                s = row.get("suggestion")
+                if isinstance(s, dict):
                     if s.get("suggested_fontname"):
                         hint = f" (try legacy family {s['suggested_fontname']!r}" + (
                             " with Bold=0)" if s.get("suggested_bold") == 0 else ")"
@@ -544,6 +547,16 @@ def check_ass_fonts(
             row["libass_selected"] = None
             row["libass_postscript"] = None
             row["is_fallback"] = row["index_match"] is None
+            if row["index_match"] is not None:
+                # Avoid emitting redundant suggestions when requested name already matches legacy name.
+                sug = row.get("suggestion")
+                if (
+                    isinstance(sug, dict)
+                    and sug.get("suggested_fontname")
+                    and sug["suggested_fontname"].strip().lower() == row["requested_font"].strip().lower()
+                    and sug.get("suggested_bold") != 0
+                ):
+                    row["suggestion"] = None
             if row["index_match"] is None:
                 if row["requested_font"] not in missing:
                     missing.append(row["requested_font"])
@@ -560,6 +573,73 @@ def check_ass_fonts(
         "font_files": [str(p) for p in font_files],
         "warnings": warnings,
     }
+
+
+def summarize_font_check_brief(result: dict[str, Any]) -> dict[str, Any]:
+    """Deduplicate per-style font check entries into a compact summary."""
+    seen: set[tuple[str, bool, bool, str | None, bool]] = set()
+    fonts_summary: list[dict[str, Any]] = []
+    for row in result.get("checked") or []:
+        req = str(row.get("requested_font") or "")
+        bold = bool(row.get("bold"))
+        italic = bool(row.get("italic"))
+        sel = row.get("libass_postscript") or row.get("libass_selected") or row.get("index_match")
+        fb = bool(row.get("is_fallback"))
+        key = (req, bold, italic, str(sel) if sel else None, fb)
+        if key in seen:
+            continue
+        seen.add(key)
+        item: dict[str, Any] = {
+            "requested": req,
+            "bold": bold,
+            "selected": sel,
+            "is_fallback": fb,
+        }
+        if row.get("suggestion"):
+            item["suggestion"] = row["suggestion"]
+        fonts_summary.append(item)
+    return {
+        "ok": bool(result.get("ok")),
+        "brief": True,
+        "file": result.get("file"),
+        "libass_probed": bool(result.get("libass_probed")),
+        "styles_checked": len(result.get("checked") or []),
+        "unique_fonts": fonts_summary,
+        "fallbacks": result.get("fallbacks") or [],
+        "missing_fonts": result.get("missing_fonts") or [],
+        "warnings": result.get("warnings") or [],
+    }
+
+
+def slim_ass_floats(ass_text: str, *, decimals: int = 2) -> tuple[str, int]:
+    """Round overly precise floats (4+ decimals) inside ASS override blocks {...} without touching dialogue text."""
+    replacements = 0
+    long_float_re = re.compile(r"(-?\d+\.\d{4,})")
+
+    def _round_num(m: re.Match[str]) -> str:
+        nonlocal replacements
+        raw = m.group(1)
+        val = float(raw)
+        formatted = f"{val:.{decimals}f}".rstrip("0").rstrip(".")
+        if formatted in {"", "-0"}:
+            formatted = "0"
+        if formatted != raw:
+            replacements += 1
+        return formatted
+
+    def _rewrite_block(m: re.Match[str]) -> str:
+        return long_float_re.sub(_round_num, m.group(0))
+
+    out_lines: list[str] = []
+    for line in ass_text.splitlines(keepends=True):
+        if line.startswith("Dialogue:"):
+            parts = line.split(",", 9)
+            if len(parts) == 10:
+                parts[9] = _OVERRIDE_BLOCK_RE.sub(_rewrite_block, parts[9])
+                out_lines.append(",".join(parts))
+                continue
+        out_lines.append(line)
+    return "".join(out_lines), replacements
 
 
 def _estimate_plain_text_width(text: str, fontsize: float) -> float:
