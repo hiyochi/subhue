@@ -20,7 +20,7 @@
 | **云端 ASR / 多模态** | `gemini-transcribe` | 🟡 Mock / 单测 | 专用音频转写（`gemini-transcribe-1`，词级时间戳 / diarization / 1,000 热词），待真 Key 回归 |
 | **云端 ASR / 多模态** | `deepgram` | 🟡 Mock / 单测 | 尚未做真实 Key 端到端回归 |
 | **云端 ASR / 多模态** | `assemblyai` | 🟡 Mock / 单测 | 尚未做真实 Key 端到端回归 |
-| **宿主反转控制** | `host_agent` | ✅ 真片实测（本地回退） | 160 秒日语访谈切为 3 片，已验证关键帧、续跑、换轨、合并、对齐和 SRT 导出。宿主模型独立生成多模态草稿仍待验收。 |
+| **宿主反转控制** | `host_agent` | 🟡 轻度实测（待全场景验收） | 本地回退链路已跑通 160 秒日语访谈 3 片切分、关键帧、续跑、换轨、合并、对齐和 SRT 导出；目前仅在 Antigravity（Gemini Helium）做过轻度验证，全场景可用性及 Codex（GPT 6.3 Astra）兼容性均待验收。 |
 | **本地离线 ASR** | `qwen3-asr`（0.6B / 1.7B） | ✅ 真片实测 | 默认 15s `energy_valley` 切分 + 塌缩二分重试，需显式传入 `--language` |
 | **本地离线 ASR** | `faster-whisper`（`small` / `large-v3` / `large-v3-turbo`） | ✅ 真片实测 | 默认 `condition_on_previous_text=False` 抑制 BGM/静音复读；原混音 Live 样本零幻觉；适合语音与快速草稿 |
 | **本地离线 ASR** | `cohere-asr`（`2.0` / `2.0-nano`） | ✅ 真片实测 | `Apache-2.0`，无需 HF Token，复用 `local-asr`（`transformers>=5.27.0`），14 语种（不含 `ru`）含自动检测与 10 ms 词时间戳；2B 版 160 s 访谈 `6.04 s`（`26.5×`）、峰值 `~5.0 GB` VRAM，`nano` 版 `3.85 s`（`41.6×`）、`~1.6 GB`；Live 混音会循环，演唱仍需干声或 `qwen3-asr` |
@@ -65,7 +65,10 @@
 #### P0：实测验收（新链路与关键路径）
 - [ ] **隔离环境端到端实测**：在 `local-asr` GPU 环境跑真实音频验收 Whisper Cross-Attention DTW 对齐精度与退化重试、WeSpeaker 跨分片/补片声纹重连效果，以及 `import-transcript` → `align` / `burn` 完整链路。
 - [ ] **云端链路真 Key 回归**：为 `gemini`、`deepgram`、`assemblyai` 配置凭据后，使用获准上传的语音运行 [云端冒烟检查](./docs/benchmarks.md#云端冒烟检查)（含真实策略拦截与分片续跑验收）。
-- [ ] **多形态真实素材回归**：补原生 5.1 混音素材、真实长片/多轨/中断续跑，以及支持音视频输入的宿主模型独立生成 `host_agent` 多分片草稿的验收。
+- [ ] **多形态真实素材回归**：补原生 5.1 混音素材、真实长片/多轨/中断续跑验收。
+- [ ] **`host_agent` 多宿主与全场景验收**：
+  - 在 **Antigravity（Gemini Helium）** 中从轻度验证扩展到各核心场景（`live_concert` / `variety_drama` / `anime` / `commentary` / `screencast` / `short_clip`、多分片长片、多语种与说话人锚定），核验宿主模型独立生成多模态草稿的质量、续跑稳定性与边界行为。
+  - 在 **Codex（GPT 6.3 Astra）** 中验收 `host_agent` 三段式流程（`prepare` / `ingest` / `assemble`），确认音视频输入能力、关键帧拼图理解、输出 Schema 遵循度，以及 `--no-host-audio` / 不支持音频时的降级与提示行为。
 - [ ] **Aegisub 人工往返验收**：在真实 Aegisub 中完成 `export --editable` → 人工编辑 → `import-sub --dry-run` / 并发合并保护验收，并验证宿主 Agent 汇总通知流程。
 
 #### P1：文档同步与精度基线
@@ -76,8 +79,27 @@
 
 #### P2：按需扩展（非阻塞）
 - [ ] **极简 Key 池轮转**：仅在出现免费层多 Key 并发或 `429` 限流需求时，在 `config.get_secret` 外增加 `*_KEYS` / 逗号分隔轮转并同步接入日志脱敏。
-- [ ] **新云端 ASR 适配器**：仅在现有云端回归完成且确有独有需求（如 `ElevenLabs Scribe`、`MAI-Transcribe-2.5`）时，复用 `src/subhue/providers/cloud_asr.py` 扩展并登记至 `providers/registry.py`。
+- [ ] **新云端 ASR 适配器与网关**：已提升为下方「下一大版本专项：云端 ASR 可用性优化与多服务商接入」统一跟踪。
 - [ ] **外部中文/方言适配器**：按需评估 `FireRedASR2-AED` 可选外部适配器接入。
 - [ ] **SOFA 歌声对齐托管按需安装**：待真实干声素材完成端到端实测通过后，评估将轻量 ONNX 推理前处理集成或独立为托管 `align-sofa` venv，并选取授权明确、带 SHA-256 校验及配套词典的分语言模型接入 `subhue models pull`（替代手动 `git clone qiuqiao/SOFA` 与配置 `SUBHUE_SOFA_DIR` / `SUBHUE_SOFA_MODEL`），同时在 `decision_matrix` 与 `plan` 中按权重实际协议而非仅源码 `MIT` 做商用提示。
 - [ ] **后端支持等级公布**：结合实测结果在文档中维护稳定/测试中/实验性分级、授权限制与返工成本记录。
 - [ ] **大模块按职责拆分（中期维护）**：[src/subhue/cli/pipeline_cmd.py](./src/subhue/cli/pipeline_cmd.py)（`1950` 行）、[src/subhue/cli/io_cmd.py](./src/subhue/cli/io_cmd.py)（`1817` 行）与 [src/subhue/postprocess/resegment.py](./src/subhue/postprocess/resegment.py)（`1298` 行）体积已偏大，后续迭代可顺手按子命令/职责（如 `transcribe`、`align`、`export`）拆分以降低维护成本。
+
+#### 下一大版本专项：云端 ASR 可用性优化与多服务商接入
+
+> 当前 `subhue` 以本地 ASR 为主；下一大版本计划全面优化云端 ASR 可用性并接入更多直连服务与聚合网关。
+
+**架构与可用性基座**
+- [ ] **拆分 [cloud_asr.py](./src/subhue/providers/cloud_asr.py) 并统一工厂分发**：参照 [gemini_transcribe.py](./src/subhue/providers/gemini_transcribe.py) 将 Deepgram / AssemblyAI / MOSS 与后续新增服务拆为独立模块，移除 [pipeline_cmd.py](./src/subhue/cli/pipeline_cmd.py) 中的 `{"deepgram", "assemblyai", "moss"}` 硬编码分支，统一收敛至 `_PROVIDER_FACTORIES` / `providers/registry.py`。
+- [ ] **抽离公共云端压缩、切片与合并管线（如 `providers/cloud_chunking.py`）**：默认上传压缩音频（`m4a` / `mp3` / `flac`）替代 16 kHz mono WAV（约 `115 MB/小时`）；复用 [chunker.py](./src/subhue/media/chunker.py) 的 `chunk_ranges` / `encode_audio_chunk_capped` 及 overlap 去重逻辑，切片场景统一使用 `c{chunk_index}_` 局部说话人 ID 前缀。
+- [ ] **解除单厂商常量硬编码**：将 [pipeline_stages.py](./src/subhue/cli/pipeline_stages.py) 的 `parse_keyterms` 改为按 `CloudModelSpec.keyterms_limit` 驱动（替代写死的 `MOSS_MAX_KEYTERMS` / `MOSS_MAX_KEYTERM_LEN`）；将 [env_cmd.py](./src/subhue/cli/env_cmd.py) 的 `secrets` 检查改为从 `cloud_provider_env_map()` 动态生成。
+- [ ] **完善注册表元数据与成本 / 隐私护卫**：为 `ProviderSpec` 补充 `max_file_bytes`、`max_duration_s`、`base_url_env`；网关类能力优先按 `CloudModelSpec` 声明而非写死在 `ProviderSpec`；新增按时长计费护卫 `max_cloud_audio_minutes_per_run`（配合现有 `max_cloud_tokens_per_run`）；聚合网关默认 `explicit_only = True` 并在 `recipient` 中如实标注双重云端转发链路。
+- [ ] **能力如实上报与下游衔接**：对无原生词级时间戳或说话人分离的模型/响应，在 `ProviderOutput.capabilities` 如实置为 `False`，交由下游 `align` / `diarize`（`qwen3` / `ctc` 等）自动接管，避免静默降级为整段粗时间轴。
+- [ ] **现有云端后端可用性打磨**：配合真 Key 完成 `gemini`、`gemini-transcribe`、`deepgram`、`assemblyai` 端到端回归，并统一完善重试退避、`429` 限流提示与错误诊断信息。
+
+**新服务商与网关接入（按优先级）**
+- [ ] **ElevenLabs（`scribe_v3` / `scribe_v2`，优先直连）**：对接 `POST https://api.elevenlabs.io/v1/speech-to-text`（`xi-api-key`），单文件支持 `5 GB` / `15 小时`免切片，覆盖词级时间戳、说话人分离（最多 `32` 人）、`keyterms` 与音频事件标签；需区分 `words` 中的普通词、`spacing` 与 `audio_event`（后者映射为 `sound_event`）。文档：<https://elevenlabs.io/zh/speech-to-text>
+- [ ] **OpenRouter（统一网关首选）**：对接 `POST https://openrouter.ai/api/v1/audio/transcriptions`（支持 `multipart/form-data` 与 JSON `input_audio` 纯 base64）及 `GET /api/v1/audio/transcriptions/models` 模型发现，覆盖 ElevenLabs Scribe、OpenAI Whisper / `gpt-transcribe`、Microsoft `MAI-Transcribe-2.5` 等；默认 `explicit_only = True`。
+- [ ] **MiniMax（`asr-1.0`，国内网络与中文补强）**：对接 `POST https://api.minimax.cn/v1/audio/transcription`（支持 `MINIMAX_BASE_URL` 切换国内/国际端点），`response_format=verbose_json` 解析 `segments`、`n_speakers` 与说话人标签；强制启用自动切片（硬上限 `500 秒` / `50 MB`，不支持裸 PCM）。文档：<https://platform.minimax.cn/docs/guides/speech-to-text>
+- [ ] **OpenAI（`gpt-transcribe`）**：仅围绕新模型接入，注意 `whisper-1`、`gpt-4o-transcribe`、`gpt-4o-mini-transcribe`、`gpt-4o-transcribe-diarize` 将于 `2027-02-26` 关停；单文件上限约 `25 MB`，需走自动切片并核验最新时间戳字段，必要时配合下游本地强制对齐。文档：<https://developers.openai.com/zh-Hans/api/docs/guides/speech-to-text>
+- [ ] **Vercel AI Gateway（低优先级）**：STT 不兼容 OpenAI `/v1/audio/transcriptions`，需单独适配 `POST https://ai-gateway.vercel.sh/v4/ai/transcription-model`（专用协议头 + JSON base64 `audio` / `mediaType`），排在 OpenRouter 之后按需评估。文档：<https://vercel.com/docs/ai-gateway/modalities/speech-to-text>
