@@ -66,11 +66,12 @@ def parse_htk_lab(content: str) -> list[dict[str, Any]]:
     return out
 
 
-def _resolve_sofa_config(cfg: dict[str, Any]) -> tuple[Path, Path, str]:
+def _resolve_sofa_config(cfg: dict[str, Any]) -> tuple[Path, Path, str, Path | None]:
     models_cfg = cfg.get("models") if isinstance(cfg, dict) else {}
     raw_dir = str((models_cfg or {}).get("sofa_dir") or os.environ.get("SUBHUE_SOFA_DIR") or "").strip()
     raw_model = str((models_cfg or {}).get("sofa_model") or os.environ.get("SUBHUE_SOFA_MODEL") or "").strip()
     python_bin = str((models_cfg or {}).get("sofa_python") or os.environ.get("SUBHUE_SOFA_PYTHON") or "").strip()
+    raw_dict = str((models_cfg or {}).get("sofa_dictionary") or os.environ.get("SUBHUE_SOFA_DICTIONARY") or "").strip()
     if not raw_dir or not raw_model:
         raise SubhueError(
             "DEPENDENCY_MISSING",
@@ -97,9 +98,19 @@ def _resolve_sofa_config(cfg: dict[str, Any]) -> tuple[Path, Path, str]:
             exit_code=EXIT_DEPENDENCY,
             hint="verify SUBHUE_SOFA_MODEL points to a valid .onnx or .ckpt model file",
         )
+    sofa_dictionary: Path | None = None
+    if raw_dict:
+        sofa_dictionary = Path(raw_dict).expanduser()
+        if not sofa_dictionary.is_file():
+            raise SubhueError(
+                "DEPENDENCY_MISSING",
+                f"SOFA dictionary file not found: {sofa_dictionary}",
+                exit_code=EXIT_DEPENDENCY,
+                hint="verify SUBHUE_SOFA_DICTIONARY (or [models] sofa_dictionary) points to a valid dictionary file",
+            )
     if not python_bin:
         python_bin = "python"
-    return sofa_dir, sofa_model, python_bin
+    return sofa_dir, sofa_model, python_bin, sofa_dictionary
 
 
 def _slice_wav_pcm(src_wav: Path, dst_wav: Path, start_ms: int, end_ms: int) -> bool:
@@ -129,10 +140,11 @@ def _build_sofa_cmd(
     folder: Path,
     *,
     g2p: str = "Dictionary",
+    dictionary: str | Path | None = None,
 ) -> list[str]:
     if sofa_model.suffix.lower() == ".onnx":
         script = sofa_dir / "onnx_infer.py"
-        return [
+        cmd = [
             python_bin,
             str(script),
             "--onnx",
@@ -146,19 +158,23 @@ def _build_sofa_cmd(
             "--out_formats",
             "textgrid,htk",
         ]
-    script = sofa_dir / "infer.py"
-    return [
-        python_bin,
-        str(script),
-        "--ckpt",
-        str(sofa_model),
-        "--folder",
-        str(folder),
-        "--g2p",
-        g2p,
-        "--out_formats",
-        "textgrid,htk",
-    ]
+    else:
+        script = sofa_dir / "infer.py"
+        cmd = [
+            python_bin,
+            str(script),
+            "--ckpt",
+            str(sofa_model),
+            "--folder",
+            str(folder),
+            "--g2p",
+            g2p,
+            "--out_formats",
+            "textgrid,htk",
+        ]
+    if dictionary is not None and str(dictionary).strip():
+        cmd.extend(["--dictionary", str(dictionary)])
+    return cmd
 
 
 def align_with_sofa(
@@ -168,9 +184,22 @@ def align_with_sofa(
     audio_path: str | Path | None,
     section: str | None = None,
     g2p: str = "Dictionary",
+    dictionary: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Optional singing-oriented forced alignment via external qiuqiao/SOFA (MIT)."""
-    sofa_dir, sofa_model, python_bin = _resolve_sofa_config(cfg)
+    """Optional singing-oriented forced alignment via external qiuqiao/SOFA (code MIT; verify weight license)."""
+    sofa_dir, sofa_model, python_bin, cfg_dictionary = _resolve_sofa_config(cfg)
+    effective_dictionary: Path | None
+    if dictionary is not None and str(dictionary).strip():
+        effective_dictionary = Path(dictionary).expanduser()
+        if not effective_dictionary.is_file():
+            raise SubhueError(
+                "DEPENDENCY_MISSING",
+                f"SOFA dictionary file not found: {effective_dictionary}",
+                exit_code=EXIT_DEPENDENCY,
+                hint="verify --dictionary points to a valid SOFA dictionary file",
+            )
+    else:
+        effective_dictionary = cfg_dictionary
     targets = [seg for seg in ir.segments if seg.text.strip() and (section is None or seg.chapter_id == section)]
     if not targets:
         return {"aligned": 0, "interpolated": 0, "aligner": "sofa", "tracks": 0, "overlapping_tracks": 0}
@@ -203,7 +232,14 @@ def align_with_sofa(
             seg_by_stem[stem] = seg
 
         if seg_by_stem:
-            cmd = _build_sofa_cmd(python_bin, sofa_dir, sofa_model, folder, g2p=g2p)
+            cmd = _build_sofa_cmd(
+                python_bin,
+                sofa_dir,
+                sofa_model,
+                folder,
+                g2p=g2p,
+                dictionary=effective_dictionary,
+            )
             proc = subprocess.run(
                 cmd,
                 cwd=str(sofa_dir),
@@ -268,6 +304,7 @@ def align_with_sofa(
         "interpolated": interpolated,
         "aligner": "sofa",
         "model": sofa_model.name,
+        **({"dictionary": str(effective_dictionary)} if effective_dictionary is not None else {}),
         "tracks": len(tracks),
         "overlapping_tracks": overlapping,
     }

@@ -190,10 +190,39 @@ def test_sofa_parsers_and_missing_config(tmp_path: Path):
     cmd_onnx = sofa_align._build_sofa_cmd("python", tmp_path, tmp_path / "m.onnx", tmp_path)
     assert "onnx_infer.py" in cmd_onnx[1]
     assert "--onnx" in cmd_onnx
+    assert "--dictionary" not in cmd_onnx
 
-    cmd_ckpt = sofa_align._build_sofa_cmd("python", tmp_path, tmp_path / "m.ckpt", tmp_path)
+    dict_file = tmp_path / "jp.txt"
+    dict_file.write_text("a a\n", encoding="utf-8")
+    cmd_onnx_dict = sofa_align._build_sofa_cmd("python", tmp_path, tmp_path / "m.onnx", tmp_path, dictionary=dict_file)
+    assert "--dictionary" in cmd_onnx_dict
+    assert cmd_onnx_dict[cmd_onnx_dict.index("--dictionary") + 1] == str(dict_file)
+
+    cmd_ckpt = sofa_align._build_sofa_cmd("python", tmp_path, tmp_path / "m.ckpt", tmp_path, dictionary=dict_file)
     assert "infer.py" in cmd_ckpt[1]
     assert "--ckpt" in cmd_ckpt
+    assert "--dictionary" in cmd_ckpt
+
+    fake_model = tmp_path / "m.onnx"
+    fake_model.write_bytes(b"ONNX")
+    resolved_dir, resolved_model, _py, resolved_dict = sofa_align._resolve_sofa_config(
+        {"models": {"sofa_dir": str(tmp_path), "sofa_model": str(fake_model), "sofa_dictionary": str(dict_file)}}
+    )
+    assert resolved_dir == tmp_path
+    assert resolved_model == fake_model
+    assert resolved_dict == dict_file
+
+    with pytest.raises(SubhueError) as missing_dict_exc:
+        sofa_align._resolve_sofa_config(
+            {
+                "models": {
+                    "sofa_dir": str(tmp_path),
+                    "sofa_model": str(fake_model),
+                    "sofa_dictionary": str(tmp_path / "missing.txt"),
+                }
+            }
+        )
+    assert missing_dict_exc.value.error_code == "DEPENDENCY_MISSING"
 
     ir = make_ir(segments=[make_segment("seg_0001", 0, 1000, "la la", kind="singing")])
     with pytest.raises(SubhueError) as exc:

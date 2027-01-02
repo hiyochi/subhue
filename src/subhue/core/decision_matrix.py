@@ -326,9 +326,10 @@ _ALIGNER_SPECS: tuple[dict[str, Any], ...] = (
         "aligner": "sofa",
         "env": None,
         "frame_ms": None,
-        "license": "MIT",
-        "commercial_ok": True,
-        "best_for": "commercial singing-oriented forced alignment (external SOFA repo/model required)",
+        "license": "MIT (code) / model-dependent (weights)",
+        "commercial_ok": None,
+        "license_note": "source code is MIT; verify the license of your chosen external SOFA model weights and dictionary",
+        "best_for": "singing-oriented forced alignment (external SOFA repo/model/dictionary required; verify weight license)",
     },
     {
         "aligner": "dtw",
@@ -379,7 +380,7 @@ def build_aligner_options(
         status = "ready"
         reason: str | None = None
         langs = spec.get("languages")
-        if not spec["commercial_ok"] and not allow_noncommercial:
+        if spec["commercial_ok"] is False and not allow_noncommercial:
             status, reason = "blocked", "noncommercial_blocked"
         elif base_lang and langs and base_lang not in langs:
             status, reason = "blocked", "unsupported_language"
@@ -406,6 +407,8 @@ def build_aligner_options(
             "commercial_ok": spec["commercial_ok"],
             "best_for": spec["best_for"],
         }
+        if spec.get("license_note"):
+            entry["license_note"] = spec["license_note"]
         if langs:
             entry["languages"] = list(langs)
         options.append(entry)

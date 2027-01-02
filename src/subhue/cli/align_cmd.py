@@ -526,11 +526,11 @@ def _impl_align(
     align_reason = str(
         decision_reason or (align_decisions[0]["reason"] if align_decisions else f"aligner={align_chosen}")
     ).strip()
-    align_license_map = {
+    align_license_map: dict[str, tuple[str, bool | None]] = {
         "ctc": ("CC-BY-NC-4.0", False),
         "qwen3": ("Apache-2.0", True),
         "cohere": ("Apache-2.0", True),
-        "sofa": ("MIT", True),
+        "sofa": ("MIT (code) / model-dependent (weights)", None),
         "dtw": ("MIT", True),
         "anchor": ("MIT", True),
     }

@@ -177,6 +177,9 @@ def test_build_aligner_options_noncommercial_and_language(tmp_path: Path) -> Non
     assert opts2["ctc"]["reason"] == "noncommercial_blocked"
     assert opts2["sofa"]["status"] == "needs_setup"
     assert opts2["sofa"]["reason"] == "missing_sofa_config"
+    assert opts2["sofa"]["commercial_ok"] is None
+    assert "model-dependent" in opts2["sofa"]["license"]
+    assert opts2["sofa"]["license_note"]
 
 
 def test_batch_manifest_forwards_tier_and_decision_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
