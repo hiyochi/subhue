@@ -273,3 +273,80 @@ def test_cli_version_and_usage_error_emit_json():
     bad_data = json.loads(bad.stdout)
     assert bad_data["ok"] is False
     assert bad_data["error"]["code"] == "CLI_USAGE_ERROR"
+
+
+def test_doctor_detects_same_version_content_drift_and_brief_reports_skill(tmp_path: Path, monkeypatch):
+    fake_home = tmp_path / "home"
+    fake_proj = tmp_path / "proj"
+    fake_home.mkdir()
+    fake_proj.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: fake_home))
+    monkeypatch.setattr(env_cmd, "project_dir", lambda: fake_proj)
+    monkeypatch.chdir(fake_proj)
+
+    env_cmd._impl_install_skill(host="codebuddy")
+    brief_ok = env_cmd._impl_doctor(brief=True)
+    assert brief_ok["skill_installed"] is True
+    assert brief_ok["skill_all_up_to_date"] is True
+    assert brief_ok["skill_copies"] == 1
+
+    # Simulate same-version content drift (manifest version matches __version__, SKILL.md differs).
+    skill_md = fake_home / ".codebuddy" / "skills" / "subhue" / "SKILL.md"
+    skill_md.write_text(skill_md.read_text(encoding="utf-8") + "\n<!-- drift -->\n", encoding="utf-8")
+
+    doc = env_cmd._impl_doctor()
+    copy_info = doc["skill"]["copies"][0]
+    assert copy_info["version_bumped"] is False
+    assert copy_info["content_changed"] is True
+    assert copy_info["up_to_date"] is False
+    assert doc["skill"]["all_up_to_date"] is False
+
+    brief_drift = env_cmd._impl_doctor(brief=True)
+    assert brief_drift["skill_installed"] is True
+    assert brief_drift["skill_all_up_to_date"] is False
+
+    from subhue.cli.output import _format_doctor
+
+    human = _format_doctor(doc)
+    assert "[content drift]" in human
+    assert "OUTDATED" in human
+
+
+def test_install_skill_multi_host_and_detect_uninstalled_hint(tmp_path: Path, monkeypatch):
+    fake_home = tmp_path / "home"
+    fake_proj = tmp_path / "proj"
+    (fake_home / ".workbuddy" / "skills").mkdir(parents=True)
+    (fake_home / ".codebuddy" / "skills").mkdir(parents=True)
+    fake_proj.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: fake_home))
+    monkeypatch.setattr(env_cmd, "project_dir", lambda: fake_proj)
+
+    det = env_cmd._impl_install_skill(detect=True)
+    assert set(det["uninstalled_hosts"]) == {"workbuddy", "codebuddy"}
+    assert "hint" in det
+
+    # Comma-separated multi-host install deduplicates preserving order.
+    multi = env_cmd._impl_install_skill(host="workbuddy, codebuddy, workbuddy")
+    assert multi["ok"] is True
+    assert multi["installed_count"] == 2
+    dests = [Path(t["dest"]) for t in multi["targets"]]
+    assert dests == [
+        fake_home / ".workbuddy" / "skills" / "subhue",
+        fake_home / ".codebuddy" / "skills" / "subhue",
+    ]
+    for d in dests:
+        assert (d / "SKILL.md").is_file()
+
+    det_after = env_cmd._impl_install_skill(detect=True)
+    assert det_after["uninstalled_hosts"] == []
+    assert "hint" not in det_after
+
+    # Human formatter renders multi-host installs cleanly.
+    from subhue.cli.output import _format_install_skill
+
+    assert "2 target(s)" in _format_install_skill(multi)
+
+    # Empty host list errors cleanly.
+    with pytest.raises(SubhueError) as exc_empty:
+        env_cmd._impl_install_skill(host=" , ")
+    assert exc_empty.value.error_code == "INVALID_OPTIONS"

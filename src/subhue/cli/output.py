@@ -189,7 +189,8 @@ def _format_doctor(data: dict[str, Any]) -> str:
             lines.append(f"  Skill    {badge}  {len(skill.get('copies') or [])} copy(ies)")
             for cp in skill.get("copies") or []:
                 c_ver = cp.get("version") or "legacy"
-                lines.append(f"    {cp.get('dest')} ({c_ver})")
+                drift = " [content drift]" if cp.get("content_changed") else ""
+                lines.append(f"    {cp.get('dest')} ({c_ver}){drift}")
         else:
             lines.append(f"  Skill    {_warn_badge('NOT INSTALLED')}  default: {skill.get('default_dest')}")
 
@@ -476,6 +477,8 @@ def _format_install_skill(data: dict[str, Any]) -> str:
             lines.append(f"  {t.get('id'):<18} [{t.get('scope')}]  {t.get('dest')}  ({', '.join(flags)})")
         if not detected:
             lines.append("  (none detected)")
+        if data.get("hint"):
+            lines.append(f"Hint: {data['hint']}")
         return "\n".join(lines)
     if data.get("update"):
         mode = "dry-run" if data.get("dry_run") else "updated"
@@ -493,6 +496,11 @@ def _format_install_skill(data: dict[str, Any]) -> str:
                 f"  [{tag}] {t.get('dest')}  ({prev} -> {t.get('version')})  "
                 f"+{len(t.get('added') or [])} ~{len(t.get('updated') or [])} -{len(t.get('removed') or [])}"
             )
+        return "\n".join(lines)
+    if "installed_count" in data and "targets" in data:
+        lines = [f"Installed subhue skill v{data.get('version')} to {data.get('installed_count')} target(s):"]
+        for t in data.get("targets") or []:
+            lines.append(f"  {t.get('dest')} ({len(t.get('files') or [])} files)")
         return "\n".join(lines)
     files = data.get("files") or []
     return f"Installed subhue skill v{data.get('version')} -> {data.get('dest')} ({len(files)} files)"
@@ -721,7 +729,12 @@ def format_payload(payload: Any, fmt: str | None = None, *, command: str | None 
         or ("removed" in safe and "not_found" in safe)
     ):
         return _format_fonts(safe)
-    if safe.get("detect_only") or safe.get("update") or ("dest" in safe and "files" in safe and "source" in safe):
+    if (
+        safe.get("detect_only")
+        or safe.get("update")
+        or ("installed_count" in safe and "targets" in safe)
+        or ("dest" in safe and "files" in safe and "source" in safe)
+    ):
         return _format_install_skill(safe)
     _ = command
     return json.dumps(safe, ensure_ascii=False, indent=2)

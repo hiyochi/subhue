@@ -68,17 +68,65 @@ def test_non_singing_presets_are_restrained():
         assert data["bilingual_order"] == "tr_top", f"{name} should use tr_top"
 
 
+# Regression checklist of real user prompts for manual/agent trigger evaluations.
+SKILL_TRIGGER_EVALS: tuple[tuple[str, bool, str], ...] = (
+    (
+        "为 鈴木このみ「ULTRA FLASH」MV [pGsKAjf3CCo].webm 制作中日双语特效字幕，歌词参考 鈴木このみ「ULTRA FLASH」MV.txt",
+        True,
+        "align-lyrics",
+    ),
+    ("给这段播客 mp4 加英中双语字幕并封装成 mkv", True, "plan+transcribe"),
+    ("帮我检查这个 xxx.ass 有没有字体回退或时间轴问题", True, "fonts check-ass / lint-ass"),
+    ("把这个 webm 剪切成 00:30-01:00 并转成 mp4", False, "skip"),
+    ("Convert input.mov to H.264 mp4 without subtitles", False, "skip"),
+)
+
+
 def test_skill_md_commands_exist_and_protocol_is_consistent():
-    skill_text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    skill_path = SKILL_DIR / "SKILL.md"
+    skill_text = skill_path.read_text(encoding="utf-8")
+    assert skill_path.stat().st_size <= 16_384, (
+        f"SKILL.md should stay concise (<= 16 KB), got {skill_path.stat().st_size}"
+    )
     assert "Keep default JSON output" not in skill_text
     assert "Always pass `--json`" in skill_text
+    assert "## Task Routing" in skill_text
+    assert "align-lyrics" in skill_text
 
-    body = re.sub(r"^---\n.*?\n---\n", "", skill_text, count=1, flags=re.DOTALL)
+    fm_match = re.match(r"^---\n(.*?)\n---\n", skill_text, flags=re.DOTALL)
+    assert fm_match is not None, "Expected YAML frontmatter in SKILL.md"
+    fm = fm_match.group(1)
+    desc_match = re.search(r"^description:[ \t]+(.+)$", fm, flags=re.MULTILINE)
+    assert desc_match is not None, "Expected single-line description in SKILL.md frontmatter"
+    desc = desc_match.group(1)
+    assert len(desc) <= 1024, f"SKILL.md description too long ({len(desc)} > 1024)"
+    assert ": " not in desc, "Avoid ': ' inside unquoted YAML description scalar"
+    assert "with the `subhue` CLI" not in desc
+
+    head = desc[:200]
+    for token in ("subtitles", "lyrics", "双语字幕", "特效字幕", "歌词对齐"):
+        assert token in head, f"Expected front-loaded trigger token {token!r} within first 200 chars of description"
+    for token in (
+        ".ass",
+        "even if subhue is not mentioned",
+        "instead of hand-writing raw ffmpeg/ASS scripts",
+        "Skip for",
+    ):
+        assert token in desc, f"Expected trigger token {token!r} in SKILL.md description"
+
     valid_cmds = _cli_top_level_commands()
+    body = re.sub(r"^---\n.*?\n---\n", "", skill_text, count=1, flags=re.DOTALL)
     referenced_cmds = set(re.findall(r"\bsubhue[ \t]+([a-z][a-z0-9-]*)", body))
     assert referenced_cmds, "Expected SKILL.md to reference CLI commands"
     unknown = sorted(cmd for cmd in referenced_cmds if cmd not in valid_cmds)
     assert not unknown, f"Unknown commands referenced in SKILL.md: {unknown}"
+
+    # Validate CLI commands referenced across all skill reference docs as well.
+    for ref_path in sorted((SKILL_DIR / "references").glob("*.md")):
+        ref_text = ref_path.read_text(encoding="utf-8")
+        ref_cmds = set(re.findall(r"\bsubhue[ \t]+([a-z][a-z0-9-]*)", ref_text))
+        ref_unknown = sorted(cmd for cmd in ref_cmds if cmd not in valid_cmds)
+        assert not ref_unknown, f"Unknown commands referenced in {ref_path.name}: {ref_unknown}"
 
 
 def test_config_example_profiles_match_defaults():

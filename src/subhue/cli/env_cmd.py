@@ -112,6 +112,7 @@ def _impl_doctor(probe_cuda: bool = False, brief: bool = False) -> dict:
         "ASSEMBLYAI_API_KEY": bool(get_secret("ASSEMBLYAI_API_KEY", project)),
         "MOSS_API_KEY": bool(get_secret("MOSS_API_KEY", project)),
     }
+    skill_status = _skill_status()
     result = {
         "ok": caps["ok"],
         "version": __version__,
@@ -126,7 +127,7 @@ def _impl_doctor(probe_cuda: bool = False, brief: bool = False) -> dict:
             "resolved_defaults": resolved_defaults,
             "music_note_ready": music_note_ready,
         },
-        "skill": _skill_status(),
+        "skill": skill_status,
         "api_keys_present": secrets,
         "recommendations": build_cloud_asr_recommendations(cfg, project_dir=project),
         "policies": cfg["policies"],
@@ -146,6 +147,9 @@ def _impl_doctor(probe_cuda: bool = False, brief: bool = False) -> dict:
             "installed_envs": installed_envs,
             "cached_models": cached_models,
             "music_note_ready": music_note_ready,
+            "skill_installed": skill_status["installed"],
+            "skill_all_up_to_date": skill_status["all_up_to_date"],
+            "skill_copies": len(skill_status["copies"]),
             "api_keys_set": [k for k, v in secrets.items() if v],
             "allow_cloud_upload": bool(cfg["policies"].get("allow_cloud_upload", True)),
         }
@@ -442,15 +446,31 @@ def _discover_installed_skills() -> list[Path]:
 
 def _skill_status() -> dict:
     installed_paths = _discover_installed_skills()
+    try:
+        source: Path | None = _resolve_skill_source()
+    except SubhueError:
+        source = None
     copies: list[dict] = []
     for path in installed_paths:
         manifest = _read_skill_manifest(path)
         ver = manifest.get("version") if manifest else None
+        version_bumped = ver != __version__
+        content_changed = False
+        if source is not None:
+            try:
+                is_same_dir = path.resolve() == source.resolve()
+            except OSError:
+                is_same_dir = False
+            if not is_same_dir:
+                plan = _plan_skill_sync(source, path)
+                content_changed = bool(plan["added"] or plan["updated"] or plan["removed"])
         copies.append(
             {
                 "dest": str(path),
                 "version": ver,
-                "up_to_date": ver == __version__,
+                "content_changed": content_changed,
+                "version_bumped": version_bumped,
+                "up_to_date": (not version_bumped) and (not content_changed),
                 "legacy_install": manifest is None,
             }
         )
@@ -461,6 +481,26 @@ def _skill_status() -> dict:
         "copies": copies,
         "all_up_to_date": all(c["up_to_date"] for c in copies) if copies else False,
     }
+
+
+def _parse_host_ids(host: str) -> list[str]:
+    items: list[str] = []
+    seen: set[str] = set()
+    for raw in host.split(","):
+        hid = raw.strip()
+        if not hid:
+            continue
+        key = hid.lower()
+        if key not in seen:
+            seen.add(key)
+            items.append(hid)
+    if not items:
+        raise SubhueError(
+            "INVALID_OPTIONS",
+            "--host must contain at least one host id",
+            exit_code=EXIT_USAGE,
+        )
+    return items
 
 
 def _resolve_host_dest(host: str) -> Path:
@@ -518,34 +558,45 @@ def _impl_install_skill(
             "--short and --all cannot be used together",
             exit_code=EXIT_USAGE,
         )
-    resolved_dest = str(_resolve_host_dest(host)) if host else dest
+    resolved_dests: list[Path] = []
+    if host:
+        resolved_dests = [_resolve_host_dest(h) for h in _parse_host_ids(host)]
+    elif dest:
+        resolved_dests = [Path(dest).expanduser()]
     source = _resolve_skill_source()
     if detect:
         targets = detect_skill_targets()
         detected = [t for t in targets if t["root_exists"] or t["parent_exists"] or t["already_installed"]]
-        payload = {
+        uninstalled_hosts = [t["id"] for t in detected if not t["already_installed"]]
+        payload: dict = {
             "ok": True,
             "detect_only": True,
             "source": str(source),
             "version": __version__,
             "default_dest": str(Path.home() / ".agents" / "skills" / "subhue"),
             "detected": detected,
+            "uninstalled_hosts": uninstalled_hosts,
             "candidate_count": len(targets),
         }
+        if uninstalled_hosts:
+            payload["hint"] = (
+                "hosts do not all share ~/.agents/skills; pass --host <id>[,<id>...] to install into each host you use"
+            )
         if all_candidates:
             payload["candidates"] = targets
         return payload
     if update:
-        if resolved_dest:
-            explicit = Path(resolved_dest).expanduser()
-            if not explicit.is_dir() or not _is_subhue_skill_dir(explicit):
-                raise SubhueError(
-                    "INVALID_SKILL_TARGET",
-                    f"target directory is not an installed subhue skill: {explicit}",
-                    exit_code=EXIT_USAGE,
-                    hint="run `subhue install-skill --dest <DEST>` for a fresh install",
-                )
-            install_targets = [explicit]
+        if resolved_dests:
+            install_targets: list[Path] = []
+            for explicit in resolved_dests:
+                if not explicit.is_dir() or not _is_subhue_skill_dir(explicit):
+                    raise SubhueError(
+                        "INVALID_SKILL_TARGET",
+                        f"target directory is not an installed subhue skill: {explicit}",
+                        exit_code=EXIT_USAGE,
+                        hint="run `subhue install-skill --dest <DEST>` for a fresh install",
+                    )
+                install_targets.append(explicit)
         else:
             install_targets = _discover_installed_skills()
             if not install_targets:
@@ -589,7 +640,21 @@ def _impl_install_skill(
             "version_bumped_count": sum(1 for r in results if r["version_bumped"]),
             "targets": results,
         }
-    target = Path(resolved_dest).expanduser() if resolved_dest else Path.home() / ".agents" / "skills" / "subhue"
+    if len(resolved_dests) > 1:
+        multi_results: list[dict] = []
+        for target in resolved_dests:
+            plan = _plan_skill_sync(source, target)
+            _apply_skill_sync(source, target, plan, __version__)
+            files = _list_skill_files(target)
+            multi_results.append({"dest": str(target), "files": files})
+        return {
+            "ok": True,
+            "source": str(source),
+            "version": __version__,
+            "installed_count": len(multi_results),
+            "targets": multi_results,
+        }
+    target = resolved_dests[0] if resolved_dests else Path.home() / ".agents" / "skills" / "subhue"
     plan = _plan_skill_sync(source, target)
     _apply_skill_sync(source, target, plan, __version__)
     files = _list_skill_files(target)
@@ -732,7 +797,9 @@ def doctor_cmd(
 
 def install_skill_cmd(
     dest: str | None = typer.Option(None, "--dest"),
-    host: str | None = typer.Option(None, "--host", help="install to a known host id (e.g. agents, claude, workbuddy)"),
+    host: str | None = typer.Option(
+        None, "--host", help="install to one or more comma-separated host ids (e.g. agents,claude,codebuddy)"
+    ),
     detect: bool = typer.Option(False, "--detect", help="list detected host skill directories without copying"),
     short: bool = typer.Option(False, "--short", help="deprecated no-op; --detect is concise by default"),
     all_candidates: bool = typer.Option(False, "--all", help="with --detect, include the full candidates list"),
