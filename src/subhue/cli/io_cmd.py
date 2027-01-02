@@ -1954,8 +1954,9 @@ def _impl_lint_ass(
     fail_on_warning: bool = False,
     fix_floats: bool = False,
     out: str | None = None,
+    verbose_fonts: bool = False,
 ) -> dict[str, Any]:
-    from ..export.ass_qa import check_ass_fonts, lint_ass_file, slim_ass_floats
+    from ..export.ass_qa import check_ass_fonts, lint_ass_file, slim_ass_floats, summarize_font_check_brief
     from ..media.ffmpeg import extract_audio
 
     pdir = project_dir()
@@ -1989,22 +1990,25 @@ def _impl_lint_ass(
     if fonts:
         extra_dirs = [Path(fonts_dir).expanduser()] if fonts_dir else []
         fc = check_ass_fonts(ass_path, cfg, pdir, extra_font_dirs=extra_dirs, use_libass=not no_libass)
-        result["font_check"] = fc
+        result["font_check"] = fc if verbose_fonts else summarize_font_check_brief(fc)
         for fb in fc.get("fallbacks") or []:
+            sug = fb.get("suggestion")
+            hint = ""
+            if isinstance(sug, dict):
+                if sug.get("suggested_fontname"):
+                    hint = f" (try {sug['suggested_fontname']!r}" + (
+                        " with Bold=0)" if sug.get("suggested_bold") == 0 else ")"
+                    )
+                elif sug.get("command"):
+                    hint = f" (variable font {sug.get('variable_file')!r}; run `{sug['command']}`)"
+                elif sug.get("variable_file"):
+                    hint = f" (variable font {sug['variable_file']!r}; install static TTFs)"
             result["issues"].append(
                 {
                     "severity": "warning",
                     "code": "FONT_FALLBACK",
                     "style": fb.get("style"),
-                    "message": (
-                        f"font fallback: {fb.get('requested')!r} -> {fb.get('selected')!r}"
-                        + (
-                            f" (try {fb['suggestion']['suggested_fontname']!r}"
-                            + (" with Bold=0)" if fb["suggestion"].get("suggested_bold") == 0 else ")")
-                            if isinstance(fb.get("suggestion"), dict)
-                            else ""
-                        )
-                    ),
+                    "message": f"font fallback: {fb.get('requested')!r} -> {fb.get('selected')!r}{hint}",
                 }
             )
             result["counts"]["warning"] = result["counts"].get("warning", 0) + 1
@@ -2047,9 +2051,22 @@ def lint_ass_cmd(
         False, "--fix-floats", help="round 4+ decimal floats in override tags and write a slimmed copy"
     ),
     out: str | None = typer.Option(None, "--out", help="output path for --fix-floats (defaults to <stem>.slim.ass)"),
+    verbose_fonts: bool = typer.Option(
+        False, "--verbose-fonts", help="embed full per-style font_check array instead of deduplicated brief summary"
+    ),
 ) -> None:
     return guarded(_impl_lint_ass)(
-        file, audio, energy_qa, energy_report, fonts, fonts_dir, no_libass, fail_on_warning, fix_floats, out
+        file,
+        audio,
+        energy_qa,
+        energy_report,
+        fonts,
+        fonts_dir,
+        no_libass,
+        fail_on_warning,
+        fix_floats,
+        out,
+        verbose_fonts,
     )
 
 

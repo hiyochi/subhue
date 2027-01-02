@@ -72,7 +72,7 @@
 - [ ] **Aegisub 人工往返验收**：在真实 Aegisub 中完成 `export --editable` → 人工编辑 → `import-sub --dry-run` / 并发合并保护验收，并验证宿主 Agent 汇总通知流程。
 
 #### P1：文档同步与精度基线
-- [ ] **Skill 文档同步**：将 `import-transcript`、`resegment --sbd / --sbd-model` 与 `speaker_relink` 字段说明补充进 `skill/SKILL.md` 及 `skill/references/`，确保 `subhue update-skill` 后 Agent 可直接调用。
+- [x] **Skill 文档同步**：已将 `import-transcript`、`resegment --sbd / --sbd-model`、`speaker_relink`、`align-lyrics`（含 `--cross-aligner` / `--scan-unmatched`）、`fonts check-ass --brief`、`lint-ass --fix-floats / --verbose-fonts`、`inspect --unmatched-emit-patch`、`add_segment`、`neon_flash.json` 及 `letterbox` 探测说明补充进 `skill/SKILL.md` 及 `skill/references/`，确保 `subhue update-skill` 后 Agent 可直接调用。
 - [ ] **多语种对齐精度量化**：为韩、俄、阿拉伯、法、德、西、葡、中语音补充人工时间标注，量化边界误差（中位数 / P95）及更多说话人/背景噪声场景表现。
 - [ ] **预览与采样性能测量**：测量单次 FFmpeg 关键帧拼图在超长视频及不同编码格式下的耗时与内存占用。
 - [ ] **可选 SBD 模型验证**：评估并实测一个轻量开源 ONNX 句界模型配合 `resegment --sbd` 在无标点口语长段（如 `kanaria` / `qwen3-asr` 输出）上的切句收益。

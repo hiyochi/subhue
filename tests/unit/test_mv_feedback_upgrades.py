@@ -636,6 +636,14 @@ def test_fonts_check_ass_brief_and_slim_floats(tmp_path: Path, monkeypatch):
     assert brief["styles_checked"] == 2
     assert len(brief["unique_fonts"]) == 1
 
+    from subhue.cli import io_cmd
+
+    lint_brief = io_cmd._impl_lint_ass(str(ass_file), fonts=True, no_libass=True)
+    assert lint_brief["font_check"]["brief"] is True
+    assert "unique_fonts" in lint_brief["font_check"]
+    lint_verbose = io_cmd._impl_lint_ass(str(ass_file), fonts=True, no_libass=True, verbose_fonts=True)
+    assert "checked" in lint_verbose["font_check"]
+
 
 def test_add_segment_patch_and_inspect_unmatched_emitter(tmp_path: Path, monkeypatch):
     import json
