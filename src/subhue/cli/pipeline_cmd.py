@@ -1989,6 +1989,11 @@ def resegment_cmd(
         "--regroup/--no-regroup",
         help="regroup words across existing segment boundaries via global DP (defaults to true for --style commentary)",
     ),
+    use_prosody: bool = typer.Option(
+        True,
+        "--use-prosody/--no-prosody",
+        help="fuse acoustic energy-valley and voiced pitch-reset cues from cached 16 kHz WAV into DP boundary scores",
+    ),
 ) -> None:
     from .pipeline_stages import impl_resegment
 
@@ -2014,6 +2019,7 @@ def resegment_cmd(
         use_boundary_model,
         boundary_model,
         regroup,
+        use_prosody,
     )
 
 

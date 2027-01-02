@@ -602,9 +602,11 @@ def impl_resegment(
     use_boundary_model: bool = True,
     boundary_model: str | None = None,
     regroup: bool | None = None,
+    use_prosody: bool = True,
 ) -> dict[str, Any]:
     from ..core.config import load_config
     from ..core.workspace import read_json
+    from ..postprocess.prosody import resolve_prosody_wav
     from ..postprocess.resegment import apply_agent_resegment, prepare_agent_resegment, resegment_ir
     from ..postprocess.sbd import resolve_boundary_model_dir
     from ..schema.ir import migrate_ir
@@ -675,6 +677,7 @@ def impl_resegment(
             hint="run `subhue models pull punct-multilingual-small` or omit `--boundary-model` to use fallback DP",
         )
 
+    prosody_wav = resolve_prosody_wav(ws.run_dir) if use_prosody else None
     if chosen_strategy == "agent" and prepare:
         prep = prepare_agent_resegment(
             ir,
@@ -686,6 +689,8 @@ def impl_resegment(
             max_chars=max_chars,
             use_boundary_model=use_boundary_model,
             boundary_model=boundary_model,
+            use_prosody=use_prosody,
+            audio_path=prosody_wav,
             cfg=cfg,
         )
         return {
@@ -752,6 +757,8 @@ def impl_resegment(
             semantic_merge=semantic_merge,
             use_boundary_model=use_boundary_model,
             boundary_model=boundary_model,
+            use_prosody=use_prosody,
+            audio_path=prosody_wav,
             regroup=eff_regroup,
         )
         report["effective_max_chars"] = effective_max_chars

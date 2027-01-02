@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..schema.ir import Segment, TranscriptIR, Word
+from .prosody import ProsodyFeature, extract_boundary_prosody_streams
 from .sbd import (
     BoundaryProb,
     BoundaryScorer,
@@ -431,10 +432,12 @@ def _score_word_boundaries(
     *,
     pause_ms: int,
     neural_probs: list[BoundaryProb] | None = None,
+    prosody_features: list[ProsodyFeature] | None = None,
 ) -> tuple[list[float], list[str]]:
     """Score split desirability between words[i-1] and words[i] (index 0 unused).
 
     Uses language-agnostic signals: optional multilingual neural (p_hard, p_soft),
+    optional acoustic prosody (inter-word energy valley & voiced pitch reset),
     universal punctuation categories, paired bracket/quote depth, continuous silence
     gap, and local pre-boundary final-word lengthening. Legacy English phrase priors
     only apply as low-weight fallback when no neural boundary probabilities exist.
@@ -449,6 +452,7 @@ def _score_word_boundaries(
     lengthening = _compute_preboundary_lengthening(words)
     eff_pause = max(pause_ms, 100)
     use_neural = neural_probs is not None and len(neural_probs) == n
+    use_prosody = prosody_features is not None and len(prosody_features) == n
 
     for i in range(1, n):
         prev_w = words[i - 1]
@@ -524,6 +528,19 @@ def _score_word_boundaries(
             if reason == "neutral" and leng >= 0.55:
                 reason = "lengthening"
 
+        if use_prosody and bracket_depths[i] == 0 and reason not in {"punct_glue", "open_bracket_glue"}:
+            assert prosody_features is not None
+            energy_valley, pitch_reset = prosody_features[i]
+            # Taper energy_valley when explicit gap_ms already dominates so we don't double-count pauses.
+            if gap < eff_pause:
+                valley_scale = 1.0 if gap <= 150 else max(0.0, 1.0 - (gap - 150) / max(eff_pause - 150, 1))
+                score += 3.0 * energy_valley * valley_scale
+                if reason in {"neutral", "neural_continue"} and energy_valley * valley_scale >= 0.55:
+                    reason = "acoustic_valley"
+            score += 2.5 * pitch_reset
+            if reason in {"neutral", "neural_continue"} and pitch_reset >= 0.55:
+                reason = "pitch_reset"
+
         if prev_tok.endswith("-") and not prev_tok.endswith(("--", "—", "–")):
             score -= 8.0
             if reason != "inside_brackets":
@@ -563,6 +580,7 @@ def solve_dp_word_groups(
     max_chars: int,
     cjk: bool,
     neural_probs: list[BoundaryProb] | None = None,
+    prosody_features: list[ProsodyFeature] | None = None,
     boundary_scores: list[float] | None = None,
     boundary_reasons: list[str] | None = None,
 ) -> tuple[list[tuple[int, int]], list[float], list[str]]:
@@ -571,7 +589,13 @@ def solve_dp_word_groups(
     if n == 0:
         return [], [], []
     if boundary_scores is None or boundary_reasons is None:
-        scores, reasons = _score_word_boundaries(words, tokens, pause_ms=pause_ms, neural_probs=neural_probs)
+        scores, reasons = _score_word_boundaries(
+            words,
+            tokens,
+            pause_ms=pause_ms,
+            neural_probs=neural_probs,
+            prosody_features=prosody_features,
+        )
     else:
         scores, reasons = boundary_scores, boundary_reasons
     if n == 1:
@@ -715,6 +739,7 @@ def _split_segment_by_words(
     cjk: bool,
     existing_ids: set[str],
     neural_probs: list[BoundaryProb] | None = None,
+    prosody_features: list[ProsodyFeature] | None = None,
 ) -> list[Segment]:
     words = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms))
     if len(words) <= 1:
@@ -729,6 +754,7 @@ def _split_segment_by_words(
         max_chars=max_chars,
         cjk=cjk,
         neural_probs=neural_probs,
+        prosody_features=prosody_features,
     )
     groups = [words[lo:hi] for lo, hi in ranges]
     groups = _enforce_max_chars_groups(groups, max_chars=max_chars, cjk=cjk, boundary_scores=b_scores)
@@ -1274,6 +1300,7 @@ def _regroup_run_with_dp(
     min_duration_ms: int,
     max_chars: int,
     existing_ids: set[str],
+    prosody_features: list[ProsodyFeature] | None = None,
 ) -> tuple[list[Segment], int]:
     """Regroup a contiguous word-aligned run across segment boundaries using global DP."""
     stream, tokens, _slices = _collect_run_words_and_tokens(run_segs, sort_each=True)
@@ -1289,6 +1316,7 @@ def _regroup_run_with_dp(
         max_chars=max_chars,
         cjk=cjk,
         neural_probs=neural_probs,
+        prosody_features=prosody_features,
     )
     groups_words = [words_only[lo:hi] for lo, hi in ranges]
     groups_words = _enforce_max_chars_groups(groups_words, max_chars=max_chars, cjk=cjk, boundary_scores=b_scores)
@@ -1393,6 +1421,8 @@ def resegment_ir(
     use_boundary_model: bool = True,
     boundary_model: str | Path | None = None,
     boundary_scorer: BoundaryScorer | None = None,
+    use_prosody: bool = True,
+    audio_path: str | Path | None = None,
     regroup: bool = False,
 ) -> dict[str, Any]:
     existing_ids = {s.id for s in ir.segments}
@@ -1416,15 +1446,16 @@ def resegment_ir(
     run_by_first_id: dict[str, tuple[list[Segment], bool]] = {}
     seg_id_to_run_idx: dict[str, tuple[int, int, int]] = {}
     score_items: list[tuple[list[str], bool]] = []
+    word_streams: list[list[Word]] = []
     run_streams_meta: list[tuple[list[Segment], bool, dict[str, tuple[int, int]]]] = []
     for run_idx, (run_segs, run_cjk) in enumerate(runs):
         run_by_first_id[run_segs[0].id] = (run_segs, run_cjk)
         stream, tokens, seg_slices = _collect_run_words_and_tokens(run_segs, sort_each=True)
         run_streams_meta.append((run_segs, run_cjk, seg_slices))
         score_items.append((tokens, run_cjk))
+        word_streams.append([w for _, w in stream])
         for sid, (lo, hi) in seg_slices.items():
             seg_id_to_run_idx[sid] = (run_idx, lo, hi)
-        _ = stream
 
     boundary_scorer_mode = "disabled"
     run_probs: list[list[BoundaryProb] | None] = [None] * len(runs)
@@ -1435,6 +1466,11 @@ def resegment_ir(
             cfg=cfg,
             scorer=boundary_scorer,
         )
+
+    prosody_scorer_mode = "disabled"
+    run_prosody: list[list[ProsodyFeature] | None] = [None] * len(runs)
+    if use_prosody and word_streams:
+        run_prosody, prosody_scorer_mode = extract_boundary_prosody_streams(audio_path, word_streams)
 
     consumed_ids: set[str] = set()
     for seg in ir.segments:
@@ -1453,6 +1489,7 @@ def resegment_ir(
                     run_segs,
                     cjk=run_cjk,
                     neural_probs=run_probs[run_idx],
+                    prosody_features=run_prosody[run_idx],
                     max_duration_ms=max_duration_ms,
                     pause_ms=pause_ms,
                     min_duration_ms=min_duration_ms,
@@ -1483,16 +1520,23 @@ def resegment_ir(
                     initial_parts = sbd_parts
 
         seg_probs: list[BoundaryProb] | None = None
+        seg_prosody: list[ProsodyFeature] | None = None
         if len(initial_parts) == 1 and seg.id in seg_id_to_run_idx:
             run_idx, lo, hi = seg_id_to_run_idx[seg.id]
             full_probs = run_probs[run_idx]
             if full_probs is not None and hi <= len(full_probs):
                 seg_probs = full_probs[lo:hi]
+            full_prosody = run_prosody[run_idx]
+            if full_prosody is not None and hi <= len(full_prosody) and hi > lo:
+                seg_prosody = [(0.0, 0.0), *full_prosody[lo + 1 : hi]]
 
         parts: list[Segment] = []
         for cand in initial_parts:
             if cand.words:
                 cand_probs = seg_probs if (seg_probs is not None and len(seg_probs) == len(cand.words)) else None
+                cand_prosody = (
+                    seg_prosody if (seg_prosody is not None and len(seg_prosody) == len(cand.words)) else None
+                )
                 sub = _split_segment_by_words(
                     cand,
                     max_duration_ms=max_duration_ms,
@@ -1502,6 +1546,7 @@ def resegment_ir(
                     cjk=cjk,
                     existing_ids=existing_ids,
                     neural_probs=cand_probs,
+                    prosody_features=cand_prosody,
                 )
             else:
                 sub = _split_segment_by_text(
@@ -1560,6 +1605,7 @@ def resegment_ir(
         "max_duration_ms": max_duration_ms,
         "pause_ms": pause_ms,
         "boundary_scorer": boundary_scorer_mode,
+        "prosody_scorer": prosody_scorer_mode,
         "strategy": "auto_dp",
     }
     if regroup:
@@ -1590,6 +1636,8 @@ def prepare_agent_resegment(
     use_boundary_model: bool = True,
     boundary_model: str | Path | None = None,
     boundary_scorer: BoundaryScorer | None = None,
+    use_prosody: bool = True,
+    audio_path: str | Path | None = None,
     cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return word-indexed segments plus DP-suggested cue groups and boundary warnings."""
@@ -1647,6 +1695,13 @@ def prepare_agent_resegment(
             scorer=boundary_scorer,
         )
 
+    prosody_mode = "disabled"
+    run_prosody: list[list[ProsodyFeature] | None] = [None] * len(runs)
+    if use_prosody and run_payloads:
+        run_prosody, prosody_mode = extract_boundary_prosody_streams(
+            audio_path, [[w for _, w in stream] for _rs, _cjk, stream, _tok in run_payloads]
+        )
+
     item_ranges = [
         (seg_global_offset[it["seg_id"]], seg_global_offset[it["seg_id"]] + int(it["word_count"]))
         for it in items
@@ -1675,6 +1730,7 @@ def prepare_agent_resegment(
             max_chars=eff_max_chars,
             cjk=run_cjk,
             neural_probs=run_probs[run_idx],
+            prosody_features=run_prosody[run_idx],
         )
         for lo, hi in ranges:
             g_from = base_g + lo
@@ -1728,6 +1784,7 @@ def prepare_agent_resegment(
         "segment_count": len(items),
         "global_word_count": global_idx,
         "scorer_mode": scorer_mode,
+        "prosody_scorer": prosody_mode,
         "segments": items,
         "suggested_groups": suggested_groups,
         "boundary_warnings": boundary_warnings,
