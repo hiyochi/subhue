@@ -96,6 +96,27 @@
 | **ASR** | **`haas-ja-v1.5-int8`（ONNX，733 MB，无需 NeMo）** | `short`（70 s）/ `multi_talk`（160 s） | **`3.29s` / `4.85–8.81s`** | `--chunk-seconds 180` 完整保留开场首句；串联 `resegment` + `align cohere` 共 `23.87s`（`53/53 aligned`、`0` 未对齐词） |
 | **ASR（对照）** | `cohere-2b` / `qwen3-1.7b`（GPU） | `short`（70 s）/ `multi_talk`（160 s） | `30.7s/29.3s`｜`45.9s/81.2s` | 仅记录单机耗时对照 |
 
+### 多语种全局 DP 断句消融（5 条英文评论片，合计 ~2h04m / 19,656 词，纯只读）
+
+在 5 条已对齐的真实 YouTube 评论片（`hinamatsuri` 47.9m、`how_learning_japanese` 29.6m、`elden_ring` 16.5m、`soremachi` 12.4m、`next_fromsoft` 18.0m）上，以只读方式对 `04_aligned.json` + 缓存 `align_16k.wav` + 缓存镜头切点执行 `resegment_ir(..., regroup=True)`（`default`：`5500ms / 68ch`；`commentary`：`7500ms / 700ms / 68ch / merge_short=True`）。
+
+| 视频（时长 / 原条数 / 镜头数） | 样式 | `A_fallback` | `C_small` | `D_small+pros+shots`（修复前） | `D_small+pros+shots`（限幅+快剪衰减后） |
+| --- | --- | --- | --- | --- | --- |
+| `hinamatsuri`（47.9m / 841 / 1787） | default | 988（<1s: 65, cps: 181） | 1009（72, cps: 173, gap: 0） | 1031（88, cps: 183） | **1019（78, cps: 182, gap: 0）** |
+| `hinamatsuri` | commentary | 952（32, cps: 169） | 976（38, cps: 164, gap: 0） | 987（41, cps: 174） | **982（40, cps: 171, gap: 0）** |
+| `how_learning_japanese`（29.6m / 631 / 3389） | default | 743（63, cps: 251） | 757（67, cps: 255） | 807（98, cps: 278） | **786（76, cps: 271）** |
+| `how_learning_japanese` | commentary | 728（46, cps: 244） | 733（42, cps: 247） | 767（57, cps: 263） | **757（47, cps: 260）** |
+| `elden_ring`（16.5m / 250 / 321） | default | 332（51, cps: 51） | 333（56, cps: 51） | 357（71, cps: 58） | **353（66, cps: 57）** |
+| `elden_ring` | commentary | 314（34, cps: 43） | 314（36, cps: 41） | 324（45, cps: 43） | **323（43, cps: 43）** |
+| `soremachi`（12.4m / 213 / 789） | default | 256（26, cps: 65） | 266（34, cps: 62） | 281（40, cps: 71） | **277（37, cps: 69）** |
+| `soremachi` | commentary | 248（16, cps: 63） | 255（21, cps: 58） | 271（30, cps: 68） | **265（27, cps: 66）** |
+| `next_fromsoft`（18.0m / 325 / 801） | default | 401（41, cps: 50） | 410（48, cps: 49） | 428（61, cps: 51） | **417（52, cps: 50）** |
+| `next_fromsoft` | commentary | 384（24, cps: 47） | 387（25, cps: 45） | 396（29, cps: 46） | **392（26, cps: 45）** |
+
+- **硬指标**：全部 40 组 `CROSS_CUE_BRACKET_SPLIT` 均为 `0`，`default` 样式 `over_chars` 均为 `0`。
+- **性能（CPU，纯 stdlib `prosody` 无 `numpy`）**：`punct-multilingual-small` 单次推理 **2.4–4.5 s**（RTF `0.0020–0.0034`）；`prosody` **3.2–13.5 s**（RTF `0.0043–0.0052`，5 条评论片实测 SNR `27.0–35.8 dB`、`confidence = 1.0`）。
+- **结论**：将辅信号（`energy_valley + pitch_reset + shot_cut`）联合封顶（有标点 `<= 1.5`、无标点 `<= 4.0`）并对快剪（`> 0.35` 次/秒）衰减镜头权重后，既消除了 `Overall,` 等短开头被碎切的问题，又完整保留了 `slice of life shows are also useful for Japanese beginners` / `less dialogue | that tends to be...` 等语义子句切分；`commentary` 样式稳定将 `< 1s` 短条率降低 **36%–48%**。中/日语带 BGM 真片与 `punct-multilingual-base` 对照仍待后续补充。
+
 ### 多语种 CTC 与中文 FunASR
 
 使用 [FLEURS](https://huggingface.co/datasets/google/fleurs) 的 [固定版本](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd) 中的真实朗读录音。每种语言取开发集 1 条，将参考文字分成两段，以整条音频为联合对齐窗口。16 段均获得按顺序、位于音频范围内的时间戳。字符列比较获得时间戳的标记数和送入模型的罗马化标记数。样本缺少人工边界标注，无法据此计算时间偏差。
