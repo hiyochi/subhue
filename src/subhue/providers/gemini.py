@@ -170,17 +170,18 @@ class GeminiProvider(Provider):
         return httpx.Client(timeout=httpx.Timeout(300.0, connect=30.0)), True
 
     def _register_remote(self, ctx: ProviderContext, file_uri: str, name: str) -> None:
+        from ..core.cache import append_json_list_locked
+
         path = ctx.workspace_dir / "remote_files.json"
         with self._remote_lock:
-            entries = read_json(path) if path.is_file() else []
-            entries.append(
+            append_json_list_locked(
+                path,
                 {
                     "name": name,
                     "uri": file_uri,
                     "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                }
+                },
             )
-            write_json_atomic(path, entries)
 
     def upload_file(
         self, client: httpx.Client, key: str, path: Path, mime_type: str, ctx: ProviderContext

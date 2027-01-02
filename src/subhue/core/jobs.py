@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .cache import path_lock
 from .workspace import now_iso, read_json, write_json_atomic
 
 TERMINAL_STATUSES = {"succeeded", "failed", "crashed", "cancelled"}
@@ -135,18 +136,21 @@ def refresh_job(project_dir: str | Path, job_id: str) -> dict[str, Any]:
         raise SubhueError("JOB_NOT_FOUND", f"job not found: {job_id}", exit_code=EXIT_USAGE)
     job = read_json(path)
     if job.get("status") == "running" and not pid_alive(int(job.get("pid", 0))):
-        job["status"] = "crashed"
-        job["finished_at"] = now_iso()
-        job["pid_alive"] = False
-        tail = _read_log_tail(job.get("log_path"))
-        if tail:
-            job["log_tail"] = tail
-        progress = job.get("progress")
-        if isinstance(progress, dict) and progress.get("phase") and not job.get("last_phase"):
-            job["last_phase"] = str(progress["phase"])
-        if not job.get("error_summary"):
-            job["error_summary"] = _extract_error_summary(tail)
-        write_json_atomic(path, job)
+        with path_lock(path, timeout=10.0):
+            job = read_json(path)
+            if job.get("status") == "running" and not pid_alive(int(job.get("pid", 0))):
+                job["status"] = "crashed"
+                job["finished_at"] = now_iso()
+                job["pid_alive"] = False
+                tail = _read_log_tail(job.get("log_path"))
+                if tail:
+                    job["log_tail"] = tail
+                progress = job.get("progress")
+                if isinstance(progress, dict) and progress.get("phase") and not job.get("last_phase"):
+                    job["last_phase"] = str(progress["phase"])
+                if not job.get("error_summary"):
+                    job["error_summary"] = _extract_error_summary(tail)
+                write_json_atomic(path, job)
     elif job.get("status") == "running":
         job["pid_alive"] = True
     return job
@@ -217,10 +221,11 @@ def start_async(
             creationflags=creationflags,
             start_new_session=os.name != "nt",
         )
-    latest = read_json(path)
-    latest["pid"] = proc.pid
-    latest["pgid"] = proc.pid
-    write_json_atomic(path, latest)
+    with path_lock(path, timeout=10.0):
+        latest = read_json(path)
+        latest["pid"] = proc.pid
+        latest["pgid"] = proc.pid
+        write_json_atomic(path, latest)
     return latest
 
 
@@ -233,14 +238,15 @@ def update_job_progress_from_env(progress: dict[str, Any]) -> None:
         path = job_path(root, job_id)
         if not path.is_file():
             return
-        job = read_json(path)
-        if job.get("status") != "running":
-            return
-        job["heartbeat_at"] = now_iso()
-        job["progress"] = progress
-        if isinstance(progress, dict) and progress.get("phase"):
-            job["last_phase"] = str(progress["phase"])
-        write_json_atomic(path, job)
+        with path_lock(path, timeout=10.0):
+            job = read_json(path)
+            if job.get("status") != "running":
+                return
+            job["heartbeat_at"] = now_iso()
+            job["progress"] = progress
+            if isinstance(progress, dict) and progress.get("phase"):
+                job["last_phase"] = str(progress["phase"])
+            write_json_atomic(path, job)
     except Exception:
         return
 
@@ -258,31 +264,32 @@ def finish_job_from_env(
     path = job_path(root, job_id)
     if not path.is_file():
         return
-    try:
-        job = read_json(path)
-    except Exception:
-        return
-    if job.get("status") != "running":
-        return
-    job["exit_code"] = exit_code
-    job["status"] = "succeeded" if exit_code == 0 else "failed"
-    job["finished_at"] = now_iso()
-    job["heartbeat_at"] = now_iso()
-    job["result"] = result
-    if exit_code != 0:
-        if error_summary:
-            job["error_summary"] = error_summary
-        elif isinstance(result, dict) and isinstance(result.get("error"), dict):
-            err = result["error"]
-            code = str(err.get("code") or "ERROR")
-            msg = str(err.get("message") or "").strip()
-            job["error_summary"] = f"{code}: {msg}" if msg else code
-        else:
-            tail = _read_log_tail(job.get("log_path"))
-            if tail:
-                job["log_tail"] = tail
-                job["error_summary"] = _extract_error_summary(tail)
-    write_json_atomic(path, job)
+    with path_lock(path, timeout=10.0):
+        try:
+            job = read_json(path)
+        except Exception:
+            return
+        if job.get("status") != "running":
+            return
+        job["exit_code"] = exit_code
+        job["status"] = "succeeded" if exit_code == 0 else "failed"
+        job["finished_at"] = now_iso()
+        job["heartbeat_at"] = now_iso()
+        job["result"] = result
+        if exit_code != 0:
+            if error_summary:
+                job["error_summary"] = error_summary
+            elif isinstance(result, dict) and isinstance(result.get("error"), dict):
+                err = result["error"]
+                code = str(err.get("code") or "ERROR")
+                msg = str(err.get("message") or "").strip()
+                job["error_summary"] = f"{code}: {msg}" if msg else code
+            else:
+                tail = _read_log_tail(job.get("log_path"))
+                if tail:
+                    job["log_tail"] = tail
+                    job["error_summary"] = _extract_error_summary(tail)
+        write_json_atomic(path, job)
 
 
 def cancel_job(project_dir: str | Path, job_id: str) -> dict[str, Any]:
@@ -318,10 +325,14 @@ def cancel_job(project_dir: str | Path, job_id: str) -> dict[str, Any]:
             time.sleep(0.3)
             if pid_alive(pid):
                 _send(signal.SIGKILL)
-        job["status"] = "cancelled"
-        job["finished_at"] = now_iso()
         path = job_path(project_dir, job_id)
-        write_json_atomic(path, job)
+        with path_lock(path, timeout=10.0):
+            latest = read_json(path)
+            if latest.get("status") not in TERMINAL_STATUSES:
+                latest["status"] = "cancelled"
+                latest["finished_at"] = now_iso()
+                write_json_atomic(path, latest)
+            job = latest
     removed: list[str] = []
     ws = job.get("workspace")
     project_root = Path(project_dir).resolve()

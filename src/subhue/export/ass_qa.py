@@ -931,12 +931,16 @@ def preview_ass_file(
     except Exception:
         letterbox = None
 
+    import os
+
     with tempfile.TemporaryDirectory(prefix="subhue_assprev_") as tmp:
+        tmp_root = Path(tmp)
         for idx, at_ms in enumerate(sample_times):
             # Retime ASS relative to at_ms so fast input seeking (-ss before -i) never zeroes out subtitle timestamps.
             shifted_ass = retime_ass(ass_text, at_ms, at_ms + 1000)
-            stage = stage_subtitle_files(Path(tmp) / f"f_{idx:02d}", shifted_ass, font_paths)
+            stage = stage_subtitle_files(tmp_root / f"f_{idx:02d}", shifted_ass, font_paths)
             png_path = out_dir / f"ass_frame_{idx:02d}_{at_ms}ms.png"
+            tmp_png = out_dir / f".{png_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.png"
             proc = run_binary(
                 cfg,
                 "ffmpeg",
@@ -952,7 +956,7 @@ def preview_ass_file(
                     f"{scale_filter}ass=sub.ass:fontsdir=fonts",
                     "-frames:v",
                     "1",
-                    str(png_path.resolve()),
+                    str(tmp_png.resolve()),
                 ],
                 cwd=stage["stage_dir"],
             )
@@ -962,6 +966,10 @@ def preview_ass_file(
                     msg = f"libass font fallback at {at_ms}ms: {entry['requested']!r} -> {entry['selected_postscript'] or entry['selected_font']!r}"
                     if msg not in warnings:
                         warnings.append(msg)
+            if tmp_png.is_file():
+                os.replace(tmp_png, png_path)
+            else:
+                tmp_png.unlink(missing_ok=True)
             frames.append({"at_ms": at_ms, "image_path": str(png_path)})
             cell_images.append((png_path, at_ms))
 
@@ -992,7 +1000,13 @@ def preview_ass_file(
             Path(out).expanduser() if (out and Path(out).suffix.lower() == ".png") else out_dir / "contact_sheet.png"
         )
         target_sheet.parent.mkdir(parents=True, exist_ok=True)
-        canvas.save(target_sheet)
+        tmp_sheet = target_sheet.with_name(f".{target_sheet.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.png")
+        try:
+            canvas.save(tmp_sheet)
+            os.replace(tmp_sheet, target_sheet)
+        except BaseException:
+            tmp_sheet.unlink(missing_ok=True)
+            raise
         sheet_path = str(target_sheet)
 
     return {

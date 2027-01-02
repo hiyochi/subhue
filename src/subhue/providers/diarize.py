@@ -115,17 +115,20 @@ def _extract_raw_diarize_wav(
     media: dict[str, Any],
     cfg: dict[str, Any],
 ) -> Path:
+    from ..core.cache import atomic_media_output, path_lock
+
     out_wav = chunks_dir / "analysis_16k.wav"
-    extract_audio(
-        media_path,
-        out_wav,
-        cfg,
-        sample_rate=16000,
-        mono=True,
-        audio_stream_index=media.get("audio_stream_index") or 0,
-        offset_ms=int(media.get("audio_start_offset_ms") or 0),
-        dynaudnorm=True,
-    )
+    with path_lock(out_wav, timeout=1800), atomic_media_output(out_wav) as staged:
+        extract_audio(
+            media_path,
+            staged,
+            cfg,
+            sample_rate=16000,
+            mono=True,
+            audio_stream_index=media.get("audio_stream_index") or 0,
+            offset_ms=int(media.get("audio_start_offset_ms") or 0),
+            dynaudnorm=True,
+        )
     return out_wav
 
 

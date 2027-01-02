@@ -7,11 +7,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Any
 
 import httpx
+from filelock import FileLock
 
 from ..schema.response import EXIT_DEPENDENCY, SubhueError, log
 from .config import expand_path
@@ -358,43 +361,44 @@ def install_env(cfg: dict[str, Any], extra: str, cuda: str = "auto") -> dict[str
     group = ENV_GROUPS[extra]
     root = env_dir(cfg, extra)
     root.parent.mkdir(parents=True, exist_ok=True)
-    python = env_python(cfg, extra)
-    target_py = str(group.get("python") or "")
-    uv = shutil.which("uv")
-    detected = detect_gpu()
-    if target_py and uv and python.is_file():
-        current_py = _venv_python_version(python)
-        if current_py and current_py != target_py:
-            log(f"recreating {extra} venv from Python {current_py} to {target_py}")
-            shutil.rmtree(root)
-    if not python.is_file():
-        if uv:
-            _run(["uv", "venv", str(root), "--python", target_py or sys.executable])
-        else:
-            _run([sys.executable, "-m", "venv", str(root)])
-    index_url = torch_index_for(cuda, detected) if group.get("extra_index") == "torch" else None
-    # Install torch* packages first so transitive deps reuse the CUDA wheel instead of pulling CPU torch.
-    ordered_pkgs = [p for p in group["packages"] if p == "torch" or p.startswith("torch")] + [
-        p for p in group["packages"] if not (p == "torch" or p.startswith("torch"))
-    ]
-    extra_pkgs = _extra_pip_packages_for_env(extra, index_url)
-    ordered_pkgs.extend(p for p in extra_pkgs if p not in ordered_pkgs)
-    for pkg in ordered_pkgs:
-        spec = pkg
-        if pkg == "audio-separator":
-            spec = "audio-separator[gpu]" if index_url and "/cu" in index_url else "audio-separator[cpu]"
-        if uv:
-            cmd = ["uv", "pip", "install", "--python", str(python)]
-            if index_url and (pkg == "torch" or pkg.startswith("torch")):
-                cmd += ["--index-url", index_url]
-            cmd.append(spec)
-            _run(cmd)
-        else:
-            cmd = [str(python), "-m", "pip", "install"]
-            if index_url and (pkg == "torch" or pkg.startswith("torch")):
-                cmd += ["--index-url", index_url]
-            cmd.append(spec)
-            _run(cmd)
+    with FileLock(str(root.parent / f".env_{extra}.lock"), timeout=1800):
+        python = env_python(cfg, extra)
+        target_py = str(group.get("python") or "")
+        uv = shutil.which("uv")
+        detected = detect_gpu()
+        if target_py and uv and python.is_file():
+            current_py = _venv_python_version(python)
+            if current_py and current_py != target_py:
+                log(f"recreating {extra} venv from Python {current_py} to {target_py}")
+                shutil.rmtree(root)
+        if not python.is_file():
+            if uv:
+                _run(["uv", "venv", str(root), "--python", target_py or sys.executable])
+            else:
+                _run([sys.executable, "-m", "venv", str(root)])
+        index_url = torch_index_for(cuda, detected) if group.get("extra_index") == "torch" else None
+        # Install torch* packages first so transitive deps reuse the CUDA wheel instead of pulling CPU torch.
+        ordered_pkgs = [p for p in group["packages"] if p == "torch" or p.startswith("torch")] + [
+            p for p in group["packages"] if not (p == "torch" or p.startswith("torch"))
+        ]
+        extra_pkgs = _extra_pip_packages_for_env(extra, index_url)
+        ordered_pkgs.extend(p for p in extra_pkgs if p not in ordered_pkgs)
+        for pkg in ordered_pkgs:
+            spec = pkg
+            if pkg == "audio-separator":
+                spec = "audio-separator[gpu]" if index_url and "/cu" in index_url else "audio-separator[cpu]"
+            if uv:
+                cmd = ["uv", "pip", "install", "--python", str(python)]
+                if index_url and (pkg == "torch" or pkg.startswith("torch")):
+                    cmd += ["--index-url", index_url]
+                cmd.append(spec)
+                _run(cmd)
+            else:
+                cmd = [str(python), "-m", "pip", "install"]
+                if index_url and (pkg == "torch" or pkg.startswith("torch")):
+                    cmd += ["--index-url", index_url]
+                cmd.append(spec)
+                _run(cmd)
     return {
         "installed": True,
         "group": extra,
@@ -419,10 +423,12 @@ def remove_env(cfg: dict[str, Any], extra: str) -> dict[str, Any]:
             "INVALID_ENV_PATH",
             f"refusing to remove path outside env_root: {root}",
         )
-    if root.is_dir():
-        shutil.rmtree(root)
-        return {"removed": True, "path": str(root)}
-    return {"removed": False, "path": str(root)}
+    base.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(base / f".env_{extra}.lock"), timeout=1800):
+        if root.is_dir():
+            shutil.rmtree(root)
+            return {"removed": True, "path": str(root)}
+        return {"removed": False, "path": str(root)}
 
 
 def install_portable_ffmpeg(
@@ -437,83 +443,98 @@ def install_portable_ffmpeg(
     bins.mkdir(parents=True, exist_ok=True)
     url = spec["url"]
     downloaded = archive_path is None
-    if downloaded:
-        if not url:
-            raise SubhueError(
-                "FFMPEG_INSTALL_FAILED",
-                f"no download url configured for platform {key}",
-                exit_code=EXIT_DEPENDENCY,
-            )
-        tmp_dir = bins / ".download"
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        archive = tmp_dir / ("ffmpeg" + (".zip" if url.endswith(".zip") else ".tar.xz"))
-        log(f"downloading ffmpeg from {url}")
+    with FileLock(str(bins / ".ffmpeg.lock"), timeout=600):
+        tmp_dl_ctx: tempfile.TemporaryDirectory[str] | None = None
         try:
-            with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
-                resp.raise_for_status()
-                with archive.open("wb") as fh:
-                    for chunk in resp.iter_bytes(1024 * 512):
-                        fh.write(chunk)
-        except httpx.HTTPError as exc:
-            archive.unlink(missing_ok=True)
-            raise SubhueError(
-                "FFMPEG_DOWNLOAD_FAILED",
-                f"failed to download ffmpeg from {url}: {exc}",
-                exit_code=EXIT_DEPENDENCY,
-            ) from exc
-    else:
-        archive = Path(archive_path).expanduser()
-        if not archive.is_file():
-            raise SubhueError(
-                "FFMPEG_ARCHIVE_NOT_FOUND",
-                f"archive not found: {archive}",
-                exit_code=EXIT_DEPENDENCY,
-            )
-    expected = _expected_ffmpeg_sha256(cfg, spec, explicit=expected_sha256, fetch_remote=downloaded)
-    if not expected:
-        sidecar = archive.with_name(archive.name + ".sha256")
-        if sidecar.is_file():
-            expected = parse_checksum_text(sidecar.read_text(encoding="utf-8", errors="replace"))
-    checksum_verified = False
-    if expected:
-        actual_sha = verify_sha256_file(archive, expected)
-        checksum_verified = True
-    else:
-        actual_sha = sha256_file(archive)
-        log(f"warning: no published checksum available; computed sha256={actual_sha}")
-    extracted: list[Path] = []
-    if archive.suffix == ".zip":
-        with zipfile.ZipFile(archive) as zf:
-            for member in zf.namelist():
-                name = Path(member).name
-                if name in {spec["binary"], spec["probe"]}:
-                    target = bins / name
-                    with zf.open(member) as src, target.open("wb") as dst:
-                        shutil.copyfileobj(src, dst)
-                    extracted.append(target)
-    else:
-        import tarfile
+            if downloaded:
+                if not url:
+                    raise SubhueError(
+                        "FFMPEG_INSTALL_FAILED",
+                        f"no download url configured for platform {key}",
+                        exit_code=EXIT_DEPENDENCY,
+                    )
+                tmp_dl_ctx = tempfile.TemporaryDirectory(prefix=".ffmpeg_", dir=bins)
+                archive = Path(tmp_dl_ctx.name) / ("ffmpeg" + (".zip" if url.endswith(".zip") else ".tar.xz"))
+                log(f"downloading ffmpeg from {url}")
+                try:
+                    with httpx.stream("GET", url, follow_redirects=True, timeout=120.0) as resp:
+                        resp.raise_for_status()
+                        with archive.open("wb") as fh:
+                            for chunk in resp.iter_bytes(1024 * 512):
+                                fh.write(chunk)
+                except httpx.HTTPError as exc:
+                    archive.unlink(missing_ok=True)
+                    raise SubhueError(
+                        "FFMPEG_DOWNLOAD_FAILED",
+                        f"failed to download ffmpeg from {url}: {exc}",
+                        exit_code=EXIT_DEPENDENCY,
+                    ) from exc
+            else:
+                archive = Path(archive_path).expanduser()
+                if not archive.is_file():
+                    raise SubhueError(
+                        "FFMPEG_ARCHIVE_NOT_FOUND",
+                        f"archive not found: {archive}",
+                        exit_code=EXIT_DEPENDENCY,
+                    )
+            expected = _expected_ffmpeg_sha256(cfg, spec, explicit=expected_sha256, fetch_remote=downloaded)
+            if not expected:
+                sidecar = archive.with_name(archive.name + ".sha256")
+                if sidecar.is_file():
+                    expected = parse_checksum_text(sidecar.read_text(encoding="utf-8", errors="replace"))
+            checksum_verified = False
+            if expected:
+                actual_sha = verify_sha256_file(archive, expected)
+                checksum_verified = True
+            else:
+                actual_sha = sha256_file(archive)
+                log(f"warning: no published checksum available; computed sha256={actual_sha}")
+            extracted: list[Path] = []
+            if archive.suffix == ".zip":
+                with zipfile.ZipFile(archive) as zf:
+                    for member in zf.namelist():
+                        name = Path(member).name
+                        if name in {spec["binary"], spec["probe"]}:
+                            target = bins / name
+                            tmp_bin = bins / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+                            try:
+                                with zf.open(member) as src, tmp_bin.open("wb") as dst:
+                                    shutil.copyfileobj(src, dst)
+                                os.replace(tmp_bin, target)
+                            except BaseException:
+                                tmp_bin.unlink(missing_ok=True)
+                                raise
+                            extracted.append(target)
+            else:
+                import tarfile
 
-        with tarfile.open(archive) as tf:
-            for member in tf.getmembers():
-                name = Path(member.name).name
-                if member.isfile() and name in {spec["binary"], spec["probe"]}:
-                    target = bins / name
-                    src_file = tf.extractfile(member)
-                    if src_file is None:
-                        continue
-                    with src_file as src, target.open("wb") as dst:
-                        shutil.copyfileobj(src, dst)
-                    target.chmod(0o755)
-                    extracted.append(target)
-    if downloaded:
-        archive.unlink(missing_ok=True)
-    if len(extracted) < 2:
-        raise SubhueError(
-            "FFMPEG_INSTALL_FAILED",
-            "archive did not contain ffmpeg and ffprobe",
-            exit_code=EXIT_DEPENDENCY,
-        )
+                with tarfile.open(archive) as tf:
+                    for member in tf.getmembers():
+                        name = Path(member.name).name
+                        if member.isfile() and name in {spec["binary"], spec["probe"]}:
+                            target = bins / name
+                            src_file = tf.extractfile(member)
+                            if src_file is None:
+                                continue
+                            tmp_bin = bins / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+                            try:
+                                with src_file as src, tmp_bin.open("wb") as dst:
+                                    shutil.copyfileobj(src, dst)
+                                tmp_bin.chmod(0o755)
+                                os.replace(tmp_bin, target)
+                            except BaseException:
+                                tmp_bin.unlink(missing_ok=True)
+                                raise
+                            extracted.append(target)
+            if len(extracted) < 2:
+                raise SubhueError(
+                    "FFMPEG_INSTALL_FAILED",
+                    "archive did not contain ffmpeg and ffprobe",
+                    exit_code=EXIT_DEPENDENCY,
+                )
+        finally:
+            if tmp_dl_ctx is not None:
+                tmp_dl_ctx.cleanup()
     return {
         "installed": True,
         "binaries": [str(p) for p in extracted],
@@ -578,14 +599,16 @@ def pull_model(cfg: dict[str, Any], name: str) -> dict[str, Any]:
     env["HF_HUB_CACHE"] = str(cache)
     env["PYTHONIOENCODING"] = "utf-8"
     allow_patterns = list(spec.get("allow_patterns") or [])
-    proc = subprocess.run(
-        [str(python), "-c", script, spec["repo_id"], str(cache), json.dumps(allow_patterns)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-    )
+    safe_name = "".join(ch if (ch.isalnum() or ch in "-_.") else "_" for ch in name)
+    with FileLock(str(cache / f".pull_{safe_name}.lock"), timeout=1800):
+        proc = subprocess.run(
+            [str(python), "-c", script, spec["repo_id"], str(cache), json.dumps(allow_patterns)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
     if proc.returncode != 0:
         raise SubhueError(
             "MODEL_PULL_FAILED",

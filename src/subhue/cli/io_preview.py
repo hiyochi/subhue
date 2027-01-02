@@ -285,122 +285,184 @@ def run_preview_frame(
 
     preview_dir = ws.run_dir / "preview"
     preview_dir.mkdir(parents=True, exist_ok=True)
-    stage_info = stage_subtitle_files(
-        ws.run_dir / "burn_stage_preview", rendered["ass_text"], rendered_info["font_files"]
-    )
+    import os
+    import shutil
+    import tempfile
+    import time
+    import uuid
+
+    stage_parent = ws.run_dir / "burn_stage_preview"
+    stage_dir = stage_parent / uuid.uuid4().hex[:8]
+    stage_info = stage_subtitle_files(stage_dir, rendered["ass_text"], rendered_info["font_files"])
     frames: list[dict[str, Any]] = []
     cell_images: list[tuple[Path, int, str | None]] = []
     scale_filter = f"scale=-2:{height}" if height else None
 
-    import time
-
     t_prev_start = time.perf_counter()
     extract_ms = 0
-    for idx, at_ms in enumerate(sample_times):
-        with_png = preview_dir / f"frame_{idx:02d}.png"
-        base_png = preview_dir / f"base_{idx:02d}.png"
-        pre = f"{scale_filter}," if scale_filter else ""
-        filter_complex = f"[0:v]{pre}split=2[base_in][with_in];[base_in]setpts=PTS-STARTPTS[base];[with_in]ass=sub.ass:fontsdir=fonts,setpts=PTS-STARTPTS[with]"
-        t_ff = time.perf_counter()
-        proc_prev = run_binary(
-            cfg,
-            "ffmpeg",
-            [
-                "-y",
-                "-v",
-                "verbose",
-                "-copyts",
-                "-ss",
-                f"{at_ms / 1000:.3f}",
-                "-i",
-                src,
-                "-filter_complex",
-                filter_complex,
-                "-map",
-                "[with]",
-                "-frames:v",
-                "1",
-                str(with_png),
-                "-map",
-                "[base]",
-                "-frames:v",
-                "1",
-                str(base_png),
-            ],
-            cwd=stage_info["stage_dir"],
-        )
-        extract_ms += round((time.perf_counter() - t_ff) * 1000)
-        from ..export.ass_qa import parse_fontselect_stderr
+    compose_ms = 0
+    sheet_path: Path | None = None
+    tmp_dir_ctx = tempfile.TemporaryDirectory(prefix=".prev_", dir=preview_dir)
+    try:
+        tmp_dir = Path(tmp_dir_ctx.name)
+        for idx, at_ms in enumerate(sample_times):
+            with_png = preview_dir / f"frame_{idx:02d}.png"
+            base_png = preview_dir / f"base_{idx:02d}.png"
+            tmp_with = tmp_dir / f"frame_{idx:02d}.png"
+            tmp_base = tmp_dir / f"base_{idx:02d}.png"
+            pre = f"{scale_filter}," if scale_filter else ""
+            filter_complex = f"[0:v]{pre}split=2[base_in][with_in];[base_in]setpts=PTS-STARTPTS[base];[with_in]ass=sub.ass:fontsdir=fonts,setpts=PTS-STARTPTS[with]"
+            t_ff = time.perf_counter()
+            proc_prev = run_binary(
+                cfg,
+                "ffmpeg",
+                [
+                    "-y",
+                    "-v",
+                    "verbose",
+                    "-copyts",
+                    "-ss",
+                    f"{at_ms / 1000:.3f}",
+                    "-i",
+                    src,
+                    "-filter_complex",
+                    filter_complex,
+                    "-map",
+                    "[with]",
+                    "-frames:v",
+                    "1",
+                    str(tmp_with),
+                    "-map",
+                    "[base]",
+                    "-frames:v",
+                    "1",
+                    str(tmp_base),
+                ],
+                cwd=stage_info["stage_dir"],
+            )
+            extract_ms += round((time.perf_counter() - t_ff) * 1000)
+            from ..export.ass_qa import parse_fontselect_stderr
 
-        fs_entries = parse_fontselect_stderr(proc_prev.stderr or "")
-        libass_fallback_entries = [e for e in fs_entries if e["is_fallback"]]
-        for entry in libass_fallback_entries:
-            msg = f"font fallback: {entry['requested']!r} -> {entry['selected_postscript'] or entry['selected_font']!r}"
-            if msg not in rendered_info["warnings"]:
-                rendered_info["warnings"].append(msg)
-        if not with_png.is_file() or not base_png.is_file():
-            raise SubhueError(
-                "PREVIEW_FRAME_FAILED",
-                f"ffmpeg did not produce preview frame at {at_ms}ms (duration={media_dur_ms}ms)",
-                hint="verify timestamps are within video duration (use MM:SS, 12.5s, or explicit 12500ms)",
-                details={"at_ms": at_ms, "duration_ms": media_dur_ms, "sample_times_ms": sample_times},
+            fs_entries = parse_fontselect_stderr(proc_prev.stderr or "")
+            libass_fallback_entries = [e for e in fs_entries if e["is_fallback"]]
+            for entry in libass_fallback_entries:
+                msg = f"font fallback: {entry['requested']!r} -> {entry['selected_postscript'] or entry['selected_font']!r}"
+                if msg not in rendered_info["warnings"]:
+                    rendered_info["warnings"].append(msg)
+            if not tmp_with.is_file() or not tmp_base.is_file():
+                raise SubhueError(
+                    "PREVIEW_FRAME_FAILED",
+                    f"ffmpeg did not produce preview frame at {at_ms}ms (duration={media_dur_ms}ms)",
+                    hint="verify timestamps are within video duration (use MM:SS, 12.5s, or explicit 12500ms)",
+                    details={"at_ms": at_ms, "duration_ms": media_dur_ms, "sample_times_ms": sample_times},
+                )
+            seg = segment_at(ir, at_ms)
+            with Image.open(tmp_with) as img:
+                _width, h = img.size
+            scale_factor = h / max(int(rendered["play_res"]["y"]), 1)
+            orig_line_count = None
+            tr_line_count = 0
+            expected_present: bool | None = False
+            if seg is not None and seg.text.strip():
+                orig_line_count = 1 + len([b for b in seg.layout.orig_breaks if b > 0])
+                expected_present = True
+                if plan.display_mode in {"bilingual", "translated_only"}:
+                    tr_text = seg.translations.get(plan.translation_language)
+                    if tr_text:
+                        tr_line_count = 1 + len(
+                            [b for b in seg.layout.tr_breaks.get(plan.translation_language, []) if b > 0]
+                        )
+                if plan.display_mode == "translated_only":
+                    orig_line_count = 0
+            elif seg is not None:
+                expected_present = None
+            telemetry = bbox_telemetry(
+                tmp_with,
+                tmp_base,
+                plan,
+                scale_factor,
+                orig_lines=orig_line_count,
+                tr_lines=tr_line_count,
             )
-        seg = segment_at(ir, at_ms)
-        with Image.open(with_png) as img:
-            _width, h = img.size
-        scale_factor = h / max(int(rendered["play_res"]["y"]), 1)
-        orig_line_count = None
-        tr_line_count = 0
-        expected_present: bool | None = False
-        if seg is not None and seg.text.strip():
-            orig_line_count = 1 + len([b for b in seg.layout.orig_breaks if b > 0])
-            expected_present = True
-            if plan.display_mode in {"bilingual", "translated_only"}:
-                tr_text = seg.translations.get(plan.translation_language)
-                if tr_text:
-                    tr_line_count = 1 + len(
-                        [b for b in seg.layout.tr_breaks.get(plan.translation_language, []) if b > 0]
-                    )
-            if plan.display_mode == "translated_only":
-                orig_line_count = 0
-        elif seg is not None:
-            expected_present = None
-        telemetry = bbox_telemetry(
-            with_png,
-            base_png,
-            plan,
-            scale_factor,
-            orig_lines=orig_line_count,
-            tr_lines=tr_line_count,
-        )
-        telemetry["expected_present"] = expected_present
-        telemetry["font_fallback"] = bool(
-            rendered_info["font_check"].get("missing_fonts")
-            or rendered_info["font_check"].get("missing_glyphs")
-            or rendered_info["font_check"].get("libass_fallbacks")
-            or libass_fallback_entries
-        )
-        visual_order = (
-            ["translation", "orig"]
-            if plan.display_mode == "bilingual" and plan.bilingual_order == "tr_top"
-            else (
-                ["orig", "translation"]
-                if plan.display_mode == "bilingual"
-                else (["translation"] if plan.display_mode == "translated_only" else ["orig"])
+            os.replace(tmp_base, base_png)
+            cell_path = tmp_with
+            if sheet is None:
+                os.replace(tmp_with, with_png)
+                cell_path = with_png
+            telemetry["expected_present"] = expected_present
+            telemetry["font_fallback"] = bool(
+                rendered_info["font_check"].get("missing_fonts")
+                or rendered_info["font_check"].get("missing_glyphs")
+                or rendered_info["font_check"].get("libass_fallbacks")
+                or libass_fallback_entries
             )
-        )
-        telemetry["bilingual_order"] = plan.bilingual_order
-        telemetry["visual_order"] = visual_order
-        telemetry["visual_lines"] = _frame_visual_lines(seg, ir.source.primary_language, plan)
-        frames.append(
-            {
-                "at_ms": at_ms,
-                "seg_id": seg.id if seg else None,
-                "image_path": str(with_png),
-                "telemetry": telemetry,
-            }
-        )
-        cell_images.append((with_png, at_ms, seg.id if seg else None))
+            visual_order = (
+                ["translation", "orig"]
+                if plan.display_mode == "bilingual" and plan.bilingual_order == "tr_top"
+                else (
+                    ["orig", "translation"]
+                    if plan.display_mode == "bilingual"
+                    else (["translation"] if plan.display_mode == "translated_only" else ["orig"])
+                )
+            )
+            telemetry["bilingual_order"] = plan.bilingual_order
+            telemetry["visual_order"] = visual_order
+            telemetry["visual_lines"] = _frame_visual_lines(seg, ir.source.primary_language, plan)
+            frames.append(
+                {
+                    "at_ms": at_ms,
+                    "seg_id": seg.id if seg else None,
+                    "image_path": str(with_png),
+                    "telemetry": telemetry,
+                }
+            )
+            cell_images.append((cell_path, at_ms, seg.id if seg else None))
+
+        if sheet:
+            t_comp = time.perf_counter()
+            cols, rows = sheet
+            cells: list[Image.Image] = []
+            for item in cell_images:
+                with Image.open(item[0]) as _ci:
+                    cells.append(_ci.convert("RGB"))
+            cell_w = max(im.size[0] for im in cells)
+            cell_h = max(im.size[1] for im in cells)
+            pad = 8
+            sheet_img = Image.new(
+                "RGB",
+                (cols * cell_w + (cols + 1) * pad, rows * cell_h + (rows + 1) * pad),
+                (16, 16, 16),
+            )
+            draw = ImageDraw.Draw(sheet_img)
+            for idx, (img, (_, at_ms, seg_id)) in enumerate(zip(cells, cell_images)):
+                col = idx % cols
+                row = idx // cols
+                x = pad + col * (cell_w + pad)
+                y = pad + row * (cell_h + pad)
+                sheet_img.paste(img, (x, y))
+                label = f"{at_ms / 1000:07.3f}s {seg_id or ''}".strip()
+                draw.rectangle([x, y, x + len(label) * 7 + 8, y + 16], fill=(0, 0, 0))
+                draw.text((x + 4, y + 3), label, fill=(255, 255, 255))
+            sheet_path = Path(out).expanduser() if out else preview_dir / "contact_sheet.png"
+            sheet_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_sheet = sheet_path.with_name(f".{sheet_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp.png")
+            try:
+                sheet_img.save(tmp_sheet)
+                os.replace(tmp_sheet, sheet_path)
+            except BaseException:
+                tmp_sheet.unlink(missing_ok=True)
+                raise
+            for idx, item in enumerate(cell_images):
+                os.replace(item[0], preview_dir / f"frame_{idx:02d}.png")
+            compose_ms = round((time.perf_counter() - t_comp) * 1000)
+    finally:
+        tmp_dir_ctx.cleanup()
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        try:
+            if stage_parent.is_dir() and not any(stage_parent.iterdir()):
+                stage_parent.rmdir()
+        except OSError:
+            pass
 
     top_visual_order = (
         ["translation", "orig"]
@@ -425,39 +487,9 @@ def run_preview_frame(
         "warnings": rendered_info["warnings"],
         "degraded": rendered_info["degraded"],
     }
-    if sheet:
-        t_comp = time.perf_counter()
-        cols, rows = sheet
-        cells: list[Image.Image] = []
-        for item in cell_images:
-            with Image.open(item[0]) as _ci:
-                cells.append(_ci.convert("RGB"))
-        cell_w = max(im.size[0] for im in cells)
-        cell_h = max(im.size[1] for im in cells)
-        pad = 8
-        sheet_img = Image.new(
-            "RGB",
-            (cols * cell_w + (cols + 1) * pad, rows * cell_h + (rows + 1) * pad),
-            (16, 16, 16),
-        )
-        draw = ImageDraw.Draw(sheet_img)
-        for idx, (img, (_, at_ms, seg_id)) in enumerate(zip(cells, cell_images)):
-            col = idx % cols
-            row = idx // cols
-            x = pad + col * (cell_w + pad)
-            y = pad + row * (cell_h + pad)
-            sheet_img.paste(img, (x, y))
-            label = f"{at_ms / 1000:07.3f}s {seg_id or ''}".strip()
-            draw.rectangle([x, y, x + len(label) * 7 + 8, y + 16], fill=(0, 0, 0))
-            draw.text((x + 4, y + 3), label, fill=(255, 255, 255))
-        sheet_path = Path(out).expanduser() if out else preview_dir / "contact_sheet.png"
-        sheet_path.parent.mkdir(parents=True, exist_ok=True)
-        sheet_img.save(sheet_path)
+    if sheet and sheet_path is not None:
         result["contact_sheet"] = str(sheet_path)
-        result["contact_sheet_layout"] = {"cols": cols, "rows": rows}
-        compose_ms = round((time.perf_counter() - t_comp) * 1000)
-    else:
-        compose_ms = 0
+        result["contact_sheet_layout"] = {"cols": sheet[0], "rows": sheet[1]}
     total_prev_ms = round((time.perf_counter() - t_prev_start) * 1000)
     result["timing"] = {
         "extract_ms": extract_ms,

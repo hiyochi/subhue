@@ -19,6 +19,44 @@ def cache_id(*parts: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 
+def path_lock(path: Path, *, timeout: float = 15.0) -> FileLock:
+    """Return a cross-process FileLock sibling for the given target file path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return FileLock(str(path.with_name(f".{path.name}.lock")), timeout=timeout)
+
+
+def merge_json_locked(path: Path, updates: dict[str, Any], *, timeout: float = 15.0) -> dict[str, Any]:
+    """Safely merge top-level keys into a JSON dict file under a cross-process FileLock."""
+    with path_lock(path, timeout=timeout):
+        data: dict[str, Any] = {}
+        if path.is_file():
+            try:
+                raw = read_json(path)
+                if isinstance(raw, dict):
+                    data = raw
+            except Exception:
+                data = {}
+        data.update(updates)
+        write_json_atomic(path, data)
+        return data
+
+
+def append_json_list_locked(path: Path, item: Any, *, timeout: float = 15.0) -> list[Any]:
+    """Safely append an entry to a JSON list file under a cross-process FileLock."""
+    with path_lock(path, timeout=timeout):
+        entries: list[Any] = []
+        if path.is_file():
+            try:
+                raw = read_json(path)
+                if isinstance(raw, list):
+                    entries = raw
+            except Exception:
+                entries = []
+        entries.append(item)
+        write_json_atomic(path, entries)
+        return entries
+
+
 @contextmanager
 def atomic_media_output(path: Path) -> Generator[Path]:
     """Publish encoded media only after the encoder finishes successfully."""

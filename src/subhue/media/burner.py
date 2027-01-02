@@ -625,6 +625,14 @@ def burn(
         from ..schema.response import SubhueError
 
         raise SubhueError("BURN_VERIFY_FAILED", f"output verification failed: {exc}") from exc
+    if not overwrite and out.exists():
+        part.unlink(missing_ok=True)
+        raise SubhueError(
+            "OUTPUT_EXISTS",
+            f"output file already exists: {out}",
+            hint="pass --overwrite to replace it or choose a different --out path",
+            details={"output": str(out)},
+        )
     os.replace(part, out)
     return {
         "output": str(out),

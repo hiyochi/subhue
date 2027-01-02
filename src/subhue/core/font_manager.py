@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any
 
 import httpx
 import py7zr
+from filelock import FileLock
 
 ProgressCallback = Callable[[dict[str, Any]], None]
 
@@ -224,6 +226,17 @@ def _emit_progress(on_progress: ProgressCallback | None, event: dict[str, Any]) 
         pass
 
 
+def _font_manifest_lock(root: Path, *, timeout: float = 30.0) -> FileLock:
+    root.mkdir(parents=True, exist_ok=True)
+    return FileLock(str(root / ".manifest.lock"), timeout=timeout)
+
+
+def _font_entry_lock(root: Path, fid: str, *, timeout: float = 600.0) -> FileLock:
+    root.mkdir(parents=True, exist_ok=True)
+    safe = "".join(ch if (ch.isalnum() or ch in "-_.") else "_" for ch in fid)
+    return FileLock(str(root / f".font_{safe}.lock"), timeout=timeout)
+
+
 def _download_file(
     url: str,
     target: Path,
@@ -232,7 +245,7 @@ def _download_file(
     on_bytes: Callable[[int, int], None] | None = None,
 ) -> int:
     target.parent.mkdir(parents=True, exist_ok=True)
-    part = target.with_name(f"{target.name}.part")
+    part = target.with_name(f"{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.part")
     total_bytes = 0
     try:
         with httpx.stream("GET", url, follow_redirects=True, timeout=timeout) as resp:
@@ -477,7 +490,13 @@ def install_font_files_to_system(
                 skipped_conflicts.append({"source": str(src), "target": str(dst), "reason": "different_file_exists"})
                 continue
         if not dst.exists() or sha256_file(dst) != src_hash:
-            shutil.copy2(src, dst)
+            tmp_dst = dst.with_name(f".{dst.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+            try:
+                shutil.copy2(src, tmp_dst)
+                os.replace(tmp_dst, dst)
+            except BaseException:
+                tmp_dst.unlink(missing_ok=True)
+                raise
             changed = True
         installed_files.append(str(dst))
         if os.name == "nt":
@@ -844,8 +863,6 @@ def pull_fonts(
             "system_install_available": True,
         }
 
-    manifest = read_font_manifest(root)
-    manifest_fonts: dict[str, Any] = manifest.setdefault("fonts", {})
     installed: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
@@ -855,102 +872,114 @@ def pull_fonts(
     for idx, entry in enumerate(direct, start=1):
         fid = str(entry["id"])
         entry_dir = root / fid
-        raw_existing = manifest_fonts.get(fid)
-        existing: dict[str, Any] = raw_existing if isinstance(raw_existing, dict) else {}
-        existing_paths = [Path(m["path"]) for m in (existing.get("files") or []) if m.get("path")]
-        from ..export.fonts import is_variable_font_path
-
-        stale_variable = (entry.get("variable") is False) and any(is_variable_font_path(p) for p in existing_paths)
-        already_complete = (
-            bool(existing_paths)
-            and len(existing_paths) >= len(entry.get("files") or [])
-            and all(p.is_file() for p in existing_paths)
-            and not stale_variable
-        )
-        replaced = False
         _emit_progress(
             on_progress,
             {"event": "font_start", "font_id": fid, "index": idx, "total_fonts": total_direct},
         )
         try:
-            if already_complete and not force:
-                font_files = existing_paths
-                status_kind = "skipped"
-                dl_bytes = 0
-                ver = existing.get("version")
-                _emit_progress(
-                    on_progress,
-                    {"event": "font_skip", "font_id": fid, "index": idx, "total_fonts": total_direct},
+            with _font_entry_lock(root, fid):
+                with _font_manifest_lock(root):
+                    manifest = read_font_manifest(root)
+                    raw_existing = (manifest.get("fonts") or {}).get(fid)
+                    existing: dict[str, Any] = raw_existing if isinstance(raw_existing, dict) else {}
+                existing_paths = [Path(m["path"]) for m in (existing.get("files") or []) if m.get("path")]
+                from ..export.fonts import is_variable_font_path
+
+                stale_variable = (entry.get("variable") is False) and any(
+                    is_variable_font_path(p) for p in existing_paths
                 )
-            else:
-                res = _fetch_entry_into_dir(
-                    entry,
-                    entry_dir,
-                    mirror_prefix=mirror_prefix or None,
-                    on_progress=on_progress,
+                already_complete = (
+                    bool(existing_paths)
+                    and len(existing_paths) >= len(entry.get("files") or [])
+                    and all(p.is_file() for p in existing_paths)
+                    and not stale_variable
                 )
-                font_files = res["files"]
-                dl_bytes = res["bytes"]
-                ver = res.get("version")
-                replaced = bool(existing_paths)
-                new_resolved = {str(p.resolve()) for p in font_files}
-                if replaced:
-                    for old_path in existing_paths:
-                        if old_path.is_file() and str(old_path.resolve()) not in new_resolved:
-                            try:
-                                old_path.unlink()
-                            except OSError:
-                                pass
-                manifest_fonts[fid] = {
+                replaced = False
+                if already_complete and not force:
+                    font_files = existing_paths
+                    status_kind = "skipped"
+                    dl_bytes = 0
+                    ver = existing.get("version")
+                    updated_record = dict(existing) if existing else None
+                    _emit_progress(
+                        on_progress,
+                        {"event": "font_skip", "font_id": fid, "index": idx, "total_fonts": total_direct},
+                    )
+                else:
+                    res = _fetch_entry_into_dir(
+                        entry,
+                        entry_dir,
+                        mirror_prefix=mirror_prefix or None,
+                        on_progress=on_progress,
+                    )
+                    font_files = res["files"]
+                    dl_bytes = res["bytes"]
+                    ver = res.get("version")
+                    replaced = bool(existing_paths)
+                    new_resolved = {str(p.resolve()) for p in font_files}
+                    if replaced:
+                        for old_path in existing_paths:
+                            if old_path.is_file() and str(old_path.resolve()) not in new_resolved:
+                                try:
+                                    old_path.unlink()
+                                except OSError:
+                                    pass
+                    updated_record = {
+                        "id": fid,
+                        "display_name": entry.get("display_name"),
+                        "license": entry.get("license"),
+                        "version": ver,
+                        "family_names": entry.get("family_names") or [],
+                        "files": res["meta"],
+                        "system_files": existing.get("system_files") or [],
+                        "registry_values": existing.get("registry_values") or [],
+                    }
+                    status_kind = "installed"
+
+                sys_res = None
+                should_sync_system = install_system or (force and replaced and bool(existing.get("system_files")))
+                if should_sync_system:
+                    _emit_progress(
+                        on_progress,
+                        {"event": "system_install", "font_id": fid, "file_count": len(font_files)},
+                    )
+                    old_sys_files = list((updated_record or {}).get("system_files") or [])
+                    old_reg_vals = list((updated_record or {}).get("registry_values") or [])
+                    sys_res = install_font_files_to_system(
+                        font_files,
+                        existing_system_files=old_sys_files,
+                        sys_dir=sys_dir,
+                    )
+                    new_sys_set = {str(Path(p).resolve()) for p in sys_res["installed_files"]}
+                    stale_sys = [p for p in old_sys_files if str(Path(p).resolve()) not in new_sys_set]
+                    if stale_sys:
+                        stale_reg = [v for v in old_reg_vals if v not in sys_res["registry_values"]]
+                        _uninstall_system_files(stale_sys, stale_reg)
+                    if updated_record is not None:
+                        updated_record["system_files"] = sys_res["installed_files"]
+                        updated_record["registry_values"] = sys_res["registry_values"]
+                    system_conflicts.extend(sys_res["skipped_conflicts"])
+
+                if updated_record is not None:
+                    with _font_manifest_lock(root):
+                        latest_manifest = read_font_manifest(root)
+                        latest_manifest.setdefault("fonts", {})[fid] = updated_record
+                        write_font_manifest(root, latest_manifest)
+
+                item_summary = {
                     "id": fid,
                     "display_name": entry.get("display_name"),
-                    "license": entry.get("license"),
+                    "dir": str(entry_dir),
                     "version": ver,
-                    "family_names": entry.get("family_names") or [],
-                    "files": res["meta"],
-                    "system_files": existing.get("system_files") or [],
-                    "registry_values": existing.get("registry_values") or [],
+                    "file_count": len(font_files),
+                    "bytes": dl_bytes,
+                    "replaced": replaced,
+                    "installed_to_system": bool(sys_res and sys_res["installed_files"]),
                 }
-                status_kind = "installed"
-
-            sys_res = None
-            should_sync_system = install_system or (force and replaced and bool(existing.get("system_files")))
-            if should_sync_system:
-                _emit_progress(
-                    on_progress,
-                    {"event": "system_install", "font_id": fid, "file_count": len(font_files)},
-                )
-                old_sys_files = list(manifest_fonts.get(fid, {}).get("system_files") or [])
-                old_reg_vals = list(manifest_fonts.get(fid, {}).get("registry_values") or [])
-                sys_res = install_font_files_to_system(
-                    font_files,
-                    existing_system_files=old_sys_files,
-                    sys_dir=sys_dir,
-                )
-                new_sys_set = {str(Path(p).resolve()) for p in sys_res["installed_files"]}
-                stale_sys = [p for p in old_sys_files if str(Path(p).resolve()) not in new_sys_set]
-                if stale_sys:
-                    stale_reg = [v for v in old_reg_vals if v not in sys_res["registry_values"]]
-                    _uninstall_system_files(stale_sys, stale_reg)
-                manifest_fonts[fid]["system_files"] = sys_res["installed_files"]
-                manifest_fonts[fid]["registry_values"] = sys_res["registry_values"]
-                system_conflicts.extend(sys_res["skipped_conflicts"])
-
-            item_summary = {
-                "id": fid,
-                "display_name": entry.get("display_name"),
-                "dir": str(entry_dir),
-                "version": ver,
-                "file_count": len(font_files),
-                "bytes": dl_bytes,
-                "replaced": replaced,
-                "installed_to_system": bool(sys_res and sys_res["installed_files"]),
-            }
-            if status_kind == "installed":
-                installed.append(item_summary)
-            else:
-                skipped.append(item_summary)
-            write_font_manifest(root, manifest)
+                if status_kind == "installed":
+                    installed.append(item_summary)
+                else:
+                    skipped.append(item_summary)
         except SubhueError as exc:
             _emit_progress(on_progress, {"event": "font_error", "font_id": fid, "message": exc.message})
             failed.append({"id": fid, "code": exc.error_code, "message": exc.message})
@@ -991,44 +1020,45 @@ def install_managed_fonts_to_system(
     sys_dir: Path | None = None,
 ) -> dict[str, Any]:
     root = managed_fonts_dir(cfg)
-    manifest = read_font_manifest(root)
-    manifest_fonts: dict[str, Any] = manifest.get("fonts") or {}
-    if ids or pack:
-        selected_ids = [str(e["id"]) for e in resolve_font_selection(ids, pack)]
-    else:
-        selected_ids = sorted(manifest_fonts.keys())
-
     target_dir = sys_dir if sys_dir is not None else system_user_font_dir()
     installed: list[dict[str, Any]] = []
     missing_managed: list[str] = []
     conflicts: list[dict[str, str]] = []
 
-    for fid in selected_ids:
-        rec = manifest_fonts.get(fid)
-        if not isinstance(rec, dict):
-            missing_managed.append(fid)
-            continue
-        files = [Path(m["path"]) for m in (rec.get("files") or []) if m.get("path") and Path(m["path"]).is_file()]
-        if not files:
-            missing_managed.append(fid)
-            continue
-        sys_res = install_font_files_to_system(
-            files,
-            existing_system_files=rec.get("system_files") or [],
-            sys_dir=target_dir,
-        )
-        rec["system_files"] = sys_res["installed_files"]
-        rec["registry_values"] = sys_res["registry_values"]
-        conflicts.extend(sys_res["skipped_conflicts"])
-        installed.append(
-            {
-                "id": fid,
-                "files": sys_res["installed_files"],
-                "registry_values": sys_res["registry_values"],
-            }
-        )
+    with _font_manifest_lock(root):
+        manifest = read_font_manifest(root)
+        manifest_fonts: dict[str, Any] = manifest.get("fonts") or {}
+        if ids or pack:
+            selected_ids = [str(e["id"]) for e in resolve_font_selection(ids, pack)]
+        else:
+            selected_ids = sorted(manifest_fonts.keys())
 
-    write_font_manifest(root, manifest)
+        for fid in selected_ids:
+            rec = manifest_fonts.get(fid)
+            if not isinstance(rec, dict):
+                missing_managed.append(fid)
+                continue
+            files = [Path(m["path"]) for m in (rec.get("files") or []) if m.get("path") and Path(m["path"]).is_file()]
+            if not files:
+                missing_managed.append(fid)
+                continue
+            sys_res = install_font_files_to_system(
+                files,
+                existing_system_files=rec.get("system_files") or [],
+                sys_dir=target_dir,
+            )
+            rec["system_files"] = sys_res["installed_files"]
+            rec["registry_values"] = sys_res["registry_values"]
+            conflicts.extend(sys_res["skipped_conflicts"])
+            installed.append(
+                {
+                    "id": fid,
+                    "files": sys_res["installed_files"],
+                    "registry_values": sys_res["registry_values"],
+                }
+            )
+
+        write_font_manifest(root, manifest)
     return {
         "ok": True,
         "system_dir": str(target_dir),
@@ -1046,40 +1076,42 @@ def remove_managed_fonts(
     system_only: bool = False,
 ) -> dict[str, Any]:
     root = managed_fonts_dir(cfg)
-    manifest = read_font_manifest(root)
-    manifest_fonts: dict[str, Any] = manifest.get("fonts") or {}
     removed: list[dict[str, Any]] = []
     not_found: list[str] = []
 
-    for fid in ids:
-        rec = manifest_fonts.get(fid)
-        entry_dir = root / fid
-        if not isinstance(rec, dict) and not entry_dir.exists():
-            not_found.append(fid)
-            continue
-        sys_cleanup = {"removed_files": [], "removed_registry": []}
-        if isinstance(rec, dict) and not keep_system:
-            sys_cleanup = _uninstall_system_files(
-                list(rec.get("system_files") or []),
-                list(rec.get("registry_values") or []),
-            )
-            rec["system_files"] = []
-            rec["registry_values"] = []
-        removed_dir = False
-        if not system_only:
-            if entry_dir.is_dir():
-                shutil.rmtree(entry_dir, ignore_errors=True)
-                removed_dir = True
-            manifest_fonts.pop(fid, None)
-        removed.append(
-            {
-                "id": fid,
-                "removed_managed_dir": removed_dir,
-                **sys_cleanup,
-            }
-        )
+    with _font_manifest_lock(root):
+        manifest = read_font_manifest(root)
+        manifest_fonts: dict[str, Any] = manifest.get("fonts") or {}
 
-    write_font_manifest(root, manifest)
+        for fid in ids:
+            rec = manifest_fonts.get(fid)
+            entry_dir = root / fid
+            if not isinstance(rec, dict) and not entry_dir.exists():
+                not_found.append(fid)
+                continue
+            sys_cleanup = {"removed_files": [], "removed_registry": []}
+            if isinstance(rec, dict) and not keep_system:
+                sys_cleanup = _uninstall_system_files(
+                    list(rec.get("system_files") or []),
+                    list(rec.get("registry_values") or []),
+                )
+                rec["system_files"] = []
+                rec["registry_values"] = []
+            removed_dir = False
+            if not system_only:
+                if entry_dir.is_dir():
+                    shutil.rmtree(entry_dir, ignore_errors=True)
+                    removed_dir = True
+                manifest_fonts.pop(fid, None)
+            removed.append(
+                {
+                    "id": fid,
+                    "removed_managed_dir": removed_dir,
+                    **sys_cleanup,
+                }
+            )
+
+        write_font_manifest(root, manifest)
     return {"ok": True, "removed": removed, "not_found": not_found}
 
 

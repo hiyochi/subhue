@@ -382,6 +382,19 @@ def _impl_export(
                     details={"output": str(target)},
                 )
 
+    from ..core.workspace import write_text_atomic
+
+    def _safe_write_export(target_path: Path, content: str, *, encoding: str, allow_overwrite: bool) -> None:
+        try:
+            write_text_atomic(target_path, content, encoding=encoding, overwrite=allow_overwrite)
+        except FileExistsError as exc:
+            raise SubhueError(
+                "OUTPUT_EXISTS",
+                f"output file already exists: {target_path}",
+                hint="pass --overwrite to replace it or choose a different --out path",
+                details={"output": str(target_path)},
+            ) from exc
+
     if fmt in {"json", "jsonl"}:
         target = targets[fmt]
         target_lang = plan.translation_language
@@ -405,10 +418,20 @@ def _impl_export(
                 "speakers": {k: v.model_dump(mode="json") for k, v in ir.speakers.items()},
                 "segments": seg_items,
             }
-            target.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            _safe_write_export(
+                target,
+                json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+                allow_overwrite=True,
+            )
         else:
             lines = [json.dumps(item, ensure_ascii=False) for item in seg_items]
-            target.write_text(("\n".join(lines) + "\n") if lines else "", encoding="utf-8")
+            _safe_write_export(
+                target,
+                ("\n".join(lines) + "\n") if lines else "",
+                encoding="utf-8",
+                allow_overwrite=True,
+            )
         return {
             "ok": True,
             "workspace": str(ws.run_dir),
@@ -431,10 +454,16 @@ def _impl_export(
     )
     files: dict[str, str] = {}
     editable_meta: dict[str, Any] | None = None
+    allow_export_overwrite = effective_overwrite or editable
     for f in formats:
         target = targets[f]
         if f == "ass":
-            target.write_text(rendered_info["rendered"]["ass_text"], encoding="utf-8-sig")
+            _safe_write_export(
+                target,
+                rendered_info["rendered"]["ass_text"],
+                encoding="utf-8-sig",
+                allow_overwrite=allow_export_overwrite,
+            )
             if editable:
                 editable_meta = {
                     "base_revision": ir.revision,
@@ -447,9 +476,19 @@ def _impl_export(
                 write_json_atomic(sidecar, editable_meta)
                 files["meta"] = str(sidecar)
         elif f == "srt":
-            target.write_text(render_srt(ir, rendered_info["plan"]), encoding="utf-8")
+            _safe_write_export(
+                target,
+                render_srt(ir, rendered_info["plan"]),
+                encoding="utf-8",
+                allow_overwrite=allow_export_overwrite,
+            )
         else:
-            target.write_text(render_vtt(ir, rendered_info["plan"]), encoding="utf-8")
+            _safe_write_export(
+                target,
+                render_vtt(ir, rendered_info["plan"]),
+                encoding="utf-8",
+                allow_overwrite=allow_export_overwrite,
+            )
         files[f] = str(target)
     payload: dict[str, Any] = {
         "ok": True,
@@ -1125,72 +1164,91 @@ def _impl_mux(
         text_parts.append(badge.text)
     raw_text = "".join(text_parts)
     text = raw_text + escape_ass_text(raw_text)
-    subset_dir = ws.run_dir / "mux_fonts"
+    mux_fonts_parent = ws.run_dir / "mux_fonts"
+    subset_dir = mux_fonts_parent / uuid.uuid4().hex[:8]
     subset_dir.mkdir(parents=True, exist_ok=True)
-    attachments: list[tuple[Path, str]] = []
-    families_meta = font_check.get("resolved", {})
-    for family, meta in families_meta.items():
-        safe_name = "".join(ch if ch.isalnum() else "_" for ch in family)
-        target = subset_font(
-            meta["path"],
-            text,
-            subset_dir / f"{safe_name}.ttf",
-            font_number=meta.get("font_number", 0),
-            family_hint=family,
-        )
-        mime = "font/otf" if target.suffix.lower() == ".otf" else "font/ttf"
-        attachments.append((target, mime))
-    sub_path = subset_dir / "sub.ass"
-    sub_path.write_text(rendered_info["rendered"]["ass_text"], encoding="utf-8-sig")
-    src = str(Path(ws.manifest["video"]["path"]).resolve())
-    src_streams = _probe_streams_summary(src, cfg)
-    existing_sub_count = sum(1 for s in src_streams if s.get("codec_type") == "subtitle")
-    if out:
-        out_path = Path(out).expanduser()
-    else:
-        tag = _subtitle_lang_tag(plan.display_mode, ir, plan.translation_language)
-        out_path = ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.{tag}.mux.mkv"
-    if out_path.resolve() == Path(src).resolve():
-        raise SubhueError("OUTPUT_OVERWRITES_SOURCE", "refusing to overwrite source")
-    if out_path.exists() and not effective_overwrite:
-        raise SubhueError(
-            "OUTPUT_EXISTS",
-            f"output file already exists: {out_path}",
-            hint="pass --overwrite to replace it or choose a different --out path",
-            details={"output": str(out_path)},
-        )
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    part = out_path.with_name(f"{out_path.name}.{uuid.uuid4().hex[:8]}.part.mkv")
-    args: list[str] = ["-y", "-v", "error", "-i", src, "-i", str(sub_path)]
-    # Copy all input streams verbatim; only encode & tag the newly appended subtitle track.
-    args += ["-map", "0", "-map", "1:0", "-c", "copy", f"-c:s:{existing_sub_count}", "ass"]
-    new_sub_lang = _sanitize_slug(plan.translation_language) if plan.display_mode == "translated_only" else "und"
-    args += [
-        f"-metadata:s:s:{existing_sub_count}",
-        f"language={new_sub_lang}",
-        f"-metadata:s:s:{existing_sub_count}",
-        f"title=Subhue ({plan.display_mode})",
-    ]
-    for att, mime in attachments:
+    import shutil
+
+    try:
+        attachments: list[tuple[Path, str]] = []
+        families_meta = font_check.get("resolved", {})
+        for family, meta in families_meta.items():
+            safe_name = "".join(ch if ch.isalnum() else "_" for ch in family)
+            target = subset_font(
+                meta["path"],
+                text,
+                subset_dir / f"{safe_name}.ttf",
+                font_number=meta.get("font_number", 0),
+                family_hint=family,
+            )
+            mime = "font/otf" if target.suffix.lower() == ".otf" else "font/ttf"
+            attachments.append((target, mime))
+        sub_path = subset_dir / "sub.ass"
+        sub_path.write_text(rendered_info["rendered"]["ass_text"], encoding="utf-8-sig")
+        src = str(Path(ws.manifest["video"]["path"]).resolve())
+        src_streams = _probe_streams_summary(src, cfg)
+        existing_sub_count = sum(1 for s in src_streams if s.get("codec_type") == "subtitle")
+        if out:
+            out_path = Path(out).expanduser()
+        else:
+            tag = _subtitle_lang_tag(plan.display_mode, ir, plan.translation_language)
+            out_path = ws.project_dir / f"{Path(ws.manifest['video']['name']).stem}.{tag}.mux.mkv"
+        if out_path.resolve() == Path(src).resolve():
+            raise SubhueError("OUTPUT_OVERWRITES_SOURCE", "refusing to overwrite source")
+        if out_path.exists() and not effective_overwrite:
+            raise SubhueError(
+                "OUTPUT_EXISTS",
+                f"output file already exists: {out_path}",
+                hint="pass --overwrite to replace it or choose a different --out path",
+                details={"output": str(out_path)},
+            )
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        part = out_path.with_name(f"{out_path.name}.{uuid.uuid4().hex[:8]}.part.mkv")
+        args: list[str] = ["-y", "-v", "error", "-i", src, "-i", str(sub_path)]
+        # Copy all input streams verbatim; only encode & tag the newly appended subtitle track.
+        args += ["-map", "0", "-map", "1:0", "-c", "copy", f"-c:s:{existing_sub_count}", "ass"]
+        new_sub_lang = _sanitize_slug(plan.translation_language) if plan.display_mode == "translated_only" else "und"
         args += [
-            "-attach",
-            str(att),
-            "-metadata:s:t",
-            f"mimetype={mime}",
-            "-metadata:s:t",
-            f"filename={att.name}",
+            f"-metadata:s:s:{existing_sub_count}",
+            f"language={new_sub_lang}",
+            f"-metadata:s:s:{existing_sub_count}",
+            f"title=Subhue ({plan.display_mode})",
         ]
-    args += ["-map_chapters", "0", "-map_metadata", "0", str(part)]
-    run_binary(cfg, "ffmpeg", args, timeout=7200)
-    if not part.is_file():
-        raise SubhueError("MUX_FAILED", "ffmpeg produced no output")
-    probed = probe_media(part, cfg)
-    if probed.get("duration_ms", 0) <= 0:
-        part.unlink(missing_ok=True)
-        raise SubhueError("MUX_VERIFY_FAILED", "muxed output has zero duration")
-    out_tracks = _probe_streams_summary(part, cfg)
-    total_sub_count = sum(1 for s in out_tracks if s.get("codec_type") == "subtitle")
-    os.replace(part, out_path)
+        for att, mime in attachments:
+            args += [
+                "-attach",
+                str(att),
+                "-metadata:s:t",
+                f"mimetype={mime}",
+                "-metadata:s:t",
+                f"filename={att.name}",
+            ]
+        args += ["-map_chapters", "0", "-map_metadata", "0", str(part)]
+        run_binary(cfg, "ffmpeg", args, timeout=7200)
+        if not part.is_file():
+            raise SubhueError("MUX_FAILED", "ffmpeg produced no output")
+        probed = probe_media(part, cfg)
+        if probed.get("duration_ms", 0) <= 0:
+            part.unlink(missing_ok=True)
+            raise SubhueError("MUX_VERIFY_FAILED", "muxed output has zero duration")
+        out_tracks = _probe_streams_summary(part, cfg)
+        total_sub_count = sum(1 for s in out_tracks if s.get("codec_type") == "subtitle")
+        if not effective_overwrite and out_path.exists():
+            part.unlink(missing_ok=True)
+            raise SubhueError(
+                "OUTPUT_EXISTS",
+                f"output file already exists: {out_path}",
+                hint="pass --overwrite to replace it or choose a different --out path",
+                details={"output": str(out_path)},
+            )
+        os.replace(part, out_path)
+    finally:
+        shutil.rmtree(subset_dir, ignore_errors=True)
+        try:
+            if mux_fonts_parent.is_dir() and not any(mux_fonts_parent.iterdir()):
+                mux_fonts_parent.rmdir()
+        except OSError:
+            pass
     record_fx_plan_usage(ws, "mux", resolved_fx_plan, rendered_info["plan"])
     record_stage_metric(ws, "mux", duration_ms=round((time.perf_counter() - t0_mux) * 1000))
     return {

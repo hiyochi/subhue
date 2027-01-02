@@ -272,7 +272,7 @@ def impl_prefetch_shots(
     fps: float = 10.0,
     async_: bool = False,
 ) -> dict[str, Any]:
-    from ..core.workspace import read_json, write_json_atomic
+    from ..core.workspace import read_json
     from .common import start_background
 
     t0 = time.perf_counter()
@@ -324,8 +324,10 @@ def impl_prefetch_shots(
         cache_data=cache_data,
     )
     if dirty:
+        from ..core.cache import merge_json_locked
+
         try:
-            write_json_atomic(cache_path, cache_data)
+            merge_json_locked(cache_path, cache_data)
         except Exception:
             pass
     total_ms = round((time.perf_counter() - t0) * 1000)
@@ -366,7 +368,7 @@ def impl_refine_timing(
 ) -> dict[str, Any]:
     import sys
 
-    from ..core.workspace import read_json, write_json_atomic
+    from ..core.workspace import read_json
     from .common import start_background
 
     t0 = time.perf_counter()
@@ -469,8 +471,10 @@ def impl_refine_timing(
             print(f"[refine-timing] detected {len(intervals)} VAD interval(s)", file=sys.stderr, flush=True)
         vad_ms = round((time.perf_counter() - t_vad) * 1000)
     if cache_dirty:
+        from ..core.cache import merge_json_locked
+
         try:
-            write_json_atomic(cache_path, cache_data)
+            merge_json_locked(cache_path, cache_data)
         except Exception:
             pass
     t_refine = time.perf_counter()

@@ -67,19 +67,41 @@ def file_sha256(path: str | Path) -> str:
     return hasher.hexdigest()
 
 
-def write_json_atomic(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    for attempt in range(5):
+def _replace_with_retry(src: Path, dst: Path, *, attempts: int = 5) -> None:
+    for attempt in range(attempts):
         try:
-            os.replace(tmp, path)
+            os.replace(src, dst)
             return
         except PermissionError:
-            if attempt == 4:
-                tmp.unlink(missing_ok=True)
+            if attempt == attempts - 1:
+                src.unlink(missing_ok=True)
                 raise
             time.sleep(0.05 * (attempt + 1))
+
+
+def write_text_atomic(path: Path, content: str, *, encoding: str = "utf-8", overwrite: bool = True) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}")
+    tmp.write_text(content, encoding=encoding)
+    if overwrite:
+        _replace_with_retry(tmp, path)
+        return
+    try:
+        os.link(tmp, path)
+    except FileExistsError:
+        tmp.unlink(missing_ok=True)
+        raise
+    except OSError:
+        if path.exists():
+            tmp.unlink(missing_ok=True)
+            raise FileExistsError(str(path))
+        _replace_with_retry(tmp, path)
+    else:
+        tmp.unlink(missing_ok=True)
+
+
+def write_json_atomic(path: Path, data: Any) -> None:
+    write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8", overwrite=True)
 
 
 def read_json(path: Path) -> Any:
@@ -103,7 +125,7 @@ def _write_gzip_json_atomic(path: Path, data: Any) -> None:
     compressed = gzip.compress(payload, compresslevel=6)
     tmp = path.with_suffix(path.suffix + f".{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
     tmp.write_bytes(compressed)
-    os.replace(tmp, path)
+    _replace_with_retry(tmp, path)
 
 
 def read_snapshot_json(path: Path) -> Any:
@@ -136,39 +158,42 @@ class Workspace:
         if run_name:
             base = f"{base}_{safe_slug(run_name)}"
         runs_dir = configured_runs_dir(root)
+        runs_dir.mkdir(parents=True, exist_ok=True)
         run_dir = runs_dir / base
-        if run_name is None and not run_dir.exists() and runs_dir.is_dir():
-            for candidate in runs_dir.iterdir():
-                mpath = candidate / "manifest.json"
-                if not mpath.is_file():
-                    continue
-                try:
-                    manifest = read_json(mpath)
-                except Exception:
-                    continue
-                vinfo = manifest.get("video", {})
-                if vinfo.get("fingerprint") == fingerprint and not manifest.get("run_name"):
-                    run_dir = candidate
-                    break
-        run_dir.mkdir(parents=True, exist_ok=True)
-        if not (run_dir / "manifest.json").is_file():
-            manifest = {
-                "schema_version": SCHEMA_VERSION,
-                "video": {
-                    "path": str(video),
-                    "name": video.name,
-                    "fingerprint": fingerprint,
-                    "slug": safe_slug(video.stem),
-                },
-                "run_name": run_name,
-                "media": None,
-                "stages": {},
-                "frozen": False,
-                "current_revision": 0,
-                "created_at": now_iso(),
-                "updated_at": now_iso(),
-            }
-            write_json_atomic(run_dir / "manifest.json", manifest)
+        with FileLock(str(runs_dir / ".create.lock"), timeout=30.0):
+            if run_name is None and not run_dir.exists() and runs_dir.is_dir():
+                for candidate in runs_dir.iterdir():
+                    mpath = candidate / "manifest.json"
+                    if not mpath.is_file():
+                        continue
+                    try:
+                        manifest = read_json(mpath)
+                    except Exception:
+                        continue
+                    vinfo = manifest.get("video", {})
+                    if vinfo.get("fingerprint") == fingerprint and not manifest.get("run_name"):
+                        run_dir = candidate
+                        break
+            run_dir.mkdir(parents=True, exist_ok=True)
+            with FileLock(str(run_dir / ".lock"), timeout=30.0):
+                if not (run_dir / "manifest.json").is_file():
+                    manifest = {
+                        "schema_version": SCHEMA_VERSION,
+                        "video": {
+                            "path": str(video),
+                            "name": video.name,
+                            "fingerprint": fingerprint,
+                            "slug": safe_slug(video.stem),
+                        },
+                        "run_name": run_name,
+                        "media": None,
+                        "stages": {},
+                        "frozen": False,
+                        "current_revision": 0,
+                        "created_at": now_iso(),
+                        "updated_at": now_iso(),
+                    }
+                    write_json_atomic(run_dir / "manifest.json", manifest)
         return cls(root, run_dir)
 
     @classmethod
@@ -250,6 +275,16 @@ class Workspace:
             yield
         finally:
             self._lock.release()
+
+    def is_locked(self) -> bool:
+        """Non-blocking probe whether another process holds this workspace lock."""
+        try:
+            self._lock.acquire(timeout=0.0)
+        except Timeout:
+            return True
+        else:
+            self._lock.release()
+            return False
 
     @property
     def media(self) -> dict[str, Any] | None:
@@ -608,7 +643,7 @@ class Workspace:
                     pass
 
 
-SCRATCH_DIRS = ("burn_stage", "burn_stage_preview")
+SCRATCH_DIRS = ("burn_stage", "burn_stage_preview", "mux_fonts")
 DISPOSABLE_MEDIA_EXTS = {
     ".wav",
     ".m4a",

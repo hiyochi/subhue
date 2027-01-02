@@ -466,7 +466,13 @@ def test_align_section_prefers_fresh_04_aligned_over_02_proposed(tmp_path: Path,
     )
     monkeypatch.setattr(pipeline_cmd, "run_alignment", _fake_align)
     monkeypatch.setattr(pipeline_cmd, "detect_speech_intervals_auto", lambda *_a, **_kw: [])
-    monkeypatch.setattr(pipeline_cmd, "extract_audio", lambda *_a, **_kw: tmp_path / "a.wav")
+
+    def _fake_extract(_media, out_wav: Path, *_a, **_kw) -> Path:
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        out_wav.write_bytes(b"RIFF" + b"0" * 64)
+        return out_wav
+
+    monkeypatch.setattr(pipeline_cmd, "extract_audio", _fake_extract)
 
     res = pipeline_cmd._impl_align(None, str(ws.run_dir), section="00:00-00:04", vocal_sep=False)
     assert res["base_stage"] == "04_aligned"

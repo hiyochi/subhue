@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
-from ..core.cache import stem_vocals_path
+from ..core.cache import media_chunks_dir, path_lock, stem_vocals_path
 from ..core.runner import run_worker
+from ..core.workspace import write_json_atomic
 from .ffmpeg import extract_stereo_source
 
 VOCAL_SEP_ENGINES = {"demucs", "audio-separator"}
@@ -65,63 +68,69 @@ def separate_vocals(
     target = stem_vocals_path(workspace_dir)
     meta_path = target.with_suffix(".meta.json")
     expected_meta = {"engine": chosen_engine, "model": resolved_model or None}
-    if reuse and target.is_file() and target.stat().st_size > 0:
-        meta_matches = False
+
+    def _cached_stem_ok() -> bool:
+        if not (reuse and target.is_file() and target.stat().st_size > 0):
+            return False
         if meta_path.is_file():
             try:
                 saved_meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                meta_matches = (
+                return (
                     saved_meta.get("engine") == expected_meta["engine"]
                     and saved_meta.get("model") == expected_meta["model"]
                 )
             except Exception:
-                meta_matches = False
-        elif chosen_engine == "demucs" and not resolved_model:
-            # Backward compatibility for stems produced before sidecar metadata existed.
-            meta_matches = True
-        if meta_matches:
+                return False
+        # Backward compatibility for stems produced before sidecar metadata existed.
+        return chosen_engine == "demucs" and not resolved_model
+
+    if _cached_stem_ok():
+        return {"path": str(target), "cached": True, "engine": chosen_engine}
+
+    with path_lock(target, timeout=7200):
+        if _cached_stem_ok():
             return {"path": str(target), "cached": True, "engine": chosen_engine}
-    from ..core.cache import media_chunks_dir
+        tmp_out = target.with_name(f"{target.stem}.{os.getpid()}.{uuid.uuid4().hex[:8]}.part.wav")
+        try:
+            with tempfile.TemporaryDirectory(prefix=".sep_in_", dir=media_chunks_dir(workspace_dir)) as tmp_in_dir:
+                input_wav = Path(tmp_in_dir) / "input_stereo.wav"
+                extract_stereo_source(
+                    media_path,
+                    input_wav,
+                    cfg,
+                    offset_ms=offset_ms,
+                    audio_stream_index=audio_stream_index,
+                )
+                payload: dict[str, Any] = {
+                    "input_path": str(input_wav),
+                    "output_path": str(tmp_out),
+                    "engine": chosen_engine,
+                }
+                if resolved_model:
+                    payload["model_filename"] = resolved_model
+                res = run_worker(
+                    "vocal-sep",
+                    "vocal_sep",
+                    payload,
+                    cfg,
+                    timeout=7200,
+                )
+            if not tmp_out.is_file():
+                from ..schema.response import SubhueError
 
-    input_wav = media_chunks_dir(workspace_dir) / "input_stereo.wav"
-    input_wav.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = target.with_suffix(".part.wav")
-    try:
-        extract_stereo_source(
-            media_path,
-            input_wav,
-            cfg,
-            offset_ms=offset_ms,
-            audio_stream_index=audio_stream_index,
-        )
-        payload: dict[str, Any] = {
-            "input_path": str(input_wav),
-            "output_path": str(tmp_out),
-            "engine": chosen_engine,
-        }
-        if resolved_model:
-            payload["model_filename"] = resolved_model
-        res = run_worker(
-            "vocal-sep",
-            "vocal_sep",
-            payload,
-            cfg,
-            timeout=7200,
-        )
-        if not tmp_out.is_file():
-            from ..schema.response import SubhueError
-
-            raise SubhueError("VOCAL_SEP_FAILED", "vocal separation produced no output")
-        os.replace(tmp_out, target)
-        meta_path.write_text(
-            json.dumps({"engine": res.get("engine") or chosen_engine, "model": resolved_model or None}),
-            encoding="utf-8",
-        )
-        out: dict[str, Any] = {"path": str(target), "cached": False, "engine": res.get("engine") or chosen_engine}
-        if res.get("model"):
-            out["model"] = res["model"]
-        return out
-    finally:
-        input_wav.unlink(missing_ok=True)
-        if tmp_out.is_file():
-            tmp_out.unlink(missing_ok=True)
+                raise SubhueError("VOCAL_SEP_FAILED", "vocal separation produced no output")
+            os.replace(tmp_out, target)
+            write_json_atomic(
+                meta_path, {"engine": res.get("engine") or chosen_engine, "model": resolved_model or None}
+            )
+            out: dict[str, Any] = {
+                "path": str(target),
+                "cached": False,
+                "engine": res.get("engine") or chosen_engine,
+            }
+            if res.get("model"):
+                out["model"] = res["model"]
+            return out
+        finally:
+            if tmp_out.is_file():
+                tmp_out.unlink(missing_ok=True)

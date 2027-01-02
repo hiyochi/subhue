@@ -364,19 +364,26 @@ def _impl_cleanup(
             details={"options": list(VALID_CLEANUP_LEVELS)},
         )
     ws = Workspace.find(project_dir(), video_path=video, work_dir=work_dir)
-    if chosen_level == "all":
-        running_jobs = [
-            j
-            for j in list_jobs(ws.project_dir)
-            if j.get("workspace") == str(ws.run_dir) and j.get("status") == "running"
-        ]
-        if running_jobs:
-            raise SubhueError(
-                "WORKSPACE_BUSY",
-                f"cannot purge workspace with running job(s): {[j['job_id'] for j in running_jobs]}",
-                exit_code=EXIT_USAGE,
-                hint="wait for or cancel running jobs first",
-            )
+    ws_resolved = ws.run_dir.resolve()
+    running_jobs = [
+        j
+        for j in list_jobs(ws.project_dir)
+        if j.get("workspace") and Path(str(j["workspace"])).resolve() == ws_resolved and j.get("status") == "running"
+    ]
+    if running_jobs:
+        raise SubhueError(
+            "WORKSPACE_BUSY",
+            f"cannot clean workspace with running job(s): {[j['job_id'] for j in running_jobs]}",
+            exit_code=EXIT_USAGE,
+            hint="wait for or cancel running jobs first",
+        )
+    if not dry_run and ws.is_locked():
+        raise SubhueError(
+            "WORKSPACE_BUSY",
+            f"workspace is currently locked by another process: {ws.run_dir}",
+            exit_code=EXIT_USAGE,
+            hint="wait for the active command to finish before running cleanup",
+        )
 
     removed_levels: set[str] = set()
     targets: list[Path] = []
@@ -495,7 +502,7 @@ def _impl_gc(
     remote_removed: list[dict] = []
 
     for ws in runs:
-        if str(ws.run_dir.resolve()) in active_ws:
+        if str(ws.run_dir.resolve()) in active_ws or ws.is_locked():
             skipped_active.append(str(ws.run_dir))
             continue
 

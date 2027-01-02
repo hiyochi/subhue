@@ -181,16 +181,19 @@ def _impl_batch(
     started_at = now_iso()
 
     def _persist_state() -> None:
-        write_json_atomic(
-            state_path,
-            {
-                "started_at": started_at,
-                "updated_at": now_iso(),
-                "check_only": check_only,
-                "summary": _summarize(results),
-                "jobs": results,
-            },
-        )
+        from ..core.cache import path_lock
+
+        with path_lock(state_path, timeout=15.0):
+            write_json_atomic(
+                state_path,
+                {
+                    "started_at": started_at,
+                    "updated_at": now_iso(),
+                    "check_only": check_only,
+                    "summary": _summarize(results),
+                    "jobs": results,
+                },
+            )
 
     prev_env = os.environ.get("SUBHUE_NON_INTERACTIVE")
     os.environ["SUBHUE_NON_INTERACTIVE"] = "1"
@@ -406,7 +409,10 @@ def _impl_batch(
         "summary": summary,
         "jobs": results,
     }
-    write_json_atomic(state_path, payload)
+    from ..core.cache import path_lock
+
+    with path_lock(state_path, timeout=15.0):
+        write_json_atomic(state_path, payload)
     if summary["blocked"] > 0:
         raise SubhueError(
             "BATCH_PARTIAL_FAILURE",

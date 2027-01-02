@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 import statistics
 from pathlib import Path
 from typing import Any
@@ -239,18 +238,26 @@ def detect_safe_zones(
     *,
     samples: int = 4,
 ) -> dict[str, Any]:
+    import tempfile
+
     width = int(media.get("display_width") or media.get("coded_width") or 1920)
     height = int(media.get("display_height") or media.get("coded_height") or 1080)
     duration_ms = int(media.get("duration_ms") or 0)
-    tmp_dir = work_dir / "previews" / "_safe_zone_tmp"
+    previews_dir = work_dir / "previews"
+    previews_dir.mkdir(parents=True, exist_ok=True)
     images: list[Image.Image] = []
     try:
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        for idx, at_ms in enumerate(sample_timestamps(duration_ms, samples)):
-            frame_path = tmp_dir / f"s_{idx:02d}.png"
-            extract_frame(video_path, frame_path, cfg, at_ms=at_ms, scale_width=320)
-            with Image.open(frame_path) as raw:
-                images.append(raw.convert("RGB"))
-        return detect_safe_zones_from_images(images, width, height)
+        with tempfile.TemporaryDirectory(prefix="_safe_zone_", dir=previews_dir) as tmp_str:
+            tmp_dir = Path(tmp_str)
+            for idx, at_ms in enumerate(sample_timestamps(duration_ms, samples)):
+                frame_path = tmp_dir / f"s_{idx:02d}.png"
+                extract_frame(video_path, frame_path, cfg, at_ms=at_ms, scale_width=320)
+                with Image.open(frame_path) as raw:
+                    images.append(raw.convert("RGB"))
+            return detect_safe_zones_from_images(images, width, height)
     finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        try:
+            if previews_dir.is_dir() and not any(previews_dir.iterdir()):
+                previews_dir.rmdir()
+        except OSError:
+            pass

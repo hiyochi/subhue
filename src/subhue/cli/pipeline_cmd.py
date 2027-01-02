@@ -1095,7 +1095,7 @@ def _prepare_align_audio(
     else:
         wav_name = "align_16k.wav"
         analysis_wav_name = "analysis_16k.wav"
-    from ..core.cache import find_media_chunk_file, media_chunks_dir
+    from ..core.cache import atomic_media_output, find_media_chunk_file, media_chunks_dir, merge_json_locked, path_lock
 
     align_wav = media_chunks_dir(ws.run_dir) / wav_name
     use_dynaudnorm = (not want_vocal_sep) if dynaudnorm is None else (dynaudnorm and not want_vocal_sep)
@@ -1117,23 +1117,34 @@ def _prepare_align_audio(
         align_wav = existing_wav
         audio_reused = True
     elif not _audio_cache_matches(align_wav, sig, require_newer_than_source=want_vocal_sep):
-        t_extract = time.perf_counter()
-        extract_audio(
-            source,
-            align_wav,
-            cfg,
-            sample_rate=16000,
-            mono=True,
-            audio_stream_index=stream_index,
-            offset_ms=offset_ms,
-            center=center,
-            dynaudnorm=use_dynaudnorm,
-        )
-        audio_extract_ms = round((time.perf_counter() - t_extract) * 1000)
-        _write_audio_cache_sig(align_wav, sig)
+        with path_lock(align_wav, timeout=1800):
+            existing_wav = find_media_chunk_file(ws.run_dir, wav_name, analysis_wav_name)
+            if existing_wav is not None and _audio_cache_matches(
+                existing_wav, sig, require_newer_than_source=want_vocal_sep
+            ):
+                align_wav = existing_wav
+                audio_reused = True
+            elif not _audio_cache_matches(align_wav, sig, require_newer_than_source=want_vocal_sep):
+                t_extract = time.perf_counter()
+                with atomic_media_output(align_wav) as staged:
+                    extract_audio(
+                        source,
+                        staged,
+                        cfg,
+                        sample_rate=16000,
+                        mono=True,
+                        audio_stream_index=stream_index,
+                        offset_ms=offset_ms,
+                        center=center,
+                        dynaudnorm=use_dynaudnorm,
+                    )
+                audio_extract_ms = round((time.perf_counter() - t_extract) * 1000)
+                _write_audio_cache_sig(align_wav, sig)
+            else:
+                audio_reused = True
     else:
         audio_reused = True
-    from ..core.workspace import read_json, write_json_atomic
+    from ..core.workspace import read_json
     from .pipeline_stages import _file_sig
 
     cache_path = ws.run_dir / "chunks" / "meta" / "refine_cache.json"
@@ -1155,9 +1166,10 @@ def _prepare_align_audio(
         vad_cached = True
     else:
         intervals = detect_speech_intervals_auto(align_wav, cfg)
-        cache_data["vad"] = {"sig": wsig, "intervals": [[s, e] for s, e in intervals]}
+        vad_entry = {"sig": wsig, "intervals": [[s, e] for s, e in intervals]}
+        cache_data["vad"] = vad_entry
         try:
-            write_json_atomic(cache_path, cache_data)
+            merge_json_locked(cache_path, {"vad": vad_entry})
         except Exception:
             pass
     vad_ms = round((time.perf_counter() - t_vad) * 1000)

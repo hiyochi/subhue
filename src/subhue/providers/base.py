@@ -108,11 +108,9 @@ def _audio_cache_matches(wav: Path, sig: dict[str, Any], *, require_newer_than_s
 
 
 def _write_audio_cache_sig(wav: Path, sig: dict[str, Any]) -> None:
-    import json
+    from ..core.workspace import write_json_atomic
 
-    meta_path = _audio_cache_sig_path(wav)
-    meta_path.parent.mkdir(parents=True, exist_ok=True)
-    meta_path.write_text(json.dumps(sig, sort_keys=True), encoding="utf-8")
+    write_json_atomic(_audio_cache_sig_path(wav), sig)
 
 
 def prepare_analysis_audio(
@@ -145,7 +143,7 @@ def prepare_analysis_audio(
         wav_name = f"{prefix}_16k.wav"
     import time
 
-    from ..core.cache import find_media_chunk_file, media_chunks_dir
+    from ..core.cache import find_media_chunk_file, media_chunks_dir, path_lock
 
     audio = media_chunks_dir(ctx.workspace_dir) / wav_name
     st = source_path.stat() if source_path.is_file() else None
@@ -165,20 +163,29 @@ def prepare_analysis_audio(
         audio = existing
         audio_reused = True
     elif not _audio_cache_matches(audio, sig, require_newer_than_source=using_stems):
-        t_extract = time.perf_counter()
-        extract_audio(
-            source_path,
-            audio,
-            ctx.cfg,
-            sample_rate=16000,
-            mono=True,
-            audio_stream_index=stream_index,
-            offset_ms=offset_ms,
-            center=use_center,
-            dynaudnorm=dynaudnorm,
-        )
-        audio_extract_ms = round((time.perf_counter() - t_extract) * 1000)
-        _write_audio_cache_sig(audio, sig)
+        with path_lock(audio, timeout=1800):
+            existing = find_media_chunk_file(ctx.workspace_dir, wav_name)
+            if existing is not None and _audio_cache_matches(existing, sig, require_newer_than_source=using_stems):
+                audio = existing
+                audio_reused = True
+            elif not _audio_cache_matches(audio, sig, require_newer_than_source=using_stems):
+                t_extract = time.perf_counter()
+                with atomic_media_output(audio) as staged:
+                    extract_audio(
+                        source_path,
+                        staged,
+                        ctx.cfg,
+                        sample_rate=16000,
+                        mono=True,
+                        audio_stream_index=stream_index,
+                        offset_ms=offset_ms,
+                        center=use_center,
+                        dynaudnorm=dynaudnorm,
+                    )
+                audio_extract_ms = round((time.perf_counter() - t_extract) * 1000)
+                _write_audio_cache_sig(audio, sig)
+            else:
+                audio_reused = True
     else:
         audio_reused = True
     ctx.extra["_audio_extract_ms"] = audio_extract_ms
