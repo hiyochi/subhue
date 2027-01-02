@@ -355,6 +355,9 @@ def _impl_cleanup(
     dry_run: bool = False,
     include_previews: bool = False,
 ) -> dict:
+    import time
+
+    t0_cleanup = time.perf_counter()
     chosen_level = str(level or "scratch").strip().lower()
     if chosen_level not in VALID_CLEANUP_LEVELS:
         raise SubhueError(
@@ -447,6 +450,15 @@ def _impl_cleanup(
         "realign_without_audio_extract": "keep chunks/media/analysis_16k*.wav or align_16k*.wav",
         "retranslate_or_restyle_only": "keep stage JSONs (05_timed/06_translated) and fx_plan.json",
     }
+    if dry_run or chosen_level != "all":
+        from .common import record_stage_metric
+
+        record_stage_metric(
+            ws,
+            "cleanup",
+            duration_ms=round((time.perf_counter() - t0_cleanup) * 1000),
+            extra={"level": chosen_level, "dry_run": dry_run, "freed_bytes": freed_bytes},
+        )
     return {
         "ok": True,
         "workspace": str(ws.run_dir),

@@ -833,6 +833,11 @@ def _impl_verify(
     energy_qa: bool = False,
     energy_report: bool = False,
 ) -> dict[str, Any]:
+    import time
+
+    from .common import record_stage_metric
+
+    t0_verify = time.perf_counter()
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
@@ -1072,6 +1077,12 @@ def _impl_verify(
         "artifact": artifact_info,
         **({"energy_qa": energy_qa_result} if energy_qa_result is not None else {}),
     }
+    record_stage_metric(
+        ws,
+        "verify",
+        duration_ms=round((time.perf_counter() - t0_verify) * 1000),
+        extra={"delivery_status": delivery_status, "blockers": len(blockers)},
+    )
     if strict and delivery_status == "blocked":
         raise SubhueError(
             "VERIFY_FAILED",

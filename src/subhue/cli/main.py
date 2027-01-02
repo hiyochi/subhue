@@ -17,6 +17,7 @@ from . import (
     pipeline_cmd,
     plan_cmd,
     review_cmd,
+    serve_cmd,
     translate_cmd,
     workspace_cmd,
 )
@@ -262,6 +263,7 @@ plan_cmd.register(app)
 review_cmd.register(app)
 batch_cmd.register(app)
 translate_cmd.register(app)
+serve_cmd.register(app)
 
 
 if __name__ == "__main__":

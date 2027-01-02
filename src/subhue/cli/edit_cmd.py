@@ -185,6 +185,9 @@ def _impl_view(
     limit: int | None = None,
     with_compare: bool = False,
 ) -> dict[str, Any]:
+    import time
+
+    t0_view = time.perf_counter()
     ws = workspace_required(video, work_dir)
     if stage is not None:
         if stage not in STAGE_ORDER:
@@ -363,6 +366,12 @@ def _impl_view(
             compact_payload["timing_anomaly_seg_ids"] = anomaly_seg_ids
         if with_compare:
             compact_payload["compare_providers"] = [name for name, _ in compare_candidates]
+        record_stage_metric(
+            ws,
+            "view",
+            duration_ms=round((time.perf_counter() - t0_view) * 1000),
+            extra={"stage": stage, "compact": True},
+        )
         return compact_payload
     start, end = _parse_window(window, total)
     full_payload: dict[str, Any] = {
@@ -380,6 +389,12 @@ def _impl_view(
     }
     if with_compare:
         full_payload["compare_providers"] = [name for name, _ in compare_candidates]
+    record_stage_metric(
+        ws,
+        "view",
+        duration_ms=round((time.perf_counter() - t0_view) * 1000),
+        extra={"stage": stage, "compact": False},
+    )
     return full_payload
 
 
@@ -640,6 +655,7 @@ def _impl_patch(
     file: str,
     dry_run: bool = False,
     rebase: bool = False,
+    realign_stale: bool = False,
 ) -> dict[str, Any]:
     import time
 
@@ -805,16 +821,32 @@ def _impl_patch(
             if inferred_aligner and inferred_aligner != "auto":
                 align_args["aligner"] = inferred_aligner
                 cmd_parts.append(f"--aligner {inferred_aligner}")
-            patch_resp["next"] = (
-                f"{len(stale_align_ids)} segment(s) need re-alignment; run "
-                f"`{' '.join(cmd_parts)}` (do NOT run non-scoped `align`)"
-            )
-            patch_resp["next_action"] = {
-                "command": "align",
-                "args": align_args,
-                "reason": "stale_alignment_after_proofread",
-                "seg_ids": stale_align_ids,
-            }
+            if realign_stale and not dry_run:
+                from .pipeline_cmd import _impl_align
+
+                realign_res = _impl_align(
+                    video,
+                    work_dir,
+                    aligner=inferred_aligner if (inferred_aligner and inferred_aligner != "auto") else "auto",
+                    scoped=True,
+                    only_stale=True,
+                    stage=target_stage,
+                )
+                patch_resp["realign"] = realign_res
+                patch_resp["stale"] = stale_summary(ws)
+                patch_resp["next"] = "run `subhue lint` or continue translating"
+                patch_resp.pop("next_action", None)
+            else:
+                patch_resp["next"] = (
+                    f"{len(stale_align_ids)} segment(s) need re-alignment; run "
+                    f"`{' '.join(cmd_parts)}` (do NOT run non-scoped `align`)"
+                )
+                patch_resp["next_action"] = {
+                    "command": "align",
+                    "args": align_args,
+                    "reason": "stale_alignment_after_proofread",
+                    "seg_ids": stale_align_ids,
+                }
         else:
             # Explicitly confirm if text edits were remapped/interpolated in place without leaving stale cues.
             edited_statuses = {
@@ -925,11 +957,16 @@ def _impl_diff(
     rev_b: int | None = None,
     stage: str | None = None,
 ) -> dict[str, Any]:
+    import time
+
+    t0_diff = time.perf_counter()
     ws = workspace_required(video, work_dir)
     if rev_a is not None and rev_b is not None:
         a = _state_at_rev(ws, rev_a)
         b = _state_at_rev(ws, rev_b)
-        return {"ok": True, **(_diff_irs(a, b))}
+        out_diff: dict[str, Any] = {"ok": True, **(_diff_irs(a, b))}
+        record_stage_metric(ws, "diff", duration_ms=round((time.perf_counter() - t0_diff) * 1000))
+        return out_diff
     if stage:
         if stage not in STAGE_ORDER or not ws.has_stage(stage):
             raise SubhueError("STAGE_MISSING", f"stage not found: {stage}")
@@ -941,17 +978,21 @@ def _impl_diff(
                 break
         if prev is None:
             raise SubhueError("STAGE_MISSING", f"no upstream stage before {stage}")
-        return {
+        out_diff = {
             "ok": True,
             "from_stage": prev,
             "to_stage": stage,
             **(_diff_irs(ws.load_stage(prev), ws.load_stage(stage))),
         }
+        record_stage_metric(ws, "diff", duration_ms=round((time.perf_counter() - t0_diff) * 1000))
+        return out_diff
     present = [s for s in STAGE_ORDER if ws.has_stage(s)]
     if len(present) < 2:
         raise SubhueError("NOTHING_TO_DIFF", "need at least two snapshots or --rev-a/--rev-b")
     prev, cur = present[-2], present[-1]
-    return {"ok": True, "from_stage": prev, "to_stage": cur, **(_diff_irs(ws.load_stage(prev), ws.load_stage(cur)))}
+    out_diff = {"ok": True, "from_stage": prev, "to_stage": cur, **(_diff_irs(ws.load_stage(prev), ws.load_stage(cur)))}
+    record_stage_metric(ws, "diff", duration_ms=round((time.perf_counter() - t0_diff) * 1000))
+    return out_diff
 
 
 def _impl_lint(
@@ -968,6 +1009,9 @@ def _impl_lint(
     energy_report: bool = False,
     compare_ir: str | None = None,
 ) -> dict[str, Any]:
+    import time
+
+    t0_lint = time.perf_counter()
     ws = workspace_required(video, work_dir)
     stage, ir = load_latest(ws)
     ws.refresh_stale()
@@ -1089,6 +1133,16 @@ def _impl_lint(
         "font_check": font_check,
         **({"energy_qa": energy_qa_result} if energy_qa_result is not None else {}),
     }
+    record_stage_metric(
+        ws,
+        "lint",
+        duration_ms=round((time.perf_counter() - t0_lint) * 1000),
+        extra={
+            "stage": stage,
+            "errors": result["counts"].get("error", 0),
+            "warnings": result["counts"].get("warning", 0),
+        },
+    )
     if strict and (not result["ok"] or stale_stages):
         if stale_stages and result["ok"]:
             raise SubhueError(
@@ -1182,8 +1236,13 @@ def patch_cmd(
         "--rebase",
         help="auto-rebase non-overlapping translation/layout ops when base_revision lags current revision",
     ),
+    realign_stale: bool = typer.Option(
+        False,
+        "--realign-stale",
+        help="in proofread mode, automatically run scoped re-alignment for stale segments in the same process",
+    ),
 ) -> None:
-    return guarded(_impl_patch)(video, work_dir, file, dry_run, rebase)
+    return guarded(_impl_patch)(video, work_dir, file, dry_run, rebase, realign_stale)
 
 
 def rollback_cmd(
@@ -1390,11 +1449,116 @@ def waive_cmd(
     return guarded(_impl_waive)(video, work_dir, all_segs, all_codes, reason, clear, dry_run)
 
 
+def _impl_drop_keyterm_echoes(
+    video: str | None,
+    work_dir: str | None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    import time
+
+    t0 = time.perf_counter()
+    ws = workspace_required(video, work_dir)
+    base_stage = _pick_fresh_stage(
+        ws, ("06_translated", "05_timed", "04_aligned", "03_resolved", "02_proposed", "01_raw")
+    )
+    if base_stage is None:
+        raise SubhueError("STAGE_MISSING", "no stage available to drop keyterm echoes")
+    target_stage = (
+        "06_translated"
+        if base_stage in {"06_translated", "05_timed"}
+        else ("04_aligned" if base_stage == "04_aligned" else "03_resolved")
+    )
+    ir = ws.load_stage(base_stage)
+    transcribe_report = ws.manifest.get("transcribe_report") or {}
+    report_echo_ids = {
+        str(e["seg_id"])
+        for e in (transcribe_report.get("keyterms_echoes") or [])
+        if isinstance(e, dict) and e.get("seg_id")
+    }
+    lint_res = lint_ir(ir, echo_seg_ids=report_echo_ids or None)
+    echo_items = [i for i in lint_res["issues"] if i.get("code") == "KEYTERMS_ECHO" and i.get("seg_id")]
+    seen_ids: set[str] = set()
+    targets: list[dict[str, Any]] = []
+    for item in echo_items:
+        sid = str(item["seg_id"])
+        if sid in seen_ids:
+            continue
+        seen_ids.add(sid)
+        seg_obj = next((s for s in ir.segments if s.id == sid), None)
+        if seg_obj is not None:
+            targets.append(
+                {"seg_id": sid, "start_ms": seg_obj.start_ms, "end_ms": seg_obj.end_ms, "text": seg_obj.text}
+            )
+    if not targets:
+        return {
+            "ok": True,
+            "workspace": str(ws.run_dir),
+            "stage": base_stage,
+            "dry_run": dry_run,
+            "deleted_count": 0,
+            "targets": [],
+        }
+    if dry_run:
+        return {
+            "ok": True,
+            "workspace": str(ws.run_dir),
+            "base_stage": base_stage,
+            "target_stage": target_stage,
+            "dry_run": True,
+            "deleted_count": len(targets),
+            "targets": targets,
+            "next": "re-run without `--dry-run` to remove flagged KEYTERMS_ECHO segment(s)",
+        }
+    operations = [{"op": "delete_segment", "seg_ids": [t["seg_id"] for t in targets]}]
+    with ws.lock():
+        ws.load_manifest()
+        require_fresh(ws, base_stage)
+        ir_cur = ws.load_stage(base_stage)
+        raw_req = {"base_revision": ir_cur.revision, "mode": "proofread", "operations": operations}
+        request = PatchRequest.model_validate(raw_req)
+        new_ir, summary = apply_patch(
+            ir_cur,
+            request,
+            structure_frozen=bool(ws.manifest.get("frozen")),
+            min_next_seg_num=ws.next_seg_num(),
+        )
+        rev = len(ws.list_patch_revs()) + 1
+        ws.record_patch(rev, raw_req, ir_cur, new_ir, target_stage=target_stage)
+        ws.write_stage(target_stage, new_ir)
+    record_stage_metric(
+        ws,
+        "drop-keyterm-echoes",
+        duration_ms=round((time.perf_counter() - t0) * 1000),
+        extra={"deleted_count": len(targets)},
+    )
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "base_stage": base_stage,
+        "target_stage": target_stage,
+        "patch_rev": rev,
+        "deleted_count": len(targets),
+        "targets": targets,
+        "revision": new_ir.revision,
+        "stale": stale_summary(ws),
+        **summary,
+    }
+
+
+def drop_keyterm_echoes_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="preview KEYTERMS_ECHO segments without deleting"),
+) -> None:
+    return guarded(_impl_drop_keyterm_echoes)(video, work_dir, dry_run)
+
+
 def register(app: typer.Typer) -> None:
     app.command("view")(view_cmd)
     app.command("inspect")(inspect_cmd)
     app.command("patch")(patch_cmd)
     app.command("waive")(waive_cmd)
+    app.command("drop-keyterm-echoes")(drop_keyterm_echoes_cmd)
     app.command("rollback")(rollback_cmd)
     app.command("diff")(diff_cmd)
     app.command("lint")(lint_cmd)

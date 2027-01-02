@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import bisect
 import itertools
 import math
 import re
 import statistics
+import time
 from pathlib import Path
 from typing import Any
 
 from ..schema.ir import Segment, TranscriptIR, Word
-from .prosody import ProsodyFeature, extract_boundary_prosody_streams
+from .prosody import ProsodyFeature, extract_boundary_prosody_with_meta
 from .sbd import (
     BoundaryProb,
     BoundaryScorer,
@@ -426,6 +428,27 @@ def _attach_display_tokens(seg: Segment, words: list[Word]) -> list[str]:
     return rebuilt
 
 
+def _nearest_shot_bonus(prev_end_ms: int, cur_start_ms: int, sorted_cuts: list[int]) -> float:
+    """Return a gentle boundary reward [0, 3.5] when a visual shot cut coincides with a word seam."""
+    if not sorted_cuts:
+        return 0.0
+    lo = min(prev_end_ms, cur_start_ms)
+    hi = max(prev_end_ms, cur_start_ms)
+    mid = (lo + hi) // 2
+    pos = bisect.bisect_left(sorted_cuts, mid)
+    best_dist = 10**9
+    for idx in (pos - 1, pos):
+        if 0 <= idx < len(sorted_cuts):
+            cut = sorted_cuts[idx]
+            dist = 0 if lo <= cut <= hi else min(abs(cut - lo), abs(cut - hi))
+            best_dist = min(best_dist, dist)
+    if best_dist <= 120:
+        return 3.5
+    if best_dist < 250:
+        return 3.5 * (1.0 - (best_dist - 120) / 130.0)
+    return 0.0
+
+
 def _score_word_boundaries(
     words: list[Word],
     tokens: list[str],
@@ -433,14 +456,17 @@ def _score_word_boundaries(
     pause_ms: int,
     neural_probs: list[BoundaryProb] | None = None,
     prosody_features: list[ProsodyFeature] | None = None,
+    prosody_confidence: float = 1.0,
+    shot_cuts: list[int] | None = None,
 ) -> tuple[list[float], list[str]]:
     """Score split desirability between words[i-1] and words[i] (index 0 unused).
 
     Uses language-agnostic signals: optional multilingual neural (p_hard, p_soft),
-    optional acoustic prosody (inter-word energy valley & voiced pitch reset),
-    universal punctuation categories, paired bracket/quote depth, continuous silence
-    gap, and local pre-boundary final-word lengthening. Legacy English phrase priors
-    only apply as low-weight fallback when no neural boundary probabilities exist.
+    optional acoustic prosody (inter-word energy valley & voiced pitch reset, attenuated
+    under low SNR/BGM), optional cached shot cuts, universal punctuation categories,
+    paired bracket/quote depth, continuous silence gap, and local pre-boundary final-word
+    lengthening. Legacy English phrase priors only apply as low-weight fallback when no
+    neural boundary probabilities exist.
     """
     n = len(words)
     scores = [0.0] * n
@@ -453,6 +479,8 @@ def _score_word_boundaries(
     eff_pause = max(pause_ms, 100)
     use_neural = neural_probs is not None and len(neural_probs) == n
     use_prosody = prosody_features is not None and len(prosody_features) == n
+    eff_prosody_conf = max(0.0, min(1.0, float(prosody_confidence)))
+    sorted_shots = sorted(shot_cuts) if shot_cuts else []
 
     for i in range(1, n):
         prev_w = words[i - 1]
@@ -534,12 +562,21 @@ def _score_word_boundaries(
             # Taper energy_valley when explicit gap_ms already dominates so we don't double-count pauses.
             if gap < eff_pause:
                 valley_scale = 1.0 if gap <= 150 else max(0.0, 1.0 - (gap - 150) / max(eff_pause - 150, 1))
-                score += 3.0 * energy_valley * valley_scale
-                if reason in {"neutral", "neural_continue"} and energy_valley * valley_scale >= 0.55:
+                eff_valley = energy_valley * valley_scale * eff_prosody_conf
+                score += 3.0 * eff_valley
+                if reason in {"neutral", "neural_continue"} and eff_valley >= 0.55:
                     reason = "acoustic_valley"
-            score += 2.5 * pitch_reset
-            if reason in {"neutral", "neural_continue"} and pitch_reset >= 0.55:
+            eff_reset = pitch_reset * eff_prosody_conf
+            score += 2.5 * eff_reset
+            if reason in {"neutral", "neural_continue"} and eff_reset >= 0.55:
                 reason = "pitch_reset"
+
+        if sorted_shots and bracket_depths[i] == 0 and reason not in {"punct_glue", "open_bracket_glue"}:
+            shot_bonus = _nearest_shot_bonus(prev_w.end_ms, cur_w.start_ms, sorted_shots)
+            if shot_bonus > 0.0:
+                score += shot_bonus
+                if reason in {"neutral", "neural_continue"} and shot_bonus >= 2.0:
+                    reason = "shot_cut"
 
         if prev_tok.endswith("-") and not prev_tok.endswith(("--", "—", "–")):
             score -= 8.0
@@ -581,6 +618,8 @@ def solve_dp_word_groups(
     cjk: bool,
     neural_probs: list[BoundaryProb] | None = None,
     prosody_features: list[ProsodyFeature] | None = None,
+    prosody_confidence: float = 1.0,
+    shot_cuts: list[int] | None = None,
     boundary_scores: list[float] | None = None,
     boundary_reasons: list[str] | None = None,
 ) -> tuple[list[tuple[int, int]], list[float], list[str]]:
@@ -595,6 +634,8 @@ def solve_dp_word_groups(
             pause_ms=pause_ms,
             neural_probs=neural_probs,
             prosody_features=prosody_features,
+            prosody_confidence=prosody_confidence,
+            shot_cuts=shot_cuts,
         )
     else:
         scores, reasons = boundary_scores, boundary_reasons
@@ -740,6 +781,8 @@ def _split_segment_by_words(
     existing_ids: set[str],
     neural_probs: list[BoundaryProb] | None = None,
     prosody_features: list[ProsodyFeature] | None = None,
+    prosody_confidence: float = 1.0,
+    shot_cuts: list[int] | None = None,
 ) -> list[Segment]:
     words = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms))
     if len(words) <= 1:
@@ -755,6 +798,8 @@ def _split_segment_by_words(
         cjk=cjk,
         neural_probs=neural_probs,
         prosody_features=prosody_features,
+        prosody_confidence=prosody_confidence,
+        shot_cuts=shot_cuts,
     )
     groups = [words[lo:hi] for lo, hi in ranges]
     groups = _enforce_max_chars_groups(groups, max_chars=max_chars, cjk=cjk, boundary_scores=b_scores)
@@ -857,6 +902,57 @@ def _split_overlong_text_fallback(text: str, *, max_chars: int) -> list[str]:
     return out
 
 
+def _split_text_with_neural(
+    text: str,
+    *,
+    cjk: bool,
+    max_chars: int,
+    boundary_probs: list[BoundaryProb],
+    tokens: list[str],
+) -> list[str] | None:
+    """Split punctuation-sparse wordless text using multilingual neural boundary probabilities."""
+    n = len(tokens)
+    if n < 2 or len(boundary_probs) != n or max_chars <= 0:
+        return None
+    total_len = len(text.strip())
+    if total_len <= max_chars:
+        return None
+    # Recursively split any chunk > max_chars at the highest-probability balanced neural break.
+    joiner = "" if cjk else " "
+    out: list[str] = []
+    stack: list[tuple[int, int]] = [(0, n)]
+    while stack:
+        lo, hi = stack.pop()
+        chunk_txt = joiner.join(tokens[lo:hi]).strip()
+        if hi - lo < 2 or len(chunk_txt) <= max_chars:
+            if chunk_txt:
+                out.append(chunk_txt)
+            continue
+        mid = (lo + hi) / 2.0
+        best_cut: int | None = None
+        best_score = float("-inf")
+        for idx in range(lo + 1, hi):
+            p_hard, p_soft = boundary_probs[idx - 1]
+            p_score = 16.0 * p_hard + 10.0 * p_soft
+            if p_score < 2.0:
+                continue
+            left_len = len(joiner.join(tokens[lo:idx]).strip())
+            right_len = len(joiner.join(tokens[idx:hi]).strip())
+            if left_len < (4 if cjk else 8) or right_len < (4 if cjk else 8):
+                continue
+            bal = -abs(idx - mid) * 0.25
+            fit_bonus = (4.0 if left_len <= max_chars else 0.0) + (4.0 if right_len <= max_chars else 0.0)
+            cand = p_score + bal + fit_bonus
+            if cand > best_score:
+                best_score = cand
+                best_cut = idx
+        if best_cut is None:
+            return None
+        stack.append((best_cut, hi))
+        stack.append((lo, best_cut))
+    return out if len(out) > 1 else None
+
+
 def _split_segment_by_text(
     seg: Segment,
     *,
@@ -865,13 +961,33 @@ def _split_segment_by_text(
     note_key: str | None = None,
     max_chars: int = 0,
     max_duration_ms: int = 0,
+    neural_text_tokens: list[str] | None = None,
+    neural_text_probs: list[BoundaryProb] | None = None,
+    cjk: bool = False,
 ) -> list[Segment]:
     resolved_pieces = pieces if pieces is not None else _split_text_sentences(seg.text)
+    if pieces is None and neural_text_tokens and neural_text_probs and max_chars > 0:
+        neural_expanded: list[str] = []
+        used_neural = False
+        if len(resolved_pieces) == 1 and len(resolved_pieces[0]) > max_chars:
+            ns = _split_text_with_neural(
+                resolved_pieces[0],
+                cjk=cjk,
+                max_chars=max_chars,
+                boundary_probs=neural_text_probs,
+                tokens=neural_text_tokens,
+            )
+            if ns and len(ns) > 1:
+                neural_expanded = ns
+                used_neural = True
+        if used_neural:
+            resolved_pieces = neural_expanded
+            note_key = note_key or "neural_text"
     # Fallback hard-split only for genuinely overlong cues (>max(max_duration_ms, 8000)ms
     # and >1.5x max_chars) so slightly long punctuation-sparse lines stay intact for SBD/agent splitting.
     hard_dur_ms = max(max_duration_ms, 8000)
     hard_chars = round(max_chars * 1.5) if max_chars > 0 else 0
-    if pieces is None and hard_chars > 0 and (seg.end_ms - seg.start_ms) > hard_dur_ms:
+    if pieces is None and note_key != "neural_text" and hard_chars > 0 and (seg.end_ms - seg.start_ms) > hard_dur_ms:
         expanded: list[str] = []
         for piece in resolved_pieces:
             if len(piece) > hard_chars:
@@ -1033,6 +1149,7 @@ def merge_short_segments(
     max_gap_ms: int = 900,
     include_singing: bool = False,
     default_language: str | None = None,
+    boundary_probs_by_seg_end: dict[str, BoundaryProb] | None = None,
 ) -> tuple[list[Segment], int]:
     """Merge ultra-short or 1-word speech fragments into an adjacent cue on the same track."""
     if len(segments) < 2:
@@ -1130,8 +1247,25 @@ def merge_short_segments(
                 idx += 1
                 continue
             # Prefer attaching sentence-ending words to previous cue, conjunctions/openers to next cue.
+            # When neural boundary probabilities are present, attach to whichever side has the weaker boundary.
             prefer_prev = can_prev and _ends_hard_punct(cur.text)
-            if prefer_prev or (can_prev and (not can_next or prev_gap <= next_gap)):
+            if not prefer_prev and can_prev and can_next and boundary_probs_by_seg_end:
+                assert prev_seg is not None
+                p_prev_end = boundary_probs_by_seg_end.get(prev_seg.id)
+                p_cur_end = boundary_probs_by_seg_end.get(cur.id)
+                if p_prev_end is not None and p_cur_end is not None:
+                    sep_prev = p_prev_end[0] * 1.5 + p_prev_end[1]
+                    sep_next = p_cur_end[0] * 1.5 + p_cur_end[1]
+                    if abs(sep_prev - sep_next) >= 0.12:
+                        prefer_prev = sep_prev < sep_next
+                        go_prev = prefer_prev
+                    else:
+                        go_prev = prev_gap <= next_gap
+                else:
+                    go_prev = prev_gap <= next_gap
+            else:
+                go_prev = prefer_prev or (can_prev and (not can_next or prev_gap <= next_gap))
+            if go_prev:
                 assert prev_seg is not None
                 items[idx - 1] = _combine(prev_seg, cur, cjk)
                 del items[idx]
@@ -1156,6 +1290,7 @@ def merge_short_clauses(
     short_cue_ms: int = 3500,
     include_singing: bool = False,
     default_language: str | None = None,
+    boundary_probs_by_seg_end: dict[str, BoundaryProb] | None = None,
 ) -> tuple[list[Segment], int]:
     """Merge consecutive short speech fragments into natural sentence/clause cues."""
     if len(segments) < 2:
@@ -1301,6 +1436,8 @@ def _regroup_run_with_dp(
     max_chars: int,
     existing_ids: set[str],
     prosody_features: list[ProsodyFeature] | None = None,
+    prosody_confidence: float = 1.0,
+    shot_cuts: list[int] | None = None,
 ) -> tuple[list[Segment], int]:
     """Regroup a contiguous word-aligned run across segment boundaries using global DP."""
     stream, tokens, _slices = _collect_run_words_and_tokens(run_segs, sort_each=True)
@@ -1317,6 +1454,8 @@ def _regroup_run_with_dp(
         cjk=cjk,
         neural_probs=neural_probs,
         prosody_features=prosody_features,
+        prosody_confidence=prosody_confidence,
+        shot_cuts=shot_cuts,
     )
     groups_words = [words_only[lo:hi] for lo, hi in ranges]
     groups_words = _enforce_max_chars_groups(groups_words, max_chars=max_chars, cjk=cjk, boundary_scores=b_scores)
@@ -1423,6 +1562,7 @@ def resegment_ir(
     boundary_scorer: BoundaryScorer | None = None,
     use_prosody: bool = True,
     audio_path: str | Path | None = None,
+    shot_cuts: list[int] | None = None,
     regroup: bool = False,
 ) -> dict[str, Any]:
     existing_ids = {s.id for s in ir.segments}
@@ -1457,21 +1597,55 @@ def resegment_ir(
         for sid, (lo, hi) in seg_slices.items():
             seg_id_to_run_idx[sid] = (run_idx, lo, hi)
 
+    # Also score overlong wordless segments so neural clause/sentence boundaries apply there too.
+    text_sbd_segs: list[tuple[Segment, list[str], bool]] = []
+    text_sbd_map: dict[str, tuple[list[str], list[BoundaryProb]]] = {}
+    for seg in ir.segments:
+        if (not include_singing and seg.kind == "singing") or seg.words or seg.translations:
+            continue
+        cjk_t = _is_cjk_text(seg.text, seg.language or ir.source.primary_language)
+        eff_mc = max_chars if max_chars > 0 else (24 if cjk_t else 68)
+        if len(seg.text.strip()) > eff_mc:
+            toks = list(seg.text.strip()) if cjk_t else seg.text.strip().split()
+            if len(toks) >= 2:
+                text_sbd_segs.append((seg, toks, cjk_t))
+
+    t_boundary = time.perf_counter()
     boundary_scorer_mode = "disabled"
     run_probs: list[list[BoundaryProb] | None] = [None] * len(runs)
-    if (use_boundary_model or boundary_scorer is not None) and score_items:
-        run_probs, boundary_scorer_mode = score_word_streams(
-            score_items,
+    combined_items = [*score_items, *[(toks, cjk_t) for _s, toks, cjk_t in text_sbd_segs]]
+    if (use_boundary_model or boundary_scorer is not None) and combined_items:
+        combined_probs, boundary_scorer_mode = score_word_streams(
+            combined_items,
             model_dir=boundary_model,
             cfg=cfg,
             scorer=boundary_scorer,
         )
+        run_probs = combined_probs[: len(score_items)]
+        for (tseg, ttoks, _tcjk), tprobs in zip(text_sbd_segs, combined_probs[len(score_items) :], strict=True):
+            if tprobs is not None and len(tprobs) == len(ttoks):
+                text_sbd_map[tseg.id] = (ttoks, tprobs)
+    boundary_ms = round((time.perf_counter() - t_boundary) * 1000)
 
+    t_prosody = time.perf_counter()
     prosody_scorer_mode = "disabled"
+    prosody_meta: dict[str, Any] = {"confidence": 1.0, "snr_db": None, "engine": "none"}
     run_prosody: list[list[ProsodyFeature] | None] = [None] * len(runs)
     if use_prosody and word_streams:
-        run_prosody, prosody_scorer_mode = extract_boundary_prosody_streams(audio_path, word_streams)
+        run_prosody, prosody_scorer_mode, prosody_meta = extract_boundary_prosody_with_meta(audio_path, word_streams)
+    prosody_ms = round((time.perf_counter() - t_prosody) * 1000)
+    prosody_conf = float(prosody_meta.get("confidence", 1.0))
 
+    boundary_probs_by_seg_end: dict[str, BoundaryProb] = {}
+    for run_idx, (_rsegs, _rcjk, seg_slices) in enumerate(run_streams_meta):
+        probs = run_probs[run_idx]
+        if probs is None:
+            continue
+        for sid, (_lo, hi) in seg_slices.items():
+            if 0 < hi <= len(probs):
+                boundary_probs_by_seg_end[sid] = probs[hi - 1]
+
+    t_dp = time.perf_counter()
     consumed_ids: set[str] = set()
     for seg in ir.segments:
         if seg.id in consumed_ids:
@@ -1490,6 +1664,8 @@ def resegment_ir(
                     cjk=run_cjk,
                     neural_probs=run_probs[run_idx],
                     prosody_features=run_prosody[run_idx],
+                    prosody_confidence=prosody_conf,
+                    shot_cuts=shot_cuts,
                     max_duration_ms=max_duration_ms,
                     pause_ms=pause_ms,
                     min_duration_ms=min_duration_ms,
@@ -1547,18 +1723,25 @@ def resegment_ir(
                     existing_ids=existing_ids,
                     neural_probs=cand_probs,
                     prosody_features=cand_prosody,
+                    prosody_confidence=prosody_conf,
+                    shot_cuts=shot_cuts,
                 )
             else:
+                t_pair = text_sbd_map.get(cand.id)
                 sub = _split_segment_by_text(
                     cand,
                     existing_ids=existing_ids,
                     max_chars=effective_max_chars,
                     max_duration_ms=max_duration_ms,
+                    neural_text_tokens=t_pair[0] if t_pair else None,
+                    neural_text_probs=t_pair[1] if t_pair else None,
+                    cjk=cjk,
                 )
             parts.extend(sub)
         if len(parts) > 1:
             split_count += len(parts) - 1
         new_segments.extend(parts)
+    dp_ms = round((time.perf_counter() - t_dp) * 1000)
     ir.segments = sorted(new_segments, key=lambda s: (s.start_ms, s.track, s.id))
     merged_short = 0
     if merge_short:
@@ -1570,6 +1753,7 @@ def resegment_ir(
             max_chars=max_chars,
             include_singing=include_singing,
             default_language=ir.source.primary_language,
+            boundary_probs_by_seg_end=boundary_probs_by_seg_end or None,
         )
     merged_clauses = 0
     if semantic_merge:
@@ -1606,6 +1790,13 @@ def resegment_ir(
         "pause_ms": pause_ms,
         "boundary_scorer": boundary_scorer_mode,
         "prosody_scorer": prosody_scorer_mode,
+        "prosody_confidence": prosody_conf,
+        "prosody_snr_db": prosody_meta.get("snr_db"),
+        "prosody_engine": prosody_meta.get("engine"),
+        "shot_cuts_used": len(shot_cuts) if shot_cuts else 0,
+        "boundary_ms": boundary_ms,
+        "prosody_ms": prosody_ms,
+        "dp_ms": dp_ms,
         "strategy": "auto_dp",
     }
     if regroup:
@@ -1638,6 +1829,7 @@ def prepare_agent_resegment(
     boundary_scorer: BoundaryScorer | None = None,
     use_prosody: bool = True,
     audio_path: str | Path | None = None,
+    shot_cuts: list[int] | None = None,
     cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return word-indexed segments plus DP-suggested cue groups and boundary warnings."""
@@ -1696,11 +1888,13 @@ def prepare_agent_resegment(
         )
 
     prosody_mode = "disabled"
+    prosody_meta: dict[str, Any] = {"confidence": 1.0, "snr_db": None, "engine": "none"}
     run_prosody: list[list[ProsodyFeature] | None] = [None] * len(runs)
     if use_prosody and run_payloads:
-        run_prosody, prosody_mode = extract_boundary_prosody_streams(
+        run_prosody, prosody_mode, prosody_meta = extract_boundary_prosody_with_meta(
             audio_path, [[w for _, w in stream] for _rs, _cjk, stream, _tok in run_payloads]
         )
+    prosody_conf = float(prosody_meta.get("confidence", 1.0))
 
     item_ranges = [
         (seg_global_offset[it["seg_id"]], seg_global_offset[it["seg_id"]] + int(it["word_count"]))
@@ -1731,6 +1925,8 @@ def prepare_agent_resegment(
             cjk=run_cjk,
             neural_probs=run_probs[run_idx],
             prosody_features=run_prosody[run_idx],
+            prosody_confidence=prosody_conf,
+            shot_cuts=shot_cuts,
         )
         for lo, hi in ranges:
             g_from = base_g + lo

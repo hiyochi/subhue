@@ -1,10 +1,24 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolate_model_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prevent unit tests from accidentally invoking real cached ONNX models on the host."""
+    if os.environ.get("SUBHUE_TEST_USE_REAL_MODEL_CACHE") == "1":
+        return
+    isolated = tmp_path / ".isolated_model_cache"
+    monkeypatch.setenv("SUBHUE_MODEL_CACHE", str(isolated))
+    monkeypatch.delenv("SUBHUE_SBD_MODEL", raising=False)
+    monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+    monkeypatch.delenv("HF_HOME", raising=False)
+
 
 from subhue.schema.ir import (
     Chapter,

@@ -418,6 +418,7 @@ def test_boundary_model_fallback_and_explicit_missing_error(tmp_path: Path, monk
     (fake_dir / "config.json").write_text("{}", encoding="utf-8")
     (fake_dir / "onnx" / "model_quantized.onnx").write_bytes(b"fake")
     assert is_boundary_model_dir(fake_dir) is True
+    monkeypatch.delenv("SUBHUE_MODEL_CACHE", raising=False)
     assert resolve_boundary_model_dir(cfg={"models": {"cache_dir": str(tmp_path)}}) == fake_dir
 
     # Explicit invalid --boundary-model raises MODEL_NOT_FOUND instead of silently degrading.

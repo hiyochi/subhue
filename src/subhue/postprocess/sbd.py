@@ -53,9 +53,13 @@ def _hf_cache_roots(cfg: dict[str, Any] | None = None) -> list[Path]:
                 seen.add(key)
                 roots.append(cand)
 
+    explicit_env_cache = os.environ.get("SUBHUE_MODEL_CACHE", "").strip()
+    if explicit_env_cache:
+        _add(explicit_env_cache)
+        return roots
     if cfg:
         _add((cfg.get("models") or {}).get("cache_dir"))
-    for env_name in ("SUBHUE_MODEL_CACHE", "HF_HUB_CACHE", "HF_HOME"):
+    for env_name in ("HF_HUB_CACHE", "HF_HOME"):
         _add(os.environ.get(env_name, "").strip())
     return roots
 

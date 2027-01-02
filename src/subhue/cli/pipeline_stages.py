@@ -678,6 +678,35 @@ def impl_resegment(
         )
 
     prosody_wav = resolve_prosody_wav(ws.run_dir) if use_prosody else None
+    cached_shots: list[int] = []
+    cache_path = ws.run_dir / "chunks" / "meta" / "refine_cache.json"
+    if cache_path.is_file():
+        try:
+            raw_rc = read_json(cache_path)
+            if isinstance(raw_rc, dict) and isinstance((raw_rc.get("shots") or {}).get("points"), list):
+                cached_shots = [int(x) for x in raw_rc["shots"]["points"]]
+        except Exception:
+            cached_shots = []
+    if not cached_shots:
+        try:
+            from ..core.cache import load_shared_shots
+
+            vinfo = ws.manifest.get("video") or {}
+            vpath_raw = vinfo.get("path")
+            vsig = _file_sig(vpath_raw) if vpath_raw else {"size": 0, "mtime_ns": 0}
+            shared_pts = load_shared_shots(
+                ws.project_dir,
+                fingerprint=str(vinfo.get("fingerprint") or "") or None,
+                size=int(vsig.get("size") or 0),
+                mtime_ns=int(vsig.get("mtime_ns") or 0),
+                threshold=5.0,
+                scale_width=320,
+                fps=10.0,
+            )
+            if shared_pts:
+                cached_shots = shared_pts
+        except Exception:
+            cached_shots = []
     if chosen_strategy == "agent" and prepare:
         prep = prepare_agent_resegment(
             ir,
@@ -691,7 +720,19 @@ def impl_resegment(
             boundary_model=boundary_model,
             use_prosody=use_prosody,
             audio_path=prosody_wav,
+            shot_cuts=cached_shots or None,
             cfg=cfg,
+        )
+        record_stage_metric(
+            ws,
+            "resegment-prepare",
+            duration_ms=round((time.perf_counter() - t0) * 1000),
+            extra={
+                "strategy": "agent",
+                "scorer_mode": prep.get("scorer_mode"),
+                "prosody_scorer": prep.get("prosody_scorer"),
+                "shot_cuts_used": len(cached_shots),
+            },
         )
         return {
             "ok": True,
@@ -759,6 +800,7 @@ def impl_resegment(
             boundary_model=boundary_model,
             use_prosody=use_prosody,
             audio_path=prosody_wav,
+            shot_cuts=cached_shots or None,
             regroup=eff_regroup,
         )
         report["effective_max_chars"] = effective_max_chars
@@ -823,7 +865,24 @@ def impl_resegment(
         ws,
         "resegment",
         duration_ms=round((time.perf_counter() - t0) * 1000),
-        extra={"strategy": chosen_strategy},
+        extra={
+            "strategy": chosen_strategy,
+            **{
+                k: report[k]
+                for k in (
+                    "boundary_scorer",
+                    "prosody_scorer",
+                    "prosody_confidence",
+                    "prosody_snr_db",
+                    "prosody_engine",
+                    "shot_cuts_used",
+                    "boundary_ms",
+                    "prosody_ms",
+                    "dp_ms",
+                )
+                if k in report
+            },
+        },
     )
     next_cmd = (
         "run `subhue refine-timing --preserve-cues`"
