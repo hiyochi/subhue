@@ -82,6 +82,11 @@
 - [ ] **新云端 ASR 适配器与网关**：已提升为下方「下一大版本专项：云端 ASR 可用性优化与多服务商接入」统一跟踪。
 - [ ] **外部中文/方言适配器**：按需评估 `FireRedASR2-AED` 可选外部适配器接入。
 - [ ] **SOFA 歌声对齐托管按需安装**：待真实干声素材完成端到端实测通过后，评估将轻量 ONNX 推理前处理集成或独立为托管 `align-sofa` venv，并选取授权明确、带 SHA-256 校验及配套词典的分语言模型接入 `subhue models pull`（替代手动 `git clone qiuqiao/SOFA` 与配置 `SUBHUE_SOFA_DIR` / `SUBHUE_SOFA_MODEL`），同时在 `decision_matrix` 与 `plan` 中按权重实际协议而非仅源码 `MIT` 做商用提示。
+- [ ] **歌声专用对齐备选方案调研结论（暂缓实现）**：`subhue` 需同时兼顾个人用户与商业用户，后续接入新歌声对齐后端时必须区分**源码协议**与**权重协议**（商用友好方案与非商用可选方案明确分层提示，参考现有 `MMS_FA` 处理方式）：
+  - **HubertFA / HFA（`wolfgitpr/HubertFA`，商用友好优先候选）**：受 SOFA 启发，支持纯 ONNX 推理（无需 PyTorch），预训练资源包约 `240–250 MB`，覆盖 `zh`、`ja`、`en`、`yue` 与换气声检测；仍需干声与词典，接口形态最接近 [sofa.py](./src/subhue/align/sofa.py)，可直接复用 TextGrid 解析与干声缓存。源码 `Apache-2.0`，接入前需逐一核验具体预训练权重协议。
+  - **HyperSync（`HyperAGILab/HyperSync` / `HyperSync-420M`，非商用可选候选）**：约 `420M` 参数（~`1.05 GB` BF16 safetensors；GPU 载入 ~`1.06 GB`、4 分钟立体声峰值 ~`4.1–5.0 GB` VRAM，RTX 4080S 约 `0.8–1.1 s`；CPU FP32 回退约 `3.5 GB` RAM、3.5 分钟约 `14 s`）。主打**免干声分离、免词典、立体声感知**，10 ms 级多语种（含中、日、英、德、法、西及句内混语），原生输出 `.json` / `.lrc` / `.ass` / `.ttml`，适合 `align-lyrics` 与 MV / Live。源码 `Apache-2.0`，但**权重为 `CC BY-NC-SA 4.0`（非商用）**；若未来接入须隔离为独立可选环境并明确标注非商用限制。
+  - **暂不优先**：**SingAlign**（`pymaster17/SingAlign`，仅中/英、缺日语，权重 `CC-BY-NC-SA-4.0`，核心对齐头仍为 `HubertFA`）；**STARS**（`gwx314/STARS`，含 MIDI 音符与演唱技法多任务，仍建议干声分离且以中/英为主，对纯字幕时间轴过重）。
+  - **其他参考**：**LyricFA**（`openvpi/dataset-tools`，偏 SVS 数据集预处理、主要中/英）、**schufo/lyrics-aligner**（TASLP 2021，偏英文等拉丁语系）、**SongTrans**（`arXiv:2409.14619`，端到端词-音符联合转录与对齐，偏研究框架）。
 - [ ] **后端支持等级公布**：结合实测结果在文档中维护稳定/测试中/实验性分级、授权限制与返工成本记录。
 - [ ] **大模块按职责拆分（中期维护）**：[src/subhue/cli/pipeline_cmd.py](./src/subhue/cli/pipeline_cmd.py)（`2807` 行）、[src/subhue/cli/io_cmd.py](./src/subhue/cli/io_cmd.py)（`2157` 行）、[src/subhue/postprocess/resegment.py](./src/subhue/postprocess/resegment.py)（`2274` 行）与 [src/subhue/export/ass_qa.py](./src/subhue/export/ass_qa.py)（`1192` 行）体积已偏大，后续迭代可顺手按子命令/职责（如 `transcribe`、`align`、`export`）拆分以降低维护成本。
 
