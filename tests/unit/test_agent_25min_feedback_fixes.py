@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from subhue.cli import edit_cmd, pipeline_cmd, pipeline_stages, translate_cmd, workspace_cmd
+from subhue.cli import align_cmd, edit_cmd, pipeline_stages, translate_cmd, workspace_cmd
 from subhue.core.workspace import Workspace
 from subhue.media.burner import estimate_burn_output
 from subhue.postprocess.linter import lint_ir
@@ -59,8 +59,8 @@ def _init_ws(tmp_path: Path) -> tuple[Path, Workspace]:
 def test_align_scoped_defaults_to_active_stage_and_guards_upstream(tmp_path: Path, monkeypatch):
     video, ws = _init_ws(tmp_path)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(pipeline_cmd, "_ensure_media", lambda _ws, _cfg: ws.media)
-    monkeypatch.setattr(pipeline_cmd, "_prepare_align_audio", lambda *_a, **_kw: {"wav": None, "intervals": []})
+    monkeypatch.setattr(align_cmd, "_ensure_media", lambda _ws, _cfg: ws.media)
+    monkeypatch.setattr(align_cmd, "_prepare_align_audio", lambda *_a, **_kw: {"wav": None, "intervals": []})
 
     base_segs = [
         Segment(
@@ -104,11 +104,11 @@ def test_align_scoped_defaults_to_active_stage_and_guards_upstream(tmp_path: Pat
             s.ext.pop("words_dirty", None)
         return {"aligned": len(ir.segments), "interpolated": 0, "aligner": "qwen3", "tracks": 1, "windows": 1}
 
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", _fake_align)
+    monkeypatch.setattr(align_cmd, "run_alignment", _fake_align)
 
     # Targeting upstream 04_aligned without explicit opt-in is blocked.
     with pytest.raises(SubhueError) as exc:
-        pipeline_cmd._impl_align(
+        align_cmd._impl_align(
             str(video),
             None,
             aligner="qwen3",
@@ -121,7 +121,7 @@ def test_align_scoped_defaults_to_active_stage_and_guards_upstream(tmp_path: Pat
     assert "05_timed" in exc.value.details["downstream_stages"]
 
     # Default scoped align operates in place on 06_translated and preserves downstream/upstream freshness.
-    res = pipeline_cmd._impl_align(str(video), None, aligner="qwen3", scoped=True, only_stale=True, vocal_sep=False)
+    res = align_cmd._impl_align(str(video), None, aligner="qwen3", scoped=True, only_stale=True, vocal_sep=False)
     assert res["target_stage"] == "06_translated"
     assert res["preserved_downstream"] is True
     assert res["targeted_segments"] == ["seg_0002"]

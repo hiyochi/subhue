@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from subhue.cli import batch_cmd, io_cmd, pipeline_cmd, pipeline_stages, plan_cmd
+from subhue.cli import align_cmd, batch_cmd, io_cmd, pipeline_cmd, pipeline_stages, plan_cmd
 from subhue.core import config as cfg_mod
 from subhue.schema.response import EXIT_POLICY, EXIT_USAGE, SubhueError
 
@@ -138,7 +138,7 @@ def test_batch_isolation_resume_and_env_restore(tmp_path, monkeypatch):
 
     monkeypatch.setattr(plan_cmd, "_impl_plan", _fake_plan)
     monkeypatch.setattr(pipeline_cmd, "_impl_transcribe", _fake_transcribe)
-    monkeypatch.setattr(pipeline_cmd, "_impl_align", _fake_align)
+    monkeypatch.setattr(align_cmd, "_impl_align", _fake_align)
     monkeypatch.setattr(pipeline_stages, "impl_refine_timing", _fake_refine)
     monkeypatch.setattr(pipeline_stages, "impl_format_layout", _fake_layout)
     monkeypatch.setattr(io_cmd, "_impl_export", _fake_export)

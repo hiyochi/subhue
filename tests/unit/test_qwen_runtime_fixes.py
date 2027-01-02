@@ -134,7 +134,7 @@ def test_assign_segments_to_chunks_and_repair_collapsed():
 def test_prepare_align_audio_separates_vocal_stem_cache(tmp_path, monkeypatch):
     import os
 
-    from subhue.cli import pipeline_cmd
+    from subhue.cli import align_cmd
     from subhue.core.workspace import Workspace
 
     video = tmp_path / "song.mp4"
@@ -160,11 +160,11 @@ def test_prepare_align_audio_separates_vocal_stem_cache(tmp_path, monkeypatch):
         extracted.append((str(source), out.name))
         return out
 
-    monkeypatch.setattr(pipeline_cmd, "separate_vocals", fake_sep)
-    monkeypatch.setattr(pipeline_cmd, "extract_audio", fake_extract)
-    monkeypatch.setattr(pipeline_cmd, "detect_speech_intervals_auto", lambda p, c: [])
+    monkeypatch.setattr(align_cmd, "separate_vocals", fake_sep)
+    monkeypatch.setattr(align_cmd, "extract_audio", fake_extract)
+    monkeypatch.setattr(align_cmd, "detect_speech_intervals_auto", lambda p, c: [])
 
-    res = pipeline_cmd._prepare_align_audio(ws, media, {}, want_vocal_sep=True)
+    res = align_cmd._prepare_align_audio(ws, media, {}, want_vocal_sep=True)
     assert res["wav"].name == "align_16k_vocals.wav"
     assert extracted == [(str(stems_wav), "align_16k_vocals.wav")]
 
@@ -172,7 +172,7 @@ def test_prepare_align_audio_separates_vocal_stem_cache(tmp_path, monkeypatch):
     future = stems_wav.stat().st_mtime + 10
     os.utime(stems_wav, (future, future))
     extracted.clear()
-    pipeline_cmd._prepare_align_audio(ws, media, {}, want_vocal_sep=True)
+    align_cmd._prepare_align_audio(ws, media, {}, want_vocal_sep=True)
     assert extracted == [(str(stems_wav), "align_16k_vocals.wav")]
 
 

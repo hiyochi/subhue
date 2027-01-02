@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import make_ir, make_segment
 
-from subhue.cli import edit_cmd, io_cmd, plan_cmd, workspace_cmd
+from subhue.cli import edit_cmd, import_cmd, io_cmd, plan_cmd, workspace_cmd
 from subhue.core import config as cfg_mod
 from subhue.core.workspace import Workspace
 from subhue.export.importer import read_subhue_metadata
@@ -80,7 +80,7 @@ def test_editable_export_metadata_and_import_conflict_detection(tmp_path, monkey
         ass_path.read_text(encoding="utf-8-sig").replace("Original two", "User edited two"),
         encoding="utf-8-sig",
     )
-    dry = io_cmd._impl_import_sub(str(sample_video), None, str(non_conflict), dry_run=True)
+    dry = import_cmd._impl_import_sub(str(sample_video), None, str(non_conflict), dry_run=True)
     assert dry["ok"] is True
     assert dry["dry_run"] is True
     assert dry["report"]["diff_summary"]["text_changed"] == 1
@@ -89,7 +89,7 @@ def test_editable_export_metadata_and_import_conflict_detection(tmp_path, monkey
     assert ws.load_stage("06_translated").revision == 2  # unchanged by dry-run
 
     # Actually importing non-conflict file preserves agent's edit on seg_0001 and applies user's edit on seg_0002
-    merged_res = io_cmd._impl_import_sub(str(sample_video), None, str(non_conflict))
+    merged_res = import_cmd._impl_import_sub(str(sample_video), None, str(non_conflict))
     assert merged_res["ok"] is True
     merged_ir = ws.load_stage("06_translated")
     assert merged_ir.segments[0].text == "Agent edited one"
@@ -102,7 +102,7 @@ def test_editable_export_metadata_and_import_conflict_detection(tmp_path, monkey
         encoding="utf-8-sig",
     )
     with pytest.raises(SubhueError) as exc_conf:
-        io_cmd._impl_import_sub(str(sample_video), None, str(conflict))
+        import_cmd._impl_import_sub(str(sample_video), None, str(conflict))
     assert exc_conf.value.error_code == "IMPORT_CONFLICT"
     assert exc_conf.value.details["report"]["conflicts"][0]["seg_id"] == "seg_0001"
     assert "text" in exc_conf.value.details["report"]["conflicts"][0]["fields"]
@@ -116,7 +116,7 @@ def test_editable_export_metadata_and_import_conflict_detection(tmp_path, monkey
     wrong_fp_meta = wrong_fp.with_name(wrong_fp.name + ".subhue.meta.json")
     wrong_fp_meta.write_text(json.dumps({"base_revision": 2, "source_fingerprint": "deadbeefdeadbeef"}))
     with pytest.raises(SubhueError) as exc_fp:
-        io_cmd._impl_import_sub(str(sample_video), None, str(wrong_fp))
+        import_cmd._impl_import_sub(str(sample_video), None, str(wrong_fp))
     assert exc_fp.value.error_code == "IMPORT_SOURCE_MISMATCH"
 
 

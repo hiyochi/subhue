@@ -226,7 +226,7 @@ def test_relink_source_media_checks_fingerprint(tmp_path, monkeypatch):
 
 
 def test_workspace_fx_plan_isolation_and_autoload(tmp_path, monkeypatch):
-    from subhue.cli import edit_cmd, io_cmd, pipeline_stages, plan_cmd
+    from subhue.cli import edit_cmd, fx_cmd, io_cmd, pipeline_stages, plan_cmd
     from subhue.cli.common import load_fx_plan_with_source, resolve_fx_plan_path
     from subhue.cli.workspace_cmd import _ws_brief
     from subhue.schema.fx_plan import FxPlan
@@ -247,13 +247,13 @@ def test_workspace_fx_plan_isolation_and_autoload(tmp_path, monkeypatch):
 
     # suggest-fx writes to each video's own <run_dir>/fx_plan.json without polluting cwd.
     monkeypatch.setattr(
-        io_cmd,
+        fx_cmd,
         "_check_plan_fonts",
         lambda *_a, **_kw: {"resolved": {}, "missing_fonts": [], "missing_glyphs": []},
     )
-    monkeypatch.setattr(io_cmd, "font_search_dirs", lambda *_a, **_kw: [])
-    res1 = io_cmd._impl_suggest_fx(str(v1), None, sample_frames=False, title="Video A")
-    res2 = io_cmd._impl_suggest_fx(str(v2), None, sample_frames=False, title="Video B")
+    monkeypatch.setattr(fx_cmd, "font_search_dirs", lambda *_a, **_kw: [])
+    res1 = fx_cmd._impl_suggest_fx(str(v1), None, sample_frames=False, title="Video A")
+    res2 = fx_cmd._impl_suggest_fx(str(v2), None, sample_frames=False, title="Video B")
 
     assert res1["fx_plan_source"] == "workspace"
     assert res2["fx_plan_source"] == "workspace"

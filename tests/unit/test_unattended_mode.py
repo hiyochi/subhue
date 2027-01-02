@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import make_ir, make_segment
 
-from subhue.cli import common, io_cmd, pipeline_cmd, plan_cmd
+from subhue.cli import align_cmd, common, io_cmd, pipeline_cmd, plan_cmd
 from subhue.core import config as cfg_mod
 from subhue.core.workspace import Workspace
 from subhue.media.ffmpeg import probe_media
@@ -313,7 +313,7 @@ aligner = "auto"
 
     # Explicit --aligner ctc is blocked
     with pytest.raises(SubhueError) as exc_ctc:
-        pipeline_cmd._impl_align(str(sample_video), None, aligner="ctc")
+        align_cmd._impl_align(str(sample_video), None, aligner="ctc")
     assert exc_ctc.value.error_code == "NONCOMMERCIAL_MODEL_BLOCKED"
     assert exc_ctc.value.exit_code == EXIT_POLICY
 
@@ -324,13 +324,13 @@ aligner = "auto"
         seen_aligner["aligner"] = aligner
         return {"aligner": aligner, "aligned": len(ir.segments), "interpolated": 0}
 
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", _fake_align)
+    monkeypatch.setattr(align_cmd, "run_alignment", _fake_align)
     monkeypatch.setattr(
-        pipeline_cmd,
+        align_cmd,
         "_prepare_align_audio",
         lambda *a, **kw: {"wav": None, "intervals": [], "stems": None, "center_channel": False},
     )
-    res = pipeline_cmd._impl_align(str(sample_video), None, aligner="auto", vocal_sep=False)
+    res = align_cmd._impl_align(str(sample_video), None, aligner="auto", vocal_sep=False)
     assert seen_aligner["aligner"] == "qwen3"
     assert res["aligner"] == "qwen3"
     assert any(d["kind"] == "aligner_license_switch" and d["value"] == "qwen3" for d in res["auto_decisions"])

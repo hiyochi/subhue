@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from subhue.cli import edit_cmd, io_cmd, pipeline_cmd, plan_cmd
+from subhue.cli import align_cmd, edit_cmd, fx_cmd, io_cmd, pipeline_cmd, plan_cmd
 from subhue.core.workspace import Workspace
 from subhue.postprocess.linter import lint_ir
 from subhue.providers.base import evaluate_keyterms
@@ -184,12 +184,12 @@ def test_align_warns_on_chunk_level_speech_and_chains_resegment(tmp_path: Path, 
         ],
     )
     ws.write_stage("01_raw", _make_ir([long_seg]))
-    monkeypatch.setattr(pipeline_cmd, "workspace_required", lambda _v, _w: ws)
-    monkeypatch.setattr(pipeline_cmd, "project_dir", lambda: tmp_path)
-    monkeypatch.setattr(pipeline_cmd, "_ensure_media", lambda _ws, _cfg: {"has_video": False})
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", lambda *_a, **_kw: {"aligner": "qwen3", "aligned": 1})
+    monkeypatch.setattr(align_cmd, "workspace_required", lambda _v, _w: ws)
+    monkeypatch.setattr(align_cmd, "project_dir", lambda: tmp_path)
+    monkeypatch.setattr(align_cmd, "_ensure_media", lambda _ws, _cfg: {"has_video": False})
+    monkeypatch.setattr(align_cmd, "run_alignment", lambda *_a, **_kw: {"aligner": "qwen3", "aligned": 1})
 
-    res = pipeline_cmd._impl_align(None, str(ws.run_dir), vocal_sep=False)
+    res = align_cmd._impl_align(None, str(ws.run_dir), vocal_sep=False)
     assert res["segment_stats"]["needs_resegment"] is True
     assert "resegment" in res["next"]
     assert any("resegment" in w for w in res["warnings"])
@@ -198,7 +198,7 @@ def test_align_warns_on_chunk_level_speech_and_chains_resegment(tmp_path: Path, 
         "subhue.cli.pipeline_stages.workspace_required",
         lambda _v, _w: ws,
     )
-    res_chained = pipeline_cmd._impl_align(None, str(ws.run_dir), vocal_sep=False, resegment=True)
+    res_chained = align_cmd._impl_align(None, str(ws.run_dir), vocal_sep=False, resegment=True)
     assert res_chained["resegment"]["after_segments"] >= 2
     assert "warnings" not in res_chained or not any("chunk-level speech" in w for w in res_chained["warnings"])
 
@@ -206,10 +206,10 @@ def test_align_warns_on_chunk_level_speech_and_chains_resegment(tmp_path: Path, 
 def test_suggest_fx_avoid_bottom_raises_safe_zone(tmp_path: Path, monkeypatch):
     ws = _create_ws(tmp_path)
     ws.write_stage("04_aligned", _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Hello")]))
-    monkeypatch.setattr(io_cmd, "workspace_required", lambda _v, _w: ws)
-    monkeypatch.setattr(io_cmd, "project_dir", lambda: tmp_path)
+    monkeypatch.setattr(fx_cmd, "workspace_required", lambda _v, _w: ws)
+    monkeypatch.setattr(fx_cmd, "project_dir", lambda: tmp_path)
     monkeypatch.setattr(
-        io_cmd,
+        fx_cmd,
         "build_fx_suggestion",
         lambda *_a, **_kw: {
             "recommended_preset": "landscape",
@@ -226,23 +226,23 @@ def test_suggest_fx_avoid_bottom_raises_safe_zone(tmp_path: Path, monkeypatch):
         },
     )
     monkeypatch.setattr(
-        io_cmd,
+        fx_cmd,
         "_check_plan_fonts",
         lambda *_a, **_kw: {"resolved": {}, "missing_fonts": [], "missing_glyphs": []},
     )
     monkeypatch.setattr(
-        io_cmd,
+        fx_cmd,
         "font_search_dirs",
         lambda *_a, **_kw: [],
     )
     out_plan = tmp_path / "fx_plan.json"
-    res = io_cmd._impl_suggest_fx(None, str(ws.run_dir), sample_frames=False, out=str(out_plan), avoid_bottom=110)
+    res = fx_cmd._impl_suggest_fx(None, str(ws.run_dir), sample_frames=False, out=str(out_plan), avoid_bottom=110)
     assert res["fx_plan"]["safe_zones"]["bottom"] == 110
     assert json.loads(out_plan.read_text(encoding="utf-8"))["safe_zones"]["bottom"] == 110
     assert any("--avoid-bottom" in a for a in res["adjustments"])
 
     # Does not shrink an existing larger safe_zones.bottom
-    res_lower = io_cmd._impl_suggest_fx(None, str(ws.run_dir), sample_frames=False, avoid_bottom=20)
+    res_lower = fx_cmd._impl_suggest_fx(None, str(ws.run_dir), sample_frames=False, avoid_bottom=20)
     assert res_lower["fx_plan"]["safe_zones"]["bottom"] == 48
     assert not any("--avoid-bottom" in a for a in res_lower["adjustments"])
 

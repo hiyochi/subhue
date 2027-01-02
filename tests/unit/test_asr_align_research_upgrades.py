@@ -317,7 +317,7 @@ def test_align_pipeline_fixes_policy_diagnostics_and_stem_reuse(tmp_path: Path, 
 
     from subhue.align import anchor as anchor_mod
     from subhue.align.helpers import window_segments
-    from subhue.cli import pipeline_cmd
+    from subhue.cli import align_cmd
     from subhue.core.config import DEFAULTS as CFG_DEFAULTS
     from subhue.core.workspace import Workspace
     from subhue.providers.base import prepare_analysis_audio
@@ -453,9 +453,9 @@ def test_align_pipeline_fixes_policy_diagnostics_and_stem_reuse(tmp_path: Path, 
             "trimmed_tail_ms": 300,
         }
 
-    monkeypatch.setattr(pipeline_cmd, "_prepare_align_audio", fake_prep_align)
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", fake_run_align)
-    res_auto = pipeline_cmd._impl_align(str(vid), None, aligner="auto")
+    monkeypatch.setattr(align_cmd, "_prepare_align_audio", fake_prep_align)
+    monkeypatch.setattr(align_cmd, "run_alignment", fake_run_align)
+    res_auto = align_cmd._impl_align(str(vid), None, aligner="auto")
     assert seen["want_vocal_sep"] is True  # reused stem even though has_video is False
     assert seen["aligner"] == "qwen3"  # auto->ctc intercepted and switched to qwen3
     assert res_auto["unaligned_word_count"] == 1
@@ -465,5 +465,5 @@ def test_align_pipeline_fixes_policy_diagnostics_and_stem_reuse(tmp_path: Path, 
     # fast_draft has profile.model="small", which must not leak into cohere aligner
     ws.manifest["profile"] = "fast_draft"
     ws.save_manifest()
-    pipeline_cmd._impl_align(str(vid), None, aligner="cohere")
+    align_cmd._impl_align(str(vid), None, aligner="cohere")
     assert seen["model"] is None

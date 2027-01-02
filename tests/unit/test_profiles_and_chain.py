@@ -4,7 +4,7 @@ import copy
 
 import pytest
 
-from subhue.cli import pipeline_cmd
+from subhue.cli import align_cmd, pipeline_cmd
 from subhue.core import config as cfg_mod
 from subhue.core.workspace import Workspace
 from subhue.schema.response import SubhueError
@@ -254,9 +254,9 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
         captured["dynaudnorm"] = kwargs.get("dynaudnorm")
         return {"wav": None, "intervals": [], "stems": None, "center_channel": kwargs.get("center")}
 
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", fake_run_alignment)
-    monkeypatch.setattr(pipeline_cmd, "_prepare_align_audio", fake_prepare_align_audio)
-    res = pipeline_cmd._impl_align(str(video), None)
+    monkeypatch.setattr(align_cmd, "run_alignment", fake_run_alignment)
+    monkeypatch.setattr(align_cmd, "_prepare_align_audio", fake_prepare_align_audio)
+    res = align_cmd._impl_align(str(video), None)
     assert res["ok"] is True
     assert captured["aligner"] == "dtw"
     assert captured["model"] == "small"
@@ -265,7 +265,7 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
     # Manifest profile variety_drama -> center_channel=True (6ch) and dynaudnorm=True
     ws.manifest["profile"] = "variety_drama"
     ws.save_manifest()
-    pipeline_cmd._impl_align(str(video), None)
+    align_cmd._impl_align(str(video), None)
     assert captured["aligner"] == "qwen3"
     assert captured["center"] is True
     assert captured["dynaudnorm"] is True
@@ -279,7 +279,7 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
     ws.manifest["profile"] = "_tmp_anchor_only"
     ws.manifest["align_mode"] = "anchor"
     ws.save_manifest()
-    res_anchor = pipeline_cmd._impl_align(str(video), None)
+    res_anchor = align_cmd._impl_align(str(video), None)
     assert captured["aligner"] == "anchor"
     assert captured["model"] == "large-v3"
     assert captured["qwen_asr_model"] == "Qwen/Qwen3-ASR-0.6B"
@@ -295,7 +295,7 @@ def test_align_honors_manifest_profile_defaults(tmp_path, monkeypatch):
             "qwen_asr_model": "qwen3-asr-1.7b",
         },
     )
-    pipeline_cmd._impl_align(str(video), None)
+    align_cmd._impl_align(str(video), None)
     assert captured["qwen_asr_model"] == "Qwen/Qwen3-ASR-1.7B"
 
 

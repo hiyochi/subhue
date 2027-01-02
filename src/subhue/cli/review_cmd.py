@@ -51,7 +51,7 @@ def _tokenize_for_diff(text: str) -> list[tuple[str, str]]:
 
 def diff_transcripts(original: str, alternative: str) -> dict[str, Any]:
     """Compare original IR text against a second ASR pass, separating spelling/proper-noun variants."""
-    from .pipeline_cmd import _is_proper_noun_variant
+    from .compare_helpers import _is_proper_noun_variant
 
     orig_toks = _tokenize_for_diff(original)
     alt_toks = _tokenize_for_diff(alternative)

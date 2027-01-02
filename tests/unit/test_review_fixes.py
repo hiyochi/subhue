@@ -796,7 +796,7 @@ def test_clean_render_text_is_index_preserving_and_mirror_uses_orig_spans() -> N
 
 
 def test_ws_brief_counts_and_chained_flags(tmp_path: Path, monkeypatch) -> None:
-    from subhue.cli.pipeline_cmd import _impl_align
+    from subhue.cli.align_cmd import _impl_align
     from subhue.cli.pipeline_stages import impl_format_layout
     from subhue.cli.workspace_cmd import _ws_brief
     from subhue.core.workspace import Workspace
@@ -818,10 +818,10 @@ def test_ws_brief_counts_and_chained_flags(tmp_path: Path, monkeypatch) -> None:
     assert brief["stages"]["03_resolved"]["translated_count"] == 1
     assert brief["stages"]["03_resolved"]["total_count"] == 2
 
-    monkeypatch.setattr("subhue.cli.pipeline_cmd.workspace_required", lambda *a, **k: ws)
+    monkeypatch.setattr("subhue.cli.align_cmd.workspace_required", lambda *a, **k: ws)
     monkeypatch.setattr("subhue.cli.pipeline_stages.workspace_required", lambda *a, **k: ws)
     monkeypatch.setattr(
-        "subhue.cli.pipeline_cmd._ensure_media",
+        "subhue.cli.align_cmd._ensure_media",
         lambda *a, **k: {"has_video": False, "audio_stream_index": None, "duration_ms": 10_000},
     )
     monkeypatch.setattr(
@@ -829,7 +829,7 @@ def test_ws_brief_counts_and_chained_flags(tmp_path: Path, monkeypatch) -> None:
         lambda *a, **k: {"has_video": False, "audio_stream_index": None, "duration_ms": 10_000},
     )
     monkeypatch.setattr(
-        "subhue.cli.pipeline_cmd.run_alignment",
+        "subhue.cli.align_cmd.run_alignment",
         lambda *a, **k: {"aligner": "mock", "aligned": 2, "interpolated": 0, "tracks": 1, "windows": 1},
     )
 

@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from subhue.align.helpers import trim_stretched_speech_word
-from subhue.cli import edit_cmd, pipeline_cmd, pipeline_stages, plan_cmd, review_cmd
+from subhue.cli import align_cmd, edit_cmd, pipeline_cmd, pipeline_stages, plan_cmd, review_cmd
 from subhue.core.workspace import Workspace, write_json_atomic
 from subhue.export.ass_renderer import _clean_render_text
 from subhue.postprocess.resegment import (
@@ -157,12 +157,12 @@ def test_is_segment_alignment_dirty_and_scoped_align_reports_buckets(
 
     video, ws = _init_ws(tmp_path)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(pipeline_cmd, "_ensure_media", lambda _ws, _cfg: ws.media)
-    monkeypatch.setattr(pipeline_cmd, "_prepare_align_audio", lambda *_a, **_kw: {"wav": None, "intervals": []})
+    monkeypatch.setattr(align_cmd, "_ensure_media", lambda _ws, _cfg: ws.media)
+    monkeypatch.setattr(align_cmd, "_prepare_align_audio", lambda *_a, **_kw: {"wav": None, "intervals": []})
 
     ws.write_stage("05_timed", _make_ir([s_aligned_dirty, s_stale], revision=1))
     ws.write_stage("06_translated", _make_ir([s_aligned_dirty], revision=2))
-    skip_res = pipeline_cmd._impl_align(str(video), None, aligner="qwen3", scoped=True, only_stale=True)
+    skip_res = align_cmd._impl_align(str(video), None, aligner="qwen3", scoped=True, only_stale=True)
     assert skip_res["aligned"] == 0
     assert skip_res["realigned_segments"] == []
     assert skip_res["interpolated_segments"] == []
@@ -175,8 +175,8 @@ def test_is_segment_alignment_dirty_and_scoped_align_reports_buckets(
             s.ext["alignment_status"] = "aligned"
         return {"aligned": len(ir.segments), "interpolated": 0, "aligner": "qwen3", "tracks": 1, "windows": 1}
 
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", _fake_align)
-    run_res = pipeline_cmd._impl_align(
+    monkeypatch.setattr(align_cmd, "run_alignment", _fake_align)
+    run_res = align_cmd._impl_align(
         str(video),
         None,
         aligner="qwen3",
@@ -479,17 +479,17 @@ def test_prepare_align_audio_reuses_vad_cache(tmp_path: Path, monkeypatch: pytes
     wav_path = ws.run_dir / "chunks" / "media" / "align_16k.wav"
     wav_path.parent.mkdir(parents=True, exist_ok=True)
     wav_path.write_bytes(b"RIFF" + b"0" * 64)
-    monkeypatch.setattr(pipeline_cmd, "_audio_cache_matches", lambda *_a, **_kw: True)
+    monkeypatch.setattr(align_cmd, "_audio_cache_matches", lambda *_a, **_kw: True)
     calls = {"vad": 0}
 
     def _fake_vad(_wav, _cfg):
         calls["vad"] += 1
         return [(1000, 3000)]
 
-    monkeypatch.setattr(pipeline_cmd, "detect_speech_intervals_auto", _fake_vad)
+    monkeypatch.setattr(align_cmd, "detect_speech_intervals_auto", _fake_vad)
     assert ws.media is not None
-    r1 = pipeline_cmd._prepare_align_audio(ws, ws.media, {}, want_vocal_sep=False)
-    r2 = pipeline_cmd._prepare_align_audio(ws, ws.media, {}, want_vocal_sep=False)
+    r1 = align_cmd._prepare_align_audio(ws, ws.media, {}, want_vocal_sep=False)
+    r2 = align_cmd._prepare_align_audio(ws, ws.media, {}, want_vocal_sep=False)
     assert r1["vad_cached"] is False
     assert r2["vad_cached"] is True
     assert r2["intervals"] == [(1000, 3000)]

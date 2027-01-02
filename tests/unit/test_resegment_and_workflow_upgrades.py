@@ -205,7 +205,7 @@ def test_metrics_instrumentation_drop_echoes_and_realign_stale(tmp_path: Path, m
         realign_calls.append(kwargs)
         return {"ok": True, "scoped": True, "realigned": 1}
 
-    monkeypatch.setattr("subhue.cli.pipeline_cmd._impl_align", fake_align)
+    monkeypatch.setattr("subhue.cli.align_cmd._impl_align", fake_align)
     ir_cur = ws.load_stage("04_aligned")
     patch_file = tmp_path / "p.json"
     patch_file.write_text(

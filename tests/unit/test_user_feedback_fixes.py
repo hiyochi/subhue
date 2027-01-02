@@ -444,7 +444,7 @@ def test_doctor_reports_system_font_when_project_fonts_empty(tmp_path: Path, mon
 
 
 def test_align_section_prefers_fresh_04_aligned_over_02_proposed(tmp_path: Path, monkeypatch):
-    from subhue.cli import pipeline_cmd
+    from subhue.cli import align_cmd
 
     ws = _create_ws(tmp_path)
     ir2 = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=4000, text="Raw proposed")])
@@ -458,22 +458,22 @@ def test_align_section_prefers_fresh_04_aligned_over_02_proposed(tmp_path: Path,
         seen["text"] = ir.segments[0].text
         return {"aligned": 1, "interpolated": 0, "tracks": 1, "windows": 1}
 
-    monkeypatch.setattr(pipeline_cmd, "workspace_required", lambda _v, _w: ws)
+    monkeypatch.setattr(align_cmd, "workspace_required", lambda _v, _w: ws)
     monkeypatch.setattr(
-        pipeline_cmd,
+        align_cmd,
         "_ensure_media",
         lambda _ws, _cfg: {"has_video": True, "audio_channels": 2, "audio_start_offset_ms": 0},
     )
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", _fake_align)
-    monkeypatch.setattr(pipeline_cmd, "detect_speech_intervals_auto", lambda *_a, **_kw: [])
+    monkeypatch.setattr(align_cmd, "run_alignment", _fake_align)
+    monkeypatch.setattr(align_cmd, "detect_speech_intervals_auto", lambda *_a, **_kw: [])
 
     def _fake_extract(_media, out_wav: Path, *_a, **_kw) -> Path:
         out_wav.parent.mkdir(parents=True, exist_ok=True)
         out_wav.write_bytes(b"RIFF" + b"0" * 64)
         return out_wav
 
-    monkeypatch.setattr(pipeline_cmd, "extract_audio", _fake_extract)
+    monkeypatch.setattr(align_cmd, "extract_audio", _fake_extract)
 
-    res = pipeline_cmd._impl_align(None, str(ws.run_dir), section="00:00-00:04", vocal_sep=False)
+    res = align_cmd._impl_align(None, str(ws.run_dir), section="00:00-00:04", vocal_sep=False)
     assert res["base_stage"] == "04_aligned"
     assert seen["text"] == "Patched aligned"

@@ -101,7 +101,10 @@ def _segment_compare_map(seg: Any, candidates: list[tuple[str, list[Any]]]) -> d
     """Build per-provider overlapping candidate comparison entry for one segment."""
     import difflib
 
-    from .pipeline_cmd import _is_proper_noun_variant, _normalize_compare_text
+    from .compare_helpers import (
+        _is_proper_noun_variant,
+        _normalize_compare_text,
+    )
 
     b_norm = _normalize_compare_text(seg.text)
     b_joined = "".join(ch for ch in b_norm if ch.isalnum())
@@ -861,7 +864,7 @@ def _impl_patch(
                 align_args["aligner"] = inferred_aligner
                 cmd_parts.append(f"--aligner {inferred_aligner}")
             if realign_stale and not dry_run:
-                from .pipeline_cmd import _impl_align
+                from .align_cmd import _impl_align
 
                 realign_res = _impl_align(
                     video,

@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 from conftest import make_ir, make_segment
 
+from subhue.cli.import_cmd import _impl_import_sub
 from subhue.cli.io_cmd import (
     _impl_burn,
     _impl_export,
-    _impl_import_sub,
     _impl_preview_frame,
 )
 from subhue.core.workspace import Workspace

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Literal
 
-from subhue.cli import io_cmd
+from subhue.cli import fx_cmd
 from subhue.core.workspace import Workspace
 from subhue.export.fx_suggest import (
     build_fx_suggestion,
@@ -400,7 +400,7 @@ def test_build_fx_suggestion_and_cli_impl(tmp_path: Path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     out_file = tmp_path / "fx_draft.json"
-    cli_res = io_cmd._impl_suggest_fx(
+    cli_res = fx_cmd._impl_suggest_fx(
         str(video),
         str(ws.run_dir),
         sample_frames=False,

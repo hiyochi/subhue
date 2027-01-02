@@ -443,7 +443,7 @@ def _impl_fonts_check_ass(
 ) -> dict[str, Any]:
     from pathlib import Path
 
-    from ..export.ass_qa import check_ass_fonts, summarize_font_check_brief
+    from ..export.ass_fonts import check_ass_fonts, summarize_font_check_brief
     from ..schema.response import EXIT_DEPENDENCY, SubhueError
 
     pdir = project_dir()

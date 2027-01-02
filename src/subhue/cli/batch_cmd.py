@@ -13,7 +13,7 @@ from filelock import FileLock, Timeout
 from ..core.config import configured_display_mode, load_config
 from ..core.workspace import Workspace, now_iso, read_json, write_json_atomic
 from ..schema.response import EXIT_POLICY, EXIT_USAGE, SubhueError
-from . import io_cmd, pipeline_cmd, pipeline_stages, plan_cmd
+from . import align_cmd, io_cmd, pipeline_cmd, pipeline_stages, plan_cmd
 from .common import guarded, project_dir, start_background
 
 VALID_BATCH_ACTIONS = {"mux", "burn", "export_only", "none"}
@@ -365,7 +365,7 @@ def _impl_batch(
                         entry["workspace"] = work_dir
                         entry["transcribe_skipped"] = True
 
-                    pipeline_cmd._impl_align(
+                    align_cmd._impl_align(
                         video=video,
                         work_dir=work_dir,
                         aligner=eff_aligner,

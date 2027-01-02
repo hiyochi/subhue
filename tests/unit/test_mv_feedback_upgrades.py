@@ -20,7 +20,7 @@ from subhue.align.energy_qa import (
     slice_wav_range,
     snap_segments_to_energy,
 )
-from subhue.cli import env_cmd, pipeline_cmd, plan_cmd
+from subhue.cli import ass_cmd, env_cmd, lyrics_cmd, pipeline_cmd, plan_cmd
 from subhue.cli.main import app
 from subhue.export.ass_qa import (
     check_ass_fonts,
@@ -176,7 +176,7 @@ def test_font_fallback_detection_and_stderr_parser(tmp_path: Path, monkeypatch):
     assert any(f["fontname"] == "FOT-DotGothic16 Std" for f in doc["inline_fonts"])
 
     monkeypatch.setattr(
-        "subhue.export.ass_qa.build_font_index",
+        "subhue.export.ass_fonts.build_font_index",
         lambda _dirs: [
             {
                 "path": "C:/Fonts/FutoGo.otf",
@@ -191,7 +191,7 @@ def test_font_fallback_detection_and_stderr_parser(tmp_path: Path, monkeypatch):
         ],
     )
     monkeypatch.setattr(
-        "subhue.export.ass_qa.probe_libass_fontselect",
+        "subhue.export.ass_fonts.probe_libass_fontselect",
         lambda _cfg, _reqs, **_kw: {
             "available": True,
             "matches": [
@@ -304,7 +304,7 @@ def test_align_lyrics_skips_silent_intro_and_outro(tmp_path: Path, monkeypatch):
     ref.write_text("一二三四\n五六七八\n", encoding="utf-8")
 
     monkeypatch.setattr(
-        pipeline_cmd,
+        lyrics_cmd,
         "_ensure_media",
         lambda _ws, _cfg: {
             "file_name": "mv.webm",
@@ -319,7 +319,7 @@ def test_align_lyrics_skips_silent_intro_and_outro(tmp_path: Path, monkeypatch):
         },
     )
     monkeypatch.setattr(
-        pipeline_cmd,
+        lyrics_cmd,
         "_prepare_align_audio",
         lambda _ws, _m, _c, **_kw: {"wav": wav, "intervals": [(2000, 5000)], "stems": None},
     )
@@ -333,8 +333,8 @@ def test_align_lyrics_skips_silent_intro_and_outro(tmp_path: Path, monkeypatch):
             seg.ext["alignment_status"] = "aligned"
         return {"aligner": "qwen3", "aligned": len(ir.segments), "interpolated": 0}
 
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", fake_run_alignment)
-    res = pipeline_cmd._impl_align_lyrics(str(video), None, ref=str(ref), language="ja", energy_report=True)
+    monkeypatch.setattr(lyrics_cmd, "run_alignment", fake_run_alignment)
+    res = lyrics_cmd._impl_align_lyrics(str(video), None, ref=str(ref), language="ja", energy_report=True)
     assert res["ok"] is True
     assert res["mode"] == "lyrics_first"
     assert seen_starts[0] >= 1950
@@ -407,7 +407,7 @@ def test_align_lyrics_scan_unmatched_proposes_without_mutating_ir(tmp_path: Path
     ref.write_text("一二三四\n", encoding="utf-8")
 
     monkeypatch.setattr(
-        pipeline_cmd,
+        lyrics_cmd,
         "_ensure_media",
         lambda _ws, _cfg: {
             "file_name": "mv.webm",
@@ -422,7 +422,7 @@ def test_align_lyrics_scan_unmatched_proposes_without_mutating_ir(tmp_path: Path
         },
     )
     monkeypatch.setattr(
-        pipeline_cmd,
+        lyrics_cmd,
         "_prepare_align_audio",
         lambda _ws, _m, _c, **_kw: {"wav": wav, "intervals": [(1000, 2500), (5000, 6000)], "stems": None},
     )
@@ -438,7 +438,7 @@ def test_align_lyrics_scan_unmatched_proposes_without_mutating_ir(tmp_path: Path
         ir.segments[0].ext["alignment_status"] = "aligned"
         return {"aligner": "qwen3", "aligned": 1, "interpolated": 0}
 
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", fake_run_alignment)
+    monkeypatch.setattr(lyrics_cmd, "run_alignment", fake_run_alignment)
 
     seen_contexts: list[dict[str, Any]] = []
 
@@ -459,7 +459,7 @@ def test_align_lyrics_scan_unmatched_proposes_without_mutating_ir(tmp_path: Path
 
     monkeypatch.setattr(pipeline_cmd, "_provider_for", lambda _name, _cfg: FakeScanProvider())
 
-    res = pipeline_cmd._impl_align_lyrics(
+    res = lyrics_cmd._impl_align_lyrics(
         str(video),
         None,
         ref=str(ref),
@@ -596,7 +596,7 @@ def test_fonts_check_ass_brief_and_slim_floats(tmp_path: Path, monkeypatch):
         encoding="utf-8-sig",
     )
     monkeypatch.setattr(
-        "subhue.export.ass_qa.build_font_index",
+        "subhue.export.ass_fonts.build_font_index",
         lambda _dirs: [
             {
                 "path": "C:/Fonts/SourceHanSansJP-Bold.otf",
@@ -611,7 +611,7 @@ def test_fonts_check_ass_brief_and_slim_floats(tmp_path: Path, monkeypatch):
         ],
     )
     monkeypatch.setattr(
-        "subhue.export.ass_qa.probe_libass_fontselect",
+        "subhue.export.ass_fonts.probe_libass_fontselect",
         lambda _cfg, _reqs, **_kw: {
             "available": True,
             "matches": [
@@ -636,12 +636,10 @@ def test_fonts_check_ass_brief_and_slim_floats(tmp_path: Path, monkeypatch):
     assert brief["styles_checked"] == 2
     assert len(brief["unique_fonts"]) == 1
 
-    from subhue.cli import io_cmd
-
-    lint_brief = io_cmd._impl_lint_ass(str(ass_file), fonts=True, no_libass=True)
+    lint_brief = ass_cmd._impl_lint_ass(str(ass_file), fonts=True, no_libass=True)
     assert lint_brief["font_check"]["brief"] is True
     assert "unique_fonts" in lint_brief["font_check"]
-    lint_verbose = io_cmd._impl_lint_ass(str(ass_file), fonts=True, no_libass=True, verbose_fonts=True)
+    lint_verbose = ass_cmd._impl_lint_ass(str(ass_file), fonts=True, no_libass=True, verbose_fonts=True)
     assert "checked" in lint_verbose["font_check"]
 
 
@@ -706,7 +704,7 @@ def test_align_lyrics_cross_aligner_flags_disagreement(tmp_path: Path, monkeypat
     ref.write_text("一二三四\n", encoding="utf-8")
 
     monkeypatch.setattr(
-        pipeline_cmd,
+        lyrics_cmd,
         "_ensure_media",
         lambda _ws, _cfg: {
             "file_name": "mv.webm",
@@ -721,7 +719,7 @@ def test_align_lyrics_cross_aligner_flags_disagreement(tmp_path: Path, monkeypat
         },
     )
     monkeypatch.setattr(
-        pipeline_cmd,
+        lyrics_cmd,
         "_prepare_align_audio",
         lambda _ws, _m, _c, **_kw: {"wav": wav, "intervals": [(1000, 3000)], "stems": None},
     )
@@ -733,8 +731,8 @@ def test_align_lyrics_cross_aligner_flags_disagreement(tmp_path: Path, monkeypat
         ir.segments[0].words = [Word(text=ir.segments[0].text, start_ms=1000 + shift, end_ms=3000 + shift)]
         return {"aligner": aligner, "aligned": 1, "interpolated": 0}
 
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", fake_run_alignment)
-    res = pipeline_cmd._impl_align_lyrics(
+    monkeypatch.setattr(lyrics_cmd, "run_alignment", fake_run_alignment)
+    res = lyrics_cmd._impl_align_lyrics(
         str(video), None, ref=str(ref), aligner="qwen3", cross_aligner="ctc", energy_snap=False
     )
     assert res["cross_aligner"]["disagreement_count"] == 1

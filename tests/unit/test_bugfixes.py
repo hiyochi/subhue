@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from subhue.cli import pipeline_cmd, workspace_cmd
+from subhue.cli import align_cmd, pipeline_cmd, workspace_cmd
 from subhue.core.config import DEFAULTS
 from subhue.core.env_manager import torch_index_for
 from subhue.core.workspace import Workspace, write_json_atomic
@@ -658,28 +658,28 @@ def test_align_uses_manifest_and_default_qwen_asr_model(tmp_path, monkeypatch):
 
     cfg = copy.deepcopy(DEFAULTS)
     cfg["defaults"]["qwen_asr_model"] = "qwen3-asr-1.7b"
-    monkeypatch.setattr(pipeline_cmd, "load_config", lambda _p: cfg)
+    monkeypatch.setattr(align_cmd, "load_config", lambda _p: cfg)
     captured: list[dict[str, Any]] = []
 
     def fake_align(ir, cfg_, **kwargs):
         captured.append(kwargs)
         return {"aligner": "qwen3", "aligned": 1, "interpolated": 0, "warnings": ["anchor warning"]}
 
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", fake_align)
+    monkeypatch.setattr(align_cmd, "run_alignment", fake_align)
     monkeypatch.setattr(
-        pipeline_cmd,
+        align_cmd,
         "_prepare_align_audio",
         lambda ws_, *_a, **_kw: {"wav": ws_.run_dir / "a.wav", "intervals": [], "center_channel": False},
     )
 
-    res_default = pipeline_cmd._impl_align(str(video), None)
+    res_default = align_cmd._impl_align(str(video), None)
     assert captured[-1]["qwen_asr_model"] == "Qwen/Qwen3-ASR-1.7B"
     assert res_default["warnings"] == ["anchor warning"]
 
     ws.load_manifest()
     ws.manifest["qwen_asr_model"] = "Qwen/Qwen3-ASR-0.6B"
     ws.save_manifest()
-    pipeline_cmd._impl_align(str(video), None)
+    align_cmd._impl_align(str(video), None)
     assert captured[-1]["qwen_asr_model"] == "Qwen/Qwen3-ASR-0.6B"
 
 

@@ -341,7 +341,7 @@ def run_preview_frame(
                 cwd=stage_info["stage_dir"],
             )
             extract_ms += round((time.perf_counter() - t_ff) * 1000)
-            from ..export.ass_qa import parse_fontselect_stderr
+            from ..export.ass_fonts import parse_fontselect_stderr
 
             fs_entries = parse_fontselect_stderr(proc_prev.stderr or "")
             libass_fallback_entries = [e for e in fs_entries if e["is_fallback"]]

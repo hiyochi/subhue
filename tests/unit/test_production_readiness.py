@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import make_ir, make_segment
 
-from subhue.cli import common, edit_cmd, io_cmd, pipeline_cmd, workspace_cmd
+from subhue.cli import common, edit_cmd, import_cmd, io_cmd, pipeline_cmd, workspace_cmd
 from subhue.core import config as cfg_mod
 from subhue.core.workspace import Workspace, write_json_atomic
 from subhue.export.srt_vtt import render_vtt
@@ -511,12 +511,12 @@ def test_import_sub_init_creates_workspace_without_asr(tmp_path, monkeypatch, sa
 
     # Without --init, empty workspace reports STAGE_MISSING with --init hint
     with pytest.raises(SubhueError) as exc_missing:
-        io_cmd._impl_import_sub(str(sample_video), None, str(srt), init=False)
+        import_cmd._impl_import_sub(str(sample_video), None, str(srt), init=False)
     assert exc_missing.value.error_code == "STAGE_MISSING"
     assert "--init" in (exc_missing.value.hint or "")
 
     # With --init, initializes 05_timed directly and preserves exact timings
-    init_res = io_cmd._impl_import_sub(str(sample_video), None, str(srt), init=True, language="en")
+    init_res = import_cmd._impl_import_sub(str(sample_video), None, str(srt), init=True, language="en")
     assert init_res["ok"] is True
     assert init_res["initialized"] is True
     assert init_res["stage"] == "05_timed"

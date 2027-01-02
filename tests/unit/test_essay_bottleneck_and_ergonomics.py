@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from subhue.cli.align_cmd import _prepare_align_audio
 from subhue.cli.common import record_stage_metric
 from subhue.cli.edit_cmd import _impl_waive
-from subhue.cli.pipeline_cmd import _prepare_align_audio
 from subhue.cli.pipeline_stages import impl_prefetch_shots, impl_refine_timing, resolve_shots_cached
 from subhue.cli.workspace_cmd import _impl_stats
 from subhue.core.cache import load_shared_shots, save_shared_shots
@@ -160,8 +160,8 @@ def test_prepare_align_audio_reuses_matching_analysis_wav(tmp_path: Path, monkey
         extracted += 1
         raise AssertionError("extract_audio should not be called when analysis_16k.wav matches")
 
-    monkeypatch.setattr("subhue.cli.pipeline_cmd.extract_audio", _fail_extract)
-    monkeypatch.setattr("subhue.cli.pipeline_cmd.detect_speech_intervals_auto", lambda *_a, **_k: [(0, 2000)])
+    monkeypatch.setattr("subhue.cli.align_cmd.extract_audio", _fail_extract)
+    monkeypatch.setattr("subhue.cli.align_cmd.detect_speech_intervals_auto", lambda *_a, **_k: [(0, 2000)])
 
     prep = _prepare_align_audio(
         ws,

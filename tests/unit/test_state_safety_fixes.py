@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from subhue.cli import edit_cmd, io_cmd, io_preview, pipeline_cmd, pipeline_stages, plan_cmd
+from subhue.cli import align_cmd, edit_cmd, fx_cmd, io_preview, pipeline_cmd, pipeline_stages, plan_cmd
 from subhue.cli.main import app
 from subhue.core.workspace import Workspace
 from subhue.postprocess.linter import lint_ir
@@ -57,8 +57,8 @@ def _init_ws(tmp_path: Path, name: str = "essay.mp4") -> tuple[Path, Workspace]:
 def test_align_overwrite_guard_and_force_backup(tmp_path: Path, monkeypatch):
     video, ws = _init_ws(tmp_path)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(pipeline_cmd, "_ensure_media", lambda _ws, _cfg: ws.media)
-    monkeypatch.setattr(pipeline_cmd, "_prepare_align_audio", lambda *_a, **_kw: {"wav": None, "intervals": []})
+    monkeypatch.setattr(align_cmd, "_ensure_media", lambda _ws, _cfg: ws.media)
+    monkeypatch.setattr(align_cmd, "_prepare_align_audio", lambda *_a, **_kw: {"wav": None, "intervals": []})
 
     raw_ir = _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=5000, text="one two three four")])
     aligned_ir = _make_ir(
@@ -84,14 +84,14 @@ def test_align_overwrite_guard_and_force_backup(tmp_path: Path, monkeypatch):
     ws.write_stage("04_aligned", aligned_ir)
 
     with pytest.raises(SubhueError) as exc:
-        pipeline_cmd._impl_align(str(video), None, aligner="qwen3", vocal_sep=False)
+        align_cmd._impl_align(str(video), None, aligner="qwen3", vocal_sep=False)
     assert exc.value.error_code == "ALIGN_WOULD_OVERWRITE"
 
     def _fake_align(ir, _cfg, **_kw):
         return {"aligned": len(ir.segments), "interpolated": 0, "aligner": "qwen3", "tracks": 1, "windows": 1}
 
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", _fake_align)
-    res = pipeline_cmd._impl_align(str(video), None, aligner="qwen3", vocal_sep=False, force=True)
+    monkeypatch.setattr(align_cmd, "run_alignment", _fake_align)
+    res = align_cmd._impl_align(str(video), None, aligner="qwen3", vocal_sep=False, force=True)
     assert res["ok"] is True
     assert Path(res["overwrote_backup"]).is_file()
     assert "align_overwrite_" in Path(res["overwrote_backup"]).name
@@ -100,8 +100,8 @@ def test_align_overwrite_guard_and_force_backup(tmp_path: Path, monkeypatch):
 def test_align_only_stale_and_seg_ids_preserve_other_segments(tmp_path: Path, monkeypatch):
     video, ws = _init_ws(tmp_path)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(pipeline_cmd, "_ensure_media", lambda _ws, _cfg: ws.media)
-    monkeypatch.setattr(pipeline_cmd, "_prepare_align_audio", lambda *_a, **_kw: {"wav": None, "intervals": []})
+    monkeypatch.setattr(align_cmd, "_ensure_media", lambda _ws, _cfg: ws.media)
+    monkeypatch.setattr(align_cmd, "_prepare_align_audio", lambda *_a, **_kw: {"wav": None, "intervals": []})
 
     aligned_ir = _make_ir(
         [
@@ -136,8 +136,8 @@ def test_align_only_stale_and_seg_ids_preserve_other_segments(tmp_path: Path, mo
             s.ext.pop("words_dirty", None)
         return {"aligned": len(ir.segments), "interpolated": 0, "aligner": "qwen3", "tracks": 1, "windows": 1}
 
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", _fake_align)
-    res = pipeline_cmd._impl_align(str(video), None, aligner="qwen3", scoped=True, only_stale=True, vocal_sep=False)
+    monkeypatch.setattr(align_cmd, "run_alignment", _fake_align)
+    res = align_cmd._impl_align(str(video), None, aligner="qwen3", scoped=True, only_stale=True, vocal_sep=False)
     assert seen_ids == ["seg_0002"]
     assert res["targeted_segments"] == ["seg_0002"]
 
@@ -150,8 +150,8 @@ def test_align_only_stale_and_seg_ids_preserve_other_segments(tmp_path: Path, mo
 
     # No stale segments left -> skips cleanly without invoking aligner.
     called = {"n": 0}
-    monkeypatch.setattr(pipeline_cmd, "run_alignment", lambda *_a, **_kw: called.__setitem__("n", called["n"] + 1))
-    skipped = pipeline_cmd._impl_align(str(video), None, aligner="qwen3", scoped=True, only_stale=True, vocal_sep=False)
+    monkeypatch.setattr(align_cmd, "run_alignment", lambda *_a, **_kw: called.__setitem__("n", called["n"] + 1))
+    skipped = align_cmd._impl_align(str(video), None, aligner="qwen3", scoped=True, only_stale=True, vocal_sep=False)
     assert skipped["skipped"] == "no_stale_segments"
     assert called["n"] == 0
 
@@ -360,10 +360,10 @@ def test_safe_zone_tolerance_and_accept_baseline_cli(tmp_path: Path, monkeypatch
         _make_ir([Segment(id="seg_0001", start_ms=0, end_ms=2000, text="Hello", translations={"zh-CN": "你好"})]),
     )
     monkeypatch.setattr(
-        io_cmd, "_check_plan_fonts", lambda *_a, **_kw: {"resolved": {}, "missing_fonts": [], "missing_glyphs": []}
+        fx_cmd, "_check_plan_fonts", lambda *_a, **_kw: {"resolved": {}, "missing_fonts": [], "missing_glyphs": []}
     )
-    monkeypatch.setattr(io_cmd, "font_search_dirs", lambda *_a, **_kw: [])
-    io_cmd._impl_suggest_fx(str(video), None, sample_frames=False)
+    monkeypatch.setattr(fx_cmd, "font_search_dirs", lambda *_a, **_kw: [])
+    fx_cmd._impl_suggest_fx(str(video), None, sample_frames=False)
     data = json.loads(ws.fx_plan_path.read_text(encoding="utf-8"))
     data["orig_style"]["margin_v"] = 4
     ws.fx_plan_path.write_text(json.dumps(data), encoding="utf-8")

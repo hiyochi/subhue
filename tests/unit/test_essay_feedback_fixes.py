@@ -428,7 +428,7 @@ def test_lint_fx_plan_warns_info_on_non_singing_orig_top_zh() -> None:
 
 
 def test_suggest_fx_warns_when_overriding_bilingual_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from subhue.cli.io_cmd import _impl_suggest_fx
+    from subhue.cli.fx_cmd import _impl_suggest_fx
 
     monkeypatch.chdir(tmp_path)
     video = tmp_path / "essay.webm"

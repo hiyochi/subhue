@@ -758,7 +758,7 @@ def _verify_artifact(path: Path, cfg: dict[str, Any], expected_segments: int) ->
         info["zero_duration_events"] = zero_duration_events
         info["repeat_loop_events"] = repeat_loop_events
         try:
-            from ..export.ass_qa import check_ass_fonts
+            from ..export.ass_fonts import check_ass_fonts
 
             fc = check_ass_fonts(path, cfg, project_dir(), use_libass=True)
             info["font_check"] = {

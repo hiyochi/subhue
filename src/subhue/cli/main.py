@@ -9,11 +9,16 @@ from .. import SCHEMA_VERSION, __version__
 from ..core.jobs import finish_job_from_env, update_job_progress_from_env
 from ..schema.response import EXIT_USAGE, emit_json
 from . import (
+    align_cmd,
+    ass_cmd,
     batch_cmd,
     edit_cmd,
     env_cmd,
     fonts_cmd,
+    fx_cmd,
+    import_cmd,
     io_cmd,
+    lyrics_cmd,
     pipeline_cmd,
     plan_cmd,
     review_cmd,
@@ -264,8 +269,13 @@ env_cmd.register(app)
 fonts_cmd.register(app)
 workspace_cmd.register(app)
 pipeline_cmd.register(app)
+align_cmd.register(app)
+lyrics_cmd.register(app)
 edit_cmd.register(app)
 io_cmd.register(app)
+import_cmd.register(app)
+fx_cmd.register(app)
+ass_cmd.register(app)
 plan_cmd.register(app)
 review_cmd.register(app)
 batch_cmd.register(app)

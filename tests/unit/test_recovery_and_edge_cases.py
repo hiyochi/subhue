@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import make_ir, make_segment
 
-from subhue.cli import io_cmd, pipeline_cmd, workspace_cmd
+from subhue.cli import import_cmd, io_cmd, pipeline_cmd, workspace_cmd
 from subhue.core import config as cfg_mod
 from subhue.core.jobs import refresh_job
 from subhue.core.workspace import Workspace, write_json_atomic
@@ -56,7 +56,7 @@ def test_import_sub_idempotent_split_delete_and_force_conflict(tmp_path, monkeyp
     ass_path = Path(exp["files"]["ass"])
 
     # Re-importing the untouched file reports zero edits and zero conflicts
-    idem = io_cmd._impl_import_sub(str(sample_video), None, str(ass_path), dry_run=True)
+    idem = import_cmd._impl_import_sub(str(sample_video), None, str(ass_path), dry_run=True)
     assert idem["report"]["diff_summary"]["text_changed"] == 0
     assert idem["report"]["diff_summary"]["time_only"] == 0
     assert idem["report"]["diff_summary"]["deleted_segments"] == 0
@@ -66,18 +66,20 @@ def test_import_sub_idempotent_split_delete_and_force_conflict(tmp_path, monkeyp
     deleted_ass = project / "deleted_seg2.ass"
     deleted_lines = [ln for ln in ass_path.read_text(encoding="utf-8-sig").splitlines() if "seg_0002" not in ln]
     deleted_ass.write_text("\n".join(deleted_lines) + "\n", encoding="utf-8-sig")
-    del_dry = io_cmd._impl_import_sub(str(sample_video), None, str(deleted_ass), dry_run=True)
+    del_dry = import_cmd._impl_import_sub(str(sample_video), None, str(deleted_ass), dry_run=True)
     assert del_dry["report"]["deleted_segments"] == ["seg_0002"]
     assert len(ws.load_stage("06_translated").segments) == 2
 
     # Unknown base revision (no snapshot in patches/) conservatively flags conflict
     with pytest.raises(SubhueError) as exc_stale:
-        io_cmd._impl_import_sub(str(sample_video), None, str(deleted_ass), base_revision=99)
+        import_cmd._impl_import_sub(str(sample_video), None, str(deleted_ass), base_revision=99)
     assert exc_stale.value.error_code == "IMPORT_CONFLICT"
     assert exc_stale.value.details["report"]["revision_mismatch"] is True
 
     # Explicit --allow-conflicts overrides and applies the deletion
-    forced = io_cmd._impl_import_sub(str(sample_video), None, str(deleted_ass), base_revision=99, allow_conflicts=True)
+    forced = import_cmd._impl_import_sub(
+        str(sample_video), None, str(deleted_ass), base_revision=99, allow_conflicts=True
+    )
     assert forced["ok"] is True
     assert len(ws.load_stage("06_translated").segments) == 1
 
@@ -97,7 +99,7 @@ def test_import_sub_idempotent_split_delete_and_force_conflict(tmp_path, monkeyp
         + "\n",
         encoding="utf-8-sig",
     )
-    split_res = io_cmd._impl_import_sub(
+    split_res = import_cmd._impl_import_sub(
         str(sample_video), None, str(split_ass), base_revision=None, allow_conflicts=True
     )
     assert len(split_res["report"]["split_created"]) == 1
