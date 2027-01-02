@@ -21,6 +21,10 @@ from .fonts import build_font_index, find_font, font_search_dirs, resolve_font_f
 _INLINE_FN_RE = re.compile(r"\\fn([^\\}]+)")
 _INLINE_BOLD_RE = re.compile(r"\\b(\d+)")
 _OVERRIDE_BLOCK_RE = re.compile(r"\{[^}]*\}")
+_FSC_RE = re.compile(r"\\fsc[xy](-?\d+(?:\.\d+)?)")
+_BLUR_RE = re.compile(r"\\blur(\d+(?:\.\d+)?)")
+_FLOAT_BLOAT_RE = re.compile(r"\d+\.\d{6,}")
+_DRAW_RECT_RE = re.compile(r"m\s+0\s+0\s+l\s+(\d+)\s+0\s+\1\s+(\d+)\s+0\s+\2", re.IGNORECASE)
 _FONTSELECT_RE = re.compile(r"fontselect:\s*\(([^,]+),\s*(\d+),\s*(\d+)\)\s*->\s*([^,\r\n]+),\s*(-?\d+),\s*([^\r\n]+)")
 _FALLBACK_GENERIC_FONTS = frozenset(
     {
@@ -569,6 +573,10 @@ def lint_ass_file(
     bad_brace_count = 0
     short_event_count = 0
     width_overflow_count = 0
+    extreme_scale_count = 0
+    float_bloat_lines = 0
+    flash_starts_ms: list[int] = []
+    bucket_counts: dict[int, int] = {}
 
     for ev in dialogue_events:
         if ev.get("malformed"):
@@ -582,6 +590,41 @@ def lint_ass_file(
             )
             continue
         raw_text = str(ev.get("raw_text") or "")
+        s_ms = int(ev["start_ms"])
+        e_ms = int(ev["end_ms"])
+        if e_ms > s_ms:
+            b0 = s_ms // 1000
+            b1 = min(b0 + 60, (e_ms - 1) // 1000)
+            for b in range(b0, b1 + 1):
+                bucket_counts[b] = bucket_counts.get(b, 0) + 1
+        if _FLOAT_BLOAT_RE.search(raw_text):
+            float_bloat_lines += 1
+        max_fsc = max((abs(float(m)) for m in _FSC_RE.findall(raw_text)), default=0.0)
+        max_blur = max((float(m) for m in _BLUR_RE.findall(raw_text)), default=0.0)
+        if max_fsc > 1000.0:
+            extreme_scale_count += 1
+            if extreme_scale_count <= 10:
+                sev = "warning" if max_blur >= 30.0 or max_fsc >= 5000.0 else "info"
+                issues.append(
+                    {
+                        "severity": sev,
+                        "code": "ASS_EXTREME_SCALE",
+                        "line_no": ev.get("line_no"),
+                        "max_scale_pct": round(max_fsc, 1),
+                        "blur": round(max_blur, 1),
+                        "message": (
+                            f"line {ev.get('line_no')}: extreme scale \\fscx/\\fscy={max_fsc:.0f}%"
+                            + (f" with \\blur{max_blur:g}" if max_blur > 0 else "")
+                            + " (check px vs multiplier unit bug and render cost)"
+                        ),
+                    }
+                )
+        if re.search(r"\\p[1-9]", raw_text):
+            rect_m = _DRAW_RECT_RE.search(raw_text)
+            if rect_m:
+                rw, rh = int(rect_m.group(1)), int(rect_m.group(2))
+                if rw >= play_res_x * 0.8 and rh >= play_res_y * 0.8 and 0 < (e_ms - s_ms) <= 1000:
+                    flash_starts_ms.append(s_ms)
         balanced, _depth = _check_brace_balance(raw_text)
         if not balanced:
             bad_brace_count += 1
@@ -661,6 +704,50 @@ def lint_ass_file(
                         }
                     )
 
+    flash_starts_ms.sort()
+    rapid_flash_pairs = sum(
+        1 for i in range(1, len(flash_starts_ms)) if flash_starts_ms[i] - flash_starts_ms[i - 1] < 1500
+    )
+    if rapid_flash_pairs > 0 or len(flash_starts_ms) >= 12:
+        issues.append(
+            {
+                "severity": "warning" if rapid_flash_pairs >= 2 else "info",
+                "code": "ASS_FLASH_DENSITY",
+                "flash_count": len(flash_starts_ms),
+                "rapid_flash_pairs": rapid_flash_pairs,
+                "message": (
+                    f"{len(flash_starts_ms)} fullscreen flash event(s) detected"
+                    + (
+                        f" ({rapid_flash_pairs} pair(s) < 1.5s apart; check photosensitive comfort)"
+                        if rapid_flash_pairs
+                        else ""
+                    )
+                ),
+            }
+        )
+    if float_bloat_lines >= 10:
+        issues.append(
+            {
+                "severity": "info",
+                "code": "ASS_FLOAT_BLOAT",
+                "float_bloat_lines": float_bloat_lines,
+                "message": (
+                    f"{float_bloat_lines} event line(s) contain 6+ decimal floats; "
+                    "round \\frz/\\fscx/\\fscy to 1-2 decimals to shrink ASS size"
+                ),
+            }
+        )
+    max_concurrent = max(bucket_counts.values(), default=0)
+    if max_concurrent >= 60:
+        issues.append(
+            {
+                "severity": "warning",
+                "code": "ASS_CONCURRENCY_SPIKE",
+                "max_concurrent_events": max_concurrent,
+                "message": f"peak {max_concurrent} concurrent events/s; heavy libass layering may drop frames",
+            }
+        )
+
     energy_report: dict[str, Any] | None = None
     if energy_qa and audio_path is not None and audio_path.is_file():
         from ..align.energy_qa import analyze_energy_qa
@@ -707,6 +794,18 @@ def lint_ass_file(
             "zero_duration_events": zero_dur_count,
             "short_events": short_event_count,
             "width_overflow_events": width_overflow_count,
+            "extreme_scale_events": extreme_scale_count,
+            "float_bloat_lines": float_bloat_lines,
+            "fullscreen_flash_count": len(flash_starts_ms),
+            "rapid_flash_pairs": rapid_flash_pairs,
+            "max_concurrent_events": max_concurrent,
+        },
+        "fx_budget": {
+            "max_concurrent_events": max_concurrent,
+            "fullscreen_flash_count": len(flash_starts_ms),
+            "rapid_flash_pairs": rapid_flash_pairs,
+            "extreme_scale_events": extreme_scale_count,
+            "float_bloat_lines": float_bloat_lines,
         },
         "counts": counts,
         "issues": issues,
@@ -790,6 +889,19 @@ def preview_ass_file(
     frames: list[dict[str, Any]] = []
     cell_images: list[tuple[Path, int]] = []
     warnings = list(font_check.get("warnings") or [])
+    letterbox: dict[str, Any] | None = None
+    try:
+        from ..media.ffmpeg import detect_letterbox
+
+        letterbox = detect_letterbox(video_path, cfg, media=media)
+        if letterbox and letterbox.get("is_letterboxed"):
+            warnings.append(
+                f"letterbox detected: top={letterbox['top_px']}px bottom={letterbox['bottom_px']}px "
+                f"(content y={letterbox['content_top']}..{letterbox['content_bottom']}); "
+                "verify subtitles sit cleanly inside bars or content area"
+            )
+    except Exception:
+        letterbox = None
 
     with tempfile.TemporaryDirectory(prefix="subhue_assprev_") as tmp:
         for idx, at_ms in enumerate(sample_times):
@@ -866,6 +978,7 @@ def preview_ass_file(
             if sheet_path and sheet
             else {}
         ),
+        **({"letterbox": letterbox} if letterbox is not None else {}),
         "font_check": font_check,
         "warnings": warnings,
     }
@@ -915,6 +1028,8 @@ def render_ass_file(
         crf_override=crf,
     )
     if dry_run:
+        warnings = list(font_check.get("warnings") or [])
+        warnings.extend(est.get("warnings") or [])
         return {
             "ok": True,
             "dry_run": True,
@@ -923,7 +1038,7 @@ def render_ass_file(
             "output": str(target),
             "estimate": est,
             "font_check": font_check,
-            "warnings": font_check.get("warnings") or [],
+            "warnings": warnings,
         }
 
     ass_text = ass_path.read_text(encoding="utf-8-sig", errors="replace")

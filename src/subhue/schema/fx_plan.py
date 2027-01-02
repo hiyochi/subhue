@@ -53,6 +53,22 @@ class CallBadge(BaseModel):
         return self
 
 
+class ChromaticGhost(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    enabled: bool = True
+    left_color: str = "#35E6FF"
+    right_color: str = "#FF3D7F"
+    dx: float = Field(default=4.5, ge=0.0, le=20.0)
+    dy: float = Field(default=1.5, ge=0.0, le=20.0)
+    alpha: float = Field(default=0.55, ge=0.0, le=1.0)
+    blur: float = Field(default=1.4, ge=0.0, le=10.0)
+
+    @field_validator("left_color", "right_color")
+    @classmethod
+    def _validate_color(cls, v: str) -> str:
+        return validate_hex_color(v)
+
+
 class SafeZones(BaseModel):
     model_config = ConfigDict(extra="allow")
     top: int = Field(default=60, ge=0)
@@ -123,6 +139,10 @@ class FxPlan(BaseModel):
     hook_stars: bool = True
     hook_shape: VectorShape = "star5"
     hook_split_tone: bool = False
+    chromatic_ghost: ChromaticGhost | None = None
+    auto_latin_accent: bool = False
+    accent_bar: bool = False
+    accent_bar_color: str = "#FFE9A8"
     text_blur: float = Field(default=0.0, ge=0.0)
     fade_in_ms: int = Field(default=0, ge=0)
     fade_out_ms: int = Field(default=0, ge=0)
@@ -161,7 +181,7 @@ class FxPlan(BaseModel):
     def _safe_zones(cls, v: Any) -> Any:
         return v if v is not None else {}
 
-    @field_validator("accent_color", "accent_outline_color", "karaoke_pre_color")
+    @field_validator("accent_color", "accent_outline_color", "karaoke_pre_color", "accent_bar_color")
     @classmethod
     def _validate_fx_color(cls, v: str) -> str:
         return validate_hex_color(v)

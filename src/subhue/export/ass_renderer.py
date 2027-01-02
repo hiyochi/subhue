@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..schema.fx_plan import FxPlan
@@ -53,6 +54,67 @@ YCbCr Matrix: TV.709
 _escape_ass_text = escape_ass_text
 _dialogue = dialogue
 _style_line = style_line
+
+
+_LATIN_ACCENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9'’,\-\.! ]*[A-Za-z0-9!]|[A-Za-z0-9]")
+
+
+def _apply_auto_latin_accent(
+    text: str,
+    primary: list[str],
+    spans: list[ColorSpan],
+    accent_color: str,
+) -> list[str]:
+    """Tint embedded ASCII/Latin words inside CJK lines without overriding explicit color spans."""
+    graphemes = split_graphemes(text)
+    if not graphemes or not any(ord(g[0]) >= 0x2E80 for g in graphemes if g):
+        return primary
+    covered = [any(sp.start_grapheme <= idx < sp.end_grapheme for sp in spans) for idx in range(len(graphemes))]
+    out = list(primary)
+    accent = accent_color.upper()
+    # Map code-point regex matches onto grapheme indices safely for ASCII runs.
+    joined = "".join(graphemes)
+    if len(joined) != len(graphemes):
+        return primary
+    for m in _LATIN_ACCENT_RE.finditer(joined):
+        s, e = m.start(), m.end()
+        while s < e and joined[s] == " ":
+            s += 1
+        while e > s and joined[e - 1] in " ,.-":
+            e -= 1
+        if s >= e or not any(ch.isalnum() for ch in joined[s:e]):
+            continue
+        for idx in range(s, e):
+            if idx < len(out) and not covered[idx]:
+                out[idx] = accent
+    return out
+
+
+def _render_accent_bar(
+    seg: Segment,
+    plan: FxPlan,
+    speaker_name: str,
+    *,
+    play_x: int,
+    y_bar: int,
+    half_w: int,
+    layer: int,
+) -> str:
+    """Emit a sleek centered diamond + expanding hairline rule under chorus/hook lines."""
+    half = max(90, min(260, int(half_w)))
+    gap = 12
+    dia = 6
+    draw = (
+        f"m {-half} -1 l {-gap} -1 {-gap} 1 {-half} 1 {-half} -1 "
+        f"m {gap} -1 l {half} -1 {half} 1 {gap} 1 {gap} -1 "
+        f"m 0 {-dia} l {dia} 0 0 {dia} {-dia} 0 0 {-dia}"
+    )
+    bar_c = ass_bgr(plan.accent_bar_color)
+    tags = (
+        f"{{\\an7\\pos({play_x // 2},{y_bar})\\p1\\bord0\\shad0\\1c&H{bar_c}&\\1a&H34&"
+        r"\fad(80,180)\fscx0\fscy100\t(0,260,\fscx100\fscy100)}"
+    )
+    return dialogue(layer, seg.start_ms, seg.end_ms, "Orig", speaker_name, 0, f"{seg.id}#fx", tags + draw + "{\\p0}", 0)
 
 
 def _color_map_for_spans(
@@ -898,6 +960,62 @@ def render_ass(
                 gradient_range=orig_grad_range,
                 colored_outline_mode=plan.colored_outline_mode if not editable else "fixed",
             )
+            if plan.auto_latin_accent and not editable and not is_spoken:
+                primary = _apply_auto_latin_accent(seg.text, primary, seg.color_spans, plan.accent_color)
+            if (
+                plan.chromatic_ghost is not None
+                and plan.chromatic_ghost.enabled
+                and not editable
+                and not is_spoken
+                and role in {"chorus", "hook", "lyric"}
+            ):
+                cg = plan.chromatic_ghost
+                cg_alpha = max(0, min(255, round(cg.alpha * 255)))
+                cg_bord = max(1.0, round(plan.orig_style.outline_width + 0.8, 1))
+                plain_ghost = _wrap_runs(
+                    render_orig_text, ["#FFFFFF"] * len(primary), seg.layout.orig_breaks, emit_primary=False
+                )
+                base_y_g = margin_v_orig if orig_is_top else (play_y - margin_v_orig)
+                align_g = 8 if orig_is_top else 2
+                for sign, g_col in ((-1.0, cg.left_color), (1.0, cg.right_color)):
+                    gx = round(play_x / 2.0 + sign * cg.dx, 1)
+                    gy = round(base_y_g + sign * cg.dy, 1)
+                    g_bgr = ass_bgr(g_col)
+                    g_tags = (
+                        f"{{\\an{align_g}\\pos({gx:g},{gy:g})}}"
+                        + fad_tag
+                        + pop_tag
+                        + wipe_tag
+                        + lyric_glow_tags
+                        + f"{{\\bord{cg_bord:g}\\blur{cg.blur:g}\\shad0\\1c&H{g_bgr}&\\1a&H{cg_alpha:02X}&\\3c&H{g_bgr}&\\3a&H{min(255, cg_alpha + 24):02X}&}}"
+                    )
+                    lines.append(
+                        dialogue(
+                            max(0, plan.layer("orig") - 1),
+                            seg.start_ms,
+                            seg.end_ms,
+                            style_orig,
+                            speaker_name,
+                            margin_v_orig,
+                            f"{seg.id}#fx",
+                            g_tags + plain_ghost,
+                            plan.orig_style.margin_h,
+                        )
+                    )
+                    stats["fx_lines"] += 1
+            if plan.accent_bar and not editable and role in {"chorus", "hook"}:
+                lines.append(
+                    _render_accent_bar(
+                        seg,
+                        plan,
+                        speaker_name,
+                        play_x=play_x,
+                        y_bar=min(play_y - 4, y_block_bottom + max(4, round(6 * scale_y))),
+                        half_w=min(220, round(120 + est_line_w * 0.25)),
+                        layer=plan.layer("fx") + 1,
+                    )
+                )
+                stats["fx_lines"] += 1
             emitted_clip = False
             emitted_char_fx = False
             if use_char_karaoke and kf_centis is not None:

@@ -550,3 +550,98 @@ def is_incompatible_mp4_audio(codec: str | None) -> bool:
     if not codec:
         return False
     return codec.lower() in {"dts", "truehd", "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f64le", "flac", "opus"}
+
+
+_CROPDETECT_RE = re.compile(r"crop=(\d+):(\d+):(\d+):(\d+)")
+
+
+def parse_cropdetect_stderr(
+    stderr_text: str,
+    frame_width: int,
+    frame_height: int,
+    *,
+    min_bar_px: int = 12,
+) -> dict[str, Any] | None:
+    """Parse FFmpeg cropdetect output into median letterbox bar geometry."""
+    crops = [
+        (int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)))
+        for m in _CROPDETECT_RE.finditer(stderr_text or "")
+    ]
+    if not crops or frame_width <= 0 or frame_height <= 0:
+        return None
+    # Pick the most frequent crop box to stay robust against occasional black transitions.
+    counts: dict[tuple[int, int, int, int], int] = {}
+    for c in crops:
+        counts[c] = counts.get(c, 0) + 1
+    cw, ch, cx, cy = max(counts, key=lambda k: (counts[k], k[0] * k[1]))
+    top_px = max(0, cy)
+    bottom_px = max(0, frame_height - (cy + ch))
+    left_px = max(0, cx)
+    right_px = max(0, frame_width - (cx + cw))
+    is_letterboxed = top_px >= min_bar_px and bottom_px >= min_bar_px
+    return {
+        "frame_width": frame_width,
+        "frame_height": frame_height,
+        "content_top": top_px,
+        "content_bottom": cy + ch,
+        "top_px": top_px,
+        "bottom_px": bottom_px,
+        "left_px": left_px,
+        "right_px": right_px,
+        "is_letterboxed": is_letterboxed,
+    }
+
+
+def detect_letterbox(
+    path: str | Path,
+    cfg: dict[str, Any],
+    *,
+    media: dict[str, Any] | None = None,
+    samples: int = 4,
+    min_bar_px: int = 12,
+) -> dict[str, Any] | None:
+    """Sample a few frames with FFmpeg cropdetect to locate top/bottom letterbox bars."""
+    info = media if media is not None else None
+    if info is None:
+        try:
+            info = probe_media(path, cfg)
+        except SubhueError:
+            return None
+    if not info.get("has_video"):
+        return None
+    fw = int(info.get("display_width") or info.get("coded_width") or 0)
+    fh = int(info.get("display_height") or info.get("coded_height") or 0)
+    dur_ms = int(info.get("duration_ms") or 0)
+    if fw <= 0 or fh <= 0 or dur_ms <= 0:
+        return None
+    sample_times = [int(dur_ms * (i + 1) / (samples + 1)) for i in range(max(1, samples))]
+    combined_err: list[str] = []
+    for t_ms in sample_times:
+        try:
+            proc = run_binary(
+                cfg,
+                "ffmpeg",
+                [
+                    "-hide_banner",
+                    "-v",
+                    "info",
+                    "-ss",
+                    f"{t_ms / 1000:.3f}",
+                    "-i",
+                    str(path),
+                    "-frames:v",
+                    "5",
+                    "-vf",
+                    "cropdetect=24:2:0",
+                    "-f",
+                    "null",
+                    "-",
+                ],
+                timeout=30.0,
+            )
+            combined_err.append(proc.stderr or "")
+        except SubhueError:
+            continue
+    if not combined_err:
+        return None
+    return parse_cropdetect_stderr("\n".join(combined_err), fw, fh, min_bar_px=min_bar_px)

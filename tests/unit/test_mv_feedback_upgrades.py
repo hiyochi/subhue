@@ -482,3 +482,86 @@ def test_align_lyrics_scan_unmatched_proposes_without_mutating_ir(tmp_path: Path
     assert cand["suggested_track"] == 0
     assert 4950 <= cand["start_ms"] <= 5100
     assert Path(scan["output_path"]).is_file()
+
+
+def test_lint_ass_catches_extreme_scale_flash_and_float_bloat(tmp_path: Path):
+    lines = [
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\n\n",
+        "[V4+ Styles]\n",
+        (
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+            "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+            "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        ),
+        "Style: FX,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,0,0,0,1\n\n",
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        # Extreme scale + large blur (reproduces the fscx62000 dark-pool bug)
+        "Dialogue: 0,0:00:01.00,0:00:05.00,FX,pool,0,0,0,,{\\an7\\pos(960,490)\\p1\\blur60\\fscx62000\\fscy22000}m 0 0 l 100 0 100 100 0 100{\\p0}\n",
+        # Three rapid fullscreen white flashes < 1.5s apart
+        "Dialogue: 1,0:00:10.00,0:00:10.25,FX,flash,0,0,0,,{\\an7\\pos(0,0)\\p1\\1c&HFFFFFF&}m 0 0 l 1920 0 1920 1080 0 1080{\\p0}\n",
+        "Dialogue: 1,0:00:11.00,0:00:11.25,FX,flash,0,0,0,,{\\an7\\pos(0,0)\\p1\\1c&HFFFFFF&}m 0 0 l 1920 0 1920 1080 0 1080{\\p0}\n",
+        "Dialogue: 1,0:00:12.00,0:00:12.25,FX,flash,0,0,0,,{\\an7\\pos(0,0)\\p1\\1c&HFFFFFF&}m 0 0 l 1920 0 1920 1080 0 1080{\\p0}\n",
+    ]
+    for i in range(12):
+        lines.append(
+            f"Dialogue: 2,0:00:20.00,0:00:21.00,FX,spark,0,0,0,,{{\\frz77.12563997849412\\fscx100\\fscy100}}*{i}\n"
+        )
+    ass_file = tmp_path / "fx_bugs.ass"
+    ass_file.write_text("".join(lines), encoding="utf-8-sig")
+
+    res = lint_ass_file(ass_file)
+    codes = {i["code"] for i in res["issues"]}
+    assert "ASS_EXTREME_SCALE" in codes
+    assert "ASS_FLASH_DENSITY" in codes
+    assert "ASS_FLOAT_BLOAT" in codes
+    assert res["fx_budget"]["extreme_scale_events"] == 1
+    assert res["fx_budget"]["rapid_flash_pairs"] == 2
+    assert res["fx_budget"]["float_bloat_lines"] == 12
+
+
+def test_neon_flash_fx_blocks_and_cropdetect_parser():
+    from subhue.export.ass_renderer import render_ass
+    from subhue.media.ffmpeg import parse_cropdetect_stderr
+    from subhue.schema.fx_plan import FxPlan
+
+    preset_path = Path(__file__).resolve().parents[2] / "skill" / "templates" / "styles" / "neon_flash.json"
+    plan = FxPlan.model_validate_json(preset_path.read_text(encoding="utf-8"))
+    assert plan.chromatic_ghost is not None and plan.chromatic_ghost.enabled is True
+    assert plan.auto_latin_accent is True
+    assert plan.accent_bar is True
+
+    ir = _sample_ir(
+        [
+            Segment(
+                id="seg_0001",
+                start_ms=1000,
+                end_ms=4000,
+                text="UndoもRedoも付いてないThis game",
+                kind="singing",
+                translations={"zh-CN": "既无法 Undo 也无法 Redo"},
+            )
+        ]
+    )
+    plan.segment_roles = {"seg_0001": "chorus"}
+    rendered = render_ass(ir, plan)
+    ass_text = rendered["ass_text"]
+    # Chromatic ghost left/right colors (BGR of #35E6FF = FFE635, #FF3D7F = 7F3DFF)
+    assert "FFE635" in ass_text
+    assert "7F3DFF" in ass_text
+    # Accent bar expanding hairline diamond
+    assert "\\fscx0\\fscy100\\t(0,260,\\fscx100\\fscy100)" in ass_text
+    # Auto latin accent colors embedded English runs in CJK line (ass_color_tag emits \c)
+    assert "{\\c&HFFE635&}" in ass_text
+    assert "Undo" in ass_text
+
+    crop_stderr = (
+        "[Parsed_cropdetect_0 @ 0x1] x1:0 x2:1919 y1:132 y2:947 w:1920 h:816 x:0 y:132 pts:1 t:10.0 crop=1920:816:0:132\n"
+        "[Parsed_cropdetect_0 @ 0x1] x1:0 x2:1919 y1:132 y2:947 w:1920 h:816 x:0 y:132 pts:2 t:10.1 crop=1920:816:0:132\n"
+        "[Parsed_cropdetect_0 @ 0x1] x1:0 x2:1919 y1:0 y2:1079 w:1920 h:1080 x:0 y:0 pts:3 t:10.2 crop=1920:1080:0:0\n"
+    )
+    lb = parse_cropdetect_stderr(crop_stderr, 1920, 1080)
+    assert lb is not None
+    assert lb["is_letterboxed"] is True
+    assert lb["top_px"] == 132
+    assert lb["bottom_px"] == 132
+    assert lb["content_bottom"] == 948

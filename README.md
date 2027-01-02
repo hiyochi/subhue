@@ -170,7 +170,7 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 
 > 内置默认 `provider_chain` 中的云端后端仅包含 `gemini`（缺 Key 时自动回退到 `host_agent` / 本地后端）；`gemini-transcribe`、`deepgram`、`assemblyai` 与 `moss` 不在默认链中，需显式传 `--provider <name>` 或在 `config.toml` 自定义 Profile 中启用。未禁用上传且非 `--offline` 时，`subhue doctor` / `subhue plan` 会在 `recommendations` 中按需提示可选的 `GEMINI_API_KEY` / `MOSS_API_KEY` 升级项。
 
-### 内置 12 套样式预设（`skill/templates/styles/`）
+### 内置 13 套样式预设（`skill/templates/styles/`）
 
 | 预设 | 适用场景 | 风格特点 |
 | --- | --- | --- |
@@ -182,6 +182,7 @@ probe (可选) ──▶ transcribe ──▶ [reconcile --propose ──▶ vie
 | `live_concert_amber.json` | 暖金清爽 Live | `M PLUS Rounded 1c` + `WenYuan Rounded SC`、`#663618` 描边、`glow_fx: false`、纯白 `\kf` 预扫色、`note8` 音符 |
 | `live_concert_starry.json` | 粉紫星空 Live | `#480634` 主描边、`#901466` 副歌柔光、`#144672` MC 描边、`bezier_star4` 粒子、`accent_font: WenYuan Rounded SC` |
 | `live_concert_kfx.json` | 番剧 OP / Live 逐字特效 | `karaoke_style: "swap"` 主边换色、`bezier_star4` 粒子、`hook_split_tone: true`、`accent_font: Smiley Sans` |
+| `neon_flash.json` | 电子摇滚 / 霓虹 MV | 青粉色差重影（`chromatic_ghost`）、混排英文自动着色（`auto_latin_accent`）、菱形装饰横线（`accent_bar`）、`Source Han Sans JP/CN` + `Smiley Sans` |
 | `rounded_soft.json` | 圆体 / Vlog / 轻松日常 | `Zen Maru Gothic` + `WenYuan Rounded SC`（对应 `rounded` 字体包） |
 | `rounded_rose.json` | 番剧字幕组风圆体 | 纯白 + `#C77A77` 豆沙玫瑰描边、无阴影、无柔化淡入淡出、贴底 `24px`（对应 `rounded` 字体包） |
 | `lyric_cinema.json` | 电影感 / 抒情歌词 | `Source Han Serif JP/CN` 柔和淡入淡出（对应 `lyric` 字体包） |

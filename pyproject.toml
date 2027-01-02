@@ -85,6 +85,7 @@ subhue = ["data/*.json"]
     "skill/templates/styles/rounded_rose.json",
     "skill/templates/styles/lyric_cinema.json",
     "skill/templates/styles/variety_pop.json",
+    "skill/templates/styles/neon_flash.json",
 ]
 
 [tool.pytest.ini_options]
