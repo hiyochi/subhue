@@ -36,6 +36,19 @@ _DANGLING_PERIOD_RE = re.compile(
     re.IGNORECASE,
 )
 _BALANCED_QUOTE_PAIRS = (("“", "”"), ("‘", "’"), ("《", "》"), ("「", "」"), ("『", "』"))
+_CROSS_CUE_BRACKET_PAIRS = (
+    ("(", ")"),
+    ("[", "]"),
+    ("（", "）"),
+    ("【", "】"),
+    ("《", "》"),
+    ("〈", "〉"),
+    ("「", "」"),
+    ("『", "』"),
+    ("“", "”"),
+    ("‘", "’"),
+    ("«", "»"),
+)
 _SYSTEM_DEFAULT_FONTS = frozenset({"segoe ui", "microsoft yahei", "microsoft yahei ui", "simsun", "simhei", "arial"})
 
 
@@ -780,6 +793,19 @@ def lint_ir(
                         overlap_ms=prev.end_ms - cur.start_ms,
                     )
                 )
+            for op, cl in _CROSS_CUE_BRACKET_PAIRS:
+                if prev.text.count(op) > prev.text.count(cl) and cur.text.count(cl) > cur.text.count(op):
+                    issues.append(
+                        _issue(
+                            "info",
+                            "CROSS_CUE_BRACKET_SPLIT",
+                            f"paired delimiter {op}{cl} split across {prev.id} and {cur.id}; consider shifting boundary or merging",
+                            cur.id,
+                            prev_seg_id=prev.id,
+                            pair=f"{op}{cl}",
+                        )
+                    )
+                    break
             prev_dur = max(0, prev.end_ms - prev.start_ms)
             cur_dur = max(0, cur.end_ms - cur.start_ms)
             gap = cur.start_ms - prev.end_ms

@@ -120,7 +120,7 @@ subhue patch     --for song.mp4 --file resolve_patch.json
 
 # 4. Align & freeze structure (--center-channel for 5.1/7.1; --vocal-sep-engine demucs|audio-separator)
 subhue align         --for song.mp4 --aligner auto [--resegment] [--auto-retry-anomalies]
-# optional before freeze: subhue resegment --for song.mp4 [--style commentary] [--merge-short] [--from-aligned] [--dry-run] | subhue resegment --for song.mp4 --strategy agent --prepare [--only-long] | subhue unfreeze --for song.mp4
+# optional before freeze: subhue resegment --for song.mp4 [--style commentary] [--regroup] [--boundary-model <dir>|--no-boundary-model] [--merge-short] [--from-aligned] [--dry-run] | subhue resegment --for song.mp4 --strategy agent --prepare [--only-long] | subhue unfreeze --for song.mp4
 # optional parallel shot prefetch (if not passed to transcribe): subhue prefetch-shots --for song.mp4 [--fps 10] [--async]
 subhue refine-timing --for song.mp4 [--preserve-cues] [--resplit] [--pause-ms 300] [--shots-fps 10] [--async]
 

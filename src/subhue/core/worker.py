@@ -116,6 +116,7 @@ try:
         _task_diarize_nemotron,
         _task_extract_speaker_embeddings,
     )
+    from subhue.core.workers.sbd import _task_score_boundaries
     from subhue.core.workers.whisper_dtw import _task_align_whisper_dtw
 except BaseException as _exc:
     _emit_fatal_json("WORKER_IMPORT_ERROR", f"{type(_exc).__name__}: {_exc}")
@@ -135,6 +136,7 @@ TASKS = {
     "transcribe_qwen_asr": _task_qwen_asr,
     "transcribe_qwen_asr_chunks": _task_qwen_asr_chunks,
     "silero_vad": _task_silero_vad,
+    "score_boundaries": _task_score_boundaries,
     "diarize_campplus": _task_diarize_campplus,
     "diarize_nemotron": _task_diarize_nemotron,
     "diarize_speakers": _task_diarize_campplus,

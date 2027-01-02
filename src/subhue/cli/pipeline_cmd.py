@@ -1972,7 +1972,22 @@ def resegment_cmd(
     style: str | None = typer.Option(
         None,
         "--style",
-        help="optional preset for auto resegment: default | commentary (pause_ms=700, max_duration_ms=7500, merge_short=True)",
+        help="optional preset for auto resegment: default | commentary (pause_ms=700, max_duration_ms=7500, merge_short=True, regroup=True)",
+    ),
+    use_boundary_model: bool = typer.Option(
+        True,
+        "--use-boundary-model/--no-boundary-model",
+        help="auto-use cached multilingual ONNX boundary/punctuation model (punct-multilingual-small) when available",
+    ),
+    boundary_model: str | None = typer.Option(
+        None,
+        "--boundary-model",
+        help="explicit path to a multilingual ONNX punctuation/boundary model directory",
+    ),
+    regroup: bool | None = typer.Option(
+        None,
+        "--regroup/--no-regroup",
+        help="regroup words across existing segment boundaries via global DP (defaults to true for --style commentary)",
     ),
 ) -> None:
     from .pipeline_stages import impl_resegment
@@ -1996,6 +2011,9 @@ def resegment_cmd(
         merge_short,
         from_aligned,
         style,
+        use_boundary_model,
+        boundary_model,
+        regroup,
     )
 
 

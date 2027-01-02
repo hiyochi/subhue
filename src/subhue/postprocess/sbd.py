@@ -8,10 +8,176 @@ from typing import Any
 
 from ..schema.ir import Segment
 
-_HARD_PUNCT_CHARS_RE = re.compile(r"[。！？!?；;]")
+_HARD_PUNCT_CHARS_RE = re.compile(r"[。！？!?；;।॥۔؟።]")
 _ASCII_SENT_DOT_RE = re.compile(r"\.(?![0-9])(?=\s|$)")
 
+DEFAULT_BOUNDARY_REPO = "Horizon-Labs/punctuation-restoration-small"
+BOUNDARY_MODEL_REPOS = (
+    "Horizon-Labs/punctuation-restoration-small",
+    "Horizon-Labs/punctuation-restoration-base",
+)
+
 SbdRunner = Callable[[str], list[float]]
+BoundaryProb = tuple[float, float]  # (p_hard, p_soft)
+BoundaryScorer = Callable[[list[str], bool], list[BoundaryProb] | None]
+
+
+def is_boundary_model_dir(path: Path) -> bool:
+    """Return True if path contains a Hugging Face multilingual ONNX punctuation/boundary model."""
+    if not path.is_dir():
+        return False
+    if not (path / "tokenizer.json").is_file() or not (path / "config.json").is_file():
+        return False
+    return any(
+        cand.is_file()
+        for cand in (
+            path / "onnx" / "model_quantized.onnx",
+            path / "onnx" / "model.onnx",
+            path / "model_quantized.onnx",
+            path / "model.onnx",
+        )
+    )
+
+
+def _hf_cache_roots(cfg: dict[str, Any] | None = None) -> list[Path]:
+    roots: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(raw: str | Path | None) -> None:
+        if not raw:
+            return
+        base = Path(str(raw)).expanduser()
+        for cand in (base, base / "hub"):
+            key = os.path.normcase(str(cand))
+            if key not in seen:
+                seen.add(key)
+                roots.append(cand)
+
+    if cfg:
+        _add((cfg.get("models") or {}).get("cache_dir"))
+    for env_name in ("SUBHUE_MODEL_CACHE", "HF_HUB_CACHE", "HF_HOME"):
+        _add(os.environ.get(env_name, "").strip())
+    return roots
+
+
+def resolve_boundary_model_dir(
+    model_path: str | Path | None = None,
+    cfg: dict[str, Any] | None = None,
+) -> Path | None:
+    """Resolve an optional multilingual ONNX boundary/punctuation model directory."""
+    candidates: list[Path] = []
+    if model_path:
+        raw = Path(model_path).expanduser()
+        candidates.append(
+            raw.parent.parent if raw.is_file() and raw.parent.name == "onnx" else (raw.parent if raw.is_file() else raw)
+        )
+    env_path = os.environ.get("SUBHUE_SBD_MODEL", "").strip()
+    if env_path:
+        ep = Path(env_path).expanduser()
+        candidates.append(
+            ep.parent.parent if ep.is_file() and ep.parent.name == "onnx" else (ep.parent if ep.is_file() else ep)
+        )
+    if cfg:
+        reseg_cfg = cfg.get("resegment") or {}
+        for key in ("boundary_model", "sbd_model"):
+            cfg_val = reseg_cfg.get(key)
+            if cfg_val:
+                cp = Path(str(cfg_val)).expanduser()
+                candidates.append(
+                    cp.parent.parent
+                    if cp.is_file() and cp.parent.name == "onnx"
+                    else (cp.parent if cp.is_file() else cp)
+                )
+    for root in _hf_cache_roots(cfg):
+        for repo_id in BOUNDARY_MODEL_REPOS:
+            snaps = root / ("models--" + repo_id.replace("/", "--")) / "snapshots"
+            if snaps.is_dir():
+                candidates.extend(
+                    sorted((p for p in snaps.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+                )
+    for cand in candidates:
+        if is_boundary_model_dir(cand):
+            return cand
+    return None
+
+
+def _select_boundary_worker_env(cfg: dict[str, Any]) -> str | None:
+    from ..core.runner import env_python
+
+    for env_name in ("align-qwen", "local-asr"):
+        if env_python(cfg, env_name).is_file():
+            return env_name
+    return None
+
+
+def score_word_streams(
+    items: list[tuple[list[str], bool]],
+    *,
+    model_dir: str | Path | None = None,
+    cfg: dict[str, Any] | None = None,
+    scorer: BoundaryScorer | None = None,
+    chunk_tokens: int = 400,
+    overlap_tokens: int = 50,
+) -> tuple[list[list[BoundaryProb] | None], str]:
+    """Score per-word (p_hard, p_soft) boundary probabilities across one or more word streams.
+
+    Returns (per_item_probs, scorer_mode). Never fails if optional model or worker env is absent.
+    """
+    if not items:
+        return [], "none"
+    if scorer is not None:
+        out: list[list[BoundaryProb] | None] = []
+        for words, cjk in items:
+            try:
+                raw = scorer(words, cjk)
+            except Exception:
+                raw = None
+            if raw is not None and len(raw) == len(words):
+                out.append([(float(p[0]), float(p[1])) for p in raw])
+            else:
+                out.append(None)
+        mode = "neural:custom" if any(x is not None for x in out) else "acoustic_prosodic_fallback"
+        return out, mode
+
+    resolved_cfg = cfg
+    if resolved_cfg is None:
+        from ..core.config import load_config
+
+        resolved_cfg = load_config()
+    resolved_dir = resolve_boundary_model_dir(model_dir, resolved_cfg)
+    if resolved_dir is None:
+        return [None] * len(items), "acoustic_prosodic_fallback"
+    worker_env = _select_boundary_worker_env(resolved_cfg)
+    if worker_env is None:
+        return [None] * len(items), "acoustic_prosodic_fallback"
+
+    from ..core.runner import run_worker
+
+    payload = {
+        "model_path": str(resolved_dir),
+        "items": [{"words": words, "cjk": cjk} for words, cjk in items],
+        "chunk_tokens": chunk_tokens,
+        "overlap_tokens": overlap_tokens,
+        "onnx_provider": "cpu",
+    }
+    try:
+        resp = run_worker(worker_env, "score_boundaries", payload, resolved_cfg, timeout=300.0)
+    except Exception:
+        return [None] * len(items), "acoustic_prosodic_fallback"
+
+    raw_scores = resp.get("scores")
+    if not isinstance(raw_scores, list) or len(raw_scores) != len(items):
+        return [None] * len(items), "acoustic_prosodic_fallback"
+    parsed: list[list[BoundaryProb] | None] = []
+    for (words, _cjk), item_scores in zip(items, raw_scores, strict=True):
+        if isinstance(item_scores, list) and len(item_scores) == len(words):
+            parsed.append([(float(pair[0]), float(pair[1])) for pair in item_scores])
+        else:
+            parsed.append(None)
+    if not any(x is not None for x in parsed):
+        return parsed, "acoustic_prosodic_fallback"
+    label = "punct-multilingual-small" if "small" in str(resolved_dir).lower() else resolved_dir.name
+    return parsed, f"neural:{label}"
 
 
 def resolve_sbd_model_path(

@@ -599,13 +599,18 @@ def impl_resegment(
     merge_short: bool = True,
     from_aligned: bool = False,
     style: str | None = None,
+    use_boundary_model: bool = True,
+    boundary_model: str | None = None,
+    regroup: bool | None = None,
 ) -> dict[str, Any]:
     from ..core.config import load_config
     from ..core.workspace import read_json
     from ..postprocess.resegment import apply_agent_resegment, prepare_agent_resegment, resegment_ir
+    from ..postprocess.sbd import resolve_boundary_model_dir
     from ..schema.ir import migrate_ir
 
     semantic_merge = False
+    eff_regroup = bool(regroup) if regroup is not None else False
     if style is not None:
         style_key = style.strip().lower()
         if style_key == "commentary":
@@ -615,6 +620,8 @@ def impl_resegment(
                 pause_ms = 700
             merge_short = True
             semantic_merge = True
+            if regroup is None:
+                eff_regroup = True
         elif style_key not in {"default", "standard"}:
             raise SubhueError(
                 "BAD_STYLE",
@@ -660,8 +667,27 @@ def impl_resegment(
         require_fresh(ws, base_stage)
         ir = ws.load_stage(base_stage)
 
+    cfg = load_config() if (use_sbd or use_boundary_model or boundary_model) else None
+    if boundary_model and resolve_boundary_model_dir(boundary_model, cfg) is None:
+        raise SubhueError(
+            "MODEL_NOT_FOUND",
+            f"boundary model directory not found or missing tokenizer.json/config.json/ONNX weights: {boundary_model}",
+            hint="run `subhue models pull punct-multilingual-small` or omit `--boundary-model` to use fallback DP",
+        )
+
     if chosen_strategy == "agent" and prepare:
-        prep = prepare_agent_resegment(ir, include_singing=include_singing, only_long=only_long)
+        prep = prepare_agent_resegment(
+            ir,
+            include_singing=include_singing,
+            only_long=only_long,
+            max_duration_ms=max_duration_ms,
+            pause_ms=pause_ms,
+            min_duration_ms=min_duration_ms,
+            max_chars=max_chars,
+            use_boundary_model=use_boundary_model,
+            boundary_model=boundary_model,
+            cfg=cfg,
+        )
         return {
             "ok": True,
             "workspace": str(ws.run_dir),
@@ -669,7 +695,7 @@ def impl_resegment(
             "strategy": "agent",
             "mode": "prepare",
             **prep,
-            "next": "choose semantic word boundaries and run `subhue resegment --strategy agent --apply boundaries.json`",
+            "next": "review suggested_groups / boundary_warnings and run `subhue resegment --strategy agent --apply boundaries.json`",
         }
 
     if not dry_run and run_manifest.get("frozen"):
@@ -689,7 +715,6 @@ def impl_resegment(
             raise SubhueError("FILE_NOT_FOUND", f"boundaries file not found: {bpath}")
         report = apply_agent_resegment(ir, read_json(bpath), include_singing=include_singing)
     else:
-        cfg = load_config() if use_sbd else None
         effective_max_chars = max_chars
         max_chars_source = "cli" if max_chars > 0 else "default"
         if effective_max_chars == 0:
@@ -725,6 +750,9 @@ def impl_resegment(
             cfg=cfg,
             merge_short=merge_short,
             semantic_merge=semantic_merge,
+            use_boundary_model=use_boundary_model,
+            boundary_model=boundary_model,
+            regroup=eff_regroup,
         )
         report["effective_max_chars"] = effective_max_chars
         report["max_chars_source"] = max_chars_source

@@ -2,22 +2,44 @@ from __future__ import annotations
 
 import itertools
 import re
+import statistics
 from pathlib import Path
 from typing import Any
 
 from ..schema.ir import Segment, TranscriptIR, Word
 from .sbd import (
+    BoundaryProb,
+    BoundaryScorer,
     SbdRunner,
     detect_sentence_boundaries,
     needs_sbd_split,
     resolve_sbd_model_path,
+    score_word_streams,
     split_text_by_indices,
 )
 
-_HARD_PUNCT_RE = re.compile(r"[。！？!?；;]+[\"”’」』）】\)]*$|\.(?![0-9])[\"”’\)]*$")
-_SOFT_PUNCT_RE = re.compile(r"[,，、：:]+[\"”’」』）】\)]*$")
+_HARD_PUNCT_RE = re.compile(r"[。！？!?；;।॥۔؟።]+[\"”’」』）】\)]*$|\.(?![0-9])[\"”’\)]*$")
+_SOFT_PUNCT_RE = re.compile(r"[,，、：:،؛፣—–]+[\"”’」』）】\)]*$")
 _ABBREV_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|etc|e\.g|i\.e)\.$", re.IGNORECASE)
 _CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_PAIRED_BRACKETS: tuple[tuple[str, str], ...] = (
+    ("(", ")"),
+    ("[", "]"),
+    ("{", "}"),
+    ("（", "）"),
+    ("【", "】"),
+    ("《", "》"),
+    ("〈", "〉"),
+    ("「", "」"),
+    ("『", "』"),
+    ("“", "”"),
+    ("‘", "’"),
+    ("«", "»"),
+    ("„", "“"),
+    ("‹", "›"),
+)
+_OPEN_BRACKETS = {op: cl for op, cl in _PAIRED_BRACKETS}
+_CLOSE_TO_OPEN = {cl: op for op, cl in _PAIRED_BRACKETS}
 _NO_SPLIT_AFTER = frozenset(
     {
         "a",
@@ -247,6 +269,8 @@ def _slice_text_by_words(
         if gi == len(group_end_indices) - 1:
             end_char = len(seg_text)
         else:
+            if alnum_end <= 0 or alnum_end >= len(src_pos):
+                return None
             last_pos = src_pos[alnum_end - 1]
             nxt_pos = src_pos[alnum_end]
             # Keep trailing punctuation attached to the ending sentence; stop before next token whitespace.
@@ -310,56 +334,367 @@ def _group_char_len(words: list[Word], *, cjk: bool) -> int:
     return len(" ".join(w.text.strip() for w in words if w.text.strip()))
 
 
+def _compute_bracket_depths(tokens: list[str], *, max_span_tokens: int = 40) -> list[int]:
+    """Return depth[i] = count of matched paired brackets/quotes wrapping split position i."""
+    n = len(tokens)
+    if n < 2:
+        return [0] * n
+    stacks: dict[str, list[int]] = {op: [] for op in _OPEN_BRACKETS}
+    diff = [0] * (n + 1)
+    for idx, tok in enumerate(tokens):
+        for ch in tok:
+            if ch in _OPEN_BRACKETS:
+                # For ambiguous chars like “ that act as open in „“ and close in “”, only close if „ is active.
+                if ch in _CLOSE_TO_OPEN and stacks.get(_CLOSE_TO_OPEN[ch]):
+                    open_idx = stacks[_CLOSE_TO_OPEN[ch]].pop()
+                    if 0 <= idx - open_idx <= max_span_tokens and open_idx < idx:
+                        diff[open_idx + 1] += 1
+                        diff[idx + 1] -= 1
+                else:
+                    stacks[ch].append(idx)
+            elif ch in _CLOSE_TO_OPEN:
+                opener = _CLOSE_TO_OPEN[ch]
+                if stacks[opener]:
+                    open_idx = stacks[opener].pop()
+                    if 0 <= idx - open_idx <= max_span_tokens and open_idx < idx:
+                        diff[open_idx + 1] += 1
+                        diff[idx + 1] -= 1
+    depths = [0] * n
+    cur = 0
+    for i in range(n):
+        cur += diff[i]
+        depths[i] = max(0, cur)
+    return depths
+
+
+def _compute_preboundary_lengthening(words: list[Word], *, window: int = 6) -> list[float]:
+    """Estimate universal pre-boundary final-word lengthening vs local speaking rate (0..1)."""
+    n = len(words)
+    if n < 3:
+        return [0.0] * n
+    rates: list[float | None] = []
+    durs: list[int] = []
+    for w in words:
+        dur = max(0, w.end_ms - w.start_ms)
+        durs.append(dur)
+        char_len = sum(1 for ch in w.text if ch.isalnum())
+        if dur > 0 and char_len > 0:
+            rates.append(dur / char_len)
+        else:
+            rates.append(None)
+    out = [0.0] * n
+    for i in range(n):
+        rate = rates[i]
+        if rate is None or durs[i] < 120:
+            continue
+        lo = max(0, i - window)
+        hi = min(n, i + window + 1)
+        neighbors = [r for j, r in enumerate(rates[lo:hi], start=lo) if j != i and r is not None]
+        if len(neighbors) < 2:
+            continue
+        med = statistics.median(neighbors)
+        if med <= 0:
+            continue
+        ratio = rate / med
+        if ratio > 1.25:
+            out[i] = min(1.0, (ratio - 1.25) / 0.75)
+    return out
+
+
+def _attach_display_tokens(seg: Segment, words: list[Word]) -> list[str]:
+    """Attach punctuation from seg.text onto aligned words when the aligner stripped punctuation."""
+    src_norm, src_pos = _norm_alnum_spans(seg.text)
+    word_norms = ["".join(ch.lower() for ch in w.text if ch.isalnum()) for w in words]
+    if not (src_norm and "".join(word_norms) == src_norm):
+        return [w.text for w in words]
+    pos_cursor = 0
+    rebuilt: list[str] = []
+    for idx, wn in enumerate(word_norms):
+        if not wn:
+            rebuilt.append(words[idx].text)
+            continue
+        end_alnum = pos_cursor + len(wn)
+        last_ch = src_pos[end_alnum - 1]
+        limit = src_pos[end_alnum] if end_alnum < len(src_pos) else len(seg.text)
+        tok_end = last_ch + 1
+        while tok_end < limit and not seg.text[tok_end].isspace():
+            tok_end += 1
+        rebuilt.append(seg.text[src_pos[pos_cursor] : tok_end])
+        pos_cursor = end_alnum
+    return rebuilt
+
+
+def _score_word_boundaries(
+    words: list[Word],
+    tokens: list[str],
+    *,
+    pause_ms: int,
+    neural_probs: list[BoundaryProb] | None = None,
+) -> tuple[list[float], list[str]]:
+    """Score split desirability between words[i-1] and words[i] (index 0 unused).
+
+    Uses language-agnostic signals: optional multilingual neural (p_hard, p_soft),
+    universal punctuation categories, paired bracket/quote depth, continuous silence
+    gap, and local pre-boundary final-word lengthening. Legacy English phrase priors
+    only apply as low-weight fallback when no neural boundary probabilities exist.
+    """
+    n = len(words)
+    scores = [0.0] * n
+    reasons = ["none"] * n
+    if n < 2:
+        return scores, reasons
+
+    bracket_depths = _compute_bracket_depths(tokens)
+    lengthening = _compute_preboundary_lengthening(words)
+    eff_pause = max(pause_ms, 100)
+    use_neural = neural_probs is not None and len(neural_probs) == n
+
+    for i in range(1, n):
+        prev_w = words[i - 1]
+        cur_w = words[i]
+        prev_tok = tokens[i - 1].strip()
+        cur_tok = tokens[i].strip()
+        gap = max(0, cur_w.start_ms - prev_w.end_ms)
+
+        score = 0.0
+        reason = "neutral"
+
+        if bracket_depths[i] > 0:
+            score -= 18.0
+            reason = "inside_brackets"
+
+        if cur_tok and not any(ch.isalnum() for ch in cur_tok) and all(ch not in _OPEN_BRACKETS for ch in cur_tok):
+            score -= 25.0
+            reason = "punct_glue"
+        elif prev_tok and not any(ch.isalnum() for ch in prev_tok) and any(ch in _OPEN_BRACKETS for ch in prev_tok):
+            score -= 25.0
+            reason = "open_bracket_glue"
+
+        punct_bonus = 0.0
+        if _ends_hard_punct(prev_tok):
+            punct_bonus = 18.0
+            if reason != "inside_brackets":
+                reason = "hard_punct"
+        elif _ends_soft_punct(prev_tok):
+            punct_bonus = 10.0
+            if reason != "inside_brackets":
+                reason = "soft_punct"
+
+        if use_neural:
+            assert neural_probs is not None
+            p_hard, p_soft = neural_probs[i - 1]
+            p_hard = max(0.0, min(1.0, p_hard))
+            p_soft = max(0.0, min(1.0, p_soft))
+            neural_bonus = 16.0 * p_hard + 10.0 * p_soft
+            if punct_bonus > 0:
+                score += max(punct_bonus, neural_bonus)
+            else:
+                score += neural_bonus
+                p_total = min(1.0, p_hard + p_soft)
+                if p_total < 0.15 and gap < eff_pause:
+                    score -= 6.0 * (1.0 - p_total / 0.15)
+                    if reason != "inside_brackets":
+                        reason = "neural_continue"
+                elif reason != "inside_brackets":
+                    if p_hard >= 0.35:
+                        reason = "neural_hard"
+                    elif p_soft >= 0.30:
+                        reason = "neural_soft"
+        else:
+            score += punct_bonus
+
+        gap_bonus = 0.0
+        if gap >= 60:
+            if gap <= eff_pause:
+                gap_bonus = 6.0 * (gap - 60) / max(eff_pause - 60, 1)
+            else:
+                gap_bonus = 6.0 + min(8.0, 8.0 * (gap - eff_pause) / max(eff_pause, 600))
+            score += gap_bonus
+            if reason in {"neutral", "neural_continue"} and gap >= max(150, eff_pause // 2):
+                reason = "pause"
+
+        leng = lengthening[i - 1]
+        if bracket_depths[i] == 0 and (gap >= 30 or leng >= 0.35):
+            score += 2.8 * leng
+            if reason == "neutral" and leng >= 0.55:
+                reason = "lengthening"
+
+        if prev_tok.endswith("-") and not prev_tok.endswith(("--", "—", "–")):
+            score -= 8.0
+            if reason != "inside_brackets":
+                reason = "hyphen_glue"
+
+        if not use_neural and punct_bonus == 0:
+            if _should_avoid_split(prev_tok, cur_tok):
+                score -= 7.0
+                if reason != "inside_brackets":
+                    reason = "phrase_glue"
+            elif cur_tok.lower().strip(".,!?\"'()“”’") in _CLAUSE_STARTERS:
+                score += 4.0
+                if reason == "neutral":
+                    reason = "clause_starter"
+
+        scores[i] = score
+        reasons[i] = reason
+
+    return scores, reasons
+
+
+def _prefix_char_lengths(tokens: list[str], *, cjk: bool) -> list[int]:
+    prefix = [0] * (len(tokens) + 1)
+    for i, tok in enumerate(tokens):
+        step = len(tok.strip()) + (0 if cjk else 1)
+        prefix[i + 1] = prefix[i] + step
+    return prefix
+
+
+def solve_dp_word_groups(
+    words: list[Word],
+    tokens: list[str],
+    *,
+    max_duration_ms: int,
+    pause_ms: int,
+    min_duration_ms: int,
+    max_chars: int,
+    cjk: bool,
+    neural_probs: list[BoundaryProb] | None = None,
+    boundary_scores: list[float] | None = None,
+    boundary_reasons: list[str] | None = None,
+) -> tuple[list[tuple[int, int]], list[float], list[str]]:
+    """Find globally optimal contiguous cue ranges [lo, hi) via exact dynamic programming."""
+    n = len(words)
+    if n == 0:
+        return [], [], []
+    if boundary_scores is None or boundary_reasons is None:
+        scores, reasons = _score_word_boundaries(words, tokens, pause_ms=pause_ms, neural_probs=neural_probs)
+    else:
+        scores, reasons = boundary_scores, boundary_reasons
+    if n == 1:
+        return [(0, 1)], scores, reasons
+
+    prefix_chars = _prefix_char_lengths(tokens, cjk=cjk)
+    cue_penalty = 8.5
+    eff_max_dur = max(max_duration_ms, 1000)
+    eff_min_dur = max(min_duration_ms, 0)
+    elastic_dur = max(800.0, eff_max_dur * 0.25)
+    elastic_chars = max(4.0, max_chars * 0.15) if max_chars > 0 else 0.0
+    short_char_floor = 6 if cjk else 12
+    hard_dur_cap = max(int(eff_max_dur * 2.0), eff_max_dur + 3000)
+    hard_char_cap = max(int(max_chars * 1.8), max_chars + 24) if max_chars > 0 else 0
+
+    dp = [float("-inf")] * (n + 1)
+    prev_idx = [0] * (n + 1)
+    dp[0] = 0.0
+
+    for hi in range(1, n + 1):
+        end_ms = words[hi - 1].end_ms
+        ends_hard = _ends_hard_punct(tokens[hi - 1])
+        best_val = float("-inf")
+        best_lo = hi - 1
+        for lo in range(hi - 1, -1, -1):
+            dur = max(0, end_ms - words[lo].start_ms)
+            chars = prefix_chars[hi] - prefix_chars[lo] - (0 if cjk else 1)
+            chars = max(0, chars)
+            if lo < hi - 1 and (hi - lo > 80 or dur > hard_dur_cap or (hard_char_cap > 0 and chars > hard_char_cap)):
+                break
+
+            cost = cue_penalty
+            if eff_min_dur > 0 and dur < eff_min_dur and (hi - lo) < n:
+                cost += 8.0 * (1.0 - dur / eff_min_dur)
+            if dur > eff_max_dur:
+                over = dur - eff_max_dur
+                if over <= elastic_dur:
+                    cost += (over / 300.0) * 1.4
+                else:
+                    cost += (elastic_dur / 300.0) * 1.4 + ((over - elastic_dur) / 250.0) * 5.0
+            if max_chars > 0 and chars > max_chars:
+                over_c = chars - max_chars
+                if over_c <= elastic_chars:
+                    cost += over_c * 0.65
+                else:
+                    cost += elastic_chars * 0.65 + (over_c - elastic_chars) * 3.5
+            if chars < short_char_floor and not ends_hard and (hi - lo) < n:
+                cost += 3.0
+
+            b_score = scores[lo] if lo > 0 else 0.0
+            cand = dp[lo] + b_score - cost
+            if cand > best_val:
+                best_val = cand
+                best_lo = lo
+        dp[hi] = best_val
+        prev_idx[hi] = best_lo
+
+    ranges: list[tuple[int, int]] = []
+    cur = n
+    while cur > 0:
+        lo = prev_idx[cur]
+        ranges.append((lo, cur))
+        cur = lo
+    ranges.reverse()
+    return ranges, scores, reasons
+
+
 def _enforce_max_chars_groups(
     groups: list[list[Word]],
     *,
     max_chars: int,
     cjk: bool,
+    boundary_scores: list[float] | None = None,
 ) -> list[list[Word]]:
     """Hard post-pass splitting any group still over max_chars at the best boundary."""
     if max_chars <= 0:
         return groups
     result: list[list[Word]] = []
-    stack = list(reversed(groups))
+    # Track starting global index of each group so boundary_scores align accurately.
+    indexed: list[tuple[int, list[Word]]] = []
+    offset = 0
+    for grp in groups:
+        indexed.append((offset, grp))
+        offset += len(grp)
+    stack = list(reversed(indexed))
     while stack:
-        grp = stack.pop()
+        grp_start, grp = stack.pop()
         if len(grp) < 2 or _group_char_len(grp, cjk=cjk) <= max_chars:
             result.append(grp)
             continue
-        # Score split indices 1..len(grp)-1 preferring balanced halves and soft/clause/gap cues.
         mid = len(grp) / 2.0
         best_idx = max(1, len(grp) // 2)
         best_score = float("-inf")
+        use_ext_scores = boundary_scores is not None and grp_start + len(grp) <= len(boundary_scores)
         for idx in range(1, len(grp)):
             left = grp[:idx]
             right = grp[idx:]
             left_len = _group_char_len(left, cjk=cjk)
             right_len = _group_char_len(right, cjk=cjk)
-            score = -abs(idx - mid)
+            score = -abs(idx - mid) * 0.5
             if left_len <= max_chars:
                 score += 6.0
             if right_len <= max_chars:
                 score += 6.0
-            prev_tok = left[-1].text.strip()
-            next_tok = right[0].text.strip()
-            if _ends_hard_punct(prev_tok):
-                score += 12.0
-            elif _ends_soft_punct(prev_tok):
-                score += 9.0
-            elif next_tok.lower().strip(".,!?\"'()“”’") in _CLAUSE_STARTERS:
-                score += 5.0
-            elif _should_avoid_split(prev_tok, next_tok):
-                score -= 7.0
-            elif prev_tok.lower().strip(".,!?\"'()“”’") in _NO_SPLIT_AFTER:
-                score -= 5.0
-            gap = right[0].start_ms - left[-1].end_ms
-            if gap >= 150:
-                score += min(gap / 100.0, 5.0)
+            if use_ext_scores:
+                assert boundary_scores is not None
+                score += boundary_scores[grp_start + idx]
+            else:
+                prev_tok = left[-1].text.strip()
+                next_tok = right[0].text.strip()
+                if _ends_hard_punct(prev_tok):
+                    score += 12.0
+                elif _ends_soft_punct(prev_tok):
+                    score += 9.0
+                elif next_tok.lower().strip(".,!?\"'()“”’") in _CLAUSE_STARTERS:
+                    score += 5.0
+                elif _should_avoid_split(prev_tok, next_tok):
+                    score -= 7.0
+                elif prev_tok.lower().strip(".,!?\"'()“”’") in _NO_SPLIT_AFTER:
+                    score -= 5.0
+                gap = right[0].start_ms - left[-1].end_ms
+                if gap >= 150:
+                    score += min(gap / 100.0, 5.0)
             if score > best_score:
                 best_score = score
                 best_idx = idx
-        stack.append(grp[best_idx:])
-        stack.append(grp[:best_idx])
+        stack.append((grp_start + best_idx, grp[best_idx:]))
+        stack.append((grp_start, grp[:best_idx]))
     return result
 
 
@@ -372,126 +707,24 @@ def _split_segment_by_words(
     max_chars: int,
     cjk: bool,
     existing_ids: set[str],
+    neural_probs: list[BoundaryProb] | None = None,
 ) -> list[Segment]:
     words = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms))
     if len(words) <= 1:
         return [seg]
-    # Also attach punctuation context from seg.text if aligner stripped punctuation.
-    src_norm, src_pos = _norm_alnum_spans(seg.text)
-    word_norms = ["".join(ch.lower() for ch in w.text if ch.isalnum()) for w in words]
-    word_display_tokens: list[str] = [w.text for w in words]
-    if src_norm and "".join(word_norms) == src_norm:
-        pos_cursor = 0
-        rebuilt_toks: list[str] = []
-        for idx, wn in enumerate(word_norms):
-            if not wn:
-                rebuilt_toks.append(words[idx].text)
-                continue
-            end_alnum = pos_cursor + len(wn)
-            last_ch = src_pos[end_alnum - 1]
-            limit = src_pos[end_alnum] if end_alnum < len(src_pos) else len(seg.text)
-            tok_end = last_ch + 1
-            while tok_end < limit and not seg.text[tok_end].isspace():
-                tok_end += 1
-            rebuilt_toks.append(seg.text[src_pos[pos_cursor] : tok_end])
-            pos_cursor = end_alnum
-        word_display_tokens = rebuilt_toks
-
-    groups: list[list[Word]] = []
-    cur: list[Word] = []
-    cur_chars = 0
-    last_soft_idx: int | None = None
-    last_gap_idx: int | None = None
-    last_gap_ms = 0
-    last_clause_idx: int | None = None
-
-    def _flush(split_idx: int | None = None) -> None:
-        nonlocal cur_chars, last_soft_idx, last_gap_idx, last_gap_ms, last_clause_idx
-        if not cur:
-            return
-        if split_idx is None or split_idx <= 0 or split_idx >= len(cur):
-            groups.append(cur.copy())
-            cur.clear()
-            cur_chars = 0
-            last_soft_idx = None
-            last_gap_idx = None
-            last_gap_ms = 0
-            last_clause_idx = None
-        else:
-            groups.append(cur[:split_idx])
-            rest = cur[split_idx:]
-            cur.clear()
-            cur.extend(rest)
-            cur_chars = sum(len(w.text.strip()) + (0 if cjk else 1) for w in cur)
-            last_soft_idx = None
-            last_gap_idx = None
-            last_gap_ms = 0
-            last_clause_idx = None
-
-    for idx, word in enumerate(words):
-        tok = word_display_tokens[idx]
-        if cur:
-            prev = cur[-1]
-            prev_tok = word_display_tokens[idx - 1]
-            gap = word.start_ms - prev.end_ms
-            cur_dur = prev.end_ms - cur[0].start_ms
-            strong_pause = gap >= max(pause_ms * 2, 1200)
-            can_pause_split = (
-                gap >= pause_ms
-                and prev.end_ms > cur[0].start_ms
-                and (
-                    strong_pause
-                    or _ends_hard_punct(prev_tok)
-                    or (len(cur) >= 2 and cur_dur >= min_duration_ms and not _should_avoid_split(prev_tok, tok))
-                )
-            )
-            if can_pause_split:
-                _flush()
-            elif gap > last_gap_ms and len(cur) >= 2 and not _should_avoid_split(prev_tok, tok):
-                last_gap_ms = gap
-                last_gap_idx = len(cur)
-            if (
-                tok.strip().lower().strip(".,!?\"'()“”’") in _CLAUSE_STARTERS
-                and len(cur) >= 2
-                and not _should_avoid_split(prev_tok, tok)
-            ):
-                last_clause_idx = len(cur)
-        cur.append(word)
-        cur_chars += len(tok.strip()) + (0 if cjk else 1)
-        dur = cur[-1].end_ms - cur[0].start_ms
-        if _ends_hard_punct(tok) and (dur >= min_duration_ms or len(cur) >= 2):
-            _flush()
-            continue
-        if _ends_soft_punct(tok) and len(cur) >= 2:
-            last_soft_idx = len(cur)
-        if dur >= max_duration_ms or cur_chars >= max_chars:
-            # Avoid stranding a 1-word sentence tail (e.g. "playing?") right before hard punctuation,
-            # but only when the tail stays near max_chars.
-            if (
-                dur < max_duration_ms + 1200
-                and idx + 1 < len(words)
-                and _ends_hard_punct(word_display_tokens[idx + 1])
-                and cur_chars + len(word_display_tokens[idx + 1].strip()) <= max_chars + 4
-            ):
-                continue
-            if last_soft_idx is not None and last_soft_idx >= 2:
-                _flush(last_soft_idx)
-            elif last_gap_idx is not None and last_gap_ms >= 150 and last_gap_idx >= 2:
-                _flush(last_gap_idx)
-            elif last_clause_idx is not None and last_clause_idx >= 2:
-                _flush(last_clause_idx)
-            elif len(cur) >= 2:
-                prev_tok_cur = word_display_tokens[idx - 1] if idx > 0 else ""
-                if idx + 1 < len(words) and _should_avoid_split(tok, word_display_tokens[idx + 1]):
-                    # Wait one more token to avoid splitting proper-noun pairs or determiners.
-                    continue
-                if _should_avoid_split(prev_tok_cur, tok) and len(cur) >= 3:
-                    _flush(len(cur) - 1)
-                else:
-                    _flush()
-    _flush()
-
-    groups = _enforce_max_chars_groups(groups, max_chars=max_chars, cjk=cjk)
+    word_display_tokens = _attach_display_tokens(seg, words)
+    ranges, b_scores, _b_reasons = solve_dp_word_groups(
+        words,
+        word_display_tokens,
+        max_duration_ms=max_duration_ms,
+        pause_ms=pause_ms,
+        min_duration_ms=min_duration_ms,
+        max_chars=max_chars,
+        cjk=cjk,
+        neural_probs=neural_probs,
+    )
+    groups = [words[lo:hi] for lo, hi in ranges]
+    groups = _enforce_max_chars_groups(groups, max_chars=max_chars, cjk=cjk, boundary_scores=b_scores)
     if len(groups) <= 1:
         return [seg]
     texts = _slice_text_by_words(seg.text, words, groups)
@@ -516,6 +749,7 @@ def _split_segment_by_words(
             if clone.translations:
                 clone.ext["translations_dirty"] = True
             clone.ext["resegmented"] = True
+            clone.ext["resegment_strategy"] = "auto_dp"
             out.append(clone)
         else:
             new_id = _new_segment_id(existing_ids, len(existing_ids) + 1)
@@ -536,6 +770,7 @@ def _split_segment_by_words(
                     ext={
                         **dict(seg.ext),
                         "resegmented": True,
+                        "resegment_strategy": "auto_dp",
                         "translations_dirty": bool(seg.translations),
                     },
                 )
@@ -970,6 +1205,169 @@ def merge_short_clauses(
     return output, merged_total
 
 
+def _build_contiguous_runs(
+    segments: list[Segment],
+    *,
+    include_singing: bool,
+    default_language: str | None,
+) -> list[tuple[list[Segment], bool]]:
+    """Group consecutive eligible word-aligned segments with matching track/kind/speaker/script."""
+    runs: list[tuple[list[Segment], bool]] = []
+    cur_segs: list[Segment] = []
+    cur_key: tuple[int, str, tuple[str, ...], bool] | None = None
+    for seg in segments:
+        eligible = (include_singing or seg.kind != "singing") and seg.kind in {"speech", "singing"}
+        if not eligible or not seg.words or seg.translations:
+            if cur_segs and cur_key is not None:
+                runs.append((cur_segs, cur_key[3]))
+                cur_segs = []
+                cur_key = None
+            continue
+        cjk = _is_cjk_text(seg.text, seg.language or default_language)
+        key = (seg.track, seg.kind, tuple(seg.speaker_ids), cjk)
+        if cur_key is None or key == cur_key:
+            cur_segs.append(seg)
+            cur_key = key
+        else:
+            runs.append((cur_segs, cur_key[3]))
+            cur_segs = [seg]
+            cur_key = key
+    if cur_segs and cur_key is not None:
+        runs.append((cur_segs, cur_key[3]))
+    return runs
+
+
+def _collect_run_words_and_tokens(
+    run_segs: list[Segment],
+    *,
+    sort_each: bool = True,
+) -> tuple[list[tuple[Segment, Word]], list[str], dict[str, tuple[int, int]]]:
+    """Flatten words and attached display tokens for a contiguous run of segments."""
+    stream: list[tuple[Segment, Word]] = []
+    display_tokens: list[str] = []
+    seg_slices: dict[str, tuple[int, int]] = {}
+    for seg in run_segs:
+        words = sorted(seg.words, key=lambda w: (w.start_ms, w.end_ms)) if sort_each else list(seg.words)
+        toks = _attach_display_tokens(seg, words)
+        start = len(stream)
+        for w, tok in zip(words, toks, strict=True):
+            stream.append((seg, w))
+            display_tokens.append(tok)
+        seg_slices[seg.id] = (start, len(stream))
+    return stream, display_tokens, seg_slices
+
+
+def _regroup_run_with_dp(
+    run_segs: list[Segment],
+    *,
+    cjk: bool,
+    neural_probs: list[BoundaryProb] | None,
+    max_duration_ms: int,
+    pause_ms: int,
+    min_duration_ms: int,
+    max_chars: int,
+    existing_ids: set[str],
+) -> tuple[list[Segment], int]:
+    """Regroup a contiguous word-aligned run across segment boundaries using global DP."""
+    stream, tokens, _slices = _collect_run_words_and_tokens(run_segs, sort_each=True)
+    if len(stream) <= 1:
+        return list(run_segs), 0
+    words_only = [w for _, w in stream]
+    ranges, b_scores, _b_reasons = solve_dp_word_groups(
+        words_only,
+        tokens,
+        max_duration_ms=max_duration_ms,
+        pause_ms=pause_ms,
+        min_duration_ms=min_duration_ms,
+        max_chars=max_chars,
+        cjk=cjk,
+        neural_probs=neural_probs,
+    )
+    groups_words = [words_only[lo:hi] for lo, hi in ranges]
+    groups_words = _enforce_max_chars_groups(groups_words, max_chars=max_chars, cjk=cjk, boundary_scores=b_scores)
+    # Recompute [lo, hi) ranges after hard max_chars post-pass.
+    final_ranges: list[tuple[int, int]] = []
+    cursor = 0
+    for grp in groups_words:
+        final_ranges.append((cursor, cursor + len(grp)))
+        cursor += len(grp)
+
+    # Short-circuit if DP produced the exact same boundaries as input segments.
+    orig_ranges: list[tuple[int, int]] = []
+    orig_cursor = 0
+    for seg in run_segs:
+        orig_ranges.append((orig_cursor, orig_cursor + len(seg.words)))
+        orig_cursor += len(seg.words)
+    if final_ranges == orig_ranges:
+        return list(run_segs), 0
+
+    built: list[Segment] = []
+    for grp_idx, (lo, hi) in enumerate(final_ranges):
+        chunk = stream[lo:hi]
+        anchor = chunk[0][0]
+        words_copy = [w.model_copy(deep=True) for _, w in chunk]
+        same_source = all(s.id == anchor.id for s, _ in chunk)
+        if same_source and len(words_copy) == len(anchor.words):
+            sliced = _slice_text_by_words(anchor.text, anchor.words, [words_copy])
+            txt = sliced[0] if sliced else ("".join(tokens[lo:hi]) if cjk else " ".join(tokens[lo:hi]))
+        else:
+            chunk_toks = [t.strip() for t in tokens[lo:hi] if t.strip()]
+            txt = "".join(chunk_toks) if cjk else " ".join(chunk_toks)
+        if not txt.strip():
+            continue
+        source_seg_ids: list[str] = []
+        speakers: list[str] = []
+        for s, _ in chunk:
+            if s.id not in source_seg_ids:
+                source_seg_ids.append(s.id)
+            for sid in s.speaker_ids:
+                if sid not in speakers:
+                    speakers.append(sid)
+        seg_id = anchor.id if grp_idx == 0 and same_source else _new_segment_id(existing_ids, len(existing_ids) + 1)
+        if seg_id == anchor.id:
+            clone = anchor.model_copy(deep=True)
+            clone.text = txt
+            clone.raw_text = txt
+            clone.words = words_copy
+            clone.start_ms = min(w.start_ms for w in words_copy)
+            clone.end_ms = max(w.end_ms for w in words_copy)
+            clone.color_spans = []
+            clone.layout.orig_breaks = []
+            clone.ext["resegmented"] = True
+            clone.ext["resegment_strategy"] = "auto_dp"
+            clone.ext["lineage"] = {"source_seg_ids": source_seg_ids, "global_word_range": [lo, hi]}
+            built.append(clone)
+        else:
+            existing_ids.add(seg_id)
+            ext: dict[str, Any] = {
+                "resegmented": True,
+                "resegment_strategy": "auto_dp",
+                "alignment_status": anchor.ext.get("alignment_status") or "aligned",
+                "lineage": {"source_seg_ids": source_seg_ids, "global_word_range": [lo, hi]},
+            }
+            if anchor.ext.get("aligner") is not None:
+                ext["aligner"] = anchor.ext["aligner"]
+            built.append(
+                Segment(
+                    id=seg_id,
+                    chapter_id=anchor.chapter_id,
+                    start_ms=min(w.start_ms for w in words_copy),
+                    end_ms=max(w.end_ms for w in words_copy),
+                    text=txt,
+                    raw_text=txt,
+                    language=anchor.language,
+                    kind=anchor.kind,
+                    text_source=anchor.text_source,
+                    speaker_ids=speakers,
+                    track=anchor.track,
+                    words=words_copy,
+                    ext=ext,
+                )
+            )
+    changed = max(0, len(built) - len(run_segs))
+    return (built if built else list(run_segs)), changed
+
+
 def resegment_ir(
     ir: TranscriptIR,
     *,
@@ -985,21 +1383,82 @@ def resegment_ir(
     cfg: dict[str, Any] | None = None,
     merge_short: bool = False,
     semantic_merge: bool = False,
+    use_boundary_model: bool = True,
+    boundary_model: str | Path | None = None,
+    boundary_scorer: BoundaryScorer | None = None,
+    regroup: bool = False,
 ) -> dict[str, Any]:
     existing_ids = {s.id for s in ir.segments}
     new_segments: list[Segment] = []
     before_count = len(ir.segments)
     split_count = 0
     sbd_splits = 0
+    regrouped_runs = 0
     sbd_model_path = resolve_sbd_model_path(sbd_model, cfg) if (use_sbd and sbd_runner is None) else None
     sbd_active = bool(use_sbd and (sbd_runner is not None or sbd_model_path is not None))
     sbd_status = "disabled"
     if use_sbd:
         sbd_status = "active" if sbd_active else "skipped_no_model"
+
+    # Score contiguous word streams in one batched pass so neural models see full cross-segment context.
+    runs = _build_contiguous_runs(
+        ir.segments,
+        include_singing=include_singing,
+        default_language=ir.source.primary_language,
+    )
+    run_by_first_id: dict[str, tuple[list[Segment], bool]] = {}
+    seg_id_to_run_idx: dict[str, tuple[int, int, int]] = {}
+    score_items: list[tuple[list[str], bool]] = []
+    run_streams_meta: list[tuple[list[Segment], bool, dict[str, tuple[int, int]]]] = []
+    for run_idx, (run_segs, run_cjk) in enumerate(runs):
+        run_by_first_id[run_segs[0].id] = (run_segs, run_cjk)
+        stream, tokens, seg_slices = _collect_run_words_and_tokens(run_segs, sort_each=True)
+        run_streams_meta.append((run_segs, run_cjk, seg_slices))
+        score_items.append((tokens, run_cjk))
+        for sid, (lo, hi) in seg_slices.items():
+            seg_id_to_run_idx[sid] = (run_idx, lo, hi)
+        _ = stream
+
+    boundary_scorer_mode = "disabled"
+    run_probs: list[list[BoundaryProb] | None] = [None] * len(runs)
+    if (use_boundary_model or boundary_scorer is not None) and score_items:
+        run_probs, boundary_scorer_mode = score_word_streams(
+            score_items,
+            model_dir=boundary_model,
+            cfg=cfg,
+            scorer=boundary_scorer,
+        )
+
+    consumed_ids: set[str] = set()
     for seg in ir.segments:
+        if seg.id in consumed_ids:
+            continue
         if not include_singing and seg.kind == "singing":
             new_segments.append(seg)
             continue
+
+        if regroup and seg.id in run_by_first_id:
+            run_segs, run_cjk = run_by_first_id[seg.id]
+            run_idx = seg_id_to_run_idx[seg.id][0]
+            if len(run_segs) > 1 or (run_segs and run_segs[0].words):
+                effective_max_chars = max_chars if max_chars > 0 else (24 if run_cjk else 68)
+                regrouped, changed = _regroup_run_with_dp(
+                    run_segs,
+                    cjk=run_cjk,
+                    neural_probs=run_probs[run_idx],
+                    max_duration_ms=max_duration_ms,
+                    pause_ms=pause_ms,
+                    min_duration_ms=min_duration_ms,
+                    max_chars=effective_max_chars,
+                    existing_ids=existing_ids,
+                )
+                split_count += changed
+                if len(run_segs) > 1:
+                    regrouped_runs += 1
+                new_segments.extend(regrouped)
+                consumed_ids.update(rs.id for rs in run_segs)
+                continue
+
         cjk = _is_cjk_text(seg.text, seg.language or ir.source.primary_language)
         effective_max_chars = max_chars if max_chars > 0 else (24 if cjk else 68)
         initial_parts = [seg]
@@ -1015,9 +1474,18 @@ def resegment_ir(
                 if len(sbd_parts) > 1:
                     sbd_splits += len(sbd_parts) - 1
                     initial_parts = sbd_parts
+
+        seg_probs: list[BoundaryProb] | None = None
+        if len(initial_parts) == 1 and seg.id in seg_id_to_run_idx:
+            run_idx, lo, hi = seg_id_to_run_idx[seg.id]
+            full_probs = run_probs[run_idx]
+            if full_probs is not None and hi <= len(full_probs):
+                seg_probs = full_probs[lo:hi]
+
         parts: list[Segment] = []
         for cand in initial_parts:
             if cand.words:
+                cand_probs = seg_probs if (seg_probs is not None and len(seg_probs) == len(cand.words)) else None
                 sub = _split_segment_by_words(
                     cand,
                     max_duration_ms=max_duration_ms,
@@ -1026,6 +1494,7 @@ def resegment_ir(
                     max_chars=effective_max_chars,
                     cjk=cjk,
                     existing_ids=existing_ids,
+                    neural_probs=cand_probs,
                 )
             else:
                 sub = _split_segment_by_text(
@@ -1083,7 +1552,12 @@ def resegment_ir(
         "split_segments": split_count,
         "max_duration_ms": max_duration_ms,
         "pause_ms": pause_ms,
+        "boundary_scorer": boundary_scorer_mode,
+        "strategy": "auto_dp",
     }
+    if regroup:
+        report["regroup"] = True
+        report["regrouped_runs"] = regrouped_runs
     if merged_short > 0:
         report["merged_short_segments"] = merged_short
     if merged_clauses > 0:
@@ -1102,13 +1576,25 @@ def prepare_agent_resegment(
     include_singing: bool = False,
     only_long: bool = False,
     long_ms: int = 7000,
+    max_duration_ms: int = 5500,
+    pause_ms: int = 450,
+    min_duration_ms: int = 600,
+    max_chars: int = 0,
+    use_boundary_model: bool = True,
+    boundary_model: str | Path | None = None,
+    boundary_scorer: BoundaryScorer | None = None,
+    cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Return word-indexed segments so a host agent can choose semantic boundaries without timing math."""
+    """Return word-indexed segments plus DP-suggested cue groups and boundary warnings."""
     items: list[dict[str, Any]] = []
     global_idx = 0
+    eligible_segs: list[Segment] = []
+    seg_global_offset: dict[str, int] = {}
     for seg in ir.segments:
         if not include_singing and seg.kind == "singing":
             continue
+        eligible_segs.append(seg)
+        seg_global_offset[seg.id] = global_idx
         dur = max(0, seg.end_ms - seg.start_ms)
         if only_long and dur <= long_ms:
             global_idx += len(seg.words)
@@ -1130,11 +1616,114 @@ def prepare_agent_resegment(
                 "words": word_entries,
             }
         )
+
+    # Compute DP suggestions across contiguous word-aligned eligible runs.
+    runs = _build_contiguous_runs(
+        eligible_segs,
+        include_singing=include_singing,
+        default_language=ir.source.primary_language,
+    )
+    score_items: list[tuple[list[str], bool]] = []
+    run_payloads: list[tuple[list[Segment], bool, list[tuple[Segment, Word]], list[str]]] = []
+    for run_segs, run_cjk in runs:
+        stream, tokens, _slices = _collect_run_words_and_tokens(run_segs, sort_each=False)
+        run_payloads.append((run_segs, run_cjk, stream, tokens))
+        score_items.append((tokens, run_cjk))
+
+    scorer_mode = "disabled"
+    run_probs: list[list[BoundaryProb] | None] = [None] * len(runs)
+    if (use_boundary_model or boundary_scorer is not None) and score_items:
+        run_probs, scorer_mode = score_word_streams(
+            score_items,
+            model_dir=boundary_model,
+            cfg=cfg,
+            scorer=boundary_scorer,
+        )
+
+    item_ranges = [
+        (seg_global_offset[it["seg_id"]], seg_global_offset[it["seg_id"]] + int(it["word_count"]))
+        for it in items
+        if it["word_count"] > 0
+    ]
+
+    def _overlaps_items(g_from: int, g_to: int) -> bool:
+        if not only_long:
+            return True
+        return any(g_from < r_hi and g_to >= r_lo for r_lo, r_hi in item_ranges)
+
+    suggested_groups: list[dict[str, Any]] = []
+    boundary_warnings: list[dict[str, Any]] = []
+    for run_idx, (run_segs, run_cjk, stream, tokens) in enumerate(run_payloads):
+        if not stream:
+            continue
+        base_g = seg_global_offset[run_segs[0].id]
+        eff_max_chars = max_chars if max_chars > 0 else (24 if run_cjk else 68)
+        words_only = [w for _, w in stream]
+        ranges, b_scores, b_reasons = solve_dp_word_groups(
+            words_only,
+            tokens,
+            max_duration_ms=max_duration_ms,
+            pause_ms=pause_ms,
+            min_duration_ms=min_duration_ms,
+            max_chars=eff_max_chars,
+            cjk=run_cjk,
+            neural_probs=run_probs[run_idx],
+        )
+        for lo, hi in ranges:
+            g_from = base_g + lo
+            g_to = base_g + hi - 1
+            if not _overlaps_items(g_from, g_to):
+                continue
+            grp_toks = [t.strip() for t in tokens[lo:hi] if t.strip()]
+            txt = "".join(grp_toks) if run_cjk else " ".join(grp_toks)
+            start_ms = min(w.start_ms for w in words_only[lo:hi])
+            end_ms = max(w.end_ms for w in words_only[lo:hi])
+            end_score = round(b_scores[hi], 2) if hi < len(b_scores) else None
+            end_reason = b_reasons[hi] if hi < len(b_reasons) else "stream_end"
+            suggested_groups.append(
+                {
+                    "from": g_from,
+                    "to": g_to,
+                    "start_ms": start_ms,
+                    "end_ms": end_ms,
+                    "duration_ms": max(0, end_ms - start_ms),
+                    "chars": len(txt),
+                    "boundary_score": end_score,
+                    "boundary_reason": end_reason,
+                    "text": txt,
+                }
+            )
+            if hi < len(b_scores):
+                if end_reason == "inside_brackets":
+                    boundary_warnings.append(
+                        {
+                            "code": "CROSS_CUE_BRACKET_SPLIT",
+                            "after_word_g": g_to,
+                            "boundary_score": end_score,
+                            "left_tail": tokens[hi - 1],
+                            "right_head": tokens[hi],
+                        }
+                    )
+                elif b_scores[hi] < 0.0:
+                    boundary_warnings.append(
+                        {
+                            "code": "LOW_SCORE_BREAK",
+                            "after_word_g": g_to,
+                            "boundary_score": end_score,
+                            "boundary_reason": end_reason,
+                            "left_tail": tokens[hi - 1],
+                            "right_head": tokens[hi],
+                        }
+                    )
+
     out: dict[str, Any] = {
         "base_revision": ir.revision,
         "segment_count": len(items),
         "global_word_count": global_idx,
+        "scorer_mode": scorer_mode,
         "segments": items,
+        "suggested_groups": suggested_groups,
+        "boundary_warnings": boundary_warnings,
         "schema_hint": (
             'Provide {"base_revision": N, "splits": [{"seg_id": "seg_0001", "split_before_words": [6]}]} '
             'or {"base_revision": N, "groups": [{"from": 0, "to": 4}, {"from": 5, "to": 10}, {"from": 11, "to": 16}]}. '

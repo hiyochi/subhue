@@ -61,7 +61,7 @@ subhue models pull qwen3-asr-1.7b --async                 # 可选 qwen3-asr-0.6
 <details>
 <summary>查看全部可用本地模型</summary>
 
-- **对齐与 VAD**：`qwen3-aligner`、`silero-vad`
+- **对齐、断句与 VAD**：`qwen3-aligner`、`punct-multilingual-small`（88 语种标点/子句边界 ONNX，~303 MB，Apache-2.0）、`silero-vad`
 - **多语种 / 通用 ASR**：`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`faster-whisper-large-v3-turbo`、`fun-asr-nano-2512`（中/英/日轻量，Apache-2.0）、`cohere-transcribe-2.0`（2B + 10 ms 对齐，Apache-2.0）、`cohere-transcribe-2.0-nano`（450M 轻量）、`moss-transcribe-diarize`（0.9B 转写 + 分人，Apache-2.0）
 - **中文专精**：`funasr-paraformer-zh`、`funasr-fsmn-vad`、`funasr-campplus`（中文轻量说话人分离）
 - **日语专精（无需 NeMo）**：`kanaria`（CPU INT8 ONNX，~275 MB，Apache-2.0）、`haas-ja-v1.5-int8`（高精度 ONNX，733 MB，Apache-2.0）
@@ -288,7 +288,7 @@ subhue transcribe assemble --for ./song.mp4
 | --- | --- |
 | 环境与依赖 | `doctor [--brief]`、`env status\|install\|remove`、`models status\|catalog\|pull`、`fonts list\|status\|pull\|install-system\|remove\|check-ass`、`install-skill`、`update-skill` |
 | 工作区与运维 | `probe`、`plan [--brief]`、`batch`、`resume-brief`、`stats [--diagnose] [--all]`、`status`、`wait [--check]`、`cancel`、`relink`、`cleanup [--level scratch\|media\|stems\|all] [--dry-run] [--include-remote] [--include-previews]`、`gc [--dry-run]` |
-| 流水线 | `transcribe [prepare\|ingest\|assemble] [--overwrite\|--run-name\|--compare\|--prefetch-shots]`、`align-lyrics [--energy-snap\|--energy-report\|--detect-adlibs]`、`diarize`、`reconcile`、`resegment [--strategy auto\|agent] [--only-long] [--dry-run]`、`align [--scoped\|--only-stale\|--seg-ids\|--stage\|--allow-invalidate-downstream\|--force]`、`prefetch-shots [--fps] [--async]`、`refine-timing [--preserve-cues\|--pause-ms\|--shots-fps\|--async]`、`unfreeze`、`format-layout [--cps-relief]`、`shift` |
+| 流水线 | `transcribe [prepare\|ingest\|assemble] [--overwrite\|--run-name\|--compare\|--prefetch-shots]`、`align-lyrics [--energy-snap\|--energy-report\|--detect-adlibs]`、`diarize`、`reconcile`、`resegment [--strategy auto\|agent] [--regroup\|--no-regroup] [--boundary-model <dir>\|--no-boundary-model] [--only-long] [--dry-run]`、`align [--scoped\|--only-stale\|--seg-ids\|--stage\|--allow-invalidate-downstream\|--force]`、`prefetch-shots [--fps] [--async]`、`refine-timing [--preserve-cues\|--pause-ms\|--shots-fps\|--async]`、`unfreeze`、`format-layout [--cps-relief]`、`shift` |
 | 交互与体检 | `view [--stage] [--untranslated-only --limit N]`、`inspect [--emit-patch]`、`review-clips [--range]`、`translate export\|import [--auto-split-punct]`、`patch --file <path\|-> [--rebase]`、`waive --seg <id> [--code <code>] --reason <text> [--clear]`、`rollback`、`diff`、`lint [--fail-on-warning] [--energy-qa] [--energy-report]`、`lint-ass [--audio] [--energy-qa] [--energy-report]`、`verify [--bilingual-order] [--require-ready] [--energy-qa]` |
 | 交付 | `style list\|save\|import-ass`、`fx-plan accept-baseline`、`suggest-fx [--bilingual-order]`、`sample-region`、`export [--bilingual-order] [--allow-incomplete]`、`import-sub [--init\|--dry-run]`、`import-transcript [--dry-run\|--overwrite]`、`preview-frame [--bilingual-order] [--sample-strategy even\|bright]`、`preview-ass [--contact-sheet] [--strict-fonts]`、`render-ass [--range] [--strict-fonts] [--dry-run]`、`burn [--codec auto\|h264\|hevc\|av1] [--crf N] [--maxrate] [--dry-run] [--bilingual-order] [--overwrite]`、`mux [--bilingual-order] [--overwrite]` |
 

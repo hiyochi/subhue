@@ -150,6 +150,20 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
         "env": "align-qwen",
         "kind": "vad",
     },
+    "punct-multilingual-small": {
+        "repo_id": "Horizon-Labs/punctuation-restoration-small",
+        "env": "align-qwen",
+        "kind": "sbd",
+        "allow_patterns": [
+            "LICENSE",
+            "NOTICE",
+            "config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "onnx/model_quantized.onnx",
+        ],
+    },
 }
 
 
