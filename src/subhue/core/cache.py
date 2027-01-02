@@ -127,3 +127,110 @@ def put_cached(workspace_dir: Path, key: str, data: dict[str, Any]) -> None:
         index = read_json(idx_path) if idx_path.is_file() else {}
         index[key] = {"file": filename}
         save_cache_index(workspace_dir, index)
+
+
+def shared_shots_cache_path(
+    project_dir: Path,
+    *,
+    fingerprint: str | None = None,
+    size: int = 0,
+    mtime_ns: int = 0,
+    threshold: float = 5.0,
+    scale_width: int = 320,
+    fps: float | None = 10.0,
+) -> Path:
+    from .config import runs_dir as configured_runs_dir
+
+    rdir = configured_runs_dir(project_dir)
+    shots_dir = rdir.parent / "cache" / "shots"
+    shots_dir.mkdir(parents=True, exist_ok=True)
+    key = cache_id(
+        {
+            "v": 1,
+            "fingerprint": fingerprint or "",
+            "size": int(size),
+            "mtime_ns": int(mtime_ns),
+            "threshold": round(float(threshold), 3),
+            "scale_width": int(scale_width),
+            "fps": round(float(fps), 3) if (fps is not None and fps > 0) else 0.0,
+        }
+    )
+    return shots_dir / f"{key}.json"
+
+
+def load_shared_shots(
+    project_dir: Path,
+    *,
+    fingerprint: str | None = None,
+    size: int = 0,
+    mtime_ns: int = 0,
+    threshold: float = 5.0,
+    scale_width: int = 320,
+    fps: float | None = 10.0,
+) -> list[int] | None:
+    if not fingerprint and size <= 0:
+        return None
+    path = shared_shots_cache_path(
+        project_dir,
+        fingerprint=fingerprint,
+        size=size,
+        mtime_ns=mtime_ns,
+        threshold=threshold,
+        scale_width=scale_width,
+        fps=fps,
+    )
+    if not path.is_file():
+        return None
+    try:
+        raw = read_json(path)
+    except Exception:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    pts = raw.get("points")
+    if not isinstance(pts, list):
+        return None
+    try:
+        return [int(x) for x in pts]
+    except (TypeError, ValueError):
+        return None
+
+
+def save_shared_shots(
+    project_dir: Path,
+    points: list[int],
+    *,
+    fingerprint: str | None = None,
+    size: int = 0,
+    mtime_ns: int = 0,
+    threshold: float = 5.0,
+    scale_width: int = 320,
+    fps: float | None = 10.0,
+) -> Path | None:
+    if not fingerprint and size <= 0:
+        return None
+    try:
+        path = shared_shots_cache_path(
+            project_dir,
+            fingerprint=fingerprint,
+            size=size,
+            mtime_ns=mtime_ns,
+            threshold=threshold,
+            scale_width=scale_width,
+            fps=fps,
+        )
+        write_json_atomic(
+            path,
+            {
+                "fingerprint": fingerprint,
+                "size": int(size),
+                "mtime_ns": int(mtime_ns),
+                "threshold": float(threshold),
+                "scale_width": int(scale_width),
+                "fps": float(fps) if (fps is not None and fps > 0) else None,
+                "points": [int(x) for x in points],
+            },
+        )
+        return path
+    except Exception:
+        return None

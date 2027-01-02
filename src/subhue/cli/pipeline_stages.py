@@ -168,6 +168,190 @@ def _file_sig(path: str | Path) -> dict[str, Any]:
         return {"path": str(p), "size": 0, "mtime_ns": 0}
 
 
+def resolve_shots_cached(
+    ws: Workspace,
+    cfg: dict[str, Any],
+    vpath: str | Path,
+    *,
+    threshold: float = 5.0,
+    scale_width: int = 320,
+    fps: float | None = 10.0,
+    cache_data: dict[str, Any] | None = None,
+) -> tuple[list[int], bool, str, int, bool]:
+    """Resolve shot cuts via per-run cache, cross-run shared cache, or detect_shots.
+
+    Returns (points, cached, cache_scope, elapsed_ms, cache_dirty).
+    """
+    import sys
+
+    from ..core.cache import load_shared_shots, save_shared_shots
+
+    t_shots = time.perf_counter()
+    vsig = _file_sig(vpath)
+    fingerprint = str((ws.manifest.get("video") or {}).get("fingerprint") or "")
+    eff_fps = float(fps) if (fps is not None and fps > 0) else None
+    if cache_data is not None:
+        cached_shots = cache_data.get("shots")
+        if (
+            isinstance(cached_shots, dict)
+            and cached_shots.get("sig") == vsig
+            and isinstance(cached_shots.get("points"), list)
+        ):
+            saved_fps = cached_shots.get("fps")
+            saved_fps_norm = float(saved_fps) if (saved_fps is not None and float(saved_fps) > 0) else None
+            # Accept legacy cache entries (no fps key) when using default fps=10.0, or exact parameter matches.
+            params_match = ("fps" not in cached_shots and eff_fps == 10.0) or (
+                saved_fps_norm == eff_fps
+                and float(cached_shots.get("threshold", 5.0)) == float(threshold)
+                and int(cached_shots.get("scale_width", 320)) == int(scale_width)
+            )
+            if params_match:
+                pts = [int(x) for x in cached_shots["points"]]
+                print(f"[refine-timing] loaded {len(pts)} cached shot cut(s)", file=sys.stderr, flush=True)
+                return pts, True, "run", round((time.perf_counter() - t_shots) * 1000), False
+
+    shared_pts = load_shared_shots(
+        ws.project_dir,
+        fingerprint=fingerprint or None,
+        size=int(vsig.get("size") or 0),
+        mtime_ns=int(vsig.get("mtime_ns") or 0),
+        threshold=threshold,
+        scale_width=scale_width,
+        fps=eff_fps,
+    )
+    if shared_pts is not None:
+        if cache_data is not None:
+            cache_data["shots"] = {
+                "sig": vsig,
+                "points": shared_pts,
+                "threshold": float(threshold),
+                "scale_width": int(scale_width),
+                "fps": eff_fps,
+            }
+        print(f"[refine-timing] loaded {len(shared_pts)} shared cached shot cut(s)", file=sys.stderr, flush=True)
+        return shared_pts, True, "shared", round((time.perf_counter() - t_shots) * 1000), cache_data is not None
+
+    print("[refine-timing] detecting shot cuts...", file=sys.stderr, flush=True)
+    try:
+        if threshold == 5.0 and scale_width == 320 and eff_fps == 10.0:
+            shot_points = detect_shots(vpath, cfg)
+        else:
+            shot_points = detect_shots(vpath, cfg, threshold=threshold, scale_width=scale_width, fps=eff_fps)
+        if cache_data is not None:
+            cache_data["shots"] = {
+                "sig": vsig,
+                "points": shot_points,
+                "threshold": float(threshold),
+                "scale_width": int(scale_width),
+                "fps": eff_fps,
+            }
+        save_shared_shots(
+            ws.project_dir,
+            shot_points,
+            fingerprint=fingerprint or None,
+            size=int(vsig.get("size") or 0),
+            mtime_ns=int(vsig.get("mtime_ns") or 0),
+            threshold=threshold,
+            scale_width=scale_width,
+            fps=eff_fps,
+        )
+        dirty = cache_data is not None
+    except SubhueError:
+        shot_points = []
+        dirty = False
+    print(f"[refine-timing] detected {len(shot_points)} shot cut(s)", file=sys.stderr, flush=True)
+    return shot_points, False, "computed", round((time.perf_counter() - t_shots) * 1000), dirty
+
+
+def impl_prefetch_shots(
+    video: str | None,
+    work_dir: str | None,
+    *,
+    threshold: float = 5.0,
+    scale_width: int = 320,
+    fps: float = 10.0,
+    async_: bool = False,
+) -> dict[str, Any]:
+    from ..core.workspace import read_json, write_json_atomic
+    from .common import start_background
+
+    t0 = time.perf_counter()
+    ws = workspace_for_transcribe(video, work_dir)
+    if async_:
+        return start_background(
+            [
+                "prefetch-shots",
+                *(["--for", video] if video else []),
+                *(["-w", work_dir] if work_dir else []),
+                "--threshold",
+                str(threshold),
+                "--scale-width",
+                str(scale_width),
+                "--fps",
+                str(fps),
+            ],
+            workspace=ws,
+            description=f"prefetch-shots {ws.manifest.get('video', {}).get('name')}",
+        )
+    cfg = load_config(project_dir())
+    media = ensure_media(ws, cfg)
+    if not media.get("has_video") or media.get("is_vfr"):
+        return {
+            "ok": True,
+            "workspace": str(ws.run_dir),
+            "shot_cuts": 0,
+            "shots_cached": False,
+            "skipped": "no_video" if not media.get("has_video") else "vfr",
+        }
+    cache_path = ws.run_dir / "chunks" / "meta" / "refine_cache.json"
+    cache_data: dict[str, Any] = {}
+    if cache_path.is_file():
+        try:
+            raw_cache = read_json(cache_path)
+            if isinstance(raw_cache, dict):
+                cache_data = raw_cache
+        except Exception:
+            cache_data = {}
+    vpath = ws.manifest["video"]["path"]
+    eff_fps: float | None = float(fps) if fps > 0 else None
+    points, cached, cache_scope, shots_ms, dirty = resolve_shots_cached(
+        ws,
+        cfg,
+        vpath,
+        threshold=threshold,
+        scale_width=scale_width,
+        fps=eff_fps,
+        cache_data=cache_data,
+    )
+    if dirty:
+        try:
+            write_json_atomic(cache_path, cache_data)
+        except Exception:
+            pass
+    total_ms = round((time.perf_counter() - t0) * 1000)
+    record_stage_metric(
+        ws,
+        "prefetch-shots",
+        duration_ms=total_ms,
+        media_duration_ms=int(media.get("duration_ms") or 0) or None,
+        extra={
+            "shots_ms": shots_ms,
+            "shots_cached": cached,
+            "shots_cache_scope": cache_scope,
+            "shot_cuts": len(points),
+        },
+    )
+    return {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "shot_cuts": len(points),
+        "shots_cached": cached,
+        "shots_cache_scope": cache_scope,
+        "shots_ms": shots_ms,
+        "fps": eff_fps,
+    }
+
+
 def impl_refine_timing(
     video: str | None,
     work_dir: str | None,
@@ -178,6 +362,7 @@ def impl_refine_timing(
     pause_ms: int = 300,
     async_: bool = False,
     resplit: bool = False,
+    shots_fps: float = 10.0,
 ) -> dict[str, Any]:
     import sys
 
@@ -203,6 +388,8 @@ def impl_refine_timing(
                 *(["--resplit"] if resplit else []),
                 "--pause-ms",
                 str(pause_ms),
+                "--shots-fps",
+                str(shots_fps),
             ],
             workspace=ws,
             description=f"refine-timing {ws.manifest.get('video', {}).get('name')}",
@@ -235,38 +422,35 @@ def impl_refine_timing(
     cache_dirty = False
     shot_points: list[int] = []
     shots_cached = False
+    shots_cache_scope = "skipped"
+    shots_ms = 0
+    eff_shots_fps: float | None = float(shots_fps) if shots_fps > 0 else None
     if shots and media.get("has_video") and not media.get("is_vfr"):
         vpath = ws.manifest["video"]["path"]
-        vsig = _file_sig(vpath)
-        cached_shots = cache_data.get("shots")
-        if (
-            isinstance(cached_shots, dict)
-            and cached_shots.get("sig") == vsig
-            and isinstance(cached_shots.get("points"), list)
-        ):
-            shot_points = [int(x) for x in cached_shots["points"]]
-            shots_cached = True
-            print(f"[refine-timing] loaded {len(shot_points)} cached shot cut(s)", file=sys.stderr, flush=True)
-        else:
-            print("[refine-timing] detecting shot cuts...", file=sys.stderr, flush=True)
-            try:
-                shot_points = detect_shots(vpath, cfg)
-                cache_data["shots"] = {"sig": vsig, "points": shot_points}
-                cache_dirty = True
-            except SubhueError:
-                shot_points = []
-            print(f"[refine-timing] detected {len(shot_points)} shot cut(s)", file=sys.stderr, flush=True)
+        shot_points, shots_cached, shots_cache_scope, shots_ms, shots_dirty = resolve_shots_cached(
+            ws,
+            cfg,
+            vpath,
+            fps=eff_shots_fps,
+            cache_data=cache_data,
+        )
+        cache_dirty = cache_dirty or shots_dirty
     from ..core.cache import find_media_chunk_file
 
     intervals: list[tuple[int, int]] = []
     vad_cached = False
+    vad_ms = 0
     candidate_wav = find_media_chunk_file(
         ws.run_dir,
         "align_16k_vocals.wav",
         "align_16k_center.wav",
         "align_16k.wav",
+        "analysis_16k_vocals.wav",
+        "analysis_16k_center.wav",
+        "analysis_16k.wav",
     )
     if candidate_wav is not None:
+        t_vad = time.perf_counter()
         wsig = _file_sig(candidate_wav)
         cached_vad = cache_data.get("vad")
         if (
@@ -283,11 +467,13 @@ def impl_refine_timing(
             cache_data["vad"] = {"sig": wsig, "intervals": [[s, e] for s, e in intervals]}
             cache_dirty = True
             print(f"[refine-timing] detected {len(intervals)} VAD interval(s)", file=sys.stderr, flush=True)
+        vad_ms = round((time.perf_counter() - t_vad) * 1000)
     if cache_dirty:
         try:
             write_json_atomic(cache_path, cache_data)
         except Exception:
             pass
+    t_refine = time.perf_counter()
     report = refine_timing(
         ir,
         speech_intervals=intervals,
@@ -297,6 +483,7 @@ def impl_refine_timing(
         preserve_cues=preserve_cues,
         resplit=resplit,
     )
+    refine_ms = round((time.perf_counter() - t_refine) * 1000)
     zero_dur_ids = [s.id for s in ir.segments if s.end_ms <= s.start_ms and s.kind not in {"sound_event", "music"}]
     repeat_loop_ids: list[str] = []
     by_track_check: dict[int, list[Any]] = {}
@@ -331,7 +518,21 @@ def impl_refine_timing(
         if report.get("split_lineage"):
             ws.manifest["refine_split_lineage"] = report["split_lineage"]
         ws.save_manifest()
-    record_stage_metric(ws, "refine-timing", duration_ms=round((time.perf_counter() - t0) * 1000))
+    record_stage_metric(
+        ws,
+        "refine-timing",
+        duration_ms=round((time.perf_counter() - t0) * 1000),
+        media_duration_ms=int(media.get("duration_ms") or 0) or None,
+        extra={
+            "shots_ms": shots_ms,
+            "shots_cached": shots_cached,
+            "shots_cache_scope": shots_cache_scope,
+            "shot_cuts": len(shot_points),
+            "vad_ms": vad_ms,
+            "vad_cached": vad_cached,
+            "refine_ms": refine_ms,
+        },
+    )
     payload: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -339,7 +540,11 @@ def impl_refine_timing(
         "stage": "05_timed",
         "shot_cuts": len(shot_points),
         "shots_cached": shots_cached,
+        "shots_cache_scope": shots_cache_scope,
+        "shots_ms": shots_ms,
         "vad_cached": vad_cached,
+        "vad_ms": vad_ms,
+        "refine_ms": refine_ms,
         **report,
         "frozen": bool(freeze),
         "zero_duration_count": len(zero_dur_ids),

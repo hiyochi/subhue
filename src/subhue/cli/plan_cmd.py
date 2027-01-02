@@ -851,6 +851,12 @@ def _impl_verify(
     from .common import load_glossary, translated_glossary_terms
 
     glossary_data = load_glossary(ws.project_dir, ws=ws)
+    transcribe_report = ws.manifest.get("transcribe_report") or {}
+    echo_seg_ids = {
+        str(e["seg_id"])
+        for e in (transcribe_report.get("keyterms_echoes") or [])
+        if isinstance(e, dict) and e.get("seg_id")
+    }
     lint = lint_ir(
         ir,
         manifest_stages=ws.manifest.get("stages"),
@@ -859,6 +865,7 @@ def _impl_verify(
         strip_trailing_punct=bool(getattr(plan, "strip_trailing_punct", True)),
         replace_inner_cjk_punct=bool(getattr(plan, "replace_inner_cjk_punct", True)),
         glossary_terms=translated_glossary_terms(glossary_data),
+        echo_seg_ids=echo_seg_ids or None,
     )
     if resolved_fx_plan:
         from ..postprocess.linter import lint_fx_plan
@@ -920,6 +927,9 @@ def _impl_verify(
             "align_16k_vocals.wav",
             "align_16k_center.wav",
             "align_16k.wav",
+            "analysis_16k_vocals.wav",
+            "analysis_16k_center.wav",
+            "analysis_16k.wav",
         )
         if wav_cand is not None and wav_cand.is_file():
             energy_qa_result = analyze_energy_qa(ir.segments, wav_cand, include_timeline=energy_report)

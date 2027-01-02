@@ -272,6 +272,24 @@ def compute_translation_coverage(
     }
 
 
+def _is_tail_keyword_list(text: str) -> bool:
+    """Detect tail ASR prompt-echo lists like 'Elden Ring, FromSoftware, Hidetaka Miyazaki.'."""
+    cleaned = (text or "").strip().rstrip(".")
+    if not cleaned or any(ch in cleaned for ch in "?!？！;；:："):
+        return False
+    parts = [p.strip() for p in re.split(r"[,，、]", cleaned) if p.strip()]
+    if len(parts) < 3:
+        return False
+    capitalized_or_acronym = 0
+    for part in parts:
+        words = part.split()
+        if not (1 <= len(words) <= 4):
+            return False
+        if any(w[0].isupper() for w in words if w and w[0].isalpha()):
+            capitalized_or_acronym += 1
+    return capitalized_or_acronym == len(parts)
+
+
 def lint_ir(
     ir: TranscriptIR,
     *,
@@ -286,6 +304,7 @@ def lint_ir(
     strip_trailing_punct: bool = True,
     replace_inner_cjk_punct: bool = True,
     glossary_terms: list[str] | set[str] | None = None,
+    echo_seg_ids: set[str] | frozenset[str] | None = None,
 ) -> dict[str, Any]:
     from ..export.ass_renderer import _clean_render_text
 
@@ -301,11 +320,33 @@ def lint_ir(
     strict_tr_only = display_mode == "translated_only"
     eff_tr_lang = coverage["target_language"] if strict_tr_only else None
     by_track: dict[int, list] = {}
-    for seg in ir.segments:
+    total_segs = len(ir.segments)
+    known_echo_ids = echo_seg_ids or frozenset()
+    for seg_idx, seg in enumerate(ir.segments):
         by_track.setdefault(seg.track, []).append(seg)
         if not seg.text.strip():
             issues.append(_issue("error", "EMPTY_TEXT", "segment has empty text", seg.id))
             continue
+        if seg.id in known_echo_ids:
+            issues.append(
+                _issue(
+                    "warning",
+                    "KEYTERMS_ECHO",
+                    f"segment flagged as ASR keyterm prompt-echo: {seg.text[:60]}",
+                    seg.id,
+                    hint="inspect and delete via `proofread` `delete_segment`, or waive if spoken",
+                )
+            )
+        elif total_segs >= 4 and seg_idx >= total_segs - 3 and _is_tail_keyword_list(seg.text):
+            issues.append(
+                _issue(
+                    "warning",
+                    "KEYTERMS_ECHO",
+                    f"possible tail ASR keyword-list hallucination: {seg.text[:60]}",
+                    seg.id,
+                    hint="inspect and delete via `proofread` `delete_segment`, or waive if spoken",
+                )
+            )
         for pattern in HALLUCINATION_PATTERNS:
             if re.search(pattern, seg.text, re.IGNORECASE):
                 issues.append(

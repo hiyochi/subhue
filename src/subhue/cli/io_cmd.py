@@ -743,6 +743,7 @@ def _impl_preview_frame(
     display_mode: str | None = None,
     bilingual_order: str | None = None,
 ) -> dict[str, Any]:
+    t0_prev = time.perf_counter()
     ws = workspace_required(video, work_dir)
     cfg = load_config(project_dir())
     stage, ir = load_latest(ws)
@@ -773,6 +774,12 @@ def _impl_preview_frame(
         contact_sheet=contact_sheet,
         out=out,
         detect_safe_zones=detect_safe_zones,
+    )
+    prev_extra: dict[str, Any] = {"frames": len(preview_res.get("frames") or [])}
+    if isinstance(preview_res.get("timing"), dict):
+        prev_extra.update(preview_res["timing"])
+    record_stage_metric(
+        ws, "preview-frame", duration_ms=round((time.perf_counter() - t0_prev) * 1000), extra=prev_extra
     )
     return {
         **preview_res,
@@ -1440,6 +1447,7 @@ def _impl_suggest_fx(
     bilingual_order: str | None = None,
     punctuation: str | None = None,
 ) -> dict[str, Any]:
+    t0_sfx = time.perf_counter()
     ws = workspace_required(video, work_dir)
     proj = project_dir()
     cfg = load_config(proj)
@@ -1616,6 +1624,12 @@ def _impl_suggest_fx(
     out_path_str = str(out_path)
     fx_plan_source = "explicit" if out else "workspace"
     record_fx_plan_usage(ws, "suggest_fx", out_path_str, plan)
+    record_stage_metric(
+        ws,
+        "suggest-fx",
+        duration_ms=round((time.perf_counter() - t0_sfx) * 1000),
+        extra={"preset": result["recommended_preset"], "sample_frames": bool(sample_frames)},
+    )
     return {
         "ok": True,
         "workspace": str(ws.run_dir),

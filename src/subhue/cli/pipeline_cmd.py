@@ -1018,6 +1018,10 @@ def _impl_transcribe(
         )
         result_payload["repeated_chunks"] = rep_chunks
     transcribe_extra: dict[str, Any] = {"provider": output.provider, "model": output.model}
+    if ctx.extra.get("_audio_extract_ms") is not None:
+        transcribe_extra["audio_extract_ms"] = int(ctx.extra["_audio_extract_ms"])
+    if ctx.extra.get("_audio_reused") is not None:
+        transcribe_extra["audio_reused"] = bool(ctx.extra["_audio_reused"])
     if isinstance(output.report, dict) and isinstance(output.report.get("worker_metrics"), dict):
         transcribe_extra.update(output.report["worker_metrics"])
     record_stage_metric(
@@ -1060,11 +1064,14 @@ def _prepare_align_audio(
         center = False
     if want_vocal_sep:
         wav_name = "align_16k_vocals.wav"
+        analysis_wav_name = "analysis_16k_vocals.wav"
     elif center:
         wav_name = "align_16k_center.wav"
+        analysis_wav_name = "analysis_16k_center.wav"
     else:
         wav_name = "align_16k.wav"
-    from ..core.cache import media_chunks_dir
+        analysis_wav_name = "analysis_16k.wav"
+    from ..core.cache import find_media_chunk_file, media_chunks_dir
 
     align_wav = media_chunks_dir(ws.run_dir) / wav_name
     use_dynaudnorm = (not want_vocal_sep) if dynaudnorm is None else (dynaudnorm and not want_vocal_sep)
@@ -1080,7 +1087,12 @@ def _prepare_align_audio(
         "dynaudnorm": use_dynaudnorm,
     }
     audio_extract_ms = 0
-    if not _audio_cache_matches(align_wav, sig, require_newer_than_source=want_vocal_sep):
+    audio_reused = False
+    existing_wav = find_media_chunk_file(ws.run_dir, wav_name, analysis_wav_name)
+    if existing_wav is not None and _audio_cache_matches(existing_wav, sig, require_newer_than_source=want_vocal_sep):
+        align_wav = existing_wav
+        audio_reused = True
+    elif not _audio_cache_matches(align_wav, sig, require_newer_than_source=want_vocal_sep):
         t_extract = time.perf_counter()
         extract_audio(
             source,
@@ -1095,6 +1107,8 @@ def _prepare_align_audio(
         )
         audio_extract_ms = round((time.perf_counter() - t_extract) * 1000)
         _write_audio_cache_sig(align_wav, sig)
+    else:
+        audio_reused = True
     from ..core.workspace import read_json, write_json_atomic
     from .pipeline_stages import _file_sig
 
@@ -1110,6 +1124,8 @@ def _prepare_align_audio(
     wsig = _file_sig(align_wav)
     cached_vad = cache_data.get("vad")
     vad_cached = False
+    vad_ms = 0
+    t_vad = time.perf_counter()
     if isinstance(cached_vad, dict) and cached_vad.get("sig") == wsig and isinstance(cached_vad.get("intervals"), list):
         intervals = [(int(pair[0]), int(pair[1])) for pair in cached_vad["intervals"]]
         vad_cached = True
@@ -1120,13 +1136,16 @@ def _prepare_align_audio(
             write_json_atomic(cache_path, cache_data)
         except Exception:
             pass
+    vad_ms = round((time.perf_counter() - t_vad) * 1000)
     return {
         "wav": align_wav,
         "intervals": intervals,
         "stems": stems_info,
         "center_channel": center,
         "audio_extract_ms": audio_extract_ms,
+        "audio_reused": audio_reused,
         "vad_cached": vad_cached,
+        "vad_ms": vad_ms,
     }
 
 
@@ -1672,8 +1691,15 @@ def _impl_align(
     if align_decisions:
         align_result["auto_decisions"] = align_decisions
     align_extra: dict[str, Any] = {"aligner": align_chosen}
-    if prep and prep.get("audio_extract_ms") is not None:
-        align_extra["audio_extract_ms"] = int(prep["audio_extract_ms"])
+    if prep:
+        if prep.get("audio_extract_ms") is not None:
+            align_extra["audio_extract_ms"] = int(prep["audio_extract_ms"])
+        if prep.get("audio_reused") is not None:
+            align_extra["audio_reused"] = bool(prep["audio_reused"])
+        if prep.get("vad_cached") is not None:
+            align_extra["vad_cached"] = bool(prep["vad_cached"])
+        if prep.get("vad_ms") is not None:
+            align_extra["vad_ms"] = int(prep["vad_ms"])
     if isinstance(report.get("worker_metrics"), dict):
         align_extra.update(report["worker_metrics"])
     record_stage_metric(
@@ -1827,9 +1853,35 @@ def refine_timing_cmd(
         help="allow pause-based splitting even on agent-grouped or manually timed cues",
     ),
     async_: bool = typer.Option(False, "--async", help="run refine-timing in the background"),
+    shots_fps: float = typer.Option(
+        10.0,
+        "--shots-fps",
+        min=0.0,
+        help="frame rate for shot-cut detection (default 10.0; 0 decodes every frame)",
+    ),
 ) -> None:
     return guarded(_impl_refine_timing)(
-        video, work_dir, lock_singing, shots, freeze, preserve_cues, pause_ms, async_, resplit
+        video, work_dir, lock_singing, shots, freeze, preserve_cues, pause_ms, async_, resplit, shots_fps
+    )
+
+
+def prefetch_shots_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    threshold: float = typer.Option(5.0, "--threshold", min=0.1, help="scdet threshold"),
+    scale_width: int = typer.Option(320, "--scale-width", min=0, help="downscale width before scdet (0 = native)"),
+    fps: float = typer.Option(10.0, "--fps", min=0.0, help="sampling fps for scdet (default 10.0; 0 = full fps)"),
+    async_: bool = typer.Option(False, "--async", help="run shot detection in the background"),
+) -> None:
+    from .pipeline_stages import impl_prefetch_shots
+
+    return guarded(impl_prefetch_shots)(
+        video,
+        work_dir,
+        threshold=threshold,
+        scale_width=scale_width,
+        fps=fps,
+        async_=async_,
     )
 
 
@@ -2623,6 +2675,7 @@ def register(app: typer.Typer) -> None:
     app.command("reconcile")(reconcile_cmd)
     app.command("resegment")(resegment_cmd)
     app.command("align")(align_cmd)
+    app.command("prefetch-shots")(prefetch_shots_cmd)
     app.command("refine-timing")(refine_timing_cmd)
     app.command("unfreeze")(unfreeze_cmd)
     app.command("format-layout")(format_layout_cmd)

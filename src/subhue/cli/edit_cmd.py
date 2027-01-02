@@ -20,6 +20,7 @@ from .common import (
     load_glossary,
     load_latest,
     project_dir,
+    record_stage_metric,
     require_fresh,
     stale_summary,
     translated_glossary_terms,
@@ -640,6 +641,9 @@ def _impl_patch(
     dry_run: bool = False,
     rebase: bool = False,
 ) -> dict[str, Any]:
+    import time
+
+    t0_patch = time.perf_counter()
     ws = workspace_required(video, work_dir)
     if file == "-":
         raw_text = sys.stdin.read()
@@ -755,6 +759,12 @@ def _impl_patch(
             rev, raw if isinstance(raw, dict) else request.model_dump(), ir, new_ir, target_stage=target_stage
         )
         ws.write_stage(target_stage, new_ir)
+    record_stage_metric(
+        ws,
+        "patch",
+        duration_ms=round((time.perf_counter() - t0_patch) * 1000),
+        extra={"mode": mode, "operations": len(request.operations), "target_stage": target_stage},
+    )
     patch_resp: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -992,6 +1002,12 @@ def _impl_lint(
     except Exception:
         font_check = None
     glossary_data = load_glossary(ws.project_dir, ws=ws)
+    transcribe_report = ws.manifest.get("transcribe_report") or {}
+    echo_seg_ids = {
+        str(e["seg_id"])
+        for e in (transcribe_report.get("keyterms_echoes") or [])
+        if isinstance(e, dict) and e.get("seg_id")
+    }
     result = lint_ir(
         ir,
         manifest_stages=ws.manifest.get("stages"),
@@ -1007,6 +1023,7 @@ def _impl_lint(
         if loaded_plan is not None
         else True,
         glossary_terms=translated_glossary_terms(glossary_data),
+        echo_seg_ids=echo_seg_ids or None,
     )
     if loaded_plan is not None:
         from ..postprocess.linter import lint_fx_plan
@@ -1027,6 +1044,9 @@ def _impl_lint(
             "align_16k_vocals.wav",
             "align_16k_center.wav",
             "align_16k.wav",
+            "analysis_16k_vocals.wav",
+            "analysis_16k_center.wav",
+            "analysis_16k.wav",
         )
         ref_segs = None
         if compare_ir:
@@ -1224,10 +1244,157 @@ def lint_cmd(
     )
 
 
+def _impl_waive(
+    video: str | None,
+    work_dir: str | None,
+    seg_ids: list[str],
+    codes: list[str],
+    reason: str | None = None,
+    clear: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    cleaned_segs: list[str] = []
+    for raw_item in seg_ids:
+        for part in str(raw_item).split(","):
+            sid = part.strip()
+            if sid and sid not in cleaned_segs:
+                cleaned_segs.append(sid)
+    if not cleaned_segs:
+        raise SubhueError("BAD_ARGS", "at least one --seg / --seg-id is required")
+
+    cleaned_codes: list[str] = []
+    for raw_code in codes:
+        for part in str(raw_code).split(","):
+            code = part.strip()
+            if code and code not in cleaned_codes:
+                cleaned_codes.append(code)
+    if not cleaned_codes:
+        cleaned_codes = ["*"]
+
+    eff_reason = (reason or "").strip()
+    if not clear and not eff_reason:
+        raise SubhueError("BAD_ARGS", "waive requires a non-empty --reason (or pass --clear)")
+
+    import time
+
+    t0_waive = time.perf_counter()
+    ws = workspace_required(video, work_dir)
+    base_stage = _pick_fresh_stage(
+        ws, ("06_translated", "05_timed", "04_aligned", "03_resolved", "02_proposed", "01_raw")
+    )
+    if base_stage is None:
+        raise SubhueError("STAGE_MISSING", "no stage available for waive")
+    target_stage = "06_translated" if base_stage in {"06_translated", "05_timed"} else base_stage
+    if base_stage == "05_timed":
+        target_stage = "05_timed"
+
+    op_name = "clear_review" if clear else "accept_review"
+    operations: list[dict[str, Any]] = []
+    for sid in cleaned_segs:
+        op_entry: dict[str, Any] = {"op": op_name, "seg_id": sid, "codes": cleaned_codes}
+        if not clear:
+            op_entry["reason"] = eff_reason
+        operations.append(op_entry)
+
+    if dry_run:
+        require_fresh(ws, base_stage)
+        ir = ws.load_stage(base_stage)
+        raw_req = {"base_revision": ir.revision, "mode": "proofread", "operations": operations}
+        request = PatchRequest.model_validate(raw_req)
+        new_ir, summary = apply_patch(
+            ir,
+            request,
+            structure_frozen=bool(ws.manifest.get("frozen")),
+            min_next_seg_num=ws.next_seg_num(),
+        )
+        lint_after = lint_ir(new_ir)
+        return {
+            "ok": True,
+            "dry_run": True,
+            "workspace": str(ws.run_dir),
+            "stage": target_stage,
+            "action": op_name,
+            "seg_ids": cleaned_segs,
+            "codes": cleaned_codes,
+            "reason": eff_reason if not clear else None,
+            "revision": new_ir.revision,
+            "counts": lint_after["counts"],
+            "accepted_reviews": lint_after.get("accepted_reviews", 0),
+            **summary,
+        }
+
+    with ws.lock():
+        ws.load_manifest()
+        require_fresh(ws, base_stage)
+        ir = ws.load_stage(base_stage)
+        raw_req = {"base_revision": ir.revision, "mode": "proofread", "operations": operations}
+        request = PatchRequest.model_validate(raw_req)
+        new_ir, summary = apply_patch(
+            ir,
+            request,
+            structure_frozen=bool(ws.manifest.get("frozen")),
+            min_next_seg_num=ws.next_seg_num(),
+        )
+        rev = len(ws.list_patch_revs()) + 1
+        ws.record_patch(rev, raw_req, ir, new_ir, target_stage=target_stage)
+        ws.write_stage(target_stage, new_ir)
+    record_stage_metric(
+        ws,
+        "waive",
+        duration_ms=round((time.perf_counter() - t0_waive) * 1000),
+        extra={"action": op_name, "segments": len(cleaned_segs), "codes": cleaned_codes},
+    )
+    lint_after = lint_ir(new_ir)
+    out: dict[str, Any] = {
+        "ok": True,
+        "workspace": str(ws.run_dir),
+        "base_stage": base_stage,
+        "target_stage": target_stage,
+        "patch_rev": rev,
+        "action": op_name,
+        "seg_ids": cleaned_segs,
+        "codes": cleaned_codes,
+        "reason": eff_reason if not clear else None,
+        "revision": new_ir.revision,
+        "counts": lint_after["counts"],
+        "accepted_reviews": lint_after.get("accepted_reviews", 0),
+        "stale": stale_summary(ws),
+        **summary,
+    }
+    if summary.get("warnings"):
+        out["warnings"] = list(summary["warnings"])
+    return out
+
+
+def waive_cmd(
+    video: str | None = typer.Option(None, "--for"),
+    work_dir: str | None = typer.Option(None, "-w"),
+    seg: list[str] | None = typer.Option(  # noqa: B008
+        None, "--seg", "--seg-id", help="segment ID to waive (repeatable, or comma-separated)"
+    ),
+    seg_ids: str | None = typer.Option(None, "--seg-ids", help="comma-separated segment IDs to waive"),
+    code: list[str] | None = typer.Option(  # noqa: B008
+        None, "--code", help="lint warning code to waive (repeatable, e.g. INTERNAL_WORD_GAP, REPEAT_LOOP)"
+    ),
+    codes: str | None = typer.Option(None, "--codes", help="comma-separated lint warning codes to waive"),
+    reason: str | None = typer.Option(None, "--reason", help="short explanation recorded with the waiver"),
+    clear: bool = typer.Option(False, "--clear", help="remove matching waivers instead of adding them"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="preview waiver result without writing"),
+) -> None:
+    all_segs = list(seg or [])
+    if seg_ids:
+        all_segs.append(seg_ids)
+    all_codes = list(code or [])
+    if codes:
+        all_codes.append(codes)
+    return guarded(_impl_waive)(video, work_dir, all_segs, all_codes, reason, clear, dry_run)
+
+
 def register(app: typer.Typer) -> None:
     app.command("view")(view_cmd)
     app.command("inspect")(inspect_cmd)
     app.command("patch")(patch_cmd)
+    app.command("waive")(waive_cmd)
     app.command("rollback")(rollback_cmd)
     app.command("diff")(diff_cmd)
     app.command("lint")(lint_cmd)

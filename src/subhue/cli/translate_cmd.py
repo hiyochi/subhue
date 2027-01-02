@@ -10,7 +10,7 @@ import typer
 from ..postprocess.linter import _is_delivery_excluded
 from ..schema.patch import PatchRequest, apply_patch
 from ..schema.response import SubhueError
-from .common import guarded, stale_summary, workspace_required
+from .common import guarded, record_stage_metric, stale_summary, workspace_required
 from .edit_cmd import _pick_fresh_stage
 
 
@@ -209,6 +209,9 @@ def _impl_translate_import(
     auto_split_punct: bool = False,
     ignore_source_mismatch: bool = False,
 ) -> dict[str, Any]:
+    import time
+
+    t0_imp = time.perf_counter()
     ws = workspace_required(video, work_dir)
     in_path = Path(file).expanduser()
     if not in_path.is_file():
@@ -369,6 +372,12 @@ def _impl_translate_import(
         rev = len(ws.list_patch_revs()) + 1
         ws.record_patch(rev, raw_req, ir, new_ir, target_stage=target_stage)
         ws.write_stage(target_stage, new_ir)
+    record_stage_metric(
+        ws,
+        "translate-import",
+        duration_ms=round((time.perf_counter() - t0_imp) * 1000),
+        extra={"imported": len(ops), "lang": lang},
+    )
     resp: dict[str, Any] = {
         "ok": True,
         "workspace": str(ws.run_dir),

@@ -460,8 +460,11 @@ def detect_shots(
     threshold: float = 5.0,
     *,
     scale_width: int = 320,
+    fps: float | None = 10.0,
 ) -> list[int]:
     vf_parts: list[str] = []
+    if fps is not None and fps > 0:
+        vf_parts.append(f"fps={fps:g}")
     if scale_width > 0:
         vf_parts.append(f"scale={int(scale_width)}:-2")
     vf_parts.append(f"scdet=threshold={threshold}")
@@ -471,6 +474,8 @@ def detect_shots(
         "ffmpeg",
         [
             "-hide_banner",
+            "-threads",
+            "0",
             "-i",
             str(path),
             "-an",

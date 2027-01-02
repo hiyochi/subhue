@@ -329,4 +329,5 @@ def test_detect_shots_downscales_before_scdet(monkeypatch):
     shots = detect_shots("dummy.mp4", {})
     assert shots == [1250, 3500]
     vf_idx = captured.index("-vf") + 1
-    assert captured[vf_idx].startswith("scale=320:-2,scdet=")
+    assert captured[vf_idx].startswith("fps=10,scale=320:-2,scdet=")
+    assert "-threads" in captured

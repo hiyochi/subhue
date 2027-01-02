@@ -223,11 +223,16 @@ def run_preview_frame(
     cell_images: list[tuple[Path, int, str | None]] = []
     scale_filter = f"scale=-2:{height}" if height else None
 
+    import time
+
+    t_prev_start = time.perf_counter()
+    extract_ms = 0
     for idx, at_ms in enumerate(sample_times):
         with_png = preview_dir / f"frame_{idx:02d}.png"
         base_png = preview_dir / f"base_{idx:02d}.png"
         pre = f"{scale_filter}," if scale_filter else ""
         filter_complex = f"[0:v]{pre}split=2[base_in][with_in];[base_in]setpts=PTS-STARTPTS[base];[with_in]ass=sub.ass:fontsdir=fonts,setpts=PTS-STARTPTS[with]"
+        t_ff = time.perf_counter()
         proc_prev = run_binary(
             cfg,
             "ffmpeg",
@@ -255,6 +260,7 @@ def run_preview_frame(
             ],
             cwd=stage_info["stage_dir"],
         )
+        extract_ms += round((time.perf_counter() - t_ff) * 1000)
         from ..export.ass_qa import parse_fontselect_stderr
 
         fs_entries = parse_fontselect_stderr(proc_prev.stderr or "")
@@ -351,6 +357,7 @@ def run_preview_frame(
         "degraded": rendered_info["degraded"],
     }
     if sheet:
+        t_comp = time.perf_counter()
         cols, rows = sheet
         cells: list[Image.Image] = []
         for item in cell_images:
@@ -379,6 +386,15 @@ def run_preview_frame(
         sheet_img.save(sheet_path)
         result["contact_sheet"] = str(sheet_path)
         result["contact_sheet_layout"] = {"cols": cols, "rows": rows}
+        compose_ms = round((time.perf_counter() - t_comp) * 1000)
+    else:
+        compose_ms = 0
+    total_prev_ms = round((time.perf_counter() - t_prev_start) * 1000)
+    result["timing"] = {
+        "extract_ms": extract_ms,
+        "compose_ms": compose_ms,
+        "telemetry_ms": max(0, total_prev_ms - extract_ms - compose_ms),
+    }
     expected_frames = sum(1 for f in frames if f["telemetry"].get("expected_present") is True)
     present_frames = sum(1 for f in frames if f["telemetry"].get("subtitle_present"))
     missing_frames = sum(

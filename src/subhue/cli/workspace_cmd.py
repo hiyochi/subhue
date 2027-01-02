@@ -670,10 +670,97 @@ def _parse_iso_epoch(value: str | None) -> float | None:
         return None
 
 
-def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
-    from .common import workspace_required
+def _build_stats_diagnostics(
+    *,
+    cli_total_ms: int,
+    workflow_elapsed_ms: int | None,
+    by_stage: dict[str, dict],
+    worker_summary: dict,
+    cache_summary: dict,
+) -> list[dict]:
+    diagnostics: list[dict] = []
+    if cli_total_ms > 0:
+        for stage_name, agg in sorted(by_stage.items(), key=lambda kv: kv[1]["total_ms"], reverse=True):
+            share = agg["total_ms"] / cli_total_ms
+            if (
+                stage_name == "refine-timing"
+                and share >= 0.30
+                and agg["total_ms"] >= 5000
+                and not cache_summary.get("shots_cached")
+            ):
+                diagnostics.append(
+                    {
+                        "severity": "warning",
+                        "code": "REFINE_SHOTS_BOTTLENECK",
+                        "stage": stage_name,
+                        "share_pct": round(share * 100, 1),
+                        "message": (
+                            f"refine-timing accounts for {share * 100:.0f}% of recorded CLI time "
+                            f"({agg['total_ms']}ms) and shot cache missed"
+                        ),
+                        "suggestion": "use `subhue prefetch-shots --async` during transcription or keep default `--shots-fps 10`",
+                    }
+                )
+            if stage_name == "align":
+                ml = int(agg.get("model_load_ms") or 0)
+                if ml >= 5000 and agg["total_ms"] > 0 and (ml / agg["total_ms"]) >= 0.30:
+                    diagnostics.append(
+                        {
+                            "severity": "warning",
+                            "code": "ALIGN_MODEL_LOAD_OVERHEAD",
+                            "stage": stage_name,
+                            "share_pct": round((ml / agg["total_ms"]) * 100, 1),
+                            "message": f"align model loading took {ml}ms ({ml / agg['total_ms'] * 100:.0f}% of align time)",
+                            "suggestion": "batch stale segments into one `--only-stale` call or enable `models.worker_keepalive = true`",
+                        }
+                    )
+                if int(agg.get("audio_extract_ms") or 0) >= 3000 and not cache_summary.get("align_audio_reused"):
+                    diagnostics.append(
+                        {
+                            "severity": "info",
+                            "code": "ALIGN_AUDIO_REEXTRACTED",
+                            "stage": stage_name,
+                            "message": f"align spent {int(agg['audio_extract_ms'])}ms extracting 16 kHz audio",
+                            "suggestion": "keep analysis_16k*.wav until after alignment so align reuses it",
+                        }
+                    )
+            if stage_name == "transcribe":
+                inf_ms = int(agg.get("inference_ms") or 0)
+                dur_ms = int(agg.get("total_ms") or 0)
+                if inf_ms > 0 and dur_ms > inf_ms:
+                    overhead = dur_ms - inf_ms
+                    if overhead / dur_ms >= 0.30 and overhead >= 10_000:
+                        diagnostics.append(
+                            {
+                                "severity": "info",
+                                "code": "TRANSCRIBE_NON_INFERENCE_OVERHEAD",
+                                "stage": stage_name,
+                                "share_pct": round((overhead / dur_ms) * 100, 1),
+                                "message": (
+                                    f"transcribe non-inference overhead is {overhead}ms "
+                                    f"({overhead / dur_ms * 100:.0f}% of transcribe time)"
+                                ),
+                                "suggestion": "check audio extraction, model load, and chunking overhead",
+                            }
+                        )
+    if workflow_elapsed_ms is not None and workflow_elapsed_ms > cli_total_ms:
+        gap = workflow_elapsed_ms - cli_total_ms
+        if gap >= 60_000 and (cli_total_ms == 0 or gap / workflow_elapsed_ms >= 0.40):
+            diagnostics.append(
+                {
+                    "severity": "info",
+                    "code": "HIGH_UNRECORDED_OR_WAIT_TIME",
+                    "message": (
+                        f"unrecorded commands / agent wait time is {gap}ms "
+                        f"({gap / max(workflow_elapsed_ms, 1) * 100:.0f}% of workflow elapsed time)"
+                    ),
+                    "suggestion": "use `subhue translate export/import` and batch edits to reduce round trips",
+                }
+            )
+    return diagnostics
 
-    ws = workspace_required(video, work_dir)
+
+def _collect_ws_stats(ws: Workspace, *, diagnose: bool = False) -> dict:
     manifest = ws.load_manifest()
     created_ts = _parse_iso_epoch(manifest.get("created_at"))
     updated_ts = _parse_iso_epoch(manifest.get("updated_at"))
@@ -689,8 +776,15 @@ def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
     worker_total_ms = 0
     peak_vram_mb: float | None = None
     inter_command_gaps_ms: list[dict] = []
+    cache_summary: dict[str, object] = {
+        "shots_cached": None,
+        "shots_cache_scope": None,
+        "vad_cached": None,
+        "align_audio_reused": None,
+    }
     prev_end_ts: float | None = None
     prev_stage: str | None = None
+    sum_keys = ("shots_ms", "vad_ms", "refine_ms", "extract_ms", "compose_ms", "telemetry_ms")
     for ev in events:
         stage = str(ev.get("stage") or "unknown")
         dur_ms = int(ev.get("duration_ms") or 0)
@@ -723,6 +817,22 @@ def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
             peak_vram_mb = pv if peak_vram_mb is None else max(peak_vram_mb, pv)
             prev_pv = agg.get("peak_vram_mb")
             agg["peak_vram_mb"] = pv if prev_pv is None else max(float(prev_pv), pv)
+        for sk in sum_keys:
+            if extra.get(sk) is not None:
+                agg[sk] = int(agg.get(sk) or 0) + int(extra[sk])
+        if extra.get("shots_cached") is not None:
+            agg["shots_cached"] = bool(extra["shots_cached"])
+            cache_summary["shots_cached"] = bool(extra["shots_cached"])
+        if extra.get("shots_cache_scope") is not None:
+            agg["shots_cache_scope"] = str(extra["shots_cache_scope"])
+            cache_summary["shots_cache_scope"] = str(extra["shots_cache_scope"])
+        if extra.get("vad_cached") is not None:
+            agg["vad_cached"] = bool(extra["vad_cached"])
+            cache_summary["vad_cached"] = bool(extra["vad_cached"])
+        if extra.get("audio_reused") is not None:
+            agg["audio_reused"] = bool(extra["audio_reused"])
+            if stage == "align":
+                cache_summary["align_audio_reused"] = bool(extra["audio_reused"])
         ev_end_ts = _parse_iso_epoch(ev.get("ts"))
         if ev_end_ts is not None:
             ev_start_ts = ev_end_ts - dur_ms / 1000.0
@@ -733,6 +843,7 @@ def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
             prev_stage = stage
     for agg in by_stage.values():
         agg["avg_ms"] = round(agg["total_ms"] / agg["count"]) if agg["count"] else 0
+        agg["share_pct"] = round(agg["total_ms"] / cli_total_ms * 100, 1) if cli_total_ms > 0 else 0.0
 
     patch_dir = ws.run_dir / "patches"
     patch_files = sorted(patch_dir.glob("rev_*.json")) if patch_dir.is_dir() else []
@@ -744,9 +855,11 @@ def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
         "worker_ms": worker_total_ms,
         "peak_vram_mb": peak_vram_mb,
     }
-    return {
+    unrecorded_or_wait_ms = max(0, workflow_elapsed_ms - cli_total_ms) if workflow_elapsed_ms is not None else None
+    out = {
         "ok": True,
         "workspace": str(ws.run_dir),
+        "video_name": (manifest.get("video") or {}).get("name"),
         "profile": manifest.get("profile"),
         "provider": manifest.get("provider"),
         "media_duration_ms": (manifest.get("media") or {}).get("duration_ms"),
@@ -757,20 +870,78 @@ def _impl_stats(video: str | None = None, work_dir: str | None = None) -> dict:
         "updated_at": manifest.get("updated_at"),
         "workflow_elapsed_ms": workflow_elapsed_ms,
         "cli_total_ms": cli_total_ms,
+        "unrecorded_or_wait_ms": unrecorded_or_wait_ms,
         "events_recorded": len(events),
         "worker_summary": worker_summary,
+        "cache_summary": cache_summary,
         "stages": by_stage,
         "inter_command_gaps_ms": inter_command_gaps_ms,
         "fx_plan": manifest.get("fx_plan"),
         "storage": ws.storage_breakdown(),
     }
+    if diagnose:
+        out["diagnostics"] = _build_stats_diagnostics(
+            cli_total_ms=cli_total_ms,
+            workflow_elapsed_ms=workflow_elapsed_ms,
+            by_stage=by_stage,
+            worker_summary=worker_summary,
+            cache_summary=cache_summary,
+        )
+    return out
+
+
+def _impl_stats(
+    video: str | None = None,
+    work_dir: str | None = None,
+    diagnose: bool = False,
+    all_runs: bool = False,
+) -> dict:
+    from .common import workspace_required
+
+    if all_runs:
+        rdir = configured_runs_dir(project_dir())
+        runs: list[dict] = []
+        total_cli_ms = 0
+        total_media_ms = 0
+        total_storage_bytes = 0
+        stage_totals: dict[str, int] = {}
+        if rdir.is_dir():
+            for candidate in sorted(rdir.iterdir()):
+                if not (candidate / "manifest.json").is_file():
+                    continue
+                ws = Workspace(project_dir(), candidate)
+                entry = _collect_ws_stats(ws, diagnose=diagnose)
+                total_cli_ms += int(entry["cli_total_ms"] or 0)
+                total_media_ms += int(entry.get("media_duration_ms") or 0)
+                total_storage_bytes += int((entry.get("storage") or {}).get("total_bytes") or 0)
+                for sname, sagg in (entry.get("stages") or {}).items():
+                    stage_totals[sname] = stage_totals.get(sname, 0) + int(sagg.get("total_ms") or 0)
+                runs.append(entry)
+        return {
+            "ok": True,
+            "runs_dir": str(rdir),
+            "run_count": len(runs),
+            "totals": {
+                "cli_total_ms": total_cli_ms,
+                "media_duration_ms": total_media_ms,
+                "overall_rtf": round(total_cli_ms / total_media_ms, 4) if total_media_ms > 0 else None,
+                "storage_bytes": total_storage_bytes,
+                "by_stage_ms": stage_totals,
+            },
+            "runs": runs,
+        }
+
+    ws = workspace_required(video, work_dir)
+    return _collect_ws_stats(ws, diagnose=diagnose)
 
 
 def stats_cmd(
     video: str | None = typer.Option(None, "--for"),
     work_dir: str | None = typer.Option(None, "-w"),
+    diagnose: bool = typer.Option(False, "--diagnose", help="emit automatic bottleneck diagnostics and hints"),
+    all_runs: bool = typer.Option(False, "--all", help="aggregate stats across all runs in .subwork/runs/"),
 ) -> None:
-    return guarded(_impl_stats)(video, work_dir)
+    return guarded(_impl_stats)(video, work_dir, diagnose, all_runs)
 
 
 def register(app: typer.Typer) -> None:
