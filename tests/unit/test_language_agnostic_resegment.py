@@ -267,6 +267,54 @@ def test_dp_prosodic_lengthening_and_gap_work_without_any_wordlists() -> None:
     assert scores[4] > scores[3] and scores[4] > scores[5]
 
 
+def test_log_scaled_neural_continuation_and_short_opener_preservation() -> None:
+    words = _words(
+        [
+            ("w1", 0, 200),
+            ("w2", 200, 400),
+            ("w3", 400, 600),
+            ("w4", 600, 800),
+        ]
+    )
+    tokens = [w.text for w in words]
+    # p=0.036 (weak clause boundary) should cleanly beat p=0.0001 (tight intra-phrase bond).
+    _ranges, scores, _reasons = solve_dp_word_groups(
+        words,
+        tokens,
+        max_duration_ms=5500,
+        pause_ms=450,
+        min_duration_ms=600,
+        max_chars=68,
+        cjk=False,
+        neural_probs=[(0.0, 0.0001), (0.0, 0.036), (0.0, 0.0001), (0.0, 0.0)],
+    )
+    assert scores[2] - scores[1] > 4.0
+
+    # Short discourse opener with comma should not shatter into an 8-char orphan cue.
+    opener_words = _words(
+        [
+            ("Overall,", 0, 640),
+            ("the", 800, 960),
+            ("genre", 960, 1300),
+            ("is", 1300, 1450),
+            ("almost", 1450, 1850),
+            ("scientifically", 1850, 2600),
+            ("crafted.", 2600, 3280),
+        ]
+    )
+    opener_ranges, _o_scores, _o_reasons = solve_dp_word_groups(
+        opener_words,
+        [w.text for w in opener_words],
+        max_duration_ms=5500,
+        pause_ms=450,
+        min_duration_ms=600,
+        max_chars=68,
+        cjk=False,
+        neural_probs=None,
+    )
+    assert opener_ranges == [(0, len(opener_words))]
+
+
 def test_bracket_protection_keeps_cjk_and_french_titles_intact() -> None:
     cjk_text = "我觉得《尖帽子的魔法工坊》是一部非常治愈的奇幻作品。"
     cjk_words = _words([(ch, i * 180, (i + 1) * 180) for i, ch in enumerate(cjk_text)])

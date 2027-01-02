@@ -65,12 +65,14 @@ def resolve_boundary_model_dir(
     cfg: dict[str, Any] | None = None,
 ) -> Path | None:
     """Resolve an optional multilingual ONNX boundary/punctuation model directory."""
-    candidates: list[Path] = []
     if model_path:
         raw = Path(model_path).expanduser()
-        candidates.append(
+        cand = (
             raw.parent.parent if raw.is_file() and raw.parent.name == "onnx" else (raw.parent if raw.is_file() else raw)
         )
+        return cand if is_boundary_model_dir(cand) else None
+
+    candidates: list[Path] = []
     env_path = os.environ.get("SUBHUE_SBD_MODEL", "").strip()
     if env_path:
         ep = Path(env_path).expanduser()

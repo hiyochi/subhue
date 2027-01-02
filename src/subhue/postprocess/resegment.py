@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+import math
 import re
 import statistics
 from pathlib import Path
@@ -476,7 +477,7 @@ def _score_word_boundaries(
             if reason != "inside_brackets":
                 reason = "hard_punct"
         elif _ends_soft_punct(prev_tok):
-            punct_bonus = 10.0
+            punct_bonus = 8.0
             if reason != "inside_brackets":
                 reason = "soft_punct"
 
@@ -491,14 +492,18 @@ def _score_word_boundaries(
             else:
                 score += neural_bonus
                 p_total = min(1.0, p_hard + p_soft)
-                if p_total < 0.15 and gap < eff_pause:
-                    score -= 6.0 * (1.0 - p_total / 0.15)
+                if p_total < 0.08 and gap < eff_pause:
+                    # Log-scaled continuation penalty preserves discrimination between weak clause
+                    # boundaries (~0.03) and tight intra-phrase bonds (~0.0001).
+                    log_floor = math.log10(1e-4)
+                    log_pos = (math.log10(max(p_total, 1e-4)) - log_floor) / (math.log10(0.08) - log_floor)
+                    score -= 6.5 * (1.0 - max(0.0, min(1.0, log_pos)))
                     if reason != "inside_brackets":
                         reason = "neural_continue"
                 elif reason != "inside_brackets":
                     if p_hard >= 0.35:
                         reason = "neural_hard"
-                    elif p_soft >= 0.30:
+                    elif p_soft >= 0.25:
                         reason = "neural_soft"
         else:
             score += punct_bonus
@@ -573,7 +578,7 @@ def solve_dp_word_groups(
         return [(0, 1)], scores, reasons
 
     prefix_chars = _prefix_char_lengths(tokens, cjk=cjk)
-    cue_penalty = 8.5
+    cue_penalty = 9.5
     eff_max_dur = max(max_duration_ms, 1000)
     eff_min_dur = max(min_duration_ms, 0)
     elastic_dur = max(800.0, eff_max_dur * 0.25)
@@ -601,6 +606,8 @@ def solve_dp_word_groups(
             cost = cue_penalty
             if eff_min_dur > 0 and dur < eff_min_dur and (hi - lo) < n:
                 cost += 8.0 * (1.0 - dur / eff_min_dur)
+            elif not ends_hard and dur < 1200 and (hi - lo) < n:
+                cost += 3.0 * (1.0 - dur / 1200.0)
             if dur > eff_max_dur:
                 over = dur - eff_max_dur
                 if over <= elastic_dur:
@@ -614,7 +621,7 @@ def solve_dp_word_groups(
                 else:
                     cost += elastic_chars * 0.65 + (over_c - elastic_chars) * 3.5
             if chars < short_char_floor and not ends_hard and (hi - lo) < n:
-                cost += 3.0
+                cost += 4.5
 
             b_score = scores[lo] if lo > 0 else 0.0
             cand = dp[lo] + b_score - cost
