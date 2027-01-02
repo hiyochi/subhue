@@ -659,6 +659,56 @@ def trim_stretched_speech_word(
     return changed
 
 
+def repair_zero_duration_words(
+    words: list[Word],
+    *,
+    min_word_ms: int = 20,
+    min_neighbor_ms: int = 60,
+    seg_start_ms: int = 0,
+    seg_end_ms: int | None = None,
+) -> int:
+    """Give isolated zero-duration aligned words a small positive span using adjacent slack or neighbors."""
+    if not words:
+        return 0
+    repaired = 0
+    n = len(words)
+    for idx, w in enumerate(words):
+        if w.is_punctuation or not w.text.strip() or w.end_ms > w.start_ms:
+            continue
+        target = max(1, int(min_word_ms))
+        left_bound = words[idx - 1].end_ms if idx > 0 else seg_start_ms
+        right_bound = words[idx + 1].start_ms if idx + 1 < n else (seg_end_ms if seg_end_ms is not None else w.start_ms)
+        # 1. Prefer unused gap right after the word, then right before it.
+        if right_bound > w.end_ms:
+            take = min(target, right_bound - w.end_ms)
+            w.end_ms += take
+            target -= take
+        if target > 0 and w.start_ms > left_bound:
+            take = min(target, w.start_ms - left_bound)
+            w.start_ms -= take
+            target -= take
+        # 2. If still zero-duration, borrow from an adjacent word with enough headroom.
+        if target > 0 and idx + 1 < n:
+            nxt = words[idx + 1]
+            slack = (nxt.end_ms - nxt.start_ms) - min_neighbor_ms
+            if slack > 0:
+                take = min(target, slack)
+                nxt.start_ms += take
+                w.end_ms = nxt.start_ms
+                target -= take
+        if target > 0 and idx > 0:
+            prev = words[idx - 1]
+            slack = (prev.end_ms - prev.start_ms) - min_neighbor_ms
+            if slack > 0:
+                take = min(target, slack)
+                prev.end_ms -= take
+                w.start_ms = prev.end_ms
+                target -= take
+        if w.end_ms > w.start_ms:
+            repaired += 1
+    return repaired
+
+
 def finalize_aligned_segments(
     ir: TranscriptIR,
     targets: list[Segment],
@@ -674,6 +724,7 @@ def finalize_aligned_segments(
     """Shared post-alignment finalization for qwen3, ctc, and cohere aligners."""
     aligned = 0
     interpolated = 0
+    repaired_zero_words = 0
     collapsed_indices: list[int] = []
     for idx, seg in enumerate(targets):
         words_data = normalize_backend_words(by_seg.get(seg.id))
@@ -714,6 +765,11 @@ def finalize_aligned_segments(
         seg.words = words
         if speech_intervals and seg.kind == "speech":
             trim_stretched_speech_word(seg, speech_intervals)
+        repaired_zero_words += repair_zero_duration_words(
+            seg.words,
+            seg_start_ms=seg.start_ms,
+            seg_end_ms=seg.end_ms,
+        )
         seg.ext["alignment_status"] = "aligned"
         seg.ext["aligner"] = aligner_name
         seg.ext.pop("words_dirty", None)
@@ -775,6 +831,7 @@ def finalize_aligned_segments(
         "trimmed_tail_ms": trimmed_tail_ms,
         "tightened_segments": tightened,
         "overlapping_tracks": overlapping,
+        **({"repaired_zero_words": repaired_zero_words} if repaired_zero_words > 0 else {}),
     }
 
 

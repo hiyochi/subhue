@@ -16,7 +16,7 @@ from ..media.burner import _ass_time_to_ms, burn, estimate_burn_output, retime_a
 from ..media.ffmpeg import check_capabilities, find_binary, probe_media, run_binary
 from ..schema.ir import Segment
 from ..schema.response import SubhueError
-from .fonts import build_font_index, find_font, font_search_dirs, resolve_font_files
+from .fonts import build_font_index, find_font, font_search_dirs, is_variable_font_entry, resolve_font_files
 
 _INLINE_FN_RE = re.compile(r"\\fn([^\\}]+)")
 _INLINE_BOLD_RE = re.compile(r"\\b(\d+)")
@@ -237,6 +237,29 @@ def parse_ass_document(ass_text: str) -> dict[str, Any]:
 def _suggest_legacy_names(entry: dict[str, Any] | None, *, requested: str, bold: bool) -> dict[str, Any] | None:
     if entry is None:
         return None
+    if is_variable_font_entry(entry):
+        font_name = Path(str(entry.get("path") or "")).name
+        cmd_hint = None
+        font_id = None
+        try:
+            from ..core.font_manager import find_catalog_suggestions_for_family
+
+            sugs = find_catalog_suggestions_for_family(requested)
+            if sugs and sugs[0].get("id"):
+                font_id = str(sugs[0]["id"])
+                cmd_hint = f"subhue fonts pull {font_id} --force"
+        except Exception:
+            pass
+        return {
+            "suggested_action": "pull_static",
+            "font_id": font_id,
+            "variable_file": font_name,
+            "command": cmd_hint,
+            "reason": (
+                f"variable font {font_name!r} may fail libass/DirectWrite matching and fall back to Arial"
+                + (f"; run `{cmd_hint}` to install static TTFs" if cmd_hint else "; install static Regular/Bold TTFs")
+            ),
+        }
     legacy_list: list[str] = list(entry.get("legacy_families") or [])
     typo_list: list[str] = list(entry.get("typographic_families") or [])
     styles_list: list[str] = list(entry.get("styles") or [])
@@ -505,9 +528,14 @@ def check_ass_fonts(
                 hint = ""
                 if isinstance(row.get("suggestion"), dict):
                     s = row["suggestion"]
-                    hint = f" (try legacy family {s['suggested_fontname']!r}" + (
-                        " with Bold=0)" if s.get("suggested_bold") == 0 else ")"
-                    )
+                    if s.get("suggested_fontname"):
+                        hint = f" (try legacy family {s['suggested_fontname']!r}" + (
+                            " with Bold=0)" if s.get("suggested_bold") == 0 else ")"
+                        )
+                    elif s.get("command"):
+                        hint = f" (variable font {s.get('variable_file')!r}; run `{s['command']}`)"
+                    elif s.get("variable_file"):
+                        hint = f" (variable font {s['variable_file']!r}; install static TTFs)"
                 warnings.append(
                     f"font fallback: {row['requested_font']!r} (bold={int(row['bold'])}) -> "
                     f"{chosen['selected_postscript'] or chosen['selected_font']!r}{hint}"

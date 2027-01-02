@@ -858,10 +858,14 @@ def pull_fonts(
         raw_existing = manifest_fonts.get(fid)
         existing: dict[str, Any] = raw_existing if isinstance(raw_existing, dict) else {}
         existing_paths = [Path(m["path"]) for m in (existing.get("files") or []) if m.get("path")]
+        from ..export.fonts import is_variable_font_path
+
+        stale_variable = (entry.get("variable") is False) and any(is_variable_font_path(p) for p in existing_paths)
         already_complete = (
             bool(existing_paths)
             and len(existing_paths) >= len(entry.get("files") or [])
             and all(p.is_file() for p in existing_paths)
+            and not stale_variable
         )
         replaced = False
         _emit_progress(

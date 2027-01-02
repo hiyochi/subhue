@@ -792,7 +792,7 @@ def build_fx_suggestion(
         elif brightness == "dark" and float(plan_data.get("chorus_glow_blur", 6.0)) > 5.0:
             plan_data["chorus_glow_blur"] = 5.0
             adjustments.append("dark stage detected: capped chorus_glow_blur at 5.0 for crisp readability")
-    elif not preset and not has_singing and mean_v is not None and float(mean_v) >= 0.65:
+    elif not preset and not has_singing and mean_v is not None and float(mean_v) >= 0.56:
         orig_style = dict(plan_data.get("orig_style") or {})
         tr_style = dict(plan_data.get("translation_style") or {})
         old_ow = float(orig_style.get("outline_width", 2.4))
@@ -936,6 +936,39 @@ def build_fx_suggestion(
             adjustments.append(
                 f"detected orig_lang={orig_lang} ({style_category}): switched font {cur_font} -> {new_orig}"
             )
+        # Avoid Windows libass/DirectWrite silent fallback on legacy variable fonts (e.g. Nunito[wght].ttf).
+        if installed_families is None and project_dir is not None and orig_lang == "en":
+            try:
+                from .fonts import build_font_index, find_font, font_search_dirs, is_variable_font_entry
+
+                s_dirs = font_search_dirs(cfg, project_dir)
+                f_idx = build_font_index(s_dirs)
+                chosen_orig = str(plan_data.get("font") or "")
+                chosen_entry = find_font(chosen_orig, s_dirs, index=f_idx)
+                if chosen_entry is not None and is_variable_font_entry(chosen_entry):
+                    var_file = Path(str(chosen_entry["path"])).name
+                    chain = list(
+                        _FONT_CANDIDATES.get(("en", style_category)) or _FONT_CANDIDATES.get(("en", "sans")) or []
+                    )
+                    replacement = None
+                    for cand in chain:
+                        if cand.lower() == chosen_orig.lower():
+                            continue
+                        cand_entry = find_font(cand, s_dirs, index=f_idx)
+                        if cand_entry is not None and not is_variable_font_entry(cand_entry):
+                            replacement = cand
+                            break
+                    if replacement:
+                        plan_data["font"] = replacement
+                        adjustments.append(
+                            f"avoided variable font {chosen_orig} ({var_file}) for libass compatibility: switched to static {replacement}"
+                        )
+                    warnings.append(
+                        f"font {chosen_orig!r} resolves to variable font {var_file!r}, which may fall back to Arial in libass/DirectWrite; "
+                        f"run `subhue fonts pull {chosen_orig.lower().replace(' ', '-')} --force` to install static TTFs"
+                    )
+            except Exception:
+                pass
         if effective_display_mode != "original_only":
             cur_tr = str(plan_data.get("translation_font") or plan_data.get("font") or "Source Han Sans CN")
             new_tr, tr_changed = _resolve_target_font(cur_tr, tr_lang)

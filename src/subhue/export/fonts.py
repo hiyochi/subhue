@@ -64,6 +64,20 @@ def _read_font_names(path: Path) -> list[dict[str, Any]]:
     return entries
 
 
+def is_variable_font_path(path: str | Path) -> bool:
+    """Return True when a font path points to a variable font (e.g. Nunito[wght].ttf)."""
+    name = Path(path).name.lower()
+    if any(tok in name for tok in ("[wght]", "[wdth]", "[opsz]", "[slnt]", "[ital]", "-vf.", "_vf.")):
+        return True
+    return "[" in name and "]" in name and "wght" in name
+
+
+def is_variable_font_entry(entry: dict[str, Any]) -> bool:
+    if entry.get("is_variable") is True:
+        return True
+    return is_variable_font_path(str(entry.get("path") or ""))
+
+
 def _font_meta(font: TTFont, path: Path, font_number: int) -> dict[str, Any]:
     name_table = font.get("name", None)
     families: set[str] = set()
@@ -72,6 +86,7 @@ def _font_meta(font: TTFont, path: Path, font_number: int) -> dict[str, Any]:
     full_names: set[str] = set()
     postscript_names: set[str] = set()
     styles: set[str] = set()
+    is_var = is_variable_font_path(path) or ("fvar" in font)
     if name_table is not None:
         for rec in getattr(name_table, "names", ()):
             try:
@@ -101,6 +116,7 @@ def _font_meta(font: TTFont, path: Path, font_number: int) -> dict[str, Any]:
         "full_names": sorted(f for f in full_names if f),
         "postscript_names": sorted(f for f in postscript_names if f),
         "styles": sorted(s for s in styles if s),
+        "is_variable": is_var,
     }
 
 
@@ -213,7 +229,10 @@ def find_font(
         for entry in matches:
             if any(style.lower() in s.lower() for s in entry["styles"]):
                 return entry
-    return min(matches, key=lambda e: (_dir_priority(e["path"], dirs), _default_style_rank(e)))
+    return min(
+        matches,
+        key=lambda e: (_dir_priority(e["path"], dirs), 1 if is_variable_font_entry(e) else 0, _default_style_rank(e)),
+    )
 
 
 def load_font(path: str | Path, font_number: int = 0) -> TTFont:

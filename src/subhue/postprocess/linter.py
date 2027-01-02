@@ -31,6 +31,10 @@ def _issue(severity: str, code: str, message: str, seg_id: str | None = None, **
 
 
 _CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_DANGLING_PERIOD_RE = re.compile(
+    r"\b(?:and|but|or|because|the|a|an|of|with|was|were|is|are|which|who|if|while|my|your|his|her|its|our|their)\.$",
+    re.IGNORECASE,
+)
 _BALANCED_QUOTE_PAIRS = (("“", "”"), ("‘", "’"), ("《", "》"), ("「", "」"), ("『", "』"))
 _SYSTEM_DEFAULT_FONTS = frozenset({"segoe ui", "microsoft yahei", "microsoft yahei ui", "simsun", "simhei", "arial"})
 
@@ -472,6 +476,19 @@ def lint_ir(
                 )
         if len(seg.text) >= 8 and re.search(r"(.{2,6})\1{2,}", seg.text):
             issues.append(_issue("warning", "REPEAT_LOOP", "possible repeated-loop text", seg.id))
+        if (
+            seg.kind == "speech"
+            and not _is_cjk_speech(seg.text, seg.language or ir.source.primary_language)
+            and _DANGLING_PERIOD_RE.search(seg.text.strip())
+        ):
+            issues.append(
+                _issue(
+                    "info",
+                    "DANGLING_PERIOD",
+                    f"speech cue ends with a dangling connector/function word and period: {seg.text.strip()[-25:]!r}",
+                    seg.id,
+                )
+            )
         unbalanced = _find_unbalanced_quotes(seg.text)
         if unbalanced:
             issues.append(

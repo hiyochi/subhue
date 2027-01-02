@@ -396,3 +396,82 @@ def test_narrow_terminal_help_sets_min_width(monkeypatch: pytest.MonkeyPatch) ->
     )
     _configure()
     assert ru.MAX_WIDTH == 120
+
+
+def test_variable_font_detection_and_find_font_prefers_static(tmp_path: Path) -> None:
+    from subhue.export.ass_qa import _suggest_legacy_names
+    from subhue.export.fonts import find_font, is_variable_font_entry, is_variable_font_path
+
+    assert is_variable_font_path("Nunito[wght].ttf") is True
+    assert is_variable_font_path("Nunito-Regular.ttf") is False
+    assert is_variable_font_path("Roboto-VF.ttf") is True
+
+    var_entry = {
+        "path": str(tmp_path / "Nunito[wght].ttf"),
+        "font_number": 0,
+        "families": ["Nunito", "Nunito ExtraLight"],
+        "legacy_families": ["Nunito ExtraLight"],
+        "typographic_families": ["Nunito"],
+        "full_names": ["Nunito"],
+        "postscript_names": ["Nunito-ExtraLight"],
+        "styles": ["Regular"],
+        "is_variable": True,
+    }
+    static_entry = {
+        "path": str(tmp_path / "Nunito-Regular.ttf"),
+        "font_number": 0,
+        "families": ["Nunito"],
+        "legacy_families": ["Nunito"],
+        "typographic_families": ["Nunito"],
+        "full_names": ["Nunito Regular"],
+        "postscript_names": ["Nunito-Regular"],
+        "styles": ["Regular"],
+        "is_variable": False,
+    }
+    assert is_variable_font_entry(var_entry) is True
+    assert is_variable_font_entry(static_entry) is False
+    chosen = find_font("Nunito", [tmp_path], index=[var_entry, static_entry])
+    assert chosen is not None and chosen["path"].endswith("Nunito-Regular.ttf")
+
+    sug = _suggest_legacy_names(var_entry, requested="Nunito", bold=False)
+    assert sug is not None
+    assert sug["suggested_action"] == "pull_static"
+    assert sug["command"] == "subhue fonts pull nunito --force"
+
+
+def test_repair_zero_duration_words_uses_gap_then_neighbor() -> None:
+    from subhue.align.helpers import repair_zero_duration_words
+
+    words_gap = [
+        Word(text="go", start_ms=100, end_ms=200),
+        Word(text="to", start_ms=210, end_ms=210),
+        Word(text="sleep", start_ms=260, end_ms=400),
+    ]
+    assert repair_zero_duration_words(words_gap, min_word_ms=20, seg_start_ms=100, seg_end_ms=400) == 1
+    assert words_gap[1].end_ms > words_gap[1].start_ms
+    assert words_gap[1].end_ms - words_gap[1].start_ms == 20
+    assert words_gap[0].end_ms == 200
+    assert words_gap[2].start_ms == 260
+
+    words_tight = [
+        Word(text="go", start_ms=100, end_ms=200),
+        Word(text="to", start_ms=200, end_ms=200),
+        Word(text="sleep", start_ms=200, end_ms=320),
+    ]
+    assert (
+        repair_zero_duration_words(words_tight, min_word_ms=20, min_neighbor_ms=60, seg_start_ms=100, seg_end_ms=320)
+        == 1
+    )
+    assert words_tight[1].end_ms - words_tight[1].start_ms == 20
+    assert words_tight[2].end_ms - words_tight[2].start_ms >= 60
+
+
+def test_lint_dangling_period_info_issue() -> None:
+    segs = [
+        Segment(id="seg_0001", start_ms=0, end_ms=2000, text="in Oblivion, and."),
+        Segment(id="seg_0002", start_ms=2100, end_ms=4000, text="It's not just a."),
+        Segment(id="seg_0003", start_ms=4100, end_ms=6000, text="I think I get it now."),
+    ]
+    res = lint_ir(_make_ir(segs))
+    dp_ids = [i["seg_id"] for i in res["issues"] if i["code"] == "DANGLING_PERIOD"]
+    assert dp_ids == ["seg_0001", "seg_0002"]
