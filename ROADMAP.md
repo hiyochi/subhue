@@ -32,7 +32,7 @@
 | **声学对齐** | `ctc`（`torchaudio` `MMS_FA`，20 ms） | ✅ 真片和多语种录音 | 日语访谈 71/72（8.11 s）。另有 8 种语言的 FLEURS 短样本对齐记录。**权重协议为 `CC-BY-NC 4.0`（非商用）** |
 | **声学对齐** | `qwen3`（`Qwen3-ForcedAligner-0.6B`，80 ms） | ✅ 真片实测 | `Apache-2.0`；有时序段落默认窗口 `15 s`（160 s 日语访谈 `64/72`），`reference` 占位歌词保留 `120 s` |
 | **声学对齐** | `cohere`（`cohere-transcribe-2.0`，10 ms） | ✅ 真片实测 | `Apache-2.0`，30 s 窗实测 160 s 日语访谈 `70/72`（`0` 未对齐）、`Bench-S` BS-RoFormer 干声 `18/18`（`100%`） |
-| **声学对齐** | `sofa`（`qiuqiao/SOFA`，歌声专用） | 🟡 单测覆盖 | 源码 `MIT`（权重协议以所选模型为准），可选外部 ONNX / PyTorch 推理（`SUBHUE_SOFA_DIR` + `SUBHUE_SOFA_MODEL`），内置纯 Python TextGrid / HTK 解析 |
+| **声学对齐** | `sofa`（`qiuqiao/SOFA`，歌声专用） | 🟡 单测覆盖（未配置 `needs_setup`） | 源码 `MIT`（权重协议以所选模型为准），可选外部 ONNX / PyTorch 推理（需自配 `SUBHUE_SOFA_DIR` + `SUBHUE_SOFA_MODEL` + 16 kHz 干声）；内置纯 Python TextGrid / HTK 解析；当前固定 `--g2p Dictionary`（暂未暴露 `--dictionary` 参数）且 `decision_matrix` 仍按源码标 `commercial_ok: True` |
 | **声学对齐** | `anchor` / `dtw` | 🟡 Mock / 合成端到端 | 已支持 `faster-whisper` teacher-forced Cross-Attention DTW，退化或不可用时回退锚点 DTW 与 Silero/RMS VAD 补时插值；真实 GPU 端到端实测待补 |
 | **人声分离** | `demucs`（`htdemucs`） | ✅ 真片实测 | 默认引擎，速度快约 1.8× |
 | **人声分离** | `audio-separator`（`UVR-MDX-NET-Voc_FT.onnx` / RoFormer） | ✅ 真片实测 | `bs-roformer` `Bench-S` 干声 `RMS=0.1315/Peak=0.8625`，CTC `18/18 aligned` |
@@ -81,7 +81,7 @@
 - [ ] **极简 Key 池轮转**：仅在出现免费层多 Key 并发或 `429` 限流需求时，在 `config.get_secret` 外增加 `*_KEYS` / 逗号分隔轮转并同步接入日志脱敏。
 - [ ] **新云端 ASR 适配器与网关**：已提升为下方「下一大版本专项：云端 ASR 可用性优化与多服务商接入」统一跟踪。
 - [ ] **外部中文/方言适配器**：按需评估 `FireRedASR2-AED` 可选外部适配器接入。
-- [ ] **SOFA 歌声对齐托管按需安装**：待真实干声素材完成端到端实测通过后，评估将轻量 ONNX 推理前处理集成或独立为托管 `align-sofa` venv，并选取授权明确、带 SHA-256 校验及配套词典的分语言模型接入 `subhue models pull`（替代手动 `git clone qiuqiao/SOFA` 与配置 `SUBHUE_SOFA_DIR` / `SUBHUE_SOFA_MODEL`），同时在 `decision_matrix` 与 `plan` 中按权重实际协议而非仅源码 `MIT` 做商用提示。
+- [ ] **SOFA 歌声对齐托管按需安装与适配器补齐**：当前仅完成单测覆盖、默认 `needs_setup`（未配置外部仓库与模型，且尚未经过真实干声端到端实测）。启用前还存在两处待完善项：一是 [sofa.py](./src/subhue/align/sofa.py) 固定传 `--g2p Dictionary`、未暴露 `--dictionary` 透传参数；二是 [decision_matrix.py](./src/subhue/core/decision_matrix.py) 仍仅按源码 `MIT` 将 `sofa` 标为 `commercial_ok: True`，未区分权重协议。后续待真实干声实测通过后，评估将轻量 ONNX 推理前处理集成或独立为托管 `align-sofa` venv，并选取授权明确、带 SHA-256 校验及配套词典的分语言模型接入 `subhue models pull`（替代手动 `git clone qiuqiao/SOFA` 与配置 `SUBHUE_SOFA_DIR` / `SUBHUE_SOFA_MODEL`）。
 - [ ] **歌声专用对齐备选方案调研结论（暂缓实现）**：`subhue` 需同时兼顾个人用户与商业用户，后续接入新歌声对齐后端时必须区分**源码协议**与**权重协议**（商用友好方案与非商用可选方案明确分层提示，参考现有 `MMS_FA` 处理方式）：
   - **HubertFA / HFA（`wolfgitpr/HubertFA`，商用友好优先候选）**：受 SOFA 启发，支持纯 ONNX 推理（无需 PyTorch），预训练资源包约 `240–250 MB`，覆盖 `zh`、`ja`、`en`、`yue` 与换气声检测；仍需干声与词典，接口形态最接近 [sofa.py](./src/subhue/align/sofa.py)，可直接复用 TextGrid 解析与干声缓存。源码 `Apache-2.0`，接入前需逐一核验具体预训练权重协议。
   - **HyperSync（`HyperAGILab/HyperSync` / `HyperSync-420M`，非商用可选候选）**：约 `420M` 参数（~`1.05 GB` BF16 safetensors；GPU 载入 ~`1.06 GB`、4 分钟立体声峰值 ~`4.1–5.0 GB` VRAM，RTX 4080S 约 `0.8–1.1 s`；CPU FP32 回退约 `3.5 GB` RAM、3.5 分钟约 `14 s`）。主打**免干声分离、免词典、立体声感知**，10 ms 级多语种（含中、日、英、德、法、西及句内混语），原生输出 `.json` / `.lrc` / `.ass` / `.ttml`，适合 `align-lyrics` 与 MV / Live。源码 `Apache-2.0`，但**权重为 `CC BY-NC-SA 4.0`（非商用）**；若未来接入须隔离为独立可选环境并明确标注非商用限制。

@@ -71,7 +71,7 @@ subhue models pull qwen3-asr-1.7b --async                 # 可选 qwen3-asr-0.6
 
 </details>
 >
-> **授权提示**：`align --aligner ctc` 使用的 `torchaudio.pipelines.MMS_FA` 默认权重遵循 **`CC-BY-NC 4.0`（仅限非商用）**。如需商用友好对齐方案，请优先选择 `--aligner qwen3`（Apache-2.0）、`--aligner cohere`（Apache-2.0）或可选的歌声专用 `--aligner sofa`（MIT，需自行配置 `SUBHUE_SOFA_DIR` 与 `SUBHUE_SOFA_MODEL`）。
+> **授权提示**：`align --aligner ctc` 使用的 `torchaudio.pipelines.MMS_FA` 默认权重遵循 **`CC-BY-NC 4.0`（仅限非商用）**。如需商用友好对齐方案，请优先选择 `--aligner qwen3`（Apache-2.0）或 `--aligner cohere`（Apache-2.0）；可选的歌声专用 `--aligner sofa` 仅源码为 MIT（权重协议以所选模型为准），且目前处于**实验性 / 单测覆盖**状态，需自行配置 `SUBHUE_SOFA_DIR` 与 `SUBHUE_SOFA_MODEL` 并配合 16 kHz 干声与默认词典布局使用。
 
 ### 按需安装推荐字幕字体（开源 / 免费商用）
 
@@ -117,7 +117,7 @@ subhue fonts pull --pack starter --force               # 强制更新到上游�
 ## 核心特色
 
 - **三条转写路径与自动选型**：统一输出同一份 Canonical IR，可切换 5 款云端后端（`gemini`、`gemini-transcribe`、`deepgram`、`assemblyai`、`moss`）、免 API Key 的宿主 Agent 直读模式（`host_agent` 三段式 `prepare`/`ingest`/`assemble`）以及 8 款纯本地离线 ASR（`qwen3-asr`、`faster-whisper`、`funasr`、`funasr-nano`、`cohere-asr`、`moss-local`、`kanaria`、`haas-ja`）。`subhue plan` 会在执行前展示各层级方案、缓存状态、许可证与隐私流向，按 CUDA 显存与语种自动选型，并将选型记录写入 `manifest.json`。
-- **Live 歌词对账、声纹分离与多后端对齐**：支持 `[color=#HEX,...]` 应援色标记、跨脚本音素归一（`pypinyin` + `pykakasi`）与重复副歌对账；内置离线说话人分离（`funasr-campplus`、`wespeaker-resnet293`、`nemotron-3-diarization`，后者支持最多 8 人的重叠语音）与跨分片声纹重连；声学对齐按轨道分组执行，可选 `MMS_FA` CTC（20 ms）、`Qwen3-ForcedAligner`（80 ms）、`cohere`（10 ms，Apache-2.0）、可选歌声专用 `sofa`（MIT）及 `dtw` / `anchor` 回退，并自动复用干声缓存。
+- **Live 歌词对账、声纹分离与多后端对齐**：支持 `[color=#HEX,...]` 应援色标记、跨脚本音素归一（`pypinyin` + `pykakasi`）与重复副歌对账；内置离线说话人分离（`funasr-campplus`、`wespeaker-resnet293`、`nemotron-3-diarization`，后者支持最多 8 人的重叠语音）与跨分片声纹重连；声学对齐按轨道分组执行，可选 `MMS_FA` CTC（20 ms）、`Qwen3-ForcedAligner`（80 ms）、`cohere`（10 ms，Apache-2.0）、实验性歌声专用 `sofa`（源码 MIT，需外置模型/词典且待真机实测）及 `dtw` / `anchor` 回退，并自动复用干声缓存。
 - **语言无关全局 DP 断句与交叉复核**：`resegment --strategy auto` 内置全局动态规划（融合可选 88 语种 `punct-multilingual-small`/`base` CPU ONNX 边界概率、70 ms 能量谷值 + 有声基频重置及 SNR/BGM 自适应衰减、密度衰减的缓存镜头切点、通用成对括号保护）；`resegment --strategy agent --prepare` 直接输出可应用的 `suggested_groups` 与 `boundary_warnings`；冻结后支持 `proofread` 原位修字、`patch --realign-stale` 同进程重对齐、`drop-keyterm-echoes` 一键清幻觉与 `subhue serve` 常驻 NDJSON 会话；`review-clips --cross-check` 与 `transcribe --compare` 支持双后端交叉复核。
 - **Oklab 渐变与 `libass` 原生舞台特效**：多色应援渐变在 Oklab 空间插值（避免发灰过渡），兼容 `libass` 原生渲染；支持 `fontTools` 双语字面框等重匹配（`suggest-fx --match-bilingual`）、`sample-region` 画面取色、卡拉 OK（`kf` / `swap` / `pop`）、逐字转场（`fade` / `wipe` / `focus`）、连续同轨淡入淡出抑制、闪烁粒子、同色系描边（`fixed` / `tint` / `match`）、MC 描边区分、入场标题卡（`title_card`）、顶部打 call 徽章（`calls`）与 `comment` 批注角色，并可通过 `style import-ass` 从已有 ASS 导入主题预设。全部 `.ass` 输出均带 UTF-8 BOM。
 - **成片交付、质量门控与可逆精修**：`preview-frame` 输出拼图 PNG 与排版遥测 JSON；`burn` 支持原片直喂 `-i`、原子写入、安全区检测与 **HDR10 203 nits PQ** / HLG 透明层叠加；`mux` 支持 `.ttc` 字体集子集化零重编码封装 MKV；`translated_only` 缺译会直接拦截（`INCOMPLETE_TRANSLATION`），支持 `verify --strict` / `--require-ready` 回读验收、`import-sub --init` 无 ASR 建项与 Aegisub 往返三方合并保护、`import-transcript` 导入结构化 JSON、`relink` 重定位原片及 `stats` 统计耗时 / RTF / 峰值显存。
