@@ -234,3 +234,38 @@ def test_serve_ndjson_loop_handles_commands_and_quit() -> None:
     assert lines[0]["ready"] is True
     assert lines[1]["id"] == "1" and lines[1]["ok"] is True and lines[1]["result"]["ok"] is True
     assert lines[2]["id"] == "2" and lines[2]["bye"] is True
+
+
+def test_aux_score_cap_and_fast_cut_shot_attenuation() -> None:
+    # Co-occurring comma + full valley + full reset + shot cut must cap aux bonus at <= 1.5.
+    words_punct = [Word(text="Overall,", start_ms=0, end_ms=640), Word(text="next", start_ms=660, end_ms=980)]
+    s_base, _ = _score_word_boundaries(words_punct, ["Overall,", "next"], pause_ms=450)
+    s_stacked, _ = _score_word_boundaries(
+        words_punct,
+        ["Overall,", "next"],
+        pause_ms=450,
+        prosody_features=[(0.0, 0.0), (1.0, 1.0)],
+        shot_cuts=[650],
+    )
+    assert s_stacked[1] - s_base[1] <= 1.51
+
+    # Without punctuation, full valley + full reset + shot cut caps at <= 4.0.
+    words_plain = [Word(text="aa", start_ms=0, end_ms=400), Word(text="bb", start_ms=420, end_ms=820)]
+    p_base, _ = _score_word_boundaries(words_plain, ["aa", "bb"], pause_ms=450)
+    p_stacked, _ = _score_word_boundaries(
+        words_plain,
+        ["aa", "bb"],
+        pause_ms=450,
+        prosody_features=[(0.0, 0.0), (1.0, 1.0)],
+        shot_cuts=[410],
+    )
+    assert p_stacked[1] - p_base[1] <= 4.01
+
+    # Fast-cut density (> 1.2 cuts/sec) attenuates shot bonus down to ~20% of slow-cut value.
+    words_stream = [Word(text=f"w{i}", start_ms=i * 500, end_ms=(i + 1) * 500) for i in range(6)]
+    toks = [w.text for w in words_stream]
+    slow_scores, _ = _score_word_boundaries(words_stream, toks, pause_ms=450, shot_cuts=[1500])
+    fast_cuts = [i * 250 for i in range(1, 12)]  # ~3.7 cuts/sec over 3.0s
+    fast_scores, _ = _score_word_boundaries(words_stream, toks, pause_ms=450, shot_cuts=fast_cuts)
+    assert slow_scores[3] >= 3.0
+    assert fast_scores[3] < slow_scores[3] * 0.35

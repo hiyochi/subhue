@@ -481,6 +481,16 @@ def _score_word_boundaries(
     use_prosody = prosody_features is not None and len(prosody_features) == n
     eff_prosody_conf = max(0.0, min(1.0, float(prosody_confidence)))
     sorted_shots = sorted(shot_cuts) if shot_cuts else []
+    shot_scale = 1.0
+    if sorted_shots:
+        lo_pos = bisect.bisect_left(sorted_shots, words[0].start_ms)
+        hi_pos = bisect.bisect_right(sorted_shots, words[-1].end_ms)
+        stream_dur_s = max(1.0, (words[-1].end_ms - words[0].start_ms) / 1000.0)
+        cuts_per_sec = max(0, hi_pos - lo_pos) / stream_dur_s
+        if cuts_per_sec > 0.35:
+            # Fast-cut montages/commentary (>1 cut/sec) carry noisy editorial cuts;
+            # attenuate shot_cut down to a mild tie-breaker so cuts don't shatter short phrases.
+            shot_scale = max(0.20, 1.0 - (cuts_per_sec - 0.35) / 0.85 * 0.80)
 
     for i in range(1, n):
         prev_w = words[i - 1]
@@ -556,6 +566,7 @@ def _score_word_boundaries(
             if reason == "neutral" and leng >= 0.55:
                 reason = "lengthening"
 
+        aux_bonus = 0.0
         if use_prosody and bracket_depths[i] == 0 and reason not in {"punct_glue", "open_bracket_glue"}:
             assert prosody_features is not None
             energy_valley, pitch_reset = prosody_features[i]
@@ -563,20 +574,26 @@ def _score_word_boundaries(
             if gap < eff_pause:
                 valley_scale = 1.0 if gap <= 150 else max(0.0, 1.0 - (gap - 150) / max(eff_pause - 150, 1))
                 eff_valley = energy_valley * valley_scale * eff_prosody_conf
-                score += 3.0 * eff_valley
+                aux_bonus += 2.6 * eff_valley
                 if reason in {"neutral", "neural_continue"} and eff_valley >= 0.55:
                     reason = "acoustic_valley"
             eff_reset = pitch_reset * eff_prosody_conf
-            score += 2.5 * eff_reset
+            aux_bonus += 2.0 * eff_reset
             if reason in {"neutral", "neural_continue"} and eff_reset >= 0.55:
                 reason = "pitch_reset"
 
         if sorted_shots and bracket_depths[i] == 0 and reason not in {"punct_glue", "open_bracket_glue"}:
-            shot_bonus = _nearest_shot_bonus(prev_w.end_ms, cur_w.start_ms, sorted_shots)
+            shot_bonus = _nearest_shot_bonus(prev_w.end_ms, cur_w.start_ms, sorted_shots) * shot_scale
             if shot_bonus > 0.0:
-                score += shot_bonus
+                aux_bonus += shot_bonus
                 if reason in {"neutral", "neural_continue"} and shot_bonus >= 2.0:
                     reason = "shot_cut"
+
+        if aux_bonus > 0.0:
+            # Cap combined acoustic/visual bonuses so co-occurring signals (comma + breath + cut)
+            # cannot stack destructively and shatter short openers like "Overall,".
+            aux_cap = 1.5 if punct_bonus > 0 else 4.0
+            score += min(aux_cap, aux_bonus)
 
         if prev_tok.endswith("-") and not prev_tok.endswith(("--", "—", "–")):
             score -= 8.0
