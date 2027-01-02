@@ -191,3 +191,70 @@ def test_batch_isolation_resume_and_env_restore(tmp_path, monkeypatch):
         )
     assert exc_ff.value.error_code == "BATCH_PARTIAL_FAILURE"
     assert calls == ["tr:ep1.mp4"]
+
+
+def test_batch_default_state_isolated_per_input_and_no_legacy_write(tmp_path, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(
+        plan_cmd, "_impl_plan", lambda **_kw: {"provider": "qwen3-asr", "display_mode": "original_only"}
+    )
+
+    res_a = batch_cmd._impl_batch(videos=["a.mp4"], check_only=True)
+    res_b = batch_cmd._impl_batch(videos=["b.mp4"], check_only=True)
+    res_a_again = batch_cmd._impl_batch(videos=["a.mp4"], check_only=True)
+
+    state_a = Path(res_a["state_file"])
+    state_b = Path(res_b["state_file"])
+    assert state_a.parent == project / ".subwork" / "batches"
+    assert state_a.name.startswith("batch_")
+    assert state_a != state_b
+    assert Path(res_a_again["state_file"]) == state_a
+    assert state_a.is_file() and state_b.is_file()
+    assert not (project / ".subwork" / "batch_report.json").exists()
+
+
+def test_batch_default_resume_falls_back_to_legacy_report(tmp_path, monkeypatch):
+    project = tmp_path / "proj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    legacy = project / ".subwork" / "batch_report.json"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(
+        json.dumps(
+            {
+                "summary": {"total": 1, "ready": 1, "needs_review": 0, "draft": 0, "blocked": 0, "skipped": 0},
+                "jobs": [{"id": "000:ep1.mp4", "video": "ep1.mp4", "status": "ready"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    called = {"plan": 0}
+
+    def _fake_plan(**_kw):
+        called["plan"] += 1
+        return {"provider": "qwen3-asr", "display_mode": "original_only"}
+
+    monkeypatch.setattr(plan_cmd, "_impl_plan", _fake_plan)
+
+    res = batch_cmd._impl_batch(videos=["ep1.mp4"], action="none", resume=True)
+    assert res["ok"] is True
+    assert called["plan"] == 0
+    assert res["jobs"][0]["resumed"] is True
+    assert Path(res["state_file"]).parent == project / ".subwork" / "batches"
+    assert Path(res["state_file"]).is_file()
+
+
+def test_batch_run_lock_rejects_concurrent_same_state(tmp_path, monkeypatch):
+    from filelock import FileLock
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    state_path = project / "shared.json"
+    lock = FileLock(str(state_path.with_name(f".{state_path.name}.run.lock")))
+    with lock, pytest.raises(SubhueError) as exc:
+        batch_cmd._impl_batch(videos=["ep1.mp4"], check_only=True, state=str(state_path))
+    assert exc.value.error_code == "BATCH_BUSY"
+    assert exc.value.exit_code == EXIT_USAGE
