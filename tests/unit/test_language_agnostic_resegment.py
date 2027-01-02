@@ -57,6 +57,13 @@ def test_boundary_model_registered_and_worker_task_exposed() -> None:
     assert "tokenizer.json" in patterns
     assert "config.json" in patterns
     assert _MODEL_PULL_NAMES[spec["repo_id"]] == "punct-multilingual-small"
+
+    base_spec = MODEL_REGISTRY["punct-multilingual-base"]
+    assert base_spec["repo_id"] == "Horizon-Labs/punctuation-restoration-base"
+    assert base_spec["env"] == "align-qwen"
+    assert base_spec["kind"] == "sbd"
+    assert "onnx/model_quantized.onnx" in base_spec["allow_patterns"]
+    assert _MODEL_PULL_NAMES[base_spec["repo_id"]] == "punct-multilingual-base"
     assert "score_boundaries" in TASKS
 
 

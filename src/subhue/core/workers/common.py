@@ -179,6 +179,7 @@ _MODEL_PULL_NAMES = {
     "CohereLabs/cohere-transcribe-2.0-nano": "cohere-transcribe-2.0-nano",
     "onnx-community/silero-vad": "silero-vad",
     "Horizon-Labs/punctuation-restoration-small": "punct-multilingual-small",
+    "Horizon-Labs/punctuation-restoration-base": "punct-multilingual-base",
 }
 
 _QWEN_LANG_MAP = {

@@ -61,7 +61,7 @@ subhue models pull qwen3-asr-1.7b --async                 # 可选 qwen3-asr-0.6
 <details>
 <summary>查看全部可用本地模型</summary>
 
-- **对齐、断句与 VAD**：`qwen3-aligner`、`punct-multilingual-small`（88 语种标点/子句边界 ONNX，~303 MB，Apache-2.0）、`silero-vad`
+- **对齐、断句与 VAD**：`qwen3-aligner`、`punct-multilingual-small`（默认轻量，88 语种标点/子句边界 ONNX，~289 MB，Apache-2.0）、`punct-multilingual-base`（高精度档，~675 MB，Apache-2.0）、`silero-vad`
 - **多语种 / 通用 ASR**：`qwen3-asr`（0.6B 别名）、`qwen3-asr-0.6b`、`qwen3-asr-1.7b`、`faster-whisper-small`、`faster-whisper-large-v3`、`faster-whisper-large-v3-turbo`、`fun-asr-nano-2512`（中/英/日轻量，Apache-2.0）、`cohere-transcribe-2.0`（2B + 10 ms 对齐，Apache-2.0）、`cohere-transcribe-2.0-nano`（450M 轻量）、`moss-transcribe-diarize`（0.9B 转写 + 分人，Apache-2.0）
 - **中文专精**：`funasr-paraformer-zh`、`funasr-fsmn-vad`、`funasr-campplus`（中文轻量说话人分离）
 - **日语专精（无需 NeMo）**：`kanaria`（CPU INT8 ONNX，~275 MB，Apache-2.0）、`haas-ja-v1.5-int8`（高精度 ONNX，733 MB，Apache-2.0）

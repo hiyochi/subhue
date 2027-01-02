@@ -178,7 +178,13 @@ def score_word_streams(
             parsed.append(None)
     if not any(x is not None for x in parsed):
         return parsed, "acoustic_prosodic_fallback"
-    label = "punct-multilingual-small" if "small" in str(resolved_dir).lower() else resolved_dir.name
+    resolved_low = str(resolved_dir).lower()
+    if "punctuation-restoration-base" in resolved_low:
+        label = "punct-multilingual-base"
+    elif "punctuation-restoration-small" in resolved_low:
+        label = "punct-multilingual-small"
+    else:
+        label = resolved_dir.name
     return parsed, f"neural:{label}"
 
 

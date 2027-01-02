@@ -164,6 +164,20 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
             "onnx/model_quantized.onnx",
         ],
     },
+    "punct-multilingual-base": {
+        "repo_id": "Horizon-Labs/punctuation-restoration-base",
+        "env": "align-qwen",
+        "kind": "sbd",
+        "allow_patterns": [
+            "LICENSE",
+            "NOTICE",
+            "config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "onnx/model_quantized.onnx",
+        ],
+    },
 }
 
 
