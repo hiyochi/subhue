@@ -70,7 +70,7 @@ description: Orchestrate end-to-end subtitle production with the `subhue` CLI—
 - Reference lyrics **never** skip transcription (MC talk and ad-libs live only in audio).
 - **Quick status & plan**: use `subhue plan --for <video> --brief` and `subhue doctor --brief` for compact decision summaries.
 - **Reference lyrics & energy QA**: `lint --energy-qa [--energy-report]` and `verify --energy-qa [--energy-report]` check `START_IN_SILENCE`, `TAIL_TRUNCATED`, and `ZERO_DURATION_WORD` against the cached vocal/audio WAV.
-- **Standard order**: `transcribe` (follow structured `next_action`, which routes align/resegment before freeze) → merge `cN_spk_M` via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` (pass `--resegment` for chunk-level or short single-utterance speech ASR, or run `resegment` afterward) → optional `resegment --strategy agent --prepare / --apply boundaries.json` (supports global word index `g` and `--dry-run` preview even while frozen) or `proofread` patch (`split_before_word` preserves aligned word timestamps) → `refine-timing` (pass `--preserve-cues` / `--no-resplit` to lock hand-crafted boundaries; supports `--pause-ms` and `--async`; caches `shots`/`VAD` and records `split_lineage`) → windowed `view --compact` + `patch` (`translate_only`) or batch `subhue translate export/import` (TSV/JSONL) → `suggest-fx` (writes `.subwork/runs/<run>/fx_plan.json` by default; pass `--avoid-bottom <px>` only for confirmed native/hardcoded bottom subtitles) → `format-layout` → `lint --strict` (translation CPS uses render-cleaned text and reports `raw_chars`/`rendered_chars`/`max_chars`) → `preview-frame` → chosen delivery (`export` | `mux` | `burn`) → `verify` (and `subhue stats --for <video> --json` for timing/RTF/VRAM summary).
+- **Standard order**: `transcribe` (pass `--prefetch-shots` to run CPU shot-cut detection in parallel with GPU ASR; follow structured `next_action`, which routes align/resegment before freeze) → merge `cN_spk_M` via `proofread` patch → `reconcile --propose` → `view --with-ref` + `patch` (`reconcile_resolve`) → `align` (pass `--resegment` for chunk-level or short single-utterance speech ASR, or run `resegment` afterward; automatically reuses matching `analysis_16k*.wav`) → optional `resegment --strategy auto --style commentary` / `--strategy agent --prepare / --apply boundaries.json` (supports global word index `g` and `--dry-run` preview even while frozen) or `proofread` patch (`split_before_word` preserves aligned word timestamps) → `refine-timing` (pass `--preserve-cues` / `--no-resplit` to lock hand-crafted boundaries; defaults to `--shots-fps 10` with cross-run `.subwork/cache/shots/` caching; supports `--pause-ms` and `--async`; records `split_lineage`) → windowed `view --compact` + `patch` (`translate_only`) or batch `subhue translate export/import` (TSV/JSONL, no `base_revision` needed) → `suggest-fx` (writes `.subwork/runs/<run>/fx_plan.json` by default; pass `--avoid-bottom <px>` only for confirmed native/hardcoded bottom subtitles) → `format-layout` (optional `--cps-relief [--cps-relief-max-ms 1200]` extends cue `end_ms` into trailing silence to relieve rendered `HIGH_CPS`) → `lint --strict` (translation CPS uses render-cleaned text and reports `raw_chars`/`rendered_chars`/`max_chars`; flags `KEYTERMS_ECHO` tail keyword lists; waive verified false positives with `subhue waive --seg <id> --code <code> --reason "<text>"`) → `preview-frame` (optional `--sample-strategy bright` picks high-luminance bottom-band frames) → chosen delivery (`export` | `mux` | `burn`) → `verify` (and `subhue stats --for <video> --diagnose --json` or `stats --all` for timing/RTF/cache/bottleneck diagnostics).
   - Never reorder, merge, or spoil translations across segments. **To fix a source mishearing or remove ASR repetition loops/keyterm echoes after `refine-timing` freezes the run**, submit `set_text` (may include inline `translation` / `lang` / `translation_color_spans`) or `delete_segment` (`seg_id` / `seg_ids`, allowed while frozen without renumbering remaining segment IDs) in `"mode": "proofread"`; `set_text` splits glued Unicode dashes (`—`/`–`), syncs `words` across exact/punctuation/hyphenation changes, and uses word-level diff remapping (reusing unchanged timestamps as `interpolated`) before falling back to `words_dirty` / `alignment_status: "stale"` (reported in `dirty_segments`). **Never run non-scoped `align` after `proofread`/resegmentation/translation** (it is blocked with `ALIGN_WOULD_OVERWRITE`); use the full `next_action` command `subhue align --for <video> --scoped --only-stale --stage <active_stage> [--aligner <name>]` (scoped `align` defaults to the latest fresh active stage and writes in place without invalidating downstream; upstream edits require `--allow-invalidate-downstream`). Use `subhue patch --rebase` only for non-overlapping translation/layout ops when `base_revision` lags. To compare a second ASR provider without overwriting `01_raw`, use `subhue transcribe --for <video> --compare <provider>` (then inspect side-by-side timeline candidates with `subhue view --with-compare`; re-running `transcribe` on an existing `01_raw` requires `--overwrite` or `--run-name <name>`). **Never put two different speakers on one line**: split into separate segments first; for simultaneous speech, use `track: 0` (bottom) and `track: 1` (top `\an8`); `/` is last resort only.
 - Use `subhue shift --offset-ms <N> [--section MM:SS-MM:SS]` for constant global/section delays instead of per-line `set_timing`. Always run `align --aligner ctc` after `moss` (no word timestamps).
 
@@ -106,7 +106,7 @@ subhue plan --for song.mp4 --profile auto [--offline]
 # subhue import-sub --for song.mp4 --file existing.srt --init --language en
 
 # 2a. Transcribe — cloud or offline (confirm gate first; --for auto-inits workspace)
-subhue transcribe --for song.mp4 --profile auto [--keyterms "MyGO!!!!!,Ave Mujica"] [--ref lyrics.txt]
+subhue transcribe --for song.mp4 --profile auto [--prefetch-shots] [--keyterms "MyGO!!!!!,Ave Mujica"] [--ref lyrics.txt]
 # 2b. Transcribe — host-agent native multimodal (no API key)
 subhue transcribe prepare --for song.mp4 --provider host_agent --modality video --max-chunk-mb 12
 subhue transcribe ingest  --for song.mp4 --chunk 0 --input draft_000.json
@@ -121,7 +121,8 @@ subhue patch     --for song.mp4 --file resolve_patch.json
 # 4. Align & freeze structure (--center-channel for 5.1/7.1; --vocal-sep-engine demucs|audio-separator)
 subhue align         --for song.mp4 --aligner auto [--resegment] [--auto-retry-anomalies]
 # optional before freeze: subhue resegment --for song.mp4 [--style commentary] [--merge-short] [--from-aligned] [--dry-run] | subhue resegment --for song.mp4 --strategy agent --prepare [--only-long] | subhue unfreeze --for song.mp4
-subhue refine-timing --for song.mp4 [--preserve-cues] [--resplit] [--pause-ms 300] [--async]
+# optional parallel shot prefetch (if not passed to transcribe): subhue prefetch-shots --for song.mp4 [--fps 10] [--async]
+subhue refine-timing --for song.mp4 [--preserve-cues] [--resplit] [--pause-ms 300] [--shots-fps 10] [--async]
 
 # 5. Translate 1:1 in 30–50 segment windows (or batch TSV/JSONL via `translate export/import`)
 subhue view  --for song.mp4 --compact --untranslated-only --limit 40 [--with-words]
@@ -131,13 +132,15 @@ subhue patch --for song.mp4 --file tr_patch.json [--rebase]
 
 # 6. FX suggestion, pixel-aware layout & strict lint (auto-uses <workspace>/fx_plan.json)
 subhue suggest-fx    --for song.mp4 [--title "Song Title" --subtitle "Artist"] [--preset my_theme] [--bilingual-order orig_top|tr_top] [--avoid-bottom 100]
-subhue format-layout --for song.mp4
+subhue format-layout --for song.mp4 [--cps-relief]
 subhue style list
 subhue style save    --name my_theme --from .subwork/runs/<run>/fx_plan.json --scope project|global
 subhue lint          --for song.mp4 --strict
+# waive verified false-positive warnings (e.g. natural pause or stutter):
+# subhue waive --for song.mp4 --seg seg_0042 --code INTERNAL_WORD_GAP --reason "intentional pause"
 
 # 7. Preview & deliver (run only the chosen target, not all three)
-subhue preview-frame --for song.mp4 --scale 720p --contact-sheet 2x2
+subhue preview-frame --for song.mp4 --scale 720p --contact-sheet 2x2 [--sample-strategy even|bright]
 # 7a. Standalone subtitles or external renderer data contract (json/jsonl include words by default)
 subhue export        --for song.mp4 --format ass [--out path] [--plain-name] [--allow-incomplete]
 # subhue export      --for song.mp4 --format json|jsonl [--with-words/--no-with-words] [--compact-words] [--out path]
@@ -148,9 +151,9 @@ subhue burn          --for song.mp4 --dry-run [--codec auto|h264|hevc|av1] [--qu
 subhue burn          --for song.mp4 --range 00:40-00:55
 subhue burn          --for song.mp4 --quality high --async
 subhue wait          --check
-# Verify the delivered artifact (and inspect workflow timing/RTF/VRAM with `subhue stats`)
+# Verify the delivered artifact (and inspect workflow timing/RTF/VRAM/diagnostics with `subhue stats`)
 subhue verify        --for song.mp4 --file <output> --strict
-subhue stats         --for song.mp4 --json
+subhue stats         --for song.mp4 --diagnose --json
 ```
 
 ## Exit Code Recovery

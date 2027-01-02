@@ -8,7 +8,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .common import _fail, _ort_providers, _qwen_language_name, _resolve_hf_model_path
+from .common import (
+    _fail,
+    _ort_providers,
+    _qwen_language_name,
+    _resolve_hf_model_path,
+    get_cached_model,
+    last_model_cache_hit,
+    put_cached_model,
+)
 
 DEFAULT_AUDIO_SEPARATOR_MODEL = "UVR-MDX-NET-Voc_FT.onnx"
 
@@ -132,10 +140,19 @@ def _load_qwen_aligner(model_path_override: str | None) -> Callable[[dict[str, A
         _fail("DEPENDENCY_MISSING", f"qwen-asr unavailable: {exc}")
     repo_or_path = model_path_override or "Qwen/Qwen3-ForcedAligner-0.6B"
     model_path = _resolve_hf_model_path(repo_or_path, required=True)
-    load_kwargs: dict[str, Any] = (
-        {"device_map": "cuda:0", "dtype": torch.bfloat16} if torch.cuda.is_available() else {"device_map": "cpu"}
-    )
-    aligner = Qwen3ForcedAligner.from_pretrained(model_path, **load_kwargs)
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    dtype = torch.bfloat16 if device.startswith("cuda") else torch.float32
+    cache_key = (model_path, device, str(dtype))
+    cached = get_cached_model("align_qwen", cache_key)
+    if cached is not None:
+        aligner = cached
+    else:
+        load_kwargs: dict[str, Any] = (
+            {"device_map": device, "dtype": dtype} if device.startswith("cuda") else {"device_map": "cpu"}
+        )
+        aligner = put_cached_model(
+            "align_qwen", cache_key, Qwen3ForcedAligner.from_pretrained(model_path, **load_kwargs)
+        )
     audio_cache: dict[str, tuple[Any, int]] = {}
 
     def _load_audio(path: str) -> tuple[Any, int]:
@@ -286,12 +303,17 @@ def _task_align_qwen(payload: dict[str, Any]) -> dict[str, Any]:
 
     t_load = time.perf_counter()
     aligner = _load_qwen_aligner(payload.get("model_path"))
+    model_cached = last_model_cache_hit("align_qwen")
     model_load_ms = round((time.perf_counter() - t_load) * 1000)
     t_inf = time.perf_counter()
     res = _align_window_batch(aligner, payload)
     inference_ms = round((time.perf_counter() - t_inf) * 1000)
     out = dict(res)
-    out["worker_metrics"] = {"model_load_ms": model_load_ms, "inference_ms": inference_ms}
+    out["worker_metrics"] = {
+        "model_load_ms": model_load_ms,
+        "model_cached": model_cached,
+        "inference_ms": inference_ms,
+    }
     return out
 
 
@@ -310,9 +332,15 @@ def _load_cohere_aligner(model_path_override: str | None) -> Callable[[dict[str,
     model_path = _resolve_hf_model_path(repo_or_path, required=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
-    processor = AutoProcessor.from_pretrained(model_path, local_files_only=True)
-    model = AutoModelForSpeechSeq2Seq.from_pretrained(model_path, dtype=dtype, local_files_only=True)
-    model = model.to(device).eval()
+    cache_key = (model_path, device, str(dtype))
+    cached = get_cached_model("align_cohere", cache_key)
+    if cached is not None:
+        processor, model = cached
+    else:
+        processor = AutoProcessor.from_pretrained(model_path, local_files_only=True)
+        model = AutoModelForSpeechSeq2Seq.from_pretrained(model_path, dtype=dtype, local_files_only=True)
+        model = model.to(device).eval()
+        put_cached_model("align_cohere", cache_key, (processor, model))
 
     audio_cache: dict[str, tuple[Any, int]] = {}
 
@@ -471,7 +499,22 @@ def _load_cohere_aligner(model_path_override: str | None) -> Callable[[dict[str,
 
 
 def _task_align_cohere(payload: dict[str, Any]) -> dict[str, Any]:
-    return _align_window_batch(_load_cohere_aligner(payload.get("model_path")), payload)
+    import time
+
+    t_load = time.perf_counter()
+    aligner = _load_cohere_aligner(payload.get("model_path"))
+    model_cached = last_model_cache_hit("align_cohere")
+    model_load_ms = round((time.perf_counter() - t_load) * 1000)
+    t_inf = time.perf_counter()
+    res = _align_window_batch(aligner, payload)
+    inference_ms = round((time.perf_counter() - t_inf) * 1000)
+    out = dict(res)
+    out["worker_metrics"] = {
+        "model_load_ms": model_load_ms,
+        "model_cached": model_cached,
+        "inference_ms": inference_ms,
+    }
+    return out
 
 
 def _separate_with_audio_separator(input_path: str, output_path: str, model_filename: str | None) -> dict[str, Any]:
@@ -589,11 +632,17 @@ def _load_ctc_aligner() -> Callable[[dict[str, Any]], dict[str, Any]]:
 
     try:
         bundle = torchaudio.pipelines.MMS_FA
-        model = bundle.get_model(with_star=False)
-        model.eval()
-        dictionary = bundle.get_dict(star=None)
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        model.to(device)
+        cache_key = ("mms_fa", device)
+        cached = get_cached_model("align_ctc", cache_key)
+        if cached is not None:
+            model, dictionary = cached
+        else:
+            model = bundle.get_model(with_star=False)
+            model.eval()
+            dictionary = bundle.get_dict(star=None)
+            model.to(device)
+            put_cached_model("align_ctc", cache_key, (model, dictionary))
     except Exception as exc:
         _fail("DEPENDENCY_MISSING", f"MMS_FA forced aligner unavailable: {exc}")
 
@@ -741,7 +790,22 @@ def _load_ctc_aligner() -> Callable[[dict[str, Any]], dict[str, Any]]:
 
 
 def _task_ctc_align(payload: dict[str, Any]) -> dict[str, Any]:
-    return _align_window_batch(_load_ctc_aligner(), payload)
+    import time
+
+    t_load = time.perf_counter()
+    aligner = _load_ctc_aligner()
+    model_cached = last_model_cache_hit("align_ctc")
+    model_load_ms = round((time.perf_counter() - t_load) * 1000)
+    t_inf = time.perf_counter()
+    res = _align_window_batch(aligner, payload)
+    inference_ms = round((time.perf_counter() - t_inf) * 1000)
+    out = dict(res)
+    out["worker_metrics"] = {
+        "model_load_ms": model_load_ms,
+        "model_cached": model_cached,
+        "inference_ms": inference_ms,
+    }
+    return out
 
 
 def _task_silero_vad(payload: dict[str, Any]) -> dict[str, Any]:

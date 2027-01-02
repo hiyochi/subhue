@@ -742,6 +742,7 @@ def _impl_preview_frame(
     detect_safe_zones: bool | None = None,
     display_mode: str | None = None,
     bilingual_order: str | None = None,
+    sample_strategy: str = "even",
 ) -> dict[str, Any]:
     t0_prev = time.perf_counter()
     ws = workspace_required(video, work_dir)
@@ -774,6 +775,7 @@ def _impl_preview_frame(
         contact_sheet=contact_sheet,
         out=out,
         detect_safe_zones=detect_safe_zones,
+        sample_strategy=sample_strategy,
     )
     prev_extra: dict[str, Any] = {"frames": len(preview_res.get("frames") or [])}
     if isinstance(preview_res.get("timing"), dict):
@@ -1323,6 +1325,11 @@ def preview_frame_cmd(
         "--bilingual-order",
         help="tr_top (translation above source; default for non-singing/Chinese-primary) | orig_top (source above translation; typical for concerts/MVs)",
     ),
+    sample_strategy: str = typer.Option(
+        "even",
+        "--sample-strategy",
+        help="even (default) | bright (probe candidate frames and pick brightest bottom-band backgrounds)",
+    ),
 ) -> None:
     return guarded(_impl_preview_frame)(
         video,
@@ -1336,6 +1343,7 @@ def preview_frame_cmd(
         detect_safe_zones,
         display_mode,
         bilingual_order,
+        sample_strategy,
     )
 
 

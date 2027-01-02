@@ -278,3 +278,121 @@ def test_lint_keyterms_echo_explicit_and_tail_heuristic() -> None:
     res_explicit = lint_ir(_make_ir(segs), echo_seg_ids={"seg_0002"})
     explicit_ids = {i["seg_id"] for i in res_explicit["issues"] if i["code"] == "KEYTERMS_ECHO"}
     assert explicit_ids == {"seg_0002", "seg_0004"}
+
+
+def test_worker_serve_model_cache_lifecycle() -> None:
+    from subhue.core.workers.common import clear_model_cache, get_cached_model, put_cached_model, set_serve_mode
+
+    clear_model_cache()
+    set_serve_mode(False)
+    obj1 = object()
+    put_cached_model("align_qwen", ("m1", "cpu", "fp32"), obj1)
+    assert get_cached_model("align_qwen", ("m1", "cpu", "fp32")) is None
+
+    set_serve_mode(True)
+    try:
+        put_cached_model("align_qwen", ("m1", "cpu", "fp32"), obj1)
+        assert get_cached_model("align_qwen", ("m1", "cpu", "fp32")) is obj1
+        obj2 = object()
+        put_cached_model("align_qwen", ("m2", "cpu", "fp32"), obj2)
+        assert get_cached_model("align_qwen", ("m1", "cpu", "fp32")) is None
+        assert get_cached_model("align_qwen", ("m2", "cpu", "fp32")) is obj2
+    finally:
+        set_serve_mode(False)
+    set_serve_mode(True)
+    try:
+        assert get_cached_model("align_qwen", ("m2", "cpu", "fp32")) is None
+    finally:
+        set_serve_mode(False)
+
+
+def test_apply_cps_relief_extends_into_silence_without_overlap() -> None:
+    from subhue.postprocess.layout import apply_cps_relief
+
+    s1 = Segment(
+        id="seg_0001",
+        start_ms=1000,
+        end_ms=1500,
+        text="Non Non Biyori",
+        translations={"zh-CN": "悠哉日常大王"},  # 6 CJK chars in 0.5s = 12 CPS > 10 CPS -> needs 0.6s (end=1600)
+    )
+    s2 = Segment(
+        id="seg_0002",
+        start_ms=2500,
+        end_ms=2900,
+        text="Duskbloods",
+        translations={
+            "zh-CN": "黄昏血族新作预告"
+        },  # 8 chars in 0.4s = 20 CPS -> needs 0.8s, capped by s3.start_ms - 40
+    )
+    s3 = Segment(
+        id="seg_0003",
+        start_ms=3050,
+        end_ms=5000,
+        text="Next line.",
+        translations={"zh-CN": "下一句"},
+    )
+    ir = _make_ir([s1, s2, s3], duration_ms=10_000)
+    rep = apply_cps_relief(ir, target_language="zh-CN", max_extend_ms=1000, min_gap_ms=40)
+    assert rep["extended_segments"] == 2
+    assert s1.end_ms == 1600
+    assert s2.end_ms == 3010
+    assert s1.translations["zh-CN"] == "悠哉日常大王"
+    assert s3.start_ms == 3050
+
+
+def test_gc_reports_shared_shots_cache_and_cleanup_minimal_retention(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from subhue.cli.workspace_cmd import _impl_cleanup, _impl_gc
+
+    monkeypatch.chdir(tmp_path)
+    video = tmp_path / "essay.webm"
+    video.write_bytes(b"fake-video-bytes")
+    ws = Workspace.create(tmp_path, video)
+    save_shared_shots(tmp_path, [500, 1200], fingerprint="deadbeef", size=16, mtime_ns=1234)
+
+    gc_res = _impl_gc(dry_run=True)
+    assert gc_res["shared_cache"]["shots_files"] == 1
+    assert gc_res["shared_cache"]["shots_bytes"] > 0
+
+    cl_res = _impl_cleanup(None, str(ws.run_dir), level="scratch", dry_run=True)
+    assert "minimal_retention" in cl_res
+    assert "rerun_refine_without_video_decode" in cl_res["minimal_retention"]
+
+
+def test_select_bright_sample_times_picks_brightest(monkeypatch: pytest.MonkeyPatch) -> None:
+    from PIL import Image
+
+    from subhue.cli.io_preview import _select_bright_sample_times
+
+    segs = [Segment(id=f"seg_{i:04d}", start_ms=i * 2000, end_ms=i * 2000 + 1000, text=f"Line {i}") for i in range(6)]
+    ir = _make_ir(segs, duration_ms=15_000)
+    luma_by_sec = {"0.500": 30, "2.500": 240, "4.500": 50, "6.500": 210, "8.500": 40, "10.500": 20}
+
+    def _fake_run(_cfg, _tool, args, timeout=0):
+        ss = args[args.index("-ss") + 1]
+        out_png = Path(args[-1])
+        val = luma_by_sec.get(ss, 10)
+        Image.new("RGB", (40, 20), (val, val, val)).save(out_png)
+
+    monkeypatch.setattr("subhue.cli.io_preview.run_binary", _fake_run)
+    picked = _select_bright_sample_times(ir, {}, "dummy.mp4", 2, pool_size=6)
+    assert picked == [2500, 6500]
+
+
+def test_narrow_terminal_help_sets_min_width(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    import typer.rich_utils as ru
+
+    from subhue.cli.main import _configure
+
+    monkeypatch.setattr(ru, "_TERMINAL_WIDTH", None)
+    monkeypatch.setattr(ru, "MAX_WIDTH", None)
+    monkeypatch.setattr(
+        "shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((80, 24)),
+    )
+    _configure()
+    assert ru.MAX_WIDTH == 120

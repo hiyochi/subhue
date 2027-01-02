@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 _SERVE_MODE = False
+_SERVE_MODEL_CACHE: dict[str, tuple[tuple[Any, ...], Any]] = {}
+_LAST_MODEL_CACHE_HIT: dict[str, bool] = {}
 
 
 class _TaskFailed(RuntimeError):
@@ -18,6 +20,61 @@ class _TaskFailed(RuntimeError):
 def set_serve_mode(enabled: bool) -> None:
     global _SERVE_MODE
     _SERVE_MODE = bool(enabled)
+    if not _SERVE_MODE:
+        clear_model_cache()
+
+
+def is_serve_mode() -> bool:
+    return _SERVE_MODE
+
+
+def _release_cuda_cache() -> None:
+    import sys
+
+    torch_mod = sys.modules.get("torch")
+    if torch_mod is None:
+        return
+    try:
+        if torch_mod.cuda.is_available():
+            torch_mod.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def get_cached_model(slot: str, key: tuple[Any, ...]) -> Any | None:
+    if not _SERVE_MODE:
+        _LAST_MODEL_CACHE_HIT[slot] = False
+        return None
+    entry = _SERVE_MODEL_CACHE.get(slot)
+    if entry is not None and entry[0] == key:
+        _LAST_MODEL_CACHE_HIT[slot] = True
+        return entry[1]
+    _LAST_MODEL_CACHE_HIT[slot] = False
+    return None
+
+
+def last_model_cache_hit(slot: str) -> bool:
+    return bool(_LAST_MODEL_CACHE_HIT.get(slot, False))
+
+
+def put_cached_model(slot: str, key: tuple[Any, ...], model: Any) -> Any:
+    if not _SERVE_MODE:
+        return model
+    # Keep at most one model per slot to avoid holding multiple large checkpoints in VRAM.
+    prev = _SERVE_MODEL_CACHE.get(slot)
+    if prev is not None and prev[0] != key:
+        _SERVE_MODEL_CACHE.pop(slot, None)
+        del prev
+        _release_cuda_cache()
+    _SERVE_MODEL_CACHE[slot] = (key, model)
+    return model
+
+
+def clear_model_cache() -> None:
+    _LAST_MODEL_CACHE_HIT.clear()
+    if _SERVE_MODEL_CACHE:
+        _SERVE_MODEL_CACHE.clear()
+        _release_cuda_cache()
 
 
 def _fail(code: str, message: str) -> NoReturn:

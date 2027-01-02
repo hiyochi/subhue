@@ -435,6 +435,11 @@ def _impl_cleanup(
         remaining_bytes = max(0, path_size_bytes(ws.run_dir) - would_free_bytes)
 
     preserved = ws.preserved_capabilities(removed_levels)
+    minimal_retention: dict[str, str] = {
+        "rerun_refine_without_video_decode": "keep chunks/meta/refine_cache.json and .subwork/cache/shots/",
+        "realign_without_audio_extract": "keep chunks/media/analysis_16k*.wav or align_16k*.wav",
+        "retranslate_or_restyle_only": "keep stage JSONs (05_timed/06_translated) and fx_plan.json",
+    }
     return {
         "ok": True,
         "workspace": str(ws.run_dir),
@@ -446,6 +451,7 @@ def _impl_cleanup(
         "freed_bytes": freed_bytes,
         "remaining_bytes": remaining_bytes,
         "preserved_capabilities": preserved,
+        "minimal_retention": minimal_retention,
         "remote_removed": remote_removed,
     }
 
@@ -567,6 +573,9 @@ def _impl_gc(
     if dry_run:
         remaining_total = max(0, remaining_total - would_free_bytes)
 
+    shots_cache_dir = rdir.parent / "cache" / "shots"
+    shots_cache_files = list(shots_cache_dir.glob("*.json")) if shots_cache_dir.is_dir() else []
+    shots_cache_bytes = sum(path_size_bytes(p) for p in shots_cache_files)
     return {
         "ok": True,
         "runs_dir": str(rdir),
@@ -582,6 +591,11 @@ def _impl_gc(
         "targets": [str(item[2]) for item in planned],
         "removed": removed,
         "by_tier": by_tier,
+        "shared_cache": {
+            "shots_dir": str(shots_cache_dir),
+            "shots_files": len(shots_cache_files),
+            "shots_bytes": shots_cache_bytes,
+        },
         "would_free_bytes": would_free_bytes,
         "freed_bytes": freed_bytes,
         "remaining_cache_bytes": remaining_cache_bytes,

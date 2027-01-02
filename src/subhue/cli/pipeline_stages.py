@@ -816,6 +816,8 @@ def impl_format_layout(
     tr_max_units: float | None = None,
     run_lint: bool = False,
     fx_plan: str | None = None,
+    cps_relief: bool = False,
+    cps_relief_max_ms: int = 1200,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     ws = workspace_required(video, work_dir)
@@ -845,6 +847,21 @@ def impl_format_layout(
         max_units_override=overrides if overrides else None,
         fx_plan=loaded_plan,
     )
+    cps_report: dict[str, Any] | None = None
+    if cps_relief:
+        from ..postprocess.layout import apply_cps_relief
+
+        cps_report = apply_cps_relief(
+            ir,
+            target_language=getattr(loaded_plan, "translation_language", None) if loaded_plan is not None else None,
+            max_extend_ms=cps_relief_max_ms,
+            strip_trailing_punct=bool(getattr(loaded_plan, "strip_trailing_punct", True))
+            if loaded_plan is not None
+            else True,
+            replace_inner_cjk_punct=bool(getattr(loaded_plan, "replace_inner_cjk_punct", True))
+            if loaded_plan is not None
+            else True,
+        )
     with ws.lock():
         ws.load_manifest()
         ws.write_stage("07_formatted", ir)
@@ -857,6 +874,7 @@ def impl_format_layout(
         "fx_plan": resolved_fx_plan,
         "fx_plan_source": fx_plan_source,
         **report,
+        **({"cps_relief": cps_report} if cps_report is not None else {}),
         "next": "run `subhue lint`, then `subhue preview-frame` and `subhue burn` / `subhue mux`",
     }
     if run_lint:

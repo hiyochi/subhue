@@ -415,6 +415,7 @@ def _impl_transcribe(
     overwrite: bool = False,
     run_name: str | None = None,
     compare: str | None = None,
+    prefetch_shots: bool = False,
 ) -> dict[str, Any]:
     ws = (
         _workspace_for_transcribe(video, work_dir, run_name=run_name)
@@ -472,6 +473,7 @@ def _impl_transcribe(
                 *(["--overwrite"] if overwrite else []),
                 *(["--run-name", run_name] if run_name else []),
                 *(["--compare", compare] if compare else []),
+                *(["--prefetch-shots"] if prefetch_shots else []),
             ],
             workspace=ws,
             description=f"transcribe {ws.manifest.get('video', {}).get('name')}",
@@ -671,6 +673,16 @@ def _impl_transcribe(
             model_filename=str(sep_model) if sep_model else None,
         )
         ctx.media = {**media, "audio_start_offset_ms": 0}
+    prefetch_job: dict[str, Any] | None = None
+    if prefetch_shots and not compare and not skip_transcribe and media.get("has_video") and not media.get("is_vfr"):
+        try:
+            prefetch_job = start_background(
+                ["prefetch-shots", "-w", str(ws.run_dir)],
+                workspace=ws,
+                description=f"prefetch-shots {ws.manifest.get('video', {}).get('name')}",
+            ).get("job")
+        except Exception:
+            prefetch_job = None
     if fill_blocked_chunks:
         output = _fill_blocked_chunks(ctx)
         has_word_ts = bool(getattr(output, "capabilities", {}).get("has_word_timestamps", False))
@@ -863,9 +875,19 @@ def _impl_transcribe(
             ws.manifest.pop("qwen_asr_model", None)
         ws.manifest["transcribe_report"] = output.report
         ws.save_manifest()
-        if fill_blocked_chunks:
-            (ws.run_dir / "chunks" / "meta" / "gemini_state.json").unlink(missing_ok=True)
-            (ws.run_dir / "chunks" / "gemini_state.json").unlink(missing_ok=True)
+        prefetch_job: dict[str, Any] | None = None
+    if prefetch_shots and not compare and not skip_transcribe and media.get("has_video") and not media.get("is_vfr"):
+        try:
+            prefetch_job = start_background(
+                ["prefetch-shots", "-w", str(ws.run_dir)],
+                workspace=ws,
+                description=f"prefetch-shots {ws.manifest.get('video', {}).get('name')}",
+            ).get("job")
+        except Exception:
+            prefetch_job = None
+    if fill_blocked_chunks:
+        (ws.run_dir / "chunks" / "meta" / "gemini_state.json").unlink(missing_ok=True)
+        (ws.run_dir / "chunks" / "gemini_state.json").unlink(missing_ok=True)
     from ..providers.registry import provider_recipients_map
 
     recipient_map = provider_recipients_map()
@@ -1002,6 +1024,8 @@ def _impl_transcribe(
         record_decision(ws, "transcribe", dec["kind"], dec["value"], source=dec["source"], reason=dec["reason"])
     if auto_decisions:
         result_payload["auto_decisions"] = auto_decisions
+    if prefetch_job is not None:
+        result_payload["prefetch_shots_job"] = prefetch_job
     if replaced_stage is not None:
         result_payload["replaced_stage"] = replaced_stage
         result_payload.setdefault("warnings", []).append(
@@ -1980,8 +2004,22 @@ def format_layout_cmd(
         None, "--fx-plan", help="derive max line width units from real pixel budget and font sizes in fx_plan.json"
     ),
     lint: bool = typer.Option(False, "--lint", help="chain `lint` immediately after format-layout"),
+    cps_relief: bool = typer.Option(
+        False,
+        "--cps-relief",
+        help="extend cue end_ms into trailing silence (without changing text) to reduce rendered HIGH_CPS",
+    ),
+    cps_relief_max_ms: int = typer.Option(
+        1200,
+        "--cps-relief-max-ms",
+        min=100,
+        max=5000,
+        help="maximum trailing extension per cue in ms for --cps-relief",
+    ),
 ) -> None:
-    return guarded(_impl_format_layout)(video, work_dir, aspect, max_units, orig_max_units, tr_max_units, lint, fx_plan)
+    return guarded(_impl_format_layout)(
+        video, work_dir, aspect, max_units, orig_max_units, tr_max_units, lint, fx_plan, cps_relief, cps_relief_max_ms
+    )
 
 
 def diarize_cmd(
@@ -2110,6 +2148,11 @@ def _build_transcribe_app() -> typer.Typer:
             "--compare",
             help="cross-check existing 01_raw against another provider without overwriting 01_raw",
         ),
+        prefetch_shots: bool = typer.Option(
+            False,
+            "--prefetch-shots",
+            help="start CPU shot-cut detection in the background while transcription runs",
+        ),
     ) -> None:
         if ctx.invoked_subcommand is not None:
             return
@@ -2144,6 +2187,7 @@ def _build_transcribe_app() -> typer.Typer:
             overwrite,
             run_name,
             compare,
+            prefetch_shots,
         )
 
     make_transcribe_subcommands(sub, _resolve_profile_cfg)

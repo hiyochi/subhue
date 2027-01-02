@@ -179,6 +179,63 @@ def _select_sample_times(ir, at: str | None, times: str | None, sheet: tuple[int
     return sample_times
 
 
+def _select_bright_sample_times(
+    ir,
+    cfg: dict[str, Any],
+    src: str,
+    count: int,
+    *,
+    pool_size: int | None = None,
+) -> list[int]:
+    """Probe a small pool of candidate frames at low res and pick the brightest bottom-band moments."""
+    import tempfile
+
+    candidates = [s for s in sorted(ir.segments, key=lambda s: s.start_ms) if s.text.strip()]
+    if not candidates:
+        return _select_sample_times(ir, None, None, (count, 1))
+    if len(candidates) <= count:
+        return [(s.start_ms + s.end_ms) // 2 for s in candidates]
+    target_pool = min(len(candidates), pool_size or max(count * 3, 12))
+    step = (len(candidates) - 1) / max(target_pool - 1, 1)
+    pool_times = [
+        (candidates[round(i * step)].start_ms + candidates[round(i * step)].end_ms) // 2 for i in range(target_pool)
+    ]
+    scored: list[tuple[float, int]] = []
+    with tempfile.TemporaryDirectory(prefix="subhue_bright_") as tmp_dir:
+        for idx, t_ms in enumerate(pool_times):
+            probe_png = Path(tmp_dir) / f"p_{idx:02d}.png"
+            try:
+                run_binary(
+                    cfg,
+                    "ffmpeg",
+                    [
+                        "-y",
+                        "-v",
+                        "error",
+                        "-ss",
+                        f"{max(t_ms, 0) / 1000:.3f}",
+                        "-i",
+                        src,
+                        "-frames:v",
+                        "1",
+                        "-vf",
+                        "scale=160:-2,crop=iw:max(1\\,ih*0.35):0:ih*0.65",
+                        str(probe_png),
+                    ],
+                    timeout=30.0,
+                )
+                with Image.open(probe_png) as img:
+                    luma = img.convert("L").tobytes()
+                mean_luma = (sum(luma) / len(luma)) if luma else 0.0
+                scored.append((mean_luma, t_ms))
+            except Exception:
+                scored.append((0.0, t_ms))
+    if not scored:
+        return _select_sample_times(ir, None, None, (count, 1))
+    top = sorted(scored, key=lambda pair: pair[0], reverse=True)[:count]
+    return sorted(t_ms for _score, t_ms in top)
+
+
 def run_preview_frame(
     ws,
     cfg: dict[str, Any],
@@ -192,12 +249,25 @@ def run_preview_frame(
     contact_sheet: str | None = None,
     out: str | None = None,
     detect_safe_zones: bool | None = None,
+    sample_strategy: str = "even",
 ) -> dict[str, Any]:
     rendered = rendered_info["rendered"]
     plan: FxPlan = rendered_info["plan"]
     height = parse_scale(scale)
     sheet = parse_sheet(contact_sheet)
-    sample_times = _select_sample_times(ir, at, times, sheet)
+    strategy = (sample_strategy or "even").strip().lower()
+    if strategy not in {"even", "bright"}:
+        raise SubhueError(
+            "BAD_SAMPLE_STRATEGY",
+            f"unsupported sample strategy: {sample_strategy!r}",
+            details={"options": ["even", "bright"]},
+        )
+    src = str(Path(ws.manifest["video"]["path"]).resolve())
+    if strategy == "bright" and not at and not times:
+        cell_count = (sheet[0] * sheet[1]) if sheet else 4
+        sample_times = _select_bright_sample_times(ir, cfg, src, cell_count)
+    else:
+        sample_times = _select_sample_times(ir, at, times, sheet)
     media_dur_ms = int(ir.media.duration_ms or 0)
     if media_dur_ms > 0:
         out_of_range = [t for t in sample_times if t < 0 or t >= media_dur_ms]
@@ -218,7 +288,6 @@ def run_preview_frame(
     stage_info = stage_subtitle_files(
         ws.run_dir / "burn_stage_preview", rendered["ass_text"], rendered_info["font_files"]
     )
-    src = str(Path(ws.manifest["video"]["path"]).resolve())
     frames: list[dict[str, Any]] = []
     cell_images: list[tuple[Path, int, str | None]] = []
     scale_filter = f"scale=-2:{height}" if height else None

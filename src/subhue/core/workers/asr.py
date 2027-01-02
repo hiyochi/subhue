@@ -21,6 +21,8 @@ from .common import (
     _resolve_qwen_asr_repo,
     _resolve_torch_device,
     _resolve_torch_dtype,
+    get_cached_model,
+    put_cached_model,
 )
 
 
@@ -143,8 +145,19 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
     if dtype != torch.float32 and not device.startswith("cuda"):
         load_kwargs["dtype"] = dtype
     _apply_attn_impl(load_kwargs, payload)
+    cache_key = (
+        model_path,
+        str(load_kwargs.get("device_map") or device),
+        str(load_kwargs.get("dtype") or dtype),
+        str(load_kwargs.get("attn_implementation") or ""),
+    )
     t_load = time.perf_counter()
-    model = Qwen3ASRModel.from_pretrained(model_path, **load_kwargs)
+    cached = get_cached_model("qwen_asr", cache_key)
+    model_cached = cached is not None
+    if cached is not None:
+        model = cached
+    else:
+        model = put_cached_model("qwen_asr", cache_key, Qwen3ASRModel.from_pretrained(model_path, **load_kwargs))
     decode_guards = _apply_qwen_decode_guards(model, payload)
     model_load_ms = round((time.perf_counter() - t_load) * 1000)
     lang_name = _qwen_language_name(payload.get("language"))
@@ -173,7 +186,11 @@ def _task_qwen_asr(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "raw": {"segments": segments, "language": detected_lang},
         "decode_guards": decode_guards,
-        "worker_metrics": {"model_load_ms": model_load_ms, "inference_ms": inference_ms},
+        "worker_metrics": {
+            "model_load_ms": model_load_ms,
+            "model_cached": model_cached,
+            "inference_ms": inference_ms,
+        },
     }
 
 
@@ -346,8 +363,19 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
     if dtype != torch.float32 and not device.startswith("cuda"):
         load_kwargs["dtype"] = dtype
     _apply_attn_impl(load_kwargs, payload)
+    cache_key = (
+        model_path,
+        str(load_kwargs.get("device_map") or device),
+        str(load_kwargs.get("dtype") or dtype),
+        str(load_kwargs.get("attn_implementation") or ""),
+    )
     t_load = time.perf_counter()
-    model = Qwen3ASRModel.from_pretrained(model_path, **load_kwargs)
+    cached = get_cached_model("qwen_asr", cache_key)
+    model_cached = cached is not None
+    if cached is not None:
+        model = cached
+    else:
+        model = put_cached_model("qwen_asr", cache_key, Qwen3ASRModel.from_pretrained(model_path, **load_kwargs))
     decode_guards = _apply_qwen_decode_guards(model, payload)
     model_load_ms = round((time.perf_counter() - t_load) * 1000)
     lang_name = _qwen_language_name(payload.get("language"))
@@ -355,6 +383,7 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
     chunk_ms = max(4_000, int(payload.get("chunk_ms") or 12_000))
     batch_size_raw = payload.get("batch_size")
     batch_size = max(1, int(batch_size_raw)) if batch_size_raw else (4 if device.startswith("cuda") else 1)
+    t_prep = time.perf_counter()
     data, sr = sf.read(audio_path, dtype="float32")
     if getattr(data, "ndim", 1) > 1:
         data = np.mean(data, axis=1)
@@ -362,6 +391,7 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
     if dur_ms <= 0:
         return {"chunks": [], "duration_ms": 0, "chunk_strategy": "energy_valley"}
     spans = _plan_energy_valley_spans(data, int(sr), chunk_ms)
+    chunk_prep_ms = round((time.perf_counter() - t_prep) * 1000)
     chunks: list[dict[str, Any]] = []
     retried_chunks: list[dict[str, Any]] = []
     collapsed_chunks: list[dict[str, Any]] = []
@@ -450,7 +480,12 @@ def _task_qwen_asr_chunks(payload: dict[str, Any]) -> dict[str, Any]:
         "repeated_chunks": repeated_chunks,
         "decode_guards": decode_guards,
         "warnings": warnings,
-        "worker_metrics": {"model_load_ms": model_load_ms, "inference_ms": inference_ms},
+        "worker_metrics": {
+            "model_load_ms": model_load_ms,
+            "model_cached": model_cached,
+            "chunk_prep_ms": chunk_prep_ms,
+            "inference_ms": inference_ms,
+        },
     }
 
 

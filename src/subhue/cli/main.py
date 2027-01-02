@@ -210,6 +210,16 @@ def _configure() -> None:
                 reconfigure(encoding="utf-8")
             except Exception:
                 pass
+    try:
+        import shutil
+
+        import typer.rich_utils as _ru
+
+        cols = shutil.get_terminal_size(fallback=(120, 24)).columns
+        if cols < 120 and not _ru._TERMINAL_WIDTH:
+            _ru.MAX_WIDTH = 120
+    except Exception:
+        pass
 
 
 def _version_callback(value: bool) -> None:

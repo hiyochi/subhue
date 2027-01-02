@@ -518,3 +518,100 @@ def format_layout(
         "absorbed_gaps": absorbed,
         "padded_min_duration": padded,
     }
+
+
+def apply_cps_relief(
+    ir: TranscriptIR,
+    *,
+    target_language: str | None = None,
+    max_cps_speech: float | None = None,
+    max_cps_singing: float = 16.0,
+    max_extend_ms: int = 1200,
+    min_gap_ms: int = 40,
+    strip_trailing_punct: bool = True,
+    replace_inner_cjk_punct: bool = True,
+) -> dict[str, Any]:
+    """Extend cue end_ms into trailing silence to lower rendered CPS without altering text."""
+    from ..export.ass_renderer import _clean_render_text
+    from ..schema.ir import grapheme_len
+    from .linter import _default_speech_cps, _is_cjk_speech
+
+    if max_extend_ms <= 0 or not ir.segments:
+        return {"extended_segments": 0, "total_extended_ms": 0, "extended_seg_ids": []}
+
+    by_track: dict[int, list] = {}
+    for seg in ir.segments:
+        by_track.setdefault(seg.track, []).append(seg)
+
+    media_dur = int(ir.media.duration_ms or 0)
+    extended_ids: list[str] = []
+    total_added_ms = 0
+
+    for segs in by_track.values():
+        segs.sort(key=lambda s: (s.start_ms, s.end_ms, s.id))
+        for idx, seg in enumerate(segs):
+            dur = seg.end_ms - seg.start_ms
+            if dur <= 0 or not seg.text.strip():
+                continue
+            cand_lang = target_language
+            tr_text: str | None = None
+            if cand_lang and seg.translations.get(cand_lang, "").strip():
+                tr_text = seg.translations[cand_lang]
+            elif not cand_lang:
+                for lg, val in seg.translations.items():
+                    if val and val.strip():
+                        cand_lang = lg
+                        tr_text = val
+                        break
+            if tr_text is not None:
+                is_cjk = _is_cjk_speech(tr_text, cand_lang)
+                rendered = _clean_render_text(
+                    tr_text,
+                    is_cjk_target=is_cjk,
+                    strip_trailing=strip_trailing_punct,
+                    replace_inner_cjk=replace_inner_cjk_punct,
+                )
+                chars = grapheme_len(rendered)
+                limit = (
+                    max_cps_singing
+                    if seg.kind == "singing"
+                    else (max_cps_speech if max_cps_speech is not None else _default_speech_cps(tr_text, cand_lang))
+                )
+            else:
+                chars = grapheme_len(seg.text)
+                limit = (
+                    max_cps_singing
+                    if seg.kind == "singing"
+                    else (
+                        max_cps_speech
+                        if max_cps_speech is not None
+                        else _default_speech_cps(seg.text, seg.language or ir.source.primary_language)
+                    )
+                )
+            if chars <= 0 or limit <= 0:
+                continue
+            cur_cps = chars / (dur / 1000.0)
+            if cur_cps <= limit:
+                continue
+            needed_dur_ms = int((chars / limit) * 1000.0 + 0.999)
+            max_cue_ms = 6000 if seg.kind == "singing" else 7000
+            if dur >= max_cue_ms:
+                continue
+            desired_end = seg.start_ms + min(needed_dur_ms, max_cue_ms)
+            hard_cap = seg.end_ms + max_extend_ms
+            if idx + 1 < len(segs):
+                hard_cap = min(hard_cap, segs[idx + 1].start_ms - max(0, min_gap_ms))
+            if media_dur > 0:
+                hard_cap = min(hard_cap, media_dur)
+            new_end = min(desired_end, hard_cap)
+            if new_end > seg.end_ms:
+                added = new_end - seg.end_ms
+                seg.end_ms = new_end
+                extended_ids.append(seg.id)
+                total_added_ms += added
+
+    return {
+        "extended_segments": len(extended_ids),
+        "total_extended_ms": total_added_ms,
+        "extended_seg_ids": extended_ids[:50],
+    }
